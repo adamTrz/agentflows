@@ -1,0 +1,941 @@
+import {
+  Background,
+  Controls,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  type Connection,
+  type EdgeChange,
+  type NodeChange,
+} from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Flow, FlowNode, NodeKind } from "../../src/model/flow.ts";
+import { checkReadiness, type Issue } from "../../src/model/validate.ts";
+import { api, watchRun, type PullRequest, type RunDetail, type RunSummary, type ProjectDefaults, type Settings, type Ticket, type Usage } from "./api.ts";
+import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
+import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
+import { autoLayout } from "./layout.ts";
+import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
+
+type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
+
+const parseRoute = (): Route => {
+  const [, view, id] = location.hash.split("/");
+  if (view === "flow" && id) return { view, id: decodeURIComponent(id) };
+  if (view === "run" && id) return { view, id: decodeURIComponent(id) };
+  if (view === "usage") return { view };
+  return { view: "home" };
+};
+
+const PALETTE: NodeKind[] = ["agent", "human", "command", "condition", "join", "subflow", "end"];
+
+function newNode(kind: NodeKind, id: string, position: { x: number; y: number }): FlowNode {
+  const base = { id, name: KIND_LABEL[kind], position };
+  switch (kind) {
+    case "agent":
+      return { ...base, kind, prompt: "", exits: [{ id: "done", name: "Done" }] };
+    case "human":
+      return { ...base, kind, name: "Approve?", title: "Approve?", choices: [{ id: "approve", name: "Approve" }, { id: "changes", name: "Request changes", requireReason: true }] };
+    case "command":
+      return { ...base, kind, command: "npm test" };
+    case "condition":
+      return { ...base, kind, name: "Attempts", rules: [{ exit: "give-up", name: "From visit 3", fromVisit: 3 }] };
+    case "join":
+      return { ...base, kind };
+    case "subflow":
+      return { ...base, kind, flow: "" };
+    case "end":
+      return { ...base, kind, name: "Done" };
+  }
+}
+
+export function App() {
+  const [route, setRoute] = useState<Route>(parseRoute);
+  const [flows, setFlows] = useState<Flow[]>([]);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  useEffect(() => {
+    const onHash = () => (setRoute(parseRoute()), api.flows().then(setFlows));
+    addEventListener("hashchange", onHash);
+    api.flows().then(setFlows);
+    api.settings().then(setSettings);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+  const library = useMemo(() => new Map(flows.map((f) => [f.id, f])), [flows]);
+  const go = (hash: string) => (location.hash = hash);
+
+  return (
+    <ReactFlowProvider>
+      {route.view === "home" && <Home flows={flows} settings={settings} onSettings={setSettings} go={go} onCreated={(f) => setFlows((fs) => [...fs, f])} />}
+      {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
+      {route.view === "flow" && library.get(route.id) && (
+        <Editor
+          key={route.id}
+          initial={library.get(route.id)!}
+          library={library}
+          settings={settings}
+          onSettings={setSettings}
+          go={go}
+          onSaved={(f) => setFlows((fs) => fs.map((x) => (x.id === f.id ? f : x)))}
+        />
+      )}
+      {route.view === "run" && library.size > 0 && <RunView key={route.id} runId={route.id} library={library} settings={settings} go={go} />}
+    </ReactFlowProvider>
+  );
+}
+
+function ProjectPicker({ settings, onSettings }: { settings: Settings | null; onSettings: (s: Settings) => void }) {
+  const [value, setValue] = useState(settings?.project ?? "");
+  const [error, setError] = useState("");
+  const [typing, setTyping] = useState(false);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => setValue(settings?.project ?? ""), [settings?.project]);
+  if (!settings) return null;
+  const known = settings.project && !settings.projects.includes(settings.project) ? [settings.project, ...settings.projects] : settings.projects;
+  const commit = async (value: string) => {
+    setTyping(false);
+    if (value === (settings.project ?? "")) return;
+    try {
+      const { project, defaults } = await api.setProject(value);
+      setError("");
+      onSettings({ ...settings, project, defaults });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <>
+      <label className="project-picker" title={error || "Every run uses this folder as its project"}>
+        <span className="muted small">Project</span>
+        {typing ? (
+          <input
+            autoFocus
+            className={`mono${error ? " invalid" : ""}`}
+            placeholder="/absolute/path/to/repo"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onBlur={() => commit(value)}
+            onKeyDown={(e) => e.key === "Enter" && commit(value)}
+          />
+        ) : (
+          <select className={error ? "invalid" : ""} value={settings.project ?? ""} onChange={(e) => (e.target.value === "__other__" ? (setValue(""), setTyping(true)) : commit(e.target.value))}>
+            {!settings.project && <option value="">Choose a project</option>}
+            {known.map((p) => (
+              <option key={p} value={p} title={p}>
+                {p.split("/").pop()}
+              </option>
+            ))}
+            <option value={"__other__"}>Other folder…</option>
+          </select>
+        )}
+      </label>
+      {settings.project && (
+        <button className="ghost small" title="Ticket tracker and code host for this project" onClick={() => setEditing(true)}>
+          Defaults
+        </button>
+      )}
+      {editing && <DefaultsDialog settings={settings} onClose={() => setEditing(false)} onSaved={(defaults) => (onSettings({ ...settings, defaults }), setEditing(false))} />}
+    </>
+  );
+}
+
+function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; onClose: () => void; onSaved: (d: ProjectDefaults) => void }) {
+  const [d, setD] = useState(settings.defaults);
+  const [error, setError] = useState("");
+  const host = /^https:\/\/([^/]+)/.exec(d.code.url)?.[1];
+  const ticketsUrl = d.tickets.kind === "github" && !d.tickets.url ? d.code.url : d.tickets.url;
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog" role="dialog" aria-label="Project defaults" onClick={(e) => e.stopPropagation()}>
+        <h2>Defaults for {settings.project!.split("/").pop()}</h2>
+        <p className="small">
+          Saved for <code>{settings.project}</code>
+        </p>
+        <label className="field">
+          <span className="field-label">Ticket tracker</span>
+          <select value={d.tickets.kind} onChange={(e) => setD({ ...d, tickets: { ...d.tickets, kind: e.target.value as ProjectDefaults["tickets"]["kind"] } })}>
+            <option value="none">None</option>
+            <option value="azure">Azure Boards</option>
+            <option value="github">GitHub Issues</option>
+          </select>
+        </label>
+        {d.tickets.kind !== "none" && (
+          <label className="field">
+            <span className="field-label">{d.tickets.kind === "azure" ? "Azure DevOps organization" : "Issues repo"}</span>
+            <input
+              className="mono"
+              placeholder={d.tickets.kind === "azure" ? "https://dev.azure.com/your-org" : d.code.url || "https://github.com/owner/repo"}
+              value={d.tickets.url}
+              onChange={(e) => setD({ ...d, tickets: { ...d.tickets, url: e.target.value } })}
+            />
+            <span className="field-hint">A ticket given as a bare number links here.{d.tickets.kind === "github" ? " Empty uses the code repo." : ""}</span>
+          </label>
+        )}
+        <label className="field">
+          <span className="field-label">Code host</span>
+          <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
+          <span className="field-hint">{host ? `${host === "github.com" ? "GitHub" : `GitHub Enterprise (${host})`}. ` : ""}Filled in from the folder's origin remote.</span>
+        </label>
+        {error && <div className="error">{error}</div>}
+        <div className="dialog-buttons">
+          <button className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            onClick={() =>
+              api.setDefaults({ ...d, tickets: { ...d.tickets, url: ticketsUrl } }).then(onSaved, (e) => setError((e as Error).message))
+            }
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type Theme = "system" | "light" | "dark";
+export const savedTheme = (): Theme => {
+  try {
+    return (localStorage.getItem("theme") as Theme | null) ?? "system";
+  } catch {
+    return "system";
+  }
+};
+export const applyTheme = (theme: Theme) => (theme === "system" ? delete document.documentElement.dataset.theme : (document.documentElement.dataset.theme = theme));
+
+function ThemePicker() {
+  const [theme, setTheme] = useState(savedTheme);
+  return (
+    <select
+      className="theme-picker"
+      aria-label="Theme"
+      value={theme}
+      onChange={(e) => {
+        const next = e.target.value as Theme;
+        setTheme(next);
+        applyTheme(next);
+        try {
+          localStorage.setItem("theme", next);
+        } catch {}
+      }}
+    >
+      <option value="system">System theme</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  );
+}
+
+function TopBar({ settings, onSettings, active }: { settings: Settings | null; onSettings: (s: Settings) => void; active: "home" | "usage" }) {
+  return (
+    <header className="topbar">
+      <strong>Flows</strong>
+      <nav className="tabs">
+        <a href="#/" className={active === "home" ? "active" : ""}>
+          Flows and runs
+        </a>
+        <a href="#/usage" className={active === "usage" ? "active" : ""}>
+          Usage
+        </a>
+      </nav>
+      <span className="muted small">{settings ? (settings.t3 ? `T3 workflows: ${settings.t3Detail}` : `T3 not connected: ${settings.t3Detail}`) : ""}</span>
+      <span className="spacer" />
+      <ProjectPicker settings={settings} onSettings={onSettings} />
+      <ThemePicker />
+    </header>
+  );
+}
+
+// Runs started before T3's inputs were read have no project; their titles end with its folder name.
+const inProject = (r: { project: string | null; subject: string }, project: string) =>
+  r.project ? r.project === project : r.subject.includes(project) || r.subject.endsWith(` · ${project.split("/").pop()}`);
+
+function TicketLink({ ticket }: { ticket: Ticket | null }) {
+  if (!ticket) return null;
+  if (!ticket.url) return <span>ticket {ticket.id}</span>;
+  return (
+    <a href={ticket.url} target="_blank" rel="noopener" title={`Open ticket ${ticket.id}`} onClick={(e) => e.stopPropagation()}>
+      ticket {ticket.id}
+    </a>
+  );
+}
+
+function PrBadge({ pr }: { pr: PullRequest | null }) {
+  if (!pr) return null;
+  const icon = (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <circle cx="4" cy="3.5" r="1.75" /><circle cx="4" cy="12.5" r="1.75" /><circle cx="12" cy="12.5" r="1.75" />
+      <path d="M4 5.25v5.5M12 10.75V6.5a2 2 0 0 0-2-2H7.5m0 0L9.5 2.5m-2 2 2 2" />
+    </svg>
+  );
+  const label = `Pull request ${pr.number}`;
+  return pr.url ? (
+    <a className="pr-badge" href={pr.url} target="_blank" rel="noopener" title={`Open pull request ${pr.number}`} onClick={(e) => e.stopPropagation()}>
+      {icon}
+      {pr.number}
+    </a>
+  ) : (
+    <span className="pr-badge" title={label}>
+      {icon}
+      {pr.number}
+    </span>
+  );
+}
+
+// A finished run's outcome column says how it ended, so the badge stays neutral.
+const shownStatus = (status: string) => (status === "completed" ? "ended" : status);
+const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.outcome?.startsWith("Needs you") ? "needs you" : "running");
+
+function Home({ flows, settings, onSettings, go, onCreated }: { flows: Flow[]; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow) => void }) {
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [newId, setNewId] = useState("");
+  const [hideSims, setHideSims] = useState(() => {
+    try {
+      return localStorage.getItem("hideSims") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [allProjects, setAllProjects] = useState(false);
+  useEffect(() => {
+    const load = () => api.runs().then(setRuns).catch(() => {});
+    load();
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div className="home">
+      <TopBar settings={settings} onSettings={onSettings} active="home" />
+      <section>
+        <h2>Flows</h2>
+        <div className="cards">
+          {flows.map((f) => (
+            <button key={f.id} className="card" onClick={() => go(`#/flow/${f.id}`)}>
+              <strong>{f.name}</strong>
+              <span className="muted small">
+                {f.nodes.length} nodes · v{f.version}
+              </span>
+              <span className="small">{f.description}</span>
+            </button>
+          ))}
+          <form
+            className="card new"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const id = newId.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-");
+              if (!id) return;
+              const flow: Flow = { format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] };
+              const saved = await api.save(flow);
+              onCreated(saved.flow);
+              go(`#/flow/${id}`);
+            }}
+          >
+            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <button type="submit" disabled={!newId.trim()}>
+              + New flow
+            </button>
+          </form>
+        </div>
+      </section>
+      <section>
+        <div className="section-head">
+          <h2>Runs</h2>
+          <label className="small muted">
+            <input
+              type="checkbox"
+              checked={hideSims}
+              onChange={(e) => {
+                setHideSims(e.target.checked);
+                try {
+                  localStorage.setItem("hideSims", e.target.checked ? "1" : "0");
+                } catch {}
+              }}
+            />{" "}
+            Hide simulated runs
+          </label>
+          {settings?.project && (
+            <label className="small muted">
+              <input type="checkbox" checked={allProjects} onChange={(e) => setAllProjects(e.target.checked)} /> All projects
+            </label>
+          )}
+        </div>
+        <table className="runs">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Flow</th>
+              <th>About</th>
+              <th>Outcome</th>
+              <th>Started</th>
+              <th>Took</th>
+            </tr>
+          </thead>
+          <tbody>
+            {runs
+              .filter((r) => !(hideSims && r.source === "sim"))
+              .filter((r) => allProjects || !settings?.project || inProject(r, settings.project))
+              .map((r) => (
+                <tr key={r.runId} onClick={() => go(`#/run/${r.runId}`)}>
+                  <td>
+                    <span className={`status status-${r.stuck ? "stuck" : shownStatus(r.status)}`}>{statusLabel(r)}</span>
+                  </td>
+                  <td>
+                    {r.flowName}
+                    {r.source === "sim" && <span className="tag">simulated</span>}
+                  </td>
+                  <td className="small">
+                    <PrBadge pr={r.pr} /> <TicketLink ticket={r.ticket} /> {r.subject}
+                  </td>
+                  <td>
+                    {r.outcome}
+                    {r.produced ? <span className="tag" title="Files, pull requests or work items an agent made in this run">{r.produced} produced</span> : null}
+                  </td>
+                  <td className="muted small">{new Date(r.startedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
+                  <td className="muted small">{duration(r.startedAt, r.endedAt)}</td>
+                </tr>
+              ))}
+            {!runs.length && (
+              <tr>
+                <td className="muted">No runs yet.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
+
+const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+const hours = (ms: number) => duration(new Date(0).toISOString(), new Date(ms).toISOString());
+
+function totals(runs: Usage["runs"]) {
+  const agents = runs.flatMap((r) => r.agents);
+  const sum = (f: (a: Usage["runs"][number]["agents"][number]) => number) => agents.reduce((n, a) => n + f(a), 0);
+  const peak = agents.reduce<{ context: number; window: number } | null>((p, a) => (a.context && (!p || a.context > p.context) ? { context: a.context, window: a.window ?? 0 } : p), null);
+  return {
+    agents: agents.length,
+    ms: sum((a) => a.ms),
+    input: sum((a) => a.inputTokens),
+    output: sum((a) => a.outputTokens),
+    counted: sum((a) => a.counted),
+    turns: sum((a) => a.turns),
+    peak,
+    models: [...new Set(agents.map((a) => a.model).filter(Boolean))].join(", "),
+  };
+}
+
+function UsageCells({ runs }: { runs: Usage["runs"] }) {
+  const t = totals(runs);
+  return (
+    <>
+      <td>{t.agents}</td>
+      <td>{t.ms ? hours(t.ms) : ""}</td>
+      <td title={`${t.counted} of ${t.turns} agent turns reported tokens`}>{t.counted ? `${tokens(t.input)} / ${tokens(t.output)}` : t.turns ? "not reported" : ""}</td>
+      <td title="The fullest any one agent's context got">{t.peak ? `${tokens(t.peak.context)}${t.peak.window ? ` of ${tokens(t.peak.window)}` : ""}` : t.turns ? "not reported" : ""}</td>
+      <td className="small">{t.models}</td>
+    </>
+  );
+}
+
+function UsageView({ settings, onSettings }: { settings: Settings | null; onSettings: (s: Settings) => void }) {
+  const [usage, setUsage] = useState<Usage>();
+  const [error, setError] = useState("");
+  const [allProjects, setAllProjects] = useState(false);
+  useEffect(() => {
+    api.usage().then(setUsage, (e) => setError(e.message));
+  }, []);
+  const runs = (usage?.runs ?? []).filter((r) => allProjects || !settings?.project || inProject(r, settings.project));
+  const byFlow = [...Map.groupBy(runs, (r) => r.flowName)];
+  const head = (
+    <>
+      <th>Agent steps</th>
+      <th>Agent time</th>
+      <th>Tokens in / out</th>
+      <th>Largest context</th>
+      <th>Models</th>
+    </>
+  );
+  return (
+    <div className="home">
+      <TopBar settings={settings} onSettings={onSettings} active="usage" />
+      <section>
+        <div className="section-head">
+          <h2>Usage by flow</h2>
+          {settings?.project && (
+            <label className="small muted">
+              <input type="checkbox" checked={allProjects} onChange={(e) => setAllProjects(e.target.checked)} /> All projects
+            </label>
+          )}
+        </div>
+        {error && <p className="error">{error}</p>}
+        {usage && !usage.available && <p className="muted">Usage comes from T3's own records, and this server is not connected to T3.</p>}
+        <p className="muted small">
+          T3 runs only, subflows counted in the run that started them. Claude reports tokens but not context size; Copilot reports context size but not tokens. Tokens in counts every request of a turn, cached ones included.
+        </p>
+        <table className="runs usage">
+          <thead>
+            <tr>
+              <th>Flow</th>
+              <th>Runs</th>
+              {head}
+            </tr>
+          </thead>
+          <tbody>
+            {byFlow.map(([name, rs]) => (
+              <tr key={name}>
+                <td>{name}</td>
+                <td>{rs.length}</td>
+                <UsageCells runs={rs} />
+              </tr>
+            ))}
+            {usage && !runs.length && (
+              <tr>
+                <td className="muted">No T3 runs.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </section>
+      <section>
+        <h2>Usage by run</h2>
+        <table className="runs usage">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Flow</th>
+              <th>About</th>
+              <th>Started</th>
+              {head}
+            </tr>
+          </thead>
+          <tbody>
+            {runs.map((r) => (
+              <tr key={r.runId} onClick={() => (location.hash = `#/run/${r.runId}`)}>
+                <td>
+                  <span className={`status status-${shownStatus(r.status)}`}>{shownStatus(r.status)}</span>
+                </td>
+                <td>{r.flowName}</td>
+                <td className="small">
+                  <PrBadge pr={r.pr} /> <TicketLink ticket={r.ticket} /> {r.subject}
+                </td>
+                <td className="muted small">{new Date(r.startedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
+                <UsageCells runs={[r]} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
+
+function Editor({ initial, library, settings, onSettings, go, onSaved }: { initial: Flow; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow) => void }) {
+  const [flow, setFlow] = useState<Flow>(initial);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [toast, setToast] = useState<string>("");
+  const [showIssues, setShowIssues] = useState(false);
+  const [runDialog, setRunDialog] = useState(false);
+  const wrapper = useRef<HTMLDivElement>(null);
+  const rf = useReactFlow();
+  const lib = useMemo(() => new Map(library).set(flow.id, flow), [library, flow]);
+
+  const change = useCallback((next: Flow) => {
+    setFlow(next);
+    setDirty(true);
+  }, []);
+
+  // Lay out flows that were written by hand (no positions) once, on open.
+  useEffect(() => {
+    if (initial.nodes.some((n) => !n.position)) autoLayout(initial, library).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)));
+  }, []);
+
+  const issues: Issue[] = useMemo(() => checkReadiness(flow, lib), [flow, lib]);
+  const issuesByNode = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of issues) {
+      const idx = /^nodes\[(\d+)\]/.exec(i.path)?.[1];
+      if (idx !== undefined) m.set(flow.nodes[Number(idx)].id, (m.get(flow.nodes[Number(idx)].id) ?? 0) + 1);
+    }
+    return m;
+  }, [issues, flow]);
+  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected }), [flow, lib, issuesByNode, selected]);
+
+  const onNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      let next = flow;
+      for (const c of changes) {
+        if (c.type === "position" && c.position) {
+          if (c.id === START_ID) next = { ...next, startPosition: c.position };
+          else next = { ...next, nodes: next.nodes.map((n) => (n.id === c.id ? { ...n, position: c.position } : n)) };
+        } else if (c.type === "select") {
+          if (c.selected) setSelected(c.id === START_ID ? null : c.id);
+          else if (selected === c.id) setSelected(null);
+        } else if (c.type === "remove" && c.id !== START_ID) {
+          next = { ...next, nodes: next.nodes.filter((n) => n.id !== c.id), edges: next.edges.filter((e) => e.from !== c.id && e.to !== c.id), start: next.start.filter((s) => s !== c.id) };
+        }
+      }
+      if (next !== flow) change(next);
+    },
+    [flow, selected, change],
+  );
+
+  const onEdgesChange = useCallback(
+    (changes: EdgeChange[]) => {
+      const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
+      if (!removed.size) return;
+      change({
+        ...flow,
+        start: flow.start.filter((to) => !removed.has(`${START_ID}->${to}`)),
+        edges: flow.edges.filter((e) => !removed.has(`${e.from}/${e.exit}->${e.to}`)),
+      });
+    },
+    [flow, change],
+  );
+
+  const onConnect = useCallback(
+    (c: Connection) => {
+      if (!c.source || !c.target || c.target === START_ID) return;
+      if (c.source === START_ID) {
+        if (!flow.start.includes(c.target)) change({ ...flow, start: [...flow.start, c.target] });
+        return;
+      }
+      const edge = { from: c.source, exit: c.sourceHandle ?? "", to: c.target };
+      if (flow.edges.some((e) => e.from === edge.from && e.exit === edge.exit && e.to === edge.to)) return;
+      change({ ...flow, edges: [...flow.edges, edge] });
+    },
+    [flow, change],
+  );
+
+  const addNode = (kind: NodeKind, position: { x: number; y: number }) => {
+    let n = 1;
+    while (flow.nodes.some((x) => x.id === `${kind}-${n}`)) n++;
+    const node = newNode(kind, `${kind}-${n}`, position);
+    change({ ...flow, nodes: [...flow.nodes, node] });
+    setSelected(node.id);
+  };
+
+  const renameNode = (from: string, raw: string) => {
+    const to = raw.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+    if (!to || flow.nodes.some((n) => n.id === to)) return setToast(`Id "${to}" is taken or empty.`);
+    change({
+      ...flow,
+      nodes: flow.nodes.map((n) => {
+        const renamed = n.id === from ? { ...n, id: to } : n;
+        return renamed.kind === "agent" && renamed.continueThreadOf === from ? { ...renamed, continueThreadOf: to } : renamed;
+      }),
+      edges: flow.edges.map((e) => ({ ...e, from: e.from === from ? to : e.from, to: e.to === from ? to : e.to })),
+      start: flow.start.map((s) => (s === from ? to : s)),
+    });
+    setSelected(to);
+  };
+
+  const save = async () => {
+    try {
+      const res = await api.save(flow);
+      setFlow(res.flow);
+      onSaved(res.flow);
+      setDirty(false);
+      setToast(res.issues.length ? `Saved. Not ready to run: ${res.issues.length} issue(s).` : "Saved. Ready to run.");
+    } catch (e) {
+      setToast(`Not saved: ${(e as Error).message}`);
+    }
+  };
+
+  const install = async () => {
+    try {
+      if (dirty) await save();
+      const res = await api.install(flow.id);
+      setFlow((f) => ({ ...f, version: res.version }));
+      setToast(`Installed v${res.version} at ${res.path}. ${res.note}`);
+    } catch (e) {
+      setToast(`Not installed: ${(e as Error).message}`);
+    }
+  };
+
+  const selectedNode = flow.nodes.find((n) => n.id === selected) ?? null;
+
+  return (
+    <div className="editor">
+      <header className="topbar">
+        <button className="ghost" onClick={() => go("#/")}>
+          ← Flows
+        </button>
+        <strong>{flow.name}</strong>
+        <span className="muted small">v{flow.version}{dirty ? " · unsaved" : ""}</span>
+        <button className={`ready-badge ${issues.length ? "not-ready" : "ready"}`} onClick={() => setShowIssues((s) => !s)}>
+          {issues.length ? `Not ready · ${issues.length}` : "Ready"}
+        </button>
+        <span className="spacer" />
+        <ProjectPicker settings={settings} onSettings={onSettings} />
+        <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)))}>
+          Auto-arrange
+        </button>
+        <button onClick={save} disabled={!dirty}>
+          Save
+        </button>
+        <button onClick={install} disabled={!!issues.length || !settings?.workflowsDir} title={settings?.workflowsDir ? `Writes ${settings.workflowsDir}` : "Set T3CODE_WORKFLOWS to install"}>
+          Install in T3
+        </button>
+        <button className="primary" disabled={!!issues.length} onClick={() => setRunDialog(true)}>
+          Run…
+        </button>
+      </header>
+      {showIssues && issues.length > 0 && (
+        <ul className="issues floating">
+          {issues.map((i, k) => {
+            const idx = /^nodes\[(\d+)\]/.exec(i.path)?.[1];
+            return (
+              <li key={k} onClick={() => idx !== undefined && setSelected(flow.nodes[Number(idx)].id)}>
+                <code>{i.code}</code> {i.message}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="body">
+        <aside className="palette" aria-label="Blocks">
+          <h3>Blocks</h3>
+          {PALETTE.map((kind) => (
+            <div
+              key={kind}
+              className={`palette-item chip-${kind}`}
+              draggable
+              title={KIND_HINT[kind]}
+              onDragStart={(e) => {
+                e.dataTransfer.setData("application/agentflows-kind", kind);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDoubleClick={() => addNode(kind, rf.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }))}
+            >
+              <strong>{KIND_LABEL[kind]}</strong>
+              <span className="small">{KIND_HINT[kind]}</span>
+            </div>
+          ))}
+          <p className="muted small">Drag a block onto the canvas. Drag from an exit to a block to wire it. Select and press Backspace to delete.</p>
+        </aside>
+        <div
+          className="canvas"
+          ref={wrapper}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const kind = e.dataTransfer.getData("application/agentflows-kind") as NodeKind;
+            if (kind) addNode(kind, rf.screenToFlowPosition({ x: e.clientX - 100, y: e.clientY - 30 }));
+          }}
+        >
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodeClick={(_, n) => setSelected(n.id === START_ID ? null : n.id)}
+            onPaneClick={() => setSelected(null)}
+            fitView
+            minZoom={0.1}
+            fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+            deleteKeyCode={["Backspace", "Delete"]}
+            defaultEdgeOptions={{ type: "smoothstep" }}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background gap={20} />
+            <Controls />
+            <MiniMap pannable zoomable />
+          </ReactFlow>
+        </div>
+        <EditInspector flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+      </div>
+      {runDialog && <RunDialog flow={flow} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
+      {toast && (
+        <div className="toast" role="status" onClick={() => setToast("")}>
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; initialMode?: "sim" | "t3"; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
+  const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
+  const shared = !prefill?.project && settings?.project && flow.inputs.some((i) => i.id === "project") ? settings.project : null;
+  const [mode, setMode] = useState<"sim" | "t3">(initialMode);
+  const [error, setError] = useState("");
+  const [starting, setStarting] = useState(false);
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
+        <h2>Run “{flow.name}”</h2>
+        {note && <p className="small">{note}</p>}
+        {shared && (
+          <p className="small">
+            Project <code>{shared}</code> <span className="muted">(change it at the top of the page)</span>
+          </p>
+        )}
+        {flow.inputs.filter((i) => !(shared && i.id === "project")).map((i) => (
+          <label className="field" key={i.id}>
+            <span className="field-label">
+              {i.id}
+              {i.required ? " *" : ""}
+            </span>
+            <input className="mono" value={input[i.id]} onChange={(e) => setInput({ ...input, [i.id]: e.target.value })} />
+            {i.description && <span className="field-hint">{i.description}</span>}
+          </label>
+        ))}
+        <div className="mode">
+          <label>
+            <input type="radio" checked={mode === "sim"} onChange={() => setMode("sim")} /> Simulate (scripted agents, real commands)
+          </label>
+          <label title={settings?.t3Detail}>
+            <input type="radio" checked={mode === "t3"} disabled={!settings?.t3} onChange={() => setMode("t3")} /> Run in T3 {settings?.t3 ? "" : "(not connected)"}
+          </label>
+        </div>
+        {error && <div className="error">{error}</div>}
+        <div className="dialog-buttons">
+          <button className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            disabled={starting}
+            onClick={async () => {
+              setStarting(true);
+              try {
+                if (dirty) await save();
+                const { runId } = await api.start(flow.id, mode, shared ? { ...input, project: shared } : input, retryOf);
+                onStarted(runId);
+              } catch (e) {
+                setError((e as Error).message);
+                setStarting(false);
+              }
+            }}
+          >
+            {starting ? "Starting…" : "Start"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RunView({ runId, library, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
+  const [detail, setDetail] = useState<RunDetail>();
+  const [implementing, setImplementing] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const rf = useReactFlow();
+  useEffect(() => watchRun(runId, setDetail), [runId]);
+  const flow = detail ? library.get(detail.flowId) : undefined;
+  const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected }) : { nodes: [], edges: [] }), [flow, detail, library, selected]);
+  const [laidOut, setLaidOut] = useState<Flow>();
+  useEffect(() => {
+    if (flow && flow.nodes.some((n) => !n.position)) autoLayout(flow, library).then(setLaidOut);
+  }, [flow]);
+  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected }) : { nodes, edges }), [laidOut, nodes, edges]);
+  const runs = useMemo(() => (flow ? nodeRuns(flow, detail) : new Map()), [flow, detail]);
+  const active = [...runs].find(([, r]) => r.status === "waiting")?.[0] ?? [...runs].find(([, r]) => r.status === "running")?.[0];
+  const focus = (view: { fitView: typeof rf.fitView }) =>
+    view.fitView({ ...(active && { nodes: [{ id: active }] }), padding: 0.15, duration: 200, maxZoom: 1 });
+  useEffect(() => {
+    setTimeout(() => focus(rf), 250);
+  }, [laidOut, flow?.id, active]);
+  if (!detail || !flow) return <div className="home muted">Loading run…</div>;
+  const result = detail.run.result as { ending?: string; message?: string } | null;
+  const chain = library.get("implement-chain");
+  const rerun = !detail.run.parentRunId && detail.run.input && !["running", "waiting"].includes(detail.run.status)
+    ? Object.fromEntries(flow.inputs.filter((i) => detail.run.input?.[i.id] != null).map((i) => [i.id, String(detail.run.input![i.id])]))
+    : undefined;
+  const plan = result?.ending === "planned" ? /\/\S+\/plan\.md/.exec(result.message ?? "")?.[0] : undefined;
+  return (
+    <div className="editor">
+      <header className="topbar">
+        <button className="ghost" onClick={() => go(detail.run.parentRunId ? `#/run/${detail.run.parentRunId}` : "#/")}>
+          ← {detail.run.parentRunId ? "Parent run" : "Flows"}
+        </button>
+        <strong>{detail.run.title}</strong>
+        <span className={`status status-${shownStatus(detail.run.status)}`}>{shownStatus(detail.run.status)}</span>
+        <span className="muted small">read only · live</span>
+        <span className="spacer" />
+        {plan && chain && (
+          <button className="primary" onClick={() => setImplementing(true)}>
+            Implement this plan
+          </button>
+        )}
+        {detail.retryOf && (
+          <button className="ghost" onClick={() => go(`#/run/${detail.retryOf}`)}>
+            Retry of an earlier run
+          </button>
+        )}
+        {detail.retries?.map((id, i) => (
+          <button key={id} className="ghost" onClick={() => go(`#/run/${id}`)}>
+            Retry {i + 1}
+          </button>
+        ))}
+        {detail.retry && chain && (
+          <button className="ghost" onClick={() => setRetrying(true)}>
+            Retry build
+          </button>
+        )}
+        {rerun && (
+          <button className="ghost" onClick={() => setRerunning(true)}>
+            Run again
+          </button>
+        )}
+        <button className="ghost" onClick={() => go(`#/flow/${flow.id}`)}>
+          Edit flow
+        </button>
+      </header>
+      {rerunning && rerun && (
+        <RunDialog flow={flow} settings={settings} prefill={rerun} initialMode={detail.source} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+      )}
+      {retrying && detail.retry && chain && (
+        <RunDialog
+          flow={chain}
+          settings={settings}
+          prefill={detail.retry.input}
+          initialMode={detail.source}
+          note={`Starts at Build with the plan you approved, ${detail.retry.worktree ? `in the earlier worktree ${detail.retry.worktree}` : "in a fresh worktree (the earlier one is gone)"}.`}
+          retryOf={runId}
+          onClose={() => setRetrying(false)}
+          onStarted={(id) => go(`#/run/${id}`)}
+          dirty={false}
+          save={async () => {}}
+        />
+      )}
+      {implementing && plan && chain && (
+        <RunDialog flow={chain} settings={settings} prefill={{ ticket: plan }} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+      )}
+      <div className="body run">
+        <div className="canvas">
+          <ReactFlow
+            nodes={shown.nodes}
+            edges={shown.edges}
+            nodeTypes={nodeTypes}
+            onInit={(instance) => setTimeout(() => focus(instance), 400)}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            onNodeClick={(_, n) => setSelected(n.id === START_ID ? null : n.id)}
+            onPaneClick={() => setSelected(null)}
+            fitView
+            minZoom={0.1}
+            fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
+            defaultEdgeOptions={{ type: "smoothstep" }}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background gap={20} />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+        <RunInspector flow={flow} detail={detail} selected={flow.nodes.find((n) => n.id === selected) ?? null} onOpenRun={(id) => go(`#/run/${id}`)} />
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,236 @@
+{
+  "format": "agentflows/v1",
+  "id": "two-axis-review",
+  "name": "Two-axis code review",
+  "version": 2,
+  "description": "Reviews a local branch against its base on standards and spec. Also runs inside PR review and the implement chain.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Absolute path of the repo checkout to review",
+      "required": true
+    },
+    {
+      "id": "ticket",
+      "description": "Optional spec: ticket text, a file path, or an Azure work item id. Empty: the PR description is the spec"
+    },
+    {
+      "id": "base",
+      "description": "Diff base. HEAD reviews uncommitted work; a branch or PR base reviews a branch",
+      "default": "HEAD"
+    },
+    {
+      "id": "pr",
+      "description": "Optional PR link or number; empty reviews the local diff",
+      "default": ""
+    }
+  ],
+  "project": "{{input.project}}",
+  "model": {
+    "instanceId": "acpRegistry_github_copilot",
+    "model": "gpt-6.1-terra",
+    "options": [
+      {
+        "id": "reasoning_effort",
+        "value": "high"
+      }
+    ]
+  },
+  "start": [
+    "standards",
+    "spec"
+  ],
+  "nodes": [
+    {
+      "id": "standards",
+      "kind": "agent",
+      "name": "Standards review",
+      "prompt": "You are the Standards axis of a two-axis code review. READ ONLY: never edit files, commit, push, comment, or change anything on GitHub or Azure.\n\nThe change: if a PR link or number is given (\"{{input.pr}}\"), read it with `gh pr diff {{input.pr}}` and `gh pr view {{input.pr}} --json title,body,files`. Otherwise it is `git diff {{input.base}}` plus untracked files from `git status --porcelain` in this repo.\n\nJudge the change ONLY against this repo's documented standards: AGENTS.md, CLAUDE.md, .github/copilot-instructions.md, docs about conventions, lint and format config. Ignore whether it does what the ticket asks; that is the other axis.\n\nFor each finding give: file:line, the standard it breaks (quote the rule and where it is written), why, and a suggested fix. Rank findings within this axis only (blocker, should-fix, nit). If nothing breaks a written standard, say so.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Findings listed"
+        }
+      ],
+      "position": {
+        "x": 222,
+        "y": 55
+      }
+    },
+    {
+      "id": "spec",
+      "kind": "agent",
+      "name": "Spec review",
+      "prompt": "You are the Spec axis of a two-axis code review. READ ONLY: never edit files, commit, push, comment, or change anything on GitHub or Azure.\n\nThe spec: {{input.ticket}}\n(If that is a file path, read it. If it is a number, read it with `az boards work-item show --id <n> --output json`. If it is empty, the spec is the PR's title and description plus any work item they link; with no PR either, say there is no spec and only report what the change appears to intend.)\n\nThe change: if a PR link or number is given (\"{{input.pr}}\"), read it with `gh pr diff {{input.pr}}`. Otherwise it is `git diff {{input.base}}` plus untracked files from `git status --porcelain`.\n\nJudge the change ONLY against the spec: every acceptance criterion met, nothing missing, nothing extra beyond the ticket. Ignore code style; that is the other axis.\n\nList each acceptance criterion as met / not met / cannot tell, with file:line evidence. Then list scope creep. Rank within this axis only.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Findings listed"
+        }
+      ],
+      "position": {
+        "x": 552,
+        "y": 189
+      }
+    },
+    {
+      "id": "check-standards",
+      "kind": "agent",
+      "name": "Check standards claims",
+      "model": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5"
+      },
+      "prompt": "Below are claims from the Standards reviewer of a change in this repo. READ ONLY.\n\nFor every claim, open the cited file and line and the cited rule, and mark it CONFIRMED (quote the code and the rule), WRONG (say why), or UNVERIFIABLE. Drop nothing silently. Do not add new findings and do not judge the ticket; keep to the Standards axis.\n\nReturn the checked list, confirmed findings first, in the reviewer's own severity order.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Claims checked"
+        }
+      ],
+      "position": {
+        "x": 552,
+        "y": 55
+      }
+    },
+    {
+      "id": "check-spec",
+      "kind": "agent",
+      "name": "Check spec claims",
+      "model": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5"
+      },
+      "prompt": "Below are claims from the Spec reviewer of a change in this repo, judged against: {{input.ticket}} (when that is empty, the PR description is the spec). READ ONLY.\n\nFor every claim, open the cited code and the acceptance criterion, and mark it CONFIRMED (with evidence), WRONG (say why), or UNVERIFIABLE. Do not add style findings; keep to the Spec axis.\n\nReturn the checked list in the reviewer's own order.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Claims checked"
+        }
+      ],
+      "position": {
+        "x": 1212,
+        "y": 175
+      }
+    },
+    {
+      "id": "merge",
+      "kind": "join",
+      "name": "Both axes checked",
+      "position": {
+        "x": 882,
+        "y": 55
+      }
+    },
+    {
+      "id": "report",
+      "kind": "agent",
+      "name": "Merge findings",
+      "model": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5"
+      },
+      "prompt": "Write the two-axis review report from the checked findings below. Rules:\n- Two sections, \"Standards\" then \"Spec\". Keep each axis's findings in its own section, in that axis's own order. Never rerank or merge findings across axes.\n- Only CONFIRMED findings go in the main lists; WRONG and UNVERIFIABLE ones go in a short \"Dropped claims\" list per axis.\n- End with a line per axis: number of confirmed findings.\n- No em-dashes or en-dashes.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Merged"
+        }
+      ],
+      "position": {
+        "x": 1212,
+        "y": 19
+      }
+    },
+    {
+      "id": "verify-findings",
+      "kind": "agent",
+      "name": "Verify against the codebase",
+      "model": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5"
+      },
+      "prompt": "Below is the merged two-axis review of a change in this repo. READ ONLY: never edit files, commit, push, comment, or change anything on GitHub or Azure.\n\nBefore it is presented, verify every finding from both axes against the actual code, not just the diff:\n- Read the referenced file and lines and the surrounding code, callers, and related tests.\n- Check that the cited standard really exists and says what the finding claims.\n- Mark each finding CONFIRMED, PLAUSIBLE (needs runtime or context to confirm), or REJECTED (false positive, with a one-line reason).\n\nThen write the final report: \"Standards\" then \"Spec\", each axis in its own order, never reranked or merged across axes. Give each finding its mark and evidence. End with a line per axis: confirmed, plausible and rejected counts. No em-dashes or en-dashes.\n\nChoose exit `clean` when neither axis has a CONFIRMED blocker or should-fix finding, otherwise `findings`.",
+      "exits": [
+        {
+          "id": "clean",
+          "name": "Clean",
+          "description": "No confirmed blocker or should-fix finding on either axis"
+        },
+        {
+          "id": "findings",
+          "name": "Findings",
+          "description": "At least one confirmed blocker or should-fix finding"
+        }
+      ],
+      "position": {
+        "x": 1542,
+        "y": 19
+      }
+    },
+    {
+      "id": "clean",
+      "kind": "end",
+      "name": "Clean",
+      "position": {
+        "x": 1872,
+        "y": 12
+      }
+    },
+    {
+      "id": "findings",
+      "kind": "end",
+      "name": "Has findings",
+      "position": {
+        "x": 1872,
+        "y": 146
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "standards",
+      "exit": "done",
+      "to": "check-standards"
+    },
+    {
+      "from": "spec",
+      "exit": "done",
+      "to": "check-spec"
+    },
+    {
+      "from": "check-standards",
+      "exit": "done",
+      "to": "merge"
+    },
+    {
+      "from": "check-spec",
+      "exit": "done",
+      "to": "merge"
+    },
+    {
+      "from": "merge",
+      "exit": "output",
+      "to": "report"
+    },
+    {
+      "from": "verify-findings",
+      "exit": "clean",
+      "to": "clean"
+    },
+    {
+      "from": "verify-findings",
+      "exit": "findings",
+      "to": "findings"
+    },
+    {
+      "from": "report",
+      "exit": "done",
+      "to": "verify-findings"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 82
+  }
+}

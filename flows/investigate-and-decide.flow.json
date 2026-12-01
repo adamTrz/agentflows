@@ -1,0 +1,332 @@
+{
+  "format": "agentflows/v1",
+  "id": "investigate-and-decide",
+  "name": "Investigate and decide",
+  "version": 4,
+  "description": "Unclear ticket or problem in, decision log and plan out. Use before you know what to build.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Absolute path of the repo checkout",
+      "required": true
+    },
+    {
+      "id": "ticket",
+      "description": "Azure work item id, ticket text, or a file path. Empty if there is no ticket yet",
+      "default": ""
+    },
+    {
+      "id": "problem",
+      "description": "The problem or idea in your words, when there is no ticket or to add context",
+      "default": ""
+    },
+    {
+      "id": "format",
+      "description": "Plan format: spec or prd",
+      "default": "spec"
+    },
+    {
+      "id": "out",
+      "description": "Folder for decisions.md and plan.md. Empty: .runs/plans in agentflows",
+      "default": ""
+    },
+    {
+      "id": "verify",
+      "description": "For the implement chain: command that proves the build works",
+      "default": "npm test"
+    },
+    {
+      "id": "base",
+      "description": "For the implement chain: diff base for the review",
+      "default": "HEAD"
+    },
+    {
+      "id": "pr",
+      "description": "For the implement chain: left empty, the review reads the local diff",
+      "default": ""
+    }
+  ],
+  "project": "{{input.project}}",
+  "model": {
+    "instanceId": "claudeAgent",
+    "model": "claude-fable-5-2"
+  },
+  "start": [
+    "investigate"
+  ],
+  "nodes": [
+    {
+      "id": "investigate",
+      "kind": "agent",
+      "name": "Investigate",
+      "prompt": "READ ONLY on GitHub and Azure: never post, comment, change state, push or create anything there. Never commit or push. Do not edit files in this repo.\n\nTicket: {{input.ticket}}\nProblem: {{input.problem}}\n(If the ticket is a number, read it with `az boards work-item show --id <n> --output json`. If it is a file path, read it. Either one may be empty.)\n\nIf both are empty, exit `unclear` and say what you need.\n\nFirst decide whether this is a bug (something that should work and does not) or a feature (new or changed behaviour).\n- Bug: follow the investigate-first skill. Reproduce or trace it in the code, rank hypotheses by evidence, and name the root cause with file:line, or say it is unproven.\n- Feature: map the code it touches (file:line), what already exists to reuse, the constraints (AGENTS.md, docs, tests), and the risks.\n\nThen list the decisions still open before anyone can build it, most fundamental first. For each: the question, your recommended answer and why. Do not ask them yet.\n\nStart your message with `Bug` or `Feature` and a one-line summary. Exit `decide` when decisions are open, `clear` when nothing is left to decide, `unclear` when you cannot go on without more input.",
+      "exits": [
+        {
+          "id": "decide",
+          "name": "Decisions open"
+        },
+        {
+          "id": "clear",
+          "name": "Nothing to decide"
+        },
+        {
+          "id": "unclear",
+          "name": "Needs input"
+        }
+      ],
+      "position": {
+        "x": 222,
+        "y": 135
+      }
+    },
+    {
+      "id": "grill",
+      "kind": "agent",
+      "name": "Grill",
+      "continueThreadOf": "investigate",
+      "prompt": "READ ONLY on GitHub and Azure: never post, comment, change state, push or create anything there. Never commit or push. Do not edit files in this repo.\n\nFollow the grilling skill: one question at a time, from your list of open decisions and anything new the answers raise.\n\nThe incoming message may hold Adam's answer to your last question, above a `---` line. If there is no text above it, Adam took your recommendation. Record each answer and who gave it (Adam, or your recommendation accepted).\n\nIf a decision is still open, exit `ask` with only this message:\n\n**<the question, one sentence>**\n\n- **Recommendation:** <the answer, one line>\n- **Why:** <one or two short lines>\n- **If not:** <what changes or what it costs, one line>\n\nIf there are real alternatives, add them as a list of at most 4, one line each. Nothing else in the ask message: no recap of earlier answers, no recorded decisions, no postponed or open items. Keep those for the end.\n\nWhen nothing is left to decide, exit `done` with the full list of decisions and answers, then anything postponed or still needing info.",
+      "exits": [
+        {
+          "id": "ask",
+          "name": "Question"
+        },
+        {
+          "id": "done",
+          "name": "All decided"
+        }
+      ],
+      "position": {
+        "x": 552,
+        "y": 146
+      }
+    },
+    {
+      "id": "answer",
+      "kind": "human",
+      "name": "Your answer",
+      "title": "Answer the question",
+      "choices": [
+        {
+          "id": "recommended",
+          "name": "Take recommendation",
+          "description": "Take recommendation: a note is passed on as a comment"
+        },
+        {
+          "id": "answer",
+          "name": "Answer",
+          "description": "Answer: your text is the answer",
+          "requireReason": true
+        },
+        {
+          "id": "enough",
+          "name": "Enough, write it up",
+          "description": "Enough, write it up: open questions stay listed as open"
+        }
+      ],
+      "position": {
+        "x": 882,
+        "y": 120
+      }
+    },
+    {
+      "id": "write-up",
+      "kind": "agent",
+      "name": "Write up",
+      "continueThreadOf": "investigate",
+      "prompt": "Write two Markdown files in `{{input.out}}/<ticket id, or a short slug of the problem>/`. If that folder path is empty, use `$TMPDIR/flows-plans` instead. Create the folder. Write nothing else, and nothing inside the repo.\n\n1. `decisions.md`: a decision log. For each decision: the question, the answer, who gave it (Adam, or your recommendation accepted), why, and the options turned down. Then a section for what is still open or unconfirmed.\n2. `plan.md`: in the structure of the to-{{input.format}} skill (spec or PRD), but written to this file, never published to an issue tracker. End it with ordered steps; each step names the files it touches and says when it is done.\n\nThe incoming message may hold Adam's feedback on an earlier version above a `---` line; apply it.\n\nNo em-dashes or en-dashes. End your message with a short summary and one line per file: `Produced: <absolute path>`.",
+      "exits": [
+        {
+          "id": "written",
+          "name": "Written"
+        }
+      ],
+      "position": {
+        "x": 1212,
+        "y": 206
+      }
+    },
+    {
+      "id": "review",
+      "kind": "human",
+      "name": "Plan ready?",
+      "title": "Plan ready?",
+      "choices": [
+        {
+          "id": "accept",
+          "name": "Keep plan, stop here",
+          "description": "Keep plan, stop here: the run ends with the plan. Implement it later from the run page"
+        },
+        {
+          "id": "implement",
+          "name": "Implement",
+          "description": "Implement: run the implement chain with this plan"
+        },
+        {
+          "id": "revise",
+          "name": "Revise",
+          "description": "Revise: your feedback goes to the write-up",
+          "requireReason": true
+        },
+        {
+          "id": "reopen",
+          "name": "Reopen grilling",
+          "description": "Reopen grilling: a note says what to revisit"
+        },
+        {
+          "id": "abandon",
+          "name": "Abandon"
+        }
+      ],
+      "position": {
+        "x": 1542,
+        "y": 65
+      }
+    },
+    {
+      "id": "implement",
+      "kind": "subflow",
+      "name": "Implement chain",
+      "flow": "implement-chain",
+      "position": {
+        "x": 1872,
+        "y": 163
+      }
+    },
+    {
+      "id": "planned",
+      "kind": "end",
+      "name": "Planned",
+      "position": {
+        "x": 1872,
+        "y": 56
+      }
+    },
+    {
+      "id": "needs-input",
+      "kind": "end",
+      "name": "Needs input",
+      "position": {
+        "x": 552,
+        "y": 12
+      }
+    },
+    {
+      "id": "shipped",
+      "kind": "end",
+      "name": "Approved to ship",
+      "position": {
+        "x": 2202,
+        "y": 257
+      }
+    },
+    {
+      "id": "rejected",
+      "kind": "end",
+      "name": "Rejected",
+      "position": {
+        "x": 2202,
+        "y": 391
+      }
+    },
+    {
+      "id": "abandoned",
+      "kind": "end",
+      "name": "Abandoned",
+      "position": {
+        "x": 2202,
+        "y": 123
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "investigate",
+      "exit": "decide",
+      "to": "grill"
+    },
+    {
+      "from": "investigate",
+      "exit": "clear",
+      "to": "write-up"
+    },
+    {
+      "from": "investigate",
+      "exit": "unclear",
+      "to": "needs-input"
+    },
+    {
+      "from": "grill",
+      "exit": "ask",
+      "to": "answer"
+    },
+    {
+      "from": "grill",
+      "exit": "done",
+      "to": "write-up"
+    },
+    {
+      "from": "answer",
+      "exit": "recommended",
+      "to": "grill"
+    },
+    {
+      "from": "answer",
+      "exit": "answer",
+      "to": "grill"
+    },
+    {
+      "from": "answer",
+      "exit": "enough",
+      "to": "write-up"
+    },
+    {
+      "from": "write-up",
+      "exit": "written",
+      "to": "review"
+    },
+    {
+      "from": "review",
+      "exit": "accept",
+      "to": "planned"
+    },
+    {
+      "from": "review",
+      "exit": "implement",
+      "to": "implement"
+    },
+    {
+      "from": "review",
+      "exit": "revise",
+      "to": "write-up"
+    },
+    {
+      "from": "review",
+      "exit": "reopen",
+      "to": "grill"
+    },
+    {
+      "from": "review",
+      "exit": "abandon",
+      "to": "abandoned"
+    },
+    {
+      "from": "implement",
+      "exit": "ship-approved",
+      "to": "shipped"
+    },
+    {
+      "from": "implement",
+      "exit": "rejected",
+      "to": "rejected"
+    },
+    {
+      "from": "implement",
+      "exit": "abandoned",
+      "to": "abandoned"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 176
+  }
+}

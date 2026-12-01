@@ -1,0 +1,52 @@
+import ELK from "elkjs/lib/elk.bundled.js";
+import { exitsOf, type Flow } from "../../src/model/flow.ts";
+import { START_ID } from "./graph.ts";
+
+const elk = new ELK();
+
+export const nodeHeight = (exitCount: number) => 64 + Math.max(exitCount, 1) * 22;
+export const NODE_WIDTH = 240;
+
+// ELK options follow AgentEasel's flow-layout (MIT): layered, left to right, orthogonal wires.
+const OPTIONS = {
+  "elk.algorithm": "layered",
+  "elk.direction": "RIGHT",
+  "elk.edgeRouting": "ORTHOGONAL",
+  "elk.spacing.nodeNode": "48",
+  "elk.layered.spacing.nodeNodeBetweenLayers": "90",
+  "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+  "elk.layered.cycleBreaking.strategy": "MODEL_ORDER",
+  "elk.randomSeed": "1",
+};
+
+/** Returns the flow with every node (and the start pin) placed by ELK. */
+export async function autoLayout(flow: Flow, library: Map<string, Flow>): Promise<Flow> {
+  // Model order = DFS from the start, so back edges (correction loops) are the ones ELK reverses.
+  const order: string[] = [];
+  const visit = (id: string) => {
+    if (order.includes(id)) return;
+    order.push(id);
+    for (const e of flow.edges) if (e.from === id) visit(e.to);
+  };
+  flow.start.forEach(visit);
+  flow.nodes.forEach((n) => visit(n.id));
+  const byId = new Map(flow.nodes.map((n) => [n.id, n]));
+  const graph = await elk.layout({
+    id: "root",
+    layoutOptions: OPTIONS,
+    children: [
+      { id: START_ID, width: 120, height: 48 },
+      ...order.map((id) => ({ id, width: NODE_WIDTH, height: nodeHeight(exitsOf(byId.get(id)!, library).length) })),
+    ],
+    edges: [
+      ...flow.start.map((to, i) => ({ id: `s${i}`, sources: [START_ID], targets: [to] })),
+      ...flow.edges.map((e, i) => ({ id: `e${i}`, sources: [e.from], targets: [e.to] })),
+    ],
+  });
+  const placed = new Map(graph.children!.map((c) => [c.id, { x: Math.round(c.x!), y: Math.round(c.y!) }]));
+  return {
+    ...flow,
+    nodes: flow.nodes.map((n) => ({ ...n, position: placed.get(n.id) })),
+    startPosition: placed.get(START_ID),
+  } as Flow;
+}

@@ -1,0 +1,10 @@
+{
+  "agents": {
+    "standards": [{ "exit": "done", "message": "should-fix slugify.js:2 regex inline without a name (AGENTS.md: clear code).", "delayMs": 3000 }],
+    "spec": [{ "exit": "done", "message": "AC1 met (slugify.test.js:10). AC2 met (slugify.test.js:14). AC3 met.", "delayMs": 4000 }],
+    "check-standards": [{ "exit": "done", "message": "WRONG: AGENTS.md has no rule about naming regexes. Dropped.", "delayMs": 2000 }],
+    "check-spec": [{ "exit": "done", "message": "CONFIRMED all three criteria.", "delayMs": 2000 }],
+    "report": [{ "exit": "done", "message": "## Standards\nNo confirmed findings. Dropped: 1 claim (no such rule).\n\n## Spec\nAll criteria met.\n\nStandards: 0 confirmed. Spec: 0 confirmed.", "delayMs": 1500 }],
+    "verify-findings": [{ "exit": "clean", "message": "## Standards\nNo confirmed findings. Dropped: 1 claim (no such rule).\n\n## Spec\nAll criteria met.\n\nStandards: 0 confirmed. Spec: 0 confirmed.", "delayMs": 1500 }]
+  }
+}

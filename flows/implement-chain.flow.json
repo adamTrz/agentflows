@@ -1,0 +1,401 @@
+{
+  "format": "agentflows/v1",
+  "id": "implement-chain",
+  "name": "Implement chain",
+  "version": 2,
+  "description": "Agreed ticket or plan in, reviewed code and draft PR text out. Asks before building and before any commit.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Absolute path of the repo checkout",
+      "required": true
+    },
+    {
+      "id": "ticket",
+      "description": "Ticket text, a file path in the repo, or an Azure work item id",
+      "required": true
+    },
+    {
+      "id": "verify",
+      "description": "Command that proves the build works",
+      "default": "npm test"
+    },
+    {
+      "id": "base",
+      "description": "Diff base for the review; HEAD reviews the uncommitted work",
+      "default": "HEAD"
+    },
+    {
+      "id": "pr",
+      "description": "Left empty: the review reads the local diff",
+      "default": ""
+    }
+  ],
+  "project": "{{input.project}}",
+  "worktree": true,
+  "model": {
+    "instanceId": "claudeAgent",
+    "model": "claude-opus-5-5"
+  },
+  "start": [
+    "has-plan"
+  ],
+  "nodes": [
+    {
+      "id": "has-plan",
+      "kind": "condition",
+      "name": "Plan given?",
+      "notes": "A calling flow passes the plan it already approved; a run on its own plans first.",
+      "rules": [
+        {
+          "exit": "given",
+          "name": "Approved plan passed in",
+          "matches": "\\S"
+        }
+      ],
+      "position": {
+        "x": 222,
+        "y": 453
+      }
+    },
+    {
+      "id": "plan",
+      "kind": "agent",
+      "name": "Plan",
+      "interactionMode": "plan",
+      "prompt": "Ticket: {{input.ticket}}\n(If that is a file path, read it. If it is a number, read it with `az boards work-item show --id <n> --output json`; read only.)\n\nInvestigate the code and write an implementation plan: files to change, the smallest change that meets every acceptance criterion, the tests to add, and open questions with the default you would pick. Do not edit any file. The incoming message may hold review feedback on an earlier plan (revise the plan to answer it).",
+      "exits": [
+        {
+          "id": "ready",
+          "name": "Plan ready"
+        }
+      ],
+      "position": {
+        "x": 1872,
+        "y": 482
+      },
+      "model": {
+        "instanceId": "claudeAgent",
+        "model": "claude-fable-5-2"
+      }
+    },
+    {
+      "id": "approve-plan",
+      "kind": "human",
+      "name": "Implement it?",
+      "title": "Implement it?",
+      "choices": [
+        {
+          "id": "implement",
+          "name": "Implement",
+          "description": "Build this plan"
+        },
+        {
+          "id": "revise",
+          "name": "Revise the plan",
+          "requireReason": true
+        },
+        {
+          "id": "abandon",
+          "name": "Abandon"
+        }
+      ],
+      "position": {
+        "x": 2202,
+        "y": 419
+      }
+    },
+    {
+      "id": "build",
+      "kind": "agent",
+      "name": "Build",
+      "continueThreadOf": "build",
+      "prompt": "Implement the approved plan for ticket {{input.ticket}}.\n\nApproved plan:\n{{nodes.has-plan.message}}{{nodes.plan.message}}\n\nRules: change only what the ticket needs; add or update tests; this run already made a fresh worktree for you, so work only in it and never make another; install dependencies first if it has none; run `{{input.verify}}` before you finish. Never run git commit, git push, or open a PR. If the incoming message holds failing output or review findings, fix exactly those.",
+      "exits": [
+        {
+          "id": "built",
+          "name": "Built",
+          "description": "Code and tests changed, verify command passes locally"
+        },
+        {
+          "id": "blocked",
+          "name": "Blocked",
+          "description": "Cannot proceed without a decision; say what is needed"
+        }
+      ],
+      "position": {
+        "x": 552,
+        "y": 346
+      }
+    },
+    {
+      "id": "verify",
+      "kind": "command",
+      "name": "Verify",
+      "command": "{{input.verify}}",
+      "position": {
+        "x": 882,
+        "y": 282
+      }
+    },
+    {
+      "id": "fix-guard",
+      "kind": "condition",
+      "name": "Fix attempts",
+      "rules": [
+        {
+          "exit": "give-up",
+          "name": "3rd failure",
+          "fromVisit": 3
+        }
+      ],
+      "position": {
+        "x": 1212,
+        "y": 342
+      }
+    },
+    {
+      "id": "review",
+      "kind": "subflow",
+      "name": "Two-axis review",
+      "flow": "two-axis-review",
+      "position": {
+        "x": 1212,
+        "y": 153
+      }
+    },
+    {
+      "id": "review-guard",
+      "kind": "condition",
+      "name": "Review rounds",
+      "rules": [
+        {
+          "exit": "enough",
+          "name": "2nd round with findings",
+          "fromVisit": 2
+        }
+      ],
+      "position": {
+        "x": 1872,
+        "y": 190
+      }
+    },
+    {
+      "id": "stuck",
+      "kind": "human",
+      "name": "Build is stuck",
+      "title": "The build is blocked or keeps failing verification. What now?",
+      "choices": [
+        {
+          "id": "retry",
+          "name": "Try again",
+          "requireReason": true
+        },
+        {
+          "id": "abandon",
+          "name": "Abandon"
+        }
+      ],
+      "position": {
+        "x": 1542,
+        "y": 342
+      }
+    },
+    {
+      "id": "pr-draft",
+      "kind": "agent",
+      "name": "Draft PR text",
+      "prompt": "Use the pr-body skill (if it is not loaded, read ~/.claude/skills/pr-body/SKILL.md and follow it) to draft a pull request title and body for the uncommitted changes in this repo (`git diff HEAD` plus untracked files), for ticket {{input.ticket}}. Include the review report below as a short \"Review\" section. Draft only: never commit, push, or open a PR, and never call gh to create anything. No em-dashes or en-dashes, no AI attribution. Put the title on the first line of your message and the body after a blank line.",
+      "model": {
+        "instanceId": "acpRegistry_github_copilot",
+        "model": "gpt-6.1-terra",
+        "options": [
+          {
+            "id": "reasoning_effort",
+            "value": "medium"
+          }
+        ]
+      },
+      "exits": [
+        {
+          "id": "drafted",
+          "name": "Drafted"
+        }
+      ],
+      "position": {
+        "x": 1542,
+        "y": 146
+      }
+    },
+    {
+      "id": "approve-ship",
+      "kind": "human",
+      "name": "Approve commit, push and PR?",
+      "title": "Approve commit, push and PR with this title and body?",
+      "choices": [
+        {
+          "id": "approve",
+          "name": "Approve",
+          "description": "You (or a later step you start) may commit, push and open the PR"
+        },
+        {
+          "id": "changes",
+          "name": "Request changes",
+          "requireReason": true
+        },
+        {
+          "id": "reject",
+          "name": "Reject"
+        }
+      ],
+      "position": {
+        "x": 1872,
+        "y": 12
+      }
+    },
+    {
+      "id": "ship-approved",
+      "kind": "end",
+      "name": "Approved to ship",
+      "description": "PR text approved; nothing was committed or pushed by the flow",
+      "position": {
+        "x": 2202,
+        "y": 146
+      }
+    },
+    {
+      "id": "rejected",
+      "kind": "end",
+      "name": "Rejected",
+      "position": {
+        "x": 2202,
+        "y": 12
+      }
+    },
+    {
+      "id": "abandoned",
+      "kind": "end",
+      "name": "Abandoned",
+      "position": {
+        "x": 1872,
+        "y": 353
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "has-plan",
+      "exit": "given",
+      "to": "build"
+    },
+    {
+      "from": "has-plan",
+      "exit": "otherwise",
+      "to": "plan"
+    },
+    {
+      "from": "plan",
+      "exit": "ready",
+      "to": "approve-plan"
+    },
+    {
+      "from": "approve-plan",
+      "exit": "implement",
+      "to": "build"
+    },
+    {
+      "from": "approve-plan",
+      "exit": "revise",
+      "to": "plan"
+    },
+    {
+      "from": "approve-plan",
+      "exit": "abandon",
+      "to": "abandoned"
+    },
+    {
+      "from": "build",
+      "exit": "built",
+      "to": "verify"
+    },
+    {
+      "from": "build",
+      "exit": "blocked",
+      "to": "stuck"
+    },
+    {
+      "from": "verify",
+      "exit": "pass",
+      "to": "review"
+    },
+    {
+      "from": "verify",
+      "exit": "fail",
+      "to": "fix-guard"
+    },
+    {
+      "from": "fix-guard",
+      "exit": "give-up",
+      "to": "stuck"
+    },
+    {
+      "from": "fix-guard",
+      "exit": "otherwise",
+      "to": "build"
+    },
+    {
+      "from": "stuck",
+      "exit": "retry",
+      "to": "build"
+    },
+    {
+      "from": "stuck",
+      "exit": "abandon",
+      "to": "abandoned"
+    },
+    {
+      "from": "review",
+      "exit": "clean",
+      "to": "pr-draft"
+    },
+    {
+      "from": "review",
+      "exit": "findings",
+      "to": "review-guard"
+    },
+    {
+      "from": "review-guard",
+      "exit": "enough",
+      "to": "pr-draft"
+    },
+    {
+      "from": "review-guard",
+      "exit": "otherwise",
+      "to": "build"
+    },
+    {
+      "from": "pr-draft",
+      "exit": "drafted",
+      "to": "approve-ship"
+    },
+    {
+      "from": "approve-ship",
+      "exit": "approve",
+      "to": "ship-approved"
+    },
+    {
+      "from": "approve-ship",
+      "exit": "changes",
+      "to": "build"
+    },
+    {
+      "from": "approve-ship",
+      "exit": "reject",
+      "to": "rejected"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 483
+  }
+}

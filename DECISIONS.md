@@ -1,0 +1,54 @@
+# DECISIONS
+
+Each entry: the decision, the reason, and whether Adam has confirmed it (all unconfirmed unless stated).
+
+## D1. Throwaway fixture repo gets one local baseline commit
+- Decision: `scripts/make-sample-repo.sh` creates `.sandbox/sample-repo` (gitignored) with a single local "fixture baseline" commit.
+- Reason: the review and implement flows diff against a base ref; a repo with no commit has no base. The fixture is generated, never pushed, and is not part of agentflows history, so the "no commit" rule for agentflows itself is untouched.
+- Unconfirmed.
+
+## D2. Integration shape: compile Flows to T3's native Workflows engine
+- Decision: a Flow is a JSON graph. The `agentflows` compiler turns it into one self-contained workflow file for T3 Code's native Workflows (Labs) engine (`<T3 home>/workflows/*.ts`). The editor and the live run canvas are pages served by a small local `agentflows` server, opened in T3's Browser panel (`preview_open` with an `environment-port` target, or a `t3.json` script with `previewUrl`). The canvas reads run state with `t3 workflow show <run> --json` and answers Human steps with `t3 workflow signal`.
+- Reason: T3 has no plugin or panel API (research/notes-t3.md section 1), but it already ships a durable engine with agent steps in real threads, structured results (`returns` via `t3_submit_output`), human questions (`ask`), parallelism (`Effect.all`), subflows (`invoke`), journaling, restart-safe replay, pause/resume, a CLI and a mobile view (notes-t3.md section 2). Easel needed about 5k lines of runner and 60 SQL tables to get the same durability (notes-easel.md section 4.6). Building on the engine means our "runner" is a few hundred lines of graph walker that the engine journals.
+- Rejected: forking T3 (fast-moving repo, a 15k-line engine to track; upstream asks for simple systems); a separate Easel-style engine driving `t3_thread_*` over OAuth MCP (duplicates the engine); Claude Code's own Workflow tool (`t3_workflow_stop` belongs to it; Claude-only, per thread, not durable); MCP Apps as the main canvas (only below a tool call, needs a live session).
+- Cost: Workflows are Labs and off on Adam's install. Turning them on is Adam's call (Settings, Labs, Workflows). Until then live runs use a T3 server built from source with an isolated home in `research/t3home` (rule: never touch `~/.t3`).
+- Unconfirmed.
+
+## D3. One generic graph walker embedded in each generated file, not structured code generation
+- Decision: the generated `.ts` file embeds the flow JSON plus a small interpreter (`src/runtime/interpreter.ts`) that walks the graph and calls `agent`, `ask`, `step`, `invoke` with deterministic step names.
+- Reason: flows contain cycles (correction loops), fan-out and joins; turning an arbitrary graph into structured `if`/`while` code is hard and fragile, while a walker is small and replay-safe because the engine journals every result and the walk is a pure function of the graph and journaled results. Step name = node id, plus `@<branch path>` inside parallel branches and `#<visit>` on revisits, so names are stable on replay even when branches finish in a different order. The canvas maps a step back to its node by the part before `@` or `#`.
+- Unconfirmed.
+
+## D4. A simulator runs the same generated file against a fake `T3`
+- Decision: `src/sim` provides a fake `T3` global (same primitive names and option checks, real `effect` 4.1.5 as T3 pins) that journals to `.runs/<runId>/run.json` in the `WorkflowRunDetail` shape, answers agent steps from a script, and pauses Human steps until answered from the canvas.
+- Reason: tests and the screen recording must not depend on Labs being on or on spending model tokens, and running the exact generated file keeps the simulator honest about step names, joins and loops.
+- Unconfirmed.
+
+## D5. Block set
+- Decision: node kinds `agent`, `human`, `command`, `condition`, `join`, `subflow`, `end`; parallel = one exit wired to several nodes (as in Easel); loops = a wire back to an earlier node, bounded by a `condition` that counts visits. Human steps take any list of choices (approval is the two-choice case), which Easel lacks and T3's `ask` supports. `command` (a shell command whose exit code picks `pass` or `fail`) is new; it makes verification deterministic.
+- Reason: smallest set that covers the brief (agent, human approval and decision, parallel with joins, conditions, correction loops, subflows, named endings). Easel's `wait` and `continuation` are left out: T3 has `sleep` if needed later, and an agent node can continue another node's thread with `continueThreadOf`.
+- Unconfirmed.
+## D6. Live runs use a T3 server built from source with an isolated home
+- Decision: `research/t3home` is the T3 home (`--base-dir`), with `workflowsEnabled: true` and the `claudeAgent` and `acpRegistry_github_copilot` provider entries copied (read only) from Adam's settings. `scripts/serve-isolated.sh` points the Flows server at it. The installed apps and `~/.t3` are untouched; the Flows server refuses to install into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`.
+- Reason: Workflows are off on Adam's install and the brief forbids changing `~/.t3`. Copying the two provider entries is the smallest way to let flows reach Opus and Terra there.
+- Unconfirmed.
+
+## D7. Checking claims uses a different model than the reviewer
+- Decision: in the two-axis review, the Standards and Spec reviewers run on Terra (as specified); the "check claims against the code" steps and the merged report run on Claude Opus 5.5.
+- Reason: the brief does not name a model for the checking step; a second model is less likely to confirm its own mistakes. It is one field per node in the editor if Adam prefers Terra throughout.
+- Unconfirmed.
+
+## D8. The implement chain ends at approval; it never commits, pushes or opens a PR
+- Decision: the last Human step ("Approve commit, push and PR?") leads to the ending "Approved to ship". No node runs git commit, git push or gh pr create.
+- Reason: Adam's standing rule is explicit approval each time for commits, pushes and PRs, and this weekend's brief forbids them. A later flow version can add a commit/PR step after the approval once Adam wants that.
+- Unconfirmed.
+
+## D9. Human steps answered from the canvas go through `t3 workflow signal`
+- Decision: the canvas answer buttons call the Flows server, which validates the choice (and a required reason) and runs `t3 workflow signal '{"choice":...,"reason":...}' --run <id> --wait <step>`. Questions also show up in T3's own Workflows page and `t3 workflow questions`, so Adam can answer from either place.
+- Reason: that is the supported way to answer an `ask` from outside (research/notes-t3-build.md shows it working).
+- Unconfirmed.
+
+## D10. What runs live against real systems, and how it is fenced
+- Decision: the two-axis review runs live in the isolated T3 against a real PR, reading a shallow clone of the PR head in `.sandbox/` whose push URL is set to an invalid value. Verify-ticket and morning-digest run in the simulator; the read-only `gh` and `az` commands their prompts use were run directly once to prove access (`gh pr list`, `az boards query`). No flow posts, comments or changes state; every review, verify and digest prompt says so.
+- Reason: the brief allows reading real PRs and Azure items but nothing else. A live verify run would need an app build and a device lease, and a live digest adds little over the review run for the cost of letting more unattended agents loose with write-capable credentials. Reported as skipped, not passed.
+- Unconfirmed.

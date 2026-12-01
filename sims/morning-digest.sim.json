@@ -1,0 +1,8 @@
+{
+  "agents": {
+    "prs": [{ "exit": "done", "message": "Waiting on your review: #40 settings page copy. Yours: #36 dark mode toggle, checks failing.", "delayMs": 2500 }],
+    "board": [{ "exit": "done", "message": "Active for you: 301 Profile page layout. Ready and unassigned: 302 Search filters.", "delayMs": 3500 }],
+    "bugs": [{ "exit": "done", "message": "New this week: 311 Profile spacing (sev 3), 312 Welcome screen shown to returning users (sev 2).", "delayMs": 2000 }],
+    "digest": [{ "exit": "done", "message": "First: review #40. Then fix failing checks on #36. Suggested focus: #36.", "delayMs": 2000 }]
+  }
+}

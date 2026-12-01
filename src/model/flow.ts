@@ -1,0 +1,130 @@
+// Flow format v1. Plain JSON on disk (`flows/<id>.flow.json`); see SPEC.md for the full contract.
+
+export type Position = { x: number; y: number };
+
+export type Exit = { id: string; name: string; description?: string; requireReason?: boolean };
+
+export type ModelSelection = {
+  instanceId: string;
+  model: string;
+  options?: { id: string; value: string | boolean }[];
+};
+
+type NodeBase = { id: string; name: string; position?: Position; notes?: string };
+
+export type AgentNode = NodeBase & {
+  kind: "agent";
+  prompt: string;
+  exits: Exit[];
+  model?: ModelSelection;
+  interactionMode?: "default" | "plan";
+  runtimeMode?: "full-access" | "auto" | "auto-accept-edits" | "approval-required";
+  workspace?: { type: "root" } | { type: "worktree"; baseRef: string; startFromOrigin?: boolean };
+  /** Continue the thread an earlier agent node used, instead of opening a new one. */
+  continueThreadOf?: string;
+  timeout?: string;
+};
+
+export type HumanNode = NodeBase & {
+  kind: "human";
+  title: string;
+  choices: Exit[];
+  timeout?: string;
+};
+
+export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string };
+
+export type ConditionRule = {
+  exit: string;
+  /** Matches from the Nth arrival at this node onward. */
+  fromVisit?: number;
+  /** Matches when the incoming message matches this regular expression. */
+  matches?: string;
+};
+
+export type ConditionNode = NodeBase & {
+  kind: "condition";
+  rules: (ConditionRule & { name: string })[];
+};
+
+export type JoinNode = NodeBase & { kind: "join" };
+
+export type SubflowNode = NodeBase & { kind: "subflow"; flow: string };
+
+export type EndNode = NodeBase & { kind: "end"; description?: string };
+
+export type FlowNode =
+  | AgentNode
+  | HumanNode
+  | CommandNode
+  | ConditionNode
+  | JoinNode
+  | SubflowNode
+  | EndNode;
+
+export type NodeKind = FlowNode["kind"];
+
+export type Edge = { from: string; exit: string; to: string };
+
+export type FlowInput = { id: string; description?: string; required?: boolean; default?: string };
+
+export type Flow = {
+  format: "agentflows/v1";
+  id: string;
+  name: string;
+  /** Raised by the compiler whenever the generated body changes; see the T3 replay rules. */
+  version: number;
+  description?: string;
+  inputs: FlowInput[];
+  /** Project folder or id for agent nodes; may use {{input.x}}. */
+  project?: string;
+  /** Runs in a fresh git worktree of `project`; subflows share it. */
+  worktree?: boolean;
+  model?: ModelSelection;
+  start: string[];
+  /** Editor-only: where the flow input pin sits. */
+  startPosition?: Position;
+  nodes: FlowNode[];
+  edges: Edge[];
+};
+
+export const OTHERWISE = "otherwise";
+export const JOIN_EXIT = "output";
+
+export const COMMAND_EXITS: Exit[] = [
+  { id: "pass", name: "Pass" },
+  { id: "fail", name: "Fail" },
+];
+
+/** Exits of a node. Subflow exits are the child flow's end nodes, so they need the library. */
+export function exitsOf(node: FlowNode, library?: Map<string, Flow>): Exit[] {
+  switch (node.kind) {
+    case "agent":
+      return node.exits;
+    case "human":
+      return node.timeout ? [...node.choices, { id: "timeout", name: "No answer in time" }] : node.choices;
+    case "command":
+      return COMMAND_EXITS;
+    case "condition":
+      return [...node.rules.map((r) => ({ id: r.exit, name: r.name })), { id: OTHERWISE, name: "Otherwise" }];
+    case "join":
+      return [{ id: JOIN_EXIT, name: "Output" }];
+    case "subflow": {
+      const child = library?.get(node.flow);
+      if (!child) return [];
+      return child.nodes.filter((n) => n.kind === "end").map((n) => ({ id: n.id, name: n.name }));
+    }
+    case "end":
+      return [];
+  }
+}
+
+/** Distinct nodes wired into a join; a join fires once each has delivered. */
+export function joinSources(flow: Flow, joinId: string): string[] {
+  return [...new Set(flow.edges.filter((e) => e.to === joinId).map((e) => e.from))];
+}
+
+/** The node a journaled step name belongs to: `review@1.0#2` -> `review`. */
+export function nodeIdOfStep(stepName: string): string {
+  return stepName.split(/[@#]/)[0];
+}

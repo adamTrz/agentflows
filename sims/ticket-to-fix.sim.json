@@ -1,0 +1,87 @@
+{
+  "agents": {
+    "triage": [
+      {
+        "exit": "worth-fixing",
+        "message": "Verdict: worth fixing.\n\nslugify.js:3 keeps accents, so `Crème` becomes `crème`; TICKET.md asks for ASCII. Small change: one function and two tests.",
+        "delayMs": 2000
+      }
+    ],
+    "plan": [
+      {
+        "exit": "ready",
+        "message": "Plan: in slugify.js strip punctuation with /[^a-z0-9\\s-]/g, trim, collapse separators; add two tests in slugify.test.js.",
+        "delayMs": 1500
+      }
+    ],
+    "build": [
+      {
+        "exit": "built",
+        "message": "Changed slugify.js and added tests; npm test passes.",
+        "delayMs": 2000
+      },
+      {
+        "exit": "built",
+        "message": "Fixed the review finding: renamed the regex constant.",
+        "delayMs": 1500
+      }
+    ],
+    "standards": [
+      {
+        "exit": "done",
+        "message": "should-fix: slugify.js:2 inline magic regex; AGENTS.md asks for clear code.",
+        "delayMs": 1800
+      },
+      {
+        "exit": "done",
+        "message": "No findings against AGENTS.md.",
+        "delayMs": 1200
+      }
+    ],
+    "spec": [
+      {
+        "exit": "done",
+        "message": "All three acceptance criteria met (slugify.test.js:9-15).",
+        "delayMs": 2400
+      }
+    ],
+    "check-standards": [
+      {
+        "exit": "done",
+        "message": "CONFIRMED should-fix slugify.js:2.",
+        "delayMs": 1200
+      },
+      {
+        "exit": "done",
+        "message": "Nothing to check.",
+        "delayMs": 800
+      }
+    ],
+    "check-spec": [
+      {
+        "exit": "done",
+        "message": "CONFIRMED all criteria met.",
+        "delayMs": 1000
+      }
+    ],
+    "report": [
+      {
+        "exit": "findings",
+        "message": "## Standards\n1. should-fix slugify.js:2\n\n## Spec\nNo findings.",
+        "delayMs": 1200
+      },
+      {
+        "exit": "clean",
+        "message": "## Standards\nNo findings.\n\n## Spec\nNo findings.",
+        "delayMs": 1000
+      }
+    ],
+    "pr-draft": [
+      {
+        "exit": "drafted",
+        "message": "Strip punctuation in slugify\n\nTICKET-1. slugify now strips punctuation, trims and collapses dashes.",
+        "delayMs": 1500
+      }
+    ]
+  }
+}

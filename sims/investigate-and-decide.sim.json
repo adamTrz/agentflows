@@ -1,0 +1,35 @@
+{
+  "agents": {
+    "investigate": [
+      {
+        "exit": "decide",
+        "message": "Feature: slugs should be ASCII only.\n\nslugify.js:3 lowercases but keeps accents. Open decisions:\n1. Transliterate or drop accented letters? Recommend transliterate (é to e).\n2. Change existing slugs? Recommend no, new ones only.",
+        "delayMs": 1500
+      }
+    ],
+    "grill": [
+      {
+        "exit": "ask",
+        "message": "Question 1: transliterate accented letters (é to e) or drop them?\n\nRecommended: transliterate. Dropping turns `Crème` into `crme`, which reads badly.",
+        "delayMs": 1000
+      },
+      {
+        "exit": "ask",
+        "message": "Question 2: should existing slugs change?\n\nRecommended: no, new ones only, so links keep working.",
+        "delayMs": 1000
+      },
+      {
+        "exit": "done",
+        "message": "Decided: 1. transliterate (Adam). 2. new slugs only (recommendation accepted).",
+        "delayMs": 800
+      }
+    ],
+    "write-up": [
+      {
+        "exit": "written",
+        "message": "Decision log and spec written.\n\nProduced: /tmp/flows-plans/slug-ascii/decisions.md\nProduced: /tmp/flows-plans/slug-ascii/plan.md",
+        "delayMs": 1200
+      }
+    ]
+  }
+}

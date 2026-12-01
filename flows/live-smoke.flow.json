@@ -1,0 +1,160 @@
+{
+  "format": "agentflows/v1",
+  "id": "live-smoke",
+  "name": "Live smoke (no agents)",
+  "version": 3,
+  "description": "Tests the flow runner on T3 with commands only, no agents or tokens. For flow development.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Any folder. The run leaves an empty retry-ok file in it",
+      "required": true
+    }
+  ],
+  "project": "{{input.project}}",
+  "start": [
+    "left",
+    "right"
+  ],
+  "nodes": [
+    {
+      "id": "left",
+      "kind": "command",
+      "name": "Left branch",
+      "command": "echo left && (git rev-parse --short HEAD 2>/dev/null || echo no commits yet)",
+      "position": {
+        "x": 222,
+        "y": 234
+      }
+    },
+    {
+      "id": "right",
+      "kind": "command",
+      "name": "Right branch",
+      "command": "test -f retry-ok || (touch retry-ok && exit 1)",
+      "position": {
+        "x": 882,
+        "y": 280
+      }
+    },
+    {
+      "id": "retry",
+      "kind": "condition",
+      "name": "Retry once",
+      "rules": [
+        {
+          "exit": "give-up",
+          "name": "3rd failure",
+          "fromVisit": 3
+        }
+      ],
+      "position": {
+        "x": 1212,
+        "y": 280
+      }
+    },
+    {
+      "id": "both",
+      "kind": "join",
+      "name": "Both branches",
+      "position": {
+        "x": 552,
+        "y": 245
+      }
+    },
+    {
+      "id": "approve",
+      "kind": "human",
+      "name": "Looks right?",
+      "title": "Both branches finished. Looks right?",
+      "choices": [
+        {
+          "id": "yes",
+          "name": "Yes"
+        },
+        {
+          "id": "no",
+          "name": "No",
+          "requireReason": true
+        }
+      ],
+      "position": {
+        "x": 882,
+        "y": 117
+      }
+    },
+    {
+      "id": "ok",
+      "kind": "end",
+      "name": "Confirmed",
+      "position": {
+        "x": 1212,
+        "y": 146
+      }
+    },
+    {
+      "id": "not-ok",
+      "kind": "end",
+      "name": "Rejected",
+      "position": {
+        "x": 1212,
+        "y": 12
+      }
+    },
+    {
+      "id": "gave-up",
+      "kind": "end",
+      "name": "Gave up",
+      "position": {
+        "x": 1542,
+        "y": 291
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "left",
+      "exit": "pass",
+      "to": "both"
+    },
+    {
+      "from": "right",
+      "exit": "pass",
+      "to": "both"
+    },
+    {
+      "from": "right",
+      "exit": "fail",
+      "to": "retry"
+    },
+    {
+      "from": "retry",
+      "exit": "otherwise",
+      "to": "right"
+    },
+    {
+      "from": "retry",
+      "exit": "give-up",
+      "to": "gave-up"
+    },
+    {
+      "from": "both",
+      "exit": "output",
+      "to": "approve"
+    },
+    {
+      "from": "approve",
+      "exit": "yes",
+      "to": "ok"
+    },
+    {
+      "from": "approve",
+      "exit": "no",
+      "to": "not-ok"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 320
+  }
+}

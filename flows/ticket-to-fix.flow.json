@@ -1,0 +1,203 @@
+{
+  "format": "agentflows/v1",
+  "id": "ticket-to-fix",
+  "name": "Ticket to fix",
+  "version": 4,
+  "description": "Clear ticket in, fix out: quick triage, you choose fix or drop, then the implement chain.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Absolute path of the repo checkout",
+      "required": true
+    },
+    {
+      "id": "ticket",
+      "description": "Azure work item id, ticket text, or a file path in the repo",
+      "required": true
+    },
+    {
+      "id": "verify",
+      "description": "Command that proves the build works",
+      "default": "npm test"
+    },
+    {
+      "id": "base",
+      "description": "Diff base for the review; HEAD reviews the uncommitted work",
+      "default": "HEAD"
+    },
+    {
+      "id": "pr",
+      "description": "Left empty: the review reads the local diff",
+      "default": ""
+    }
+  ],
+  "project": "{{input.project}}",
+  "model": {
+    "instanceId": "claudeAgent",
+    "model": "claude-opus-5-5"
+  },
+  "start": [
+    "triage"
+  ],
+  "nodes": [
+    {
+      "id": "triage",
+      "kind": "agent",
+      "name": "Triage",
+      "prompt": "READ ONLY. Never edit files, commit, push, or post, comment or change state on GitHub or Azure.\n\nTicket: {{input.ticket}}\n(If it is a number, read it with `az boards work-item show --id <n> --output json`. If it is a file path, read it.)\n\nInvestigate whether this is worth fixing in this repo: does the problem exist in the current code (cite file:line), is the request clear enough to build, is it already done or duplicated, and roughly how big is the change (files, tests, risk). Then choose an exit: `worth-fixing`, `not-worth-it` (already done, not reproducible, or not this repo) or `needs-info` (unclear or missing acceptance criteria). Start your message with a one-line verdict, then the reasons. For `worth-fixing`, add an implementation plan: files to change, the smallest change that meets every acceptance criterion, the tests to add. End with open questions and the default you would pick for each. Approving this plan starts the build; there is no second plan.",
+      "exits": [
+        {
+          "id": "worth-fixing",
+          "name": "Worth fixing"
+        },
+        {
+          "id": "not-worth-it",
+          "name": "Not worth it"
+        },
+        {
+          "id": "needs-info",
+          "name": "Needs info"
+        }
+      ],
+      "position": {
+        "x": 222,
+        "y": 124
+      },
+      "model": {
+        "instanceId": "claudeAgent",
+        "model": "claude-fable-5-2"
+      }
+    },
+    {
+      "id": "decide",
+      "kind": "human",
+      "name": "Fix it?",
+      "title": "Fix it?",
+      "choices": [
+        {
+          "id": "fix",
+          "name": "Fix it",
+          "description": "Build the triage plan; a reason is passed on as guidance"
+        },
+        {
+          "id": "drop",
+          "name": "Drop"
+        },
+        {
+          "id": "ask",
+          "name": "Ask for more info"
+        }
+      ],
+      "position": {
+        "x": 552,
+        "y": 124
+      }
+    },
+    {
+      "id": "implement",
+      "kind": "subflow",
+      "name": "Implement chain",
+      "flow": "implement-chain",
+      "position": {
+        "x": 882,
+        "y": 280
+      }
+    },
+    {
+      "id": "shipped",
+      "kind": "end",
+      "name": "Approved to ship",
+      "position": {
+        "x": 1212,
+        "y": 302
+      }
+    },
+    {
+      "id": "rejected",
+      "kind": "end",
+      "name": "Rejected",
+      "position": {
+        "x": 1212,
+        "y": 436
+      }
+    },
+    {
+      "id": "abandoned",
+      "kind": "end",
+      "name": "Abandoned",
+      "position": {
+        "x": 1212,
+        "y": 168
+      }
+    },
+    {
+      "id": "dropped",
+      "kind": "end",
+      "name": "Dropped",
+      "position": {
+        "x": 882,
+        "y": 12
+      }
+    },
+    {
+      "id": "needs-info",
+      "kind": "end",
+      "name": "Needs info",
+      "position": {
+        "x": 882,
+        "y": 146
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "triage",
+      "exit": "worth-fixing",
+      "to": "decide"
+    },
+    {
+      "from": "triage",
+      "exit": "not-worth-it",
+      "to": "decide"
+    },
+    {
+      "from": "triage",
+      "exit": "needs-info",
+      "to": "decide"
+    },
+    {
+      "from": "decide",
+      "exit": "fix",
+      "to": "implement"
+    },
+    {
+      "from": "decide",
+      "exit": "drop",
+      "to": "dropped"
+    },
+    {
+      "from": "decide",
+      "exit": "ask",
+      "to": "needs-info"
+    },
+    {
+      "from": "implement",
+      "exit": "ship-approved",
+      "to": "shipped"
+    },
+    {
+      "from": "implement",
+      "exit": "rejected",
+      "to": "rejected"
+    },
+    {
+      "from": "implement",
+      "exit": "abandoned",
+      "to": "abandoned"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 165
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "agents": {
+    "verify": [{ "exit": "checked", "message": "AC1 met (src/screens/More.tsx:41). AC2 met. AC3 needs a device check: the More details sheet scrolls on small screens. Device checklist: open Profile, tap More details, scroll to the bottom on iPhone SE.", "delayMs": 2500 }],
+    "device": [{ "exit": "done", "message": "Leased iPhone SE simulator (simlock). Checklist item 1 passed (screenshot .runs/shots/more-details.png). Login step skipped: needs a visible device and a person.", "delayMs": 3000 }],
+    "report": [{ "exit": "done", "message": "Passed: AC1, AC2, AC3 (device). Failed: none. Skipped: login step (needs a person). Verdict: ready for review.", "delayMs": 1500 }]
+  }
+}

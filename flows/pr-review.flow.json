@@ -1,0 +1,74 @@
+{
+  "format": "agentflows/v1",
+  "id": "pr-review",
+  "name": "PR review",
+  "version": 1,
+  "description": "Reviews one pull request. Read only, posts nothing.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Local checkout of the PR's repo",
+      "required": true
+    },
+    {
+      "id": "pr",
+      "description": "PR link or number",
+      "required": true
+    },
+    {
+      "id": "ticket",
+      "description": "Optional spec: ticket text, a file path, or an Azure work item id. Empty: the PR description is the spec",
+      "default": ""
+    }
+  ],
+  "project": "{{input.project}}",
+  "start": [
+    "review"
+  ],
+  "nodes": [
+    {
+      "id": "review",
+      "kind": "subflow",
+      "name": "Two-axis review",
+      "flow": "two-axis-review",
+      "position": {
+        "x": 222,
+        "y": 19
+      }
+    },
+    {
+      "id": "clean",
+      "kind": "end",
+      "name": "Clean",
+      "position": {
+        "x": 552,
+        "y": 12
+      }
+    },
+    {
+      "id": "findings",
+      "kind": "end",
+      "name": "Has findings",
+      "position": {
+        "x": 552,
+        "y": 146
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "review",
+      "exit": "clean",
+      "to": "clean"
+    },
+    {
+      "from": "review",
+      "exit": "findings",
+      "to": "findings"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 49
+  }
+}

@@ -1,0 +1,258 @@
+import { exitsOf, joinSources, type Flow, type FlowNode } from "./flow.ts";
+
+export type Issue = { code: string; path: string; message: string };
+
+const ID = /^[a-z][a-z0-9-]{0,62}$/;
+const KINDS = ["agent", "human", "command", "condition", "join", "subflow", "end"];
+const DURATION = /^\d+ (second|minute|hour|day|week)s?$/;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === "string";
+
+/**
+ * Structural validation: the document is well formed and every reference resolves inside it.
+ * A flow that fails this cannot be saved.
+ */
+export function validateFlow(doc: unknown): Issue[] {
+  const issues: Issue[] = [];
+  const add = (code: string, path: string, message: string) => issues.push({ code, path, message });
+  if (!isObj(doc)) return [{ code: "not_object", path: "", message: "A flow is a JSON object." }];
+  const flow = doc as Flow;
+
+  if (flow.format !== "agentflows/v1") add("format", "format", 'format must be "agentflows/v1".');
+  if (!isStr(flow.id) || !ID.test(flow.id)) add("invalid_id", "id", "id is lowercase letters, digits and dashes, starting with a letter.");
+  if (!isStr(flow.name) || !flow.name.trim()) add("name_required", "name", "name is required.");
+  if (!Number.isInteger(flow.version) || flow.version < 1) add("invalid_version", "version", "version is a positive integer.");
+  if (!Array.isArray(flow.inputs)) add("inputs_required", "inputs", "inputs is a list (may be empty).");
+  if (!Array.isArray(flow.nodes)) add("nodes_required", "nodes", "nodes is a list.");
+  if (!Array.isArray(flow.edges)) add("edges_required", "edges", "edges is a list.");
+  if (!Array.isArray(flow.start)) add("start_required", "start", "start is a list of node ids.");
+  if (issues.length) return issues;
+
+  const inputIds = new Set<string>();
+  flow.inputs.forEach((input, i) => {
+    if (!isObj(input) || !isStr(input.id) || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(input.id)) {
+      add("invalid_input", `inputs[${i}].id`, "an input id is letters, digits and underscores.");
+    } else if (inputIds.has(input.id)) add("duplicate_input", `inputs[${i}].id`, `input "${input.id}" is listed twice.`);
+    else inputIds.add(input.id);
+  });
+
+  const ids = new Set<string>();
+  flow.nodes.forEach((node, i) => {
+    const at = `nodes[${i}]`;
+    if (!isObj(node)) return add("invalid_node", at, "a node is an object.");
+    if (!isStr(node.id) || !ID.test(node.id)) add("invalid_node_id", `${at}.id`, "a node id is lowercase letters, digits and dashes.");
+    else if (ids.has(node.id)) add("duplicate_node_id", `${at}.id`, `node id "${node.id}" is used twice.`);
+    else ids.add(node.id);
+    if (!KINDS.includes(node.kind)) add("invalid_kind", `${at}.kind`, `kind is one of ${KINDS.join(", ")}.`);
+    if (!isStr(node.name)) add("name_required", `${at}.name`, "a node needs a name.");
+    if (node.position !== undefined && !(isObj(node.position) && Number.isFinite(node.position.x) && Number.isFinite(node.position.y)))
+      add("invalid_position", `${at}.position`, "position is { x, y } numbers.");
+    checkNodeFields(node, at, add);
+  });
+
+  flow.start.forEach((id, i) => {
+    if (!ids.has(id)) add("unknown_start", `start[${i}]`, `start names "${id}", which is not a node.`);
+  });
+
+  const seen = new Set<string>();
+  flow.edges.forEach((edge, i) => {
+    const at = `edges[${i}]`;
+    if (!isObj(edge) || !isStr(edge.from) || !isStr(edge.exit) || !isStr(edge.to)) return add("invalid_edge", at, "an edge is { from, exit, to }.");
+    if (!ids.has(edge.from)) add("unknown_edge_source", `${at}.from`, `"${edge.from}" is not a node.`);
+    if (!ids.has(edge.to)) add("unknown_edge_target", `${at}.to`, `"${edge.to}" is not a node.`);
+    const key = `${edge.from}/${edge.exit}->${edge.to}`;
+    if (seen.has(key)) add("duplicate_edge", at, `edge ${key} is listed twice.`);
+    seen.add(key);
+  });
+  return issues;
+}
+
+function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string, m: string) => void) {
+  const exitList = (list: unknown, field: string) => {
+    if (!Array.isArray(list)) return add("exits_required", `${at}.${field}`, `${field} is a list.`);
+    const seen = new Set<string>();
+    list.forEach((exit, j) => {
+      if (!isObj(exit) || !isStr(exit.id) || !ID.test(exit.id) || !isStr(exit.name))
+        return add("invalid_exit", `${at}.${field}[${j}]`, "an exit is { id, name } with a lowercase id.");
+      if (seen.has(exit.id)) add("duplicate_exit", `${at}.${field}[${j}].id`, `exit "${exit.id}" is listed twice.`);
+      seen.add(exit.id);
+    });
+  };
+  const duration = (value: unknown, field: string) => {
+    if (value !== undefined && !(isStr(value) && DURATION.test(value)))
+      add("invalid_duration", `${at}.${field}`, 'a duration reads like "2 hours" or "30 minutes".');
+  };
+  switch (node.kind) {
+    case "agent":
+      if (!isStr(node.prompt)) add("invalid_prompt", `${at}.prompt`, "prompt is text.");
+      exitList(node.exits, "exits");
+      if (node.interactionMode !== undefined && !["default", "plan"].includes(node.interactionMode))
+        add("invalid_mode", `${at}.interactionMode`, 'interactionMode is "default" or "plan".');
+      if (node.model !== undefined && !(isObj(node.model) && isStr(node.model.instanceId) && isStr(node.model.model)))
+        add("invalid_model", `${at}.model`, "model is { instanceId, model, options? }.");
+      duration(node.timeout, "timeout");
+      break;
+    case "human":
+      if (!isStr(node.title)) add("invalid_title", `${at}.title`, "title is text.");
+      exitList(node.choices, "choices");
+      duration(node.timeout, "timeout");
+      break;
+    case "command":
+      if (!isStr(node.command)) add("invalid_command", `${at}.command`, "command is text.");
+      break;
+    case "condition":
+      if (!Array.isArray(node.rules)) add("rules_required", `${at}.rules`, "rules is a list.");
+      else
+        node.rules.forEach((rule, j) => {
+          const rp = `${at}.rules[${j}]`;
+          if (!isObj(rule) || !isStr(rule.exit) || !ID.test(rule.exit) || rule.exit === "otherwise")
+            add("invalid_rule_exit", `${rp}.exit`, 'a rule exit is a lowercase id other than "otherwise".');
+          if (rule.fromVisit !== undefined && !(Number.isInteger(rule.fromVisit) && rule.fromVisit >= 1))
+            add("invalid_rule_visit", `${rp}.fromVisit`, "fromVisit is a whole number from 1.");
+          if (rule.matches !== undefined) {
+            try {
+              new RegExp(rule.matches);
+            } catch {
+              add("invalid_rule_regex", `${rp}.matches`, "matches is not a valid regular expression.");
+            }
+          }
+        });
+      break;
+    case "subflow":
+      if (!isStr(node.flow) || !ID.test(node.flow)) add("invalid_subflow", `${at}.flow`, "flow is the id of another flow.");
+      break;
+  }
+}
+
+/**
+ * Readiness: a saved flow may be unfinished; these gaps block starting a run.
+ * `library` holds every flow by id, for subflow checks.
+ */
+export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map()): Issue[] {
+  const issues = validateFlow(flow);
+  if (issues.length) return issues;
+  const add = (code: string, path: string, message: string) => issues.push({ code, path, message });
+  const byId = new Map(flow.nodes.map((n) => [n.id, n] as const));
+  const pathOf = (id: string) => `nodes[${flow.nodes.findIndex((n) => n.id === id)}]`;
+  const lib = new Map(library).set(flow.id, flow);
+  const out = (id: string) => flow.edges.filter((e) => e.from === id);
+
+  if (flow.start.length === 0) add("start_required", "start", "Wire the flow input to at least one node.");
+  flow.start.forEach((id, i) => {
+    const kind = byId.get(id)?.kind;
+    if (kind === "join" || kind === "end") add("invalid_start", `start[${i}]`, `A run cannot start at a ${kind} node.`);
+  });
+
+  for (const node of flow.nodes) {
+    const at = pathOf(node.id);
+    if (!node.name.trim()) add("name_required", `${at}.name`, "Give the node a name.");
+    const exits = exitsOf(node, lib);
+    for (const edge of out(node.id)) {
+      if (!exits.some((x) => x.id === edge.exit))
+        add("unknown_exit", `edges[${flow.edges.indexOf(edge)}].exit`, `"${node.name}" has no exit "${edge.exit}".`);
+    }
+    switch (node.kind) {
+      case "agent":
+        if (!node.prompt.trim()) add("prompt_required", `${at}.prompt`, `"${node.name}" needs a prompt.`);
+        if (node.exits.length === 0) add("exit_required", `${at}.exits`, `"${node.name}" needs at least one exit.`);
+        if (!node.continueThreadOf && !flow.project) add("project_required", "project", "Set the flow's project so agents know where to work.");
+        if (node.continueThreadOf) {
+          const other = byId.get(node.continueThreadOf);
+          if (!other || other.kind !== "agent")
+            add("invalid_thread_source", `${at}.continueThreadOf`, `"${node.continueThreadOf}" is not an agent node.`);
+          else if (node.model || node.interactionMode || node.workspace || node.runtimeMode)
+            add("thread_options_conflict", at, "A node that continues a thread keeps that thread's model, mode and workspace; remove them.");
+        }
+        break;
+      case "human":
+        if (!node.title.trim()) add("title_required", `${at}.title`, `"${node.name}" needs a question.`);
+        if (node.choices.length < 2) add("choices_required", `${at}.choices`, `"${node.name}" needs at least two choices.`);
+        break;
+      case "command":
+        if (!node.command.trim()) add("command_required", `${at}.command`, `"${node.name}" needs a command.`);
+        break;
+      case "condition": {
+        if (node.rules.length === 0) add("rules_required", `${at}.rules`, `"${node.name}" needs at least one rule.`);
+        node.rules.forEach((rule, j) => {
+          if (rule.fromVisit === undefined && rule.matches === undefined)
+            add("rule_empty", `${at}.rules[${j}]`, `Rule "${rule.name}" needs fromVisit or matches.`);
+        });
+        for (const exit of exits)
+          if (!out(node.id).some((e) => e.exit === exit.id))
+            add("condition_output_unconnected", at, `Wire "${node.name}" exit "${exit.name}"; a condition must route every case.`);
+        break;
+      }
+      case "join":
+        if (joinSources(flow, node.id).length < 2) add("join_sources_required", at, `"${node.name}" needs wires from at least two nodes.`);
+        if (out(node.id).length === 0) add("join_output_unconnected", at, `Wire "${node.name}"'s output.`);
+        break;
+      case "subflow": {
+        const child = lib.get(node.flow);
+        if (!child) add("subflow_missing", `${at}.flow`, `No flow "${node.flow}".`);
+        else if (child.id === flow.id || reachesFlow(child, flow.id, lib, new Set()))
+          add("subflow_cycle", `${at}.flow`, `"${node.flow}" would call this flow again.`);
+        else if (!child.nodes.some((n) => n.kind === "end")) add("subflow_ending_required", `${at}.flow`, `"${node.flow}" has no end node.`);
+        break;
+      }
+    }
+  }
+
+  const reachable = reach(flow, flow.start);
+  for (const node of flow.nodes)
+    if (!reachable.has(node.id)) add("unreachable", pathOf(node.id), `"${node.name}" cannot be reached from the start.`);
+
+  // A loop made only of conditions and joins would spin without doing any work.
+  for (const cycle of cyclesThrough(flow, (n) => n.kind === "condition" || n.kind === "join"))
+    add("empty_cycle", pathOf(cycle[0]), `Loop ${cycle.join(" -> ")} has no work step.`);
+
+  // A loop needs a condition (bounded by visits) or a person in it, so it cannot spin forever.
+  for (const cycle of cyclesThrough(flow, (n) => n.kind !== "condition" && n.kind !== "human"))
+    add("unbounded_loop", pathOf(cycle[0]), `Loop ${cycle.join(" -> ")} has no condition or human step to stop it.`);
+
+  return issues;
+}
+
+function reach(flow: Flow, from: string[]): Set<string> {
+  const seen = new Set<string>();
+  const todo = [...from];
+  while (todo.length) {
+    const id = todo.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const e of flow.edges) if (e.from === id) todo.push(e.to);
+  }
+  return seen;
+}
+
+function reachesFlow(flow: Flow, target: string, lib: Map<string, Flow>, seen: Set<string>): boolean {
+  if (seen.has(flow.id)) return false;
+  seen.add(flow.id);
+  return flow.nodes.some(
+    (n) => n.kind === "subflow" && (n.flow === target || (lib.has(n.flow) && reachesFlow(lib.get(n.flow)!, target, lib, seen))),
+  );
+}
+
+/** Simple cycles that stay inside nodes matching `keep` (Johnson-lite DFS; flows are small). */
+function cyclesThrough(flow: Flow, keep: (n: FlowNode) => boolean): string[][] {
+  const nodes = flow.nodes.filter(keep).map((n) => n.id);
+  const allowed = new Set(nodes);
+  const found: string[][] = [];
+  const keys = new Set<string>();
+  for (const start of nodes) {
+    const stack: string[] = [];
+    const visit = (id: string) => {
+      stack.push(id);
+      for (const e of flow.edges) {
+        if (e.from !== id || !allowed.has(e.to)) continue;
+        if (e.to === start) {
+          const key = [...stack].sort().join(",");
+          if (!keys.has(key)) keys.add(key), found.push([...stack, start]);
+        } else if (!stack.includes(e.to) && found.length < 20) visit(e.to);
+      }
+      stack.pop();
+    };
+    visit(start);
+  }
+  return found;
+}
