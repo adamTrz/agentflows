@@ -1,0 +1,30 @@
+{
+  "displayName": "Claude",
+  "status": "ready",
+  "models": [
+    {
+      "slug": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "id": "effort",
+            "label": "Reasoning",
+            "type": "select",
+            "options": [
+              { "id": "low", "label": "Low" },
+              { "id": "medium", "label": "Medium", "isDefault": true },
+              { "id": "high", "label": "High" }
+            ]
+          },
+          { "id": "fastMode", "label": "Fast Mode", "type": "boolean" }
+        ]
+      }
+    },
+    {
+      "slug": "claude-haiku-4-5",
+      "name": "Claude Haiku 4.5",
+      "capabilities": { "optionDescriptors": [{ "id": "thinking", "label": "Thinking", "type": "boolean" }] }
+    }
+  ]
+}
