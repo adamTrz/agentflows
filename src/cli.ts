@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { checkModels } from "./model/models.ts";
-import { checkReadiness, validateFlow } from "./model/validate.ts";
+import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
-import { liveT3Home, startServer } from "./server/server.ts";
+import { liveT3Home, startServer, t3Home } from "./server/server.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const USAGE = `agentflows <command>
@@ -35,14 +34,12 @@ try {
   switch (command) {
     case "check": {
       const lib = library();
-      const caches = join(process.env.T3CODE_HOME ?? join(homedir(), ".t3"), "caches");
+      const caches = join(t3Home(), "caches");
       let bad = 0;
       for (const flow of lib.values()) {
         if (rest[0] && flow.id !== rest[0]) continue;
-        const readiness = checkReadiness(flow, lib);
-        // Model checks read the selections, so they need a well-formed flow.
-        const models = validateFlow(flow).length ? { errors: [], warnings: [] } : checkModels(flow, caches);
-        const issues = [...readiness, ...models.errors];
+        const models = checkModels(flow, caches);
+        const issues = [...checkReadiness(flow, lib), ...models.errors];
         bad += issues.length ? 1 : 0;
         console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version}`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);

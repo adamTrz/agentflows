@@ -1,19 +1,26 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Flow, ModelSelection } from "./flow.ts";
-import type { Issue } from "./validate.ts";
+import { validateFlow, type Issue } from "./validate.ts";
 
-type OptionDescriptor = { id: string; type?: string; options?: { id: string }[] };
+type OptionDescriptor = { id: string; type?: "select" | "boolean"; options?: { id: string }[] };
 type CachedModel = { slug: string; capabilities?: { optionDescriptors?: OptionDescriptor[] } };
-type ProviderCache = { models?: CachedModel[] };
+type ProviderCache = {
+  version?: string | null;
+  models?: CachedModel[];
+  /** Models T3 knows but the installed provider is too old to run. */
+  updateRequiredModels?: { slug: string; minVersion?: string }[];
+};
 
 /**
  * Checks each model selection in a flow against T3's provider caches (`<cacheDir>/<instanceId>.json`).
- * Expects a flow that passes `validateFlow`. Reads files, so it runs in the CLI, not in the browser.
+ * Skips a flow that fails `validateFlow`, whose selections may be malformed.
+ * Reads files, so it runs in the CLI, not in the browser.
  */
 export function checkModels(flow: Flow, cacheDir: string): { errors: Issue[]; warnings: Issue[] } {
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
+  if (validateFlow(flow).length) return { errors, warnings };
   const check = (selection: ModelSelection, path: string) => {
     const file = join(cacheDir, `${selection.instanceId}.json`);
     let cache: ProviderCache;
@@ -28,6 +35,13 @@ export function checkModels(flow: Flow, cacheDir: string): { errors: Issue[]; wa
     }
     const models = cache.models ?? [];
     const model = models.find((m) => m.slug === selection.model);
+    const tooNew = cache.updateRequiredModels?.find((m) => m.slug === selection.model);
+    if (!model && tooNew)
+      return errors.push({
+        code: "model_update_required",
+        path,
+        message: `"${selection.model}" needs ${selection.instanceId} ${tooNew.minVersion ?? "a newer version"} or newer; T3 has ${cache.version ?? "an older one"}. Update it, or pick another model.`,
+      });
     if (!model)
       return errors.push({
         code: "unknown_model",

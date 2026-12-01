@@ -1,6 +1,7 @@
 {
   "displayName": "Claude",
   "status": "ready",
+  "version": "2.1.319",
   "models": [
     {
       "slug": "claude-opus-5-5",
@@ -26,5 +27,6 @@
       "name": "Claude Haiku 4.5",
       "capabilities": { "optionDescriptors": [{ "id": "thinking", "label": "Thinking", "type": "boolean" }] }
     }
-  ]
+  ],
+  "updateRequiredModels": [{ "slug": "claude-fable-5-2", "name": "Claude Fable 5.2", "minVersion": "2.1.321" }]
 }

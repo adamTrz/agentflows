@@ -36,6 +36,9 @@ export function insideAny(file: string, roots: string[]) {
   return roots.some((root) => file === root || file.startsWith(root.endsWith("/") ? root : `${root}/`));
 }
 
+/** The T3 home this machine uses: `T3CODE_HOME`, or `~/.t3`. */
+export const t3Home = () => process.env.T3CODE_HOME ?? join(homedir(), ".t3");
+
 export function liveT3Home(dir: string) {
   const live = resolve(homedir(), ".t3");
   const abs = resolve(dir);
@@ -321,7 +324,7 @@ export function startServer(opts: ServerOptions) {
 
   // shortcut: reads T3's own database, read-only, for run inputs and token use the CLI does not report; breaks if T3 changes its schema.
   const t3Db = <T>(read: (db: DatabaseSync) => T, fallback: T): T => {
-    const file = join(process.env.T3CODE_HOME ?? join(homedir(), ".t3"), "userdata", "statev2.sqlite");
+    const file = join(t3Home(), "userdata", "statev2.sqlite");
     if (!opts.t3Cli || !existsSync(file)) return fallback;
     let db: DatabaseSync | undefined;
     try {

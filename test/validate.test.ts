@@ -94,10 +94,10 @@ test("nested parallel branches join in the right place and every step name is un
 });
 
 const caches = join(import.meta.dirname, "fixtures", "t3-caches");
-const claude = (model: string, options?: { id: string; value: string | boolean }[]) => ({ instanceId: "claudeAgent", model, ...(options && { options }) });
+const claudeModel = (model: string, options?: { id: string; value: string | boolean }[]) => ({ instanceId: "claudeAgent", model, ...(options && { options }) });
 
 test("check reports an unknown model slug and names the valid ones", () => {
-  const flow = base({ nodes: [{ ...agent("a"), model: claude("claude-opus-9") }] });
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-opus-9") }] });
   const { errors } = checkModels(flow, caches);
   assert.deepEqual(errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0].model"]]);
   assert.match(errors[0].message, /claude-opus-9/);
@@ -113,7 +113,7 @@ test("a provider with no cache file is a warning, not an error", () => {
 });
 
 test("check reports an unknown effort value and names the valid ones", () => {
-  const flow = base({ nodes: [{ ...agent("a"), model: claude("claude-opus-5-5", [{ id: "effort", value: "ultra" }]) }] });
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-opus-5-5", [{ id: "effort", value: "ultra" }]) }] });
   const { errors } = checkModels(flow, caches);
   assert.deepEqual(errors.map((i) => [i.code, i.path]), [["unknown_option_value", "nodes[0].model.options[0].value"]]);
   assert.match(errors[0].message, /"ultra"/);
@@ -121,7 +121,7 @@ test("check reports an unknown effort value and names the valid ones", () => {
 });
 
 test("check reports an option the model does not have and names the ones it has", () => {
-  const flow = base({ nodes: [{ ...agent("a"), model: claude("claude-haiku-4-5", [{ id: "effort", value: "high" }]) }] });
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-haiku-4-5", [{ id: "effort", value: "high" }]) }] });
   const { errors } = checkModels(flow, caches);
   assert.deepEqual(errors.map((i) => [i.code, i.path]), [["unknown_option", "nodes[0].model.options[0].id"]]);
   assert.match(errors[0].message, /"effort"/);
@@ -130,10 +130,18 @@ test("check reports an option the model does not have and names the ones it has"
 
 test("check covers the flow's default model and skips nodes that continue a thread", () => {
   const flow = base({
-    model: claude("claude-opus-9"),
-    nodes: [agent("a"), { ...agent("b"), continueThreadOf: "a", model: claude("also-wrong") }],
+    model: claudeModel("claude-opus-9"),
+    nodes: [agent("a"), { ...agent("b"), continueThreadOf: "a", model: claudeModel("also-wrong") }],
   });
   assert.deepEqual(checkModels(flow, caches).errors.map((i) => [i.code, i.path]), [["unknown_model", "model"]]);
   // The continuing node keeps a's model; readiness already asks to remove its own.
   assert.ok(codes(flow).includes("thread_options_conflict"));
+});
+
+test("a model that needs a newer provider is an error that says which version", () => {
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-fable-5-2") }] });
+  const { errors } = checkModels(flow, caches);
+  assert.deepEqual(errors.map((i) => [i.code, i.path]), [["model_update_required", "nodes[0].model"]]);
+  assert.match(errors[0].message, /2\.1\.321/);
+  assert.match(errors[0].message, /2\.1\.319/);
 });
