@@ -103,6 +103,7 @@ const decide = {
   nodes: [
     { id: "investigate", kind: "agent", name: "Investigate" },
     { id: "answer", kind: "human", name: "Your answer" },
+    { id: "build", kind: "subflow", name: "Implement" },
     { id: "done", kind: "end", name: "Decided" },
   ],
 } as Flow;
@@ -127,6 +128,7 @@ test("an ended run's outcome is its ending's name", () => {
   assert.deepEqual([s.outcome, s.needsYou, s.endedAt], ["Decided", false, "2026-12-01T11:30:00Z"]);
   assert.equal(summarize({ status: "running", detail: "At a step no node has" }).outcome, "At a step no node has");
   assert.equal(summarize({ status: "running", detail: "investigate@0#2" }).outcome, "At: Investigate");
+  assert.equal(summarize({ status: "waiting", detail: "build/start" }).outcome, "At: Implement");
 });
 
 test("a T3 run is stuck when its agent step has been quiet for 30 minutes or its child ended without it", () => {

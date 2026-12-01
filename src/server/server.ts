@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type Produced, type PullRequest, type RunDetail, type RunSummary, type RunView, type Ticket } from "../model/run.ts";
+import { isOpenRun, type Produced, type PullRequest, type RunDetail, type RunSource, type RunSummary, type RunView, type Ticket } from "../model/run.ts";
 import { answerQuestion, readRun } from "../runner/host.ts";
 import { cancelRun, orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
@@ -60,7 +60,7 @@ export type ListedRun = {
 export function summarizeRun(
   r: ListedRun,
   ctx: {
-    source: "sim" | "t3";
+    source: RunSource;
     flows: Map<string, Flow>;
     input: Record<string, unknown> | undefined;
     project: string | null;
@@ -75,14 +75,14 @@ export function summarizeRun(
   const flowId = flowIdOf(r.workflow);
   const flow = ctx.flows.get(flowId);
   const ending = (r.result as { ending?: string } | null)?.ending;
-  const at = !ending && r.detail ? flow?.nodes.find((n) => n.id === nodeIdOfStep(String(r.detail).split(" ").pop()!)) : undefined;
-  const needsYou = at?.kind === "human";
-  const outcome = ending ? (flow?.nodes.find((n) => n.id === ending)?.name ?? ending) : at ? `${needsYou ? "Needs you" : "At"}: ${at.name}` : (r.detail ?? null);
+  const atNode = !ending && r.detail ? flow?.nodes.find((n) => n.id === nodeIdOfStep(String(r.detail).split(" ").pop()!)) : undefined;
+  const needsYou = atNode?.kind === "human";
+  const outcome = ending ? (flow?.nodes.find((n) => n.id === ending)?.name ?? ending) : atNode ? `${needsYou ? "Needs you" : "At"}: ${atNode.name}` : (r.detail ?? null);
   const subject = ctx.input ? aboutRun(flow, ctx.input) : flow && String(r.title).startsWith(`${flow.name}: `) ? String(r.title).slice(flow.name.length + 2) : r.title;
   const stuck =
     ctx.source === "t3" &&
     r.status === "waiting" &&
-    (ctx.childEnded.has(`${runId}/${r.detail}`) || (at?.kind === "agent" && ctx.now - Date.parse(r.updatedAt) > STUCK_MS));
+    (ctx.childEnded.has(`${runId}/${r.detail}`) || (atNode?.kind === "agent" && ctx.now - Date.parse(r.updatedAt) > STUCK_MS));
   const { project, pr, ticket, source } = ctx;
   return { runId, flowId, flowName: flow?.name ?? flowId, subject, project, pr, ticket, status: r.status, outcome, needsYou, stuck, source, startedAt: r.startedAt, endedAt: r.endedAt ?? null };
 }
@@ -550,7 +550,7 @@ export function startServer(opts: ServerOptions) {
         const t3Runs: any[] = Array.isArray(listed) ? listed : (listed.runs ?? []);
         // A parent can miss its child's end and wait forever.
         const childEnded = new Set(t3Runs.filter((c) => c.parentRunId && c.endedAt).map((c) => `${c.parentRunId}/${c.parentStep}`));
-        const summary = (r: any, source: "sim" | "t3") => {
+        const summary = (r: any, source: RunSource) => {
           const runId = r.runId ?? r.id;
           const input = (source === "sim" ? r.input : inputs.get(runId)) as Record<string, unknown> | undefined;
           const project = runProject(runId, input?.project, known);
