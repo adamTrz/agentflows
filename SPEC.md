@@ -22,7 +22,7 @@ flows/*.flow.json  --(compile)-->  <T3 home>/workflows/flow-<id>.ts  --(T3 Workf
 - **Execution:** T3 Code's native Workflows engine (Labs). The compiler emits one self-contained workflow file per root flow, with its subflows bundled. The engine provides durability, journaling, replay after restart, pause and resume, agent threads, structured results, human questions, a CLI and its own Workflows page.
 - **Runner:** a small graph walker (`src/runtime/interpreter.ts`, about 250 lines), inlined into each generated file. It turns graph semantics (exits, fan-out, joins, loops, conditions, subflows, endings) into T3 primitives with deterministic step names.
 - **UI:** a local server (`src/server/server.ts`) serves the editor and run canvas (`web/`, React 19 and @xyflow/react 12, elkjs for auto-arrange). It is opened in T3's Browser panel with `preview_open { target: { kind: "environment-port", port: 4747 } }` or a `t3.json` script with `previewUrl` and `autoOpenPreview`.
-- **Simulator:** `src/sim/fakeT3.ts` runs the same generated file against a fake `T3` global (real `effect` 4.1.5, the version T3 pins). Agents answer from `sims/<flow>.sim.json`; commands run for real; Human steps wait for an answer file or the canvas. It is used by tests, demos and flows that must not spend tokens.
+- **Simulator:** the Flows runner (`src/runner/runner.ts`) runs the same generated file against a fake `T3` global (real `effect` 4.1.5, the version T3 pins). Agents answer from `sims/<flow>.sim.json`; commands run for real; Human steps wait for an answer file or the canvas. It is used by tests, demos and flows that must not spend tokens.
 
 Why this shape and not a T3 fork or an Easel-style engine: DECISIONS.md D2 and D3.
 

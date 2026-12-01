@@ -1,0 +1,6 @@
+remember 945ae32c-9533-4361-807a-f46a1ec28fec end_turn "ok"
+used session/resume
+recall 945ae32c-9533-4361-807a-f46a1ec28fec end_turn "pelican"
+remember 6224db3a-8ae8-4329-9fb6-42fa3c5449d1 end_turn "ok"
+used session/load
+recall 6224db3a-8ae8-4329-9fb6-42fa3c5449d1 end_turn "pelican"

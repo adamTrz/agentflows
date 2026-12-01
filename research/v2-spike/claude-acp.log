@@ -1,0 +1,17 @@
+agent: @agentclientprotocol/claude-agent-acp 0.113.0 caps: {"load":true,"session":{"additionalDirectories":{},"close":{},"delete":{},"fork":{},"list":{},"options":{},"resume":{},"status":{},"systemPrompt":{"mode":{"override":{}}},"title":{}},"mcp":{"http":true,"sse":true,"acp":true}}
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=validate-cwd durationMs=0 totalMs=0
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=settings durationMs=8 totalMs=9
+[session/query] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d resume=none apiType=native baseUrl=native
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=prepare-query durationMs=3 totalMs=11
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=sdk-initialize durationMs=3338 totalMs=3349
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=models durationMs=1 totalMs=3350
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=modes durationMs=0 totalMs=3350
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=agents durationMs=0 totalMs=3350
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=ultracode durationMs=7 totalMs=3357
+[session/create] sessionId=02b1b673-5341-4838-b2f8-d4fcc7f6cc2d phase=register durationMs=1 totalMs=3358
+session: 02b1b673-5341-4838-b2f8-d4fcc7f6cc2d models:  | config model options: default,opus,fable,sonnet,haiku,claude-fable-5-1,claude-haiku-4-5-20251001,claude-sonnet-5,claude-opus-5,claude-fable-5,claude-opus-4-8,claude-opus-4-7
+set_config_option haiku
+turn 1: stopReason end_turn usage {"inputTokens":10,"outputTokens":1112,"cachedReadTokens":246383,"cachedWriteTokens":62542,"totalTokens":310047} ms 18236
+submitted: {"exit":"fixed","message":"Fixed math.js: add was subtracting (a - b). Changed it to a + b. No other callers or tests exist in the sample directory, so the one-line change is the whole diff. Not run: there is no test suite here to execute."}
+updates: {"available_commands_update":4,"session_info_update":1,"usage_update":11,"tool_call":5,"tool_call_update":21,"agent_message_chunk":18} last usage_update: {"sessionUpdate":"usage_update","used":62661,"size":1000000,"cost":{"amount":0.01565983,"currency":"USD"},"_meta":{"_claude/origin":{"kind":"human"},"_claude/model":"claude-haiku-5-5"}}
+cancel: stopReason end_turn after ms 4546

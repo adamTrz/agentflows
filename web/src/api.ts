@@ -15,19 +15,16 @@ export type RunStep = {
   request?: { title?: string; choices?: ({ value: string; description?: string; requireReason?: boolean } | string)[]; data?: { message?: string } };
 };
 export type RunDetail = {
-  run: { runId: string; workflow: string; title: string; status: string; detail: string | null; result: unknown; parentRunId: string | null; parentStep: string | null; input?: Record<string, unknown> | null; startedAt: string; endedAt: string | null };
+  run: { runId: string; workflow: string; title: string; status: string; detail: string | null; result: unknown; parentRunId: string | null; parentStep: string | null; startedAt: string; endedAt: string | null };
   steps: RunStep[];
-  retry?: { childRunId: string; input: Record<string, string>; worktree: string | null } | null;
-  retryOf?: string | null;
-  retries?: string[];
-  source: "sim" | "t3";
+  source: "runner" | "t3";
   flowId: string;
   children: { runId: string; step: string }[];
   produced?: { target: string; step: string; how: string }[];
 };
 export type PullRequest = { number: string; url: string | null };
 export type Ticket = { id: string; url: string | null };
-export type RunSummary = { runId: string; flowId: string; flowName: string; subject: string; project: string | null; pr: PullRequest | null; ticket: Ticket | null; produced: number | null; status: string; outcome: string | null; stuck: boolean; source: "sim" | "t3"; startedAt: string; endedAt: string | null };
+export type RunSummary = { runId: string; flowId: string; flowName: string; subject: string; project: string | null; pr: PullRequest | null; ticket: Ticket | null; produced: number | null; status: string; outcome: string | null; stuck: boolean; source: "runner" | "t3"; startedAt: string; endedAt: string | null };
 export type Usage = {
   available: boolean;
   runs: {
@@ -64,7 +61,7 @@ export const api = {
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
-  start: (id: string, mode: "sim" | "t3", input: Record<string, string>, retryOf?: string) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, { mode, input, retryOf }),
+  start: (id: string, mode: "sim" | "t3", input: Record<string, string>) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, { mode, input }),
   runs: () => call<RunSummary[]>("GET", "/api/runs"),
   usage: () => call<Usage>("GET", "/api/usage"),
   run: (id: string) => call<RunDetail>("GET", `/api/runs/${encodeURIComponent(id)}`),

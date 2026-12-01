@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadLibrary } from "../src/compiler/compile.ts";
 import { checkReadiness } from "../src/model/validate.ts";
-import { answerQuestion, type RunDetail } from "../src/runner/host.ts";
+import { answerQuestion, type RunDetail } from "../src/runner/runner.ts";
 import { simulate } from "../src/sim/run.ts";
-
-process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "t3f-wt-"));
 
 const root = new URL("..", import.meta.url).pathname;
 const library = loadLibrary(join(root, "flows"));
@@ -48,71 +47,43 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   assert.deepEqual(detail.run.result, { ending: "ship-approved", message: (detail.run.result as { message: string }).message });
   const names = detail.steps.map((s) => s.name);
   assert.deepEqual(names, [
-    "title/0", "worktree", "has-plan", "plan", "approve-plan", "build", "verify", "review", "review-guard", "build#2", "verify#2", "review#2", "pr-draft", "approve-ship", "ship-approved",
+    "title/0", "plan", "approve-plan", "build", "verify", "review", "review-guard", "build#2", "verify#2", "review#2", "pr-draft", "approve-ship", "ship-approved",
   ].filter((n) => n !== "title/0"));
   const verify = detail.steps.find((s) => s.name === "verify")!.result as { code: number };
   assert.equal(verify.code, 0, "sample repo tests ran for real and passed");
-  const worktree = (detail.steps.find((s) => s.name === "worktree")!.result as { output: string }).output.trim();
-  assert.ok(worktree.startsWith(process.env.AGENTFLOWS_WORKTREES!) && existsSync(join(worktree, "slugify.js")), worktree);
-  assert.match((detail.run.result as { message: string }).message, new RegExp(`Worktree: ${worktree}$`));
-  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: sample }).toString(), "", "the checkout itself is untouched");
   const child: RunDetail = JSON.parse(readFileSync(join(runsDir, "r1.review", "run.json"), "utf8"));
   assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
 });
 
-test("implement chain: a plan passed in by the calling flow is built without a second plan or approval", async () => {
-  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
-  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
-  const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
-  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 10;
-  writeFileSync(join(sample, ".env"), "NPM_AUTH_TOKEN=x\n");
-  const stop = answerer(runsDir, "r3", [{ step: "approve-ship", choice: "approve" }]);
-  const detail = await simulate("implement-chain", library, { project: sample, ticket: "TICKET.md", message: "Plan: strip punctuation in slugify.js." }, script, runsDir, "r3");
-  stop();
-  assert.equal(detail.run.status, "completed", String(detail.run.detail));
-  const names = detail.steps.map((s) => s.name);
-  assert.deepEqual(names.slice(0, 3), ["worktree", "has-plan", "build"]);
-  assert.ok(!names.includes("plan") && !names.includes("approve-plan"));
-  const worktree = (detail.steps.find((s) => s.name === "worktree")!.result as { output: string }).output.trim();
-  assert.equal(readFileSync(join(worktree, ".env"), "utf8"), "NPM_AUTH_TOKEN=x\n", ".env is carried into the new worktree");
-});
-
-test("implement chain: a retry with the approved plan and an earlier worktree builds there without making another", async () => {
-  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
-  const worktree = join(process.env.AGENTFLOWS_WORKTREES!, "earlier");
-  execFileSync("git", ["worktree", "add", "-q", "-b", "flows/earlier", worktree], { cwd: sample });
-  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
-  const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
-  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 10;
-  const stop = answerer(runsDir, "r4", [{ step: "approve-ship", choice: "approve" }]);
-  const detail = await simulate("implement-chain", library, { project: sample, ticket: "TICKET.md", message: "Plan: strip punctuation.", worktree }, script, runsDir, "r4");
-  stop();
-  assert.equal(detail.run.status, "completed", String(detail.run.detail));
-  const names = detail.steps.map((s) => s.name);
-  assert.deepEqual(names.slice(0, 2), ["has-plan", "build"]);
-  assert.ok(!names.includes("worktree") && !names.includes("plan"));
-  assert.equal(execFileSync("git", ["worktree", "list"], { cwd: sample }).toString().trim().split("\n").length, 2, "no third worktree");
-});
-
-test("a replay after a crash reuses journaled steps and keeps step names", async () => {
-  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+test("a runner killed mid-run is resumed from its snapshot, reusing journaled steps", async () => {
+  const flowsRoot = mkdtempSync(join(tmpdir(), "t3f-root-"));
+  symlinkSync(join(root, "flows"), join(flowsRoot, "flows"));
+  mkdirSync(join(flowsRoot, "sims"));
   const script = { agents: { prs: [{ exit: "done", message: "p", delayMs: 5 }], board: [{ exit: "done", message: "b", delayMs: 5 }], bugs: [{ exit: "done", message: "g", delayMs: 5 }], digest: [{ exit: "done", message: "d", delayMs: 5 }] } };
-  // First runner: runs until the question, then is killed.
-  const first = simulate("morning-digest", library, {}, script, runsDir, "r2");
-  const runFile = join(runsDir, "r2", "run.json");
-  while (!existsSync(runFile) || JSON.parse(readFileSync(runFile, "utf8")).run.status !== "waiting") await new Promise((r) => setTimeout(r, 50));
-  process.kill(JSON.parse(readFileSync(join(runsDir, "r2", "lock"), "utf8")).pid, "SIGKILL");
-  await first;
-  const mid: RunDetail = JSON.parse(readFileSync(runFile, "utf8"));
-  assert.equal(mid.run.status, "waiting");
-  assert.deepEqual(mid.steps.filter((s) => s.status === "completed").map((s) => s.name).sort(), ["board@1", "bugs@2", "digest", "gathered", "prs@0"]);
-  // Second runner: same run id, fresh script counters; completed agents must not run again.
-  const replayScript = { agents: {} };
+  writeFileSync(join(flowsRoot, "sims", "morning-digest.sim.json"), JSON.stringify(script));
+  const runsDir = join(flowsRoot, ".runs");
+  // First process: a real runner, killed at the question (as if the machine died).
+  const runner = spawn(process.execPath, [join(root, "src/cli.ts"), "run", "morning-digest", "--run-id", "r2", "--root", flowsRoot], { stdio: "ignore" });
+  let mid: RunDetail | undefined;
+  for (let i = 0; i < 100 && mid?.run.status !== "waiting"; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    if (existsSync(join(runsDir, "r2", "run.json"))) mid = JSON.parse(readFileSync(join(runsDir, "r2", "run.json"), "utf8"));
+  }
+  runner.kill("SIGKILL");
+  await once(runner, "exit");
+  assert.equal(mid?.run.status, "waiting");
+  assert.deepEqual(mid!.steps.filter((s) => s.status === "completed").map((s) => s.name).sort(), ["board@1", "bugs@2", "digest", "gathered", "prs@0"]);
+  assert.ok(existsSync(join(runsDir, "r2", "lock")), "the dead runner left its lock");
+  // Second process: same run id, an edited flow file, no agent answers; completed agents must not run again.
+  const edited = new Map(library);
+  edited.set("morning-digest", { ...library.get("morning-digest")!, name: "Edited" });
   const stop = answerer(runsDir, "r2", [{ step: "choose", choice: "bug", reason: "BUG-1" }]);
-  const second = await simulate("morning-digest", library, {}, replayScript, runsDir, "r2");
+  const second = await simulate("morning-digest", edited, {}, { agents: {} }, runsDir, "r2");
   stop();
   assert.equal(second.run.status, "completed", String(second.run.detail));
   assert.equal((second.run.result as { ending: string }).ending, "focus-chosen");
+  assert.ok(!second.run.title.startsWith("Edited"), "the run used its snapshot, not the edited flow");
+  assert.ok(!existsSync(join(runsDir, "r2", "lock")), "the lock is released when the run ends");
 });
 
 test("the other flows run to an ending in the simulator, with a title that says what the run is about", async () => {

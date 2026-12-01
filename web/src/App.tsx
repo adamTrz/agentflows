@@ -284,9 +284,7 @@ function PrBadge({ pr }: { pr: PullRequest | null }) {
   );
 }
 
-// A finished run's outcome column says how it ended, so the badge stays neutral.
-const shownStatus = (status: string) => (status === "completed" ? "ended" : status);
-const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.outcome?.startsWith("Needs you") ? "needs you" : "running");
+const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? r.status : r.stuck ? "stuck" : r.outcome?.startsWith("Needs you") ? "needs you" : "running");
 
 function Home({ flows, settings, onSettings, go, onCreated }: { flows: Flow[]; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow) => void }) {
   const [runs, setRuns] = useState<RunSummary[]>([]);
@@ -374,16 +372,16 @@ function Home({ flows, settings, onSettings, go, onCreated }: { flows: Flow[]; s
           </thead>
           <tbody>
             {runs
-              .filter((r) => !(hideSims && r.source === "sim"))
+              .filter((r) => !(hideSims && r.source === "runner"))
               .filter((r) => allProjects || !settings?.project || inProject(r, settings.project))
               .map((r) => (
                 <tr key={r.runId} onClick={() => go(`#/run/${r.runId}`)}>
                   <td>
-                    <span className={`status status-${r.stuck ? "stuck" : shownStatus(r.status)}`}>{statusLabel(r)}</span>
+                    <span className={`status status-${r.stuck ? "stuck" : r.status}`}>{statusLabel(r)}</span>
                   </td>
                   <td>
                     {r.flowName}
-                    {r.source === "sim" && <span className="tag">simulated</span>}
+                    {r.source === "runner" && <span className="tag">simulated</span>}
                   </td>
                   <td className="small">
                     <PrBadge pr={r.pr} /> <TicketLink ticket={r.ticket} /> {r.subject}
@@ -515,7 +513,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
             {runs.map((r) => (
               <tr key={r.runId} onClick={() => (location.hash = `#/run/${r.runId}`)}>
                 <td>
-                  <span className={`status status-${shownStatus(r.status)}`}>{shownStatus(r.status)}</span>
+                  <span className={`status status-${r.status}`}>{r.status}</span>
                 </td>
                 <td>{r.flowName}</td>
                 <td className="small">
@@ -763,17 +761,16 @@ function Editor({ initial, library, settings, onSettings, go, onSaved }: { initi
   );
 }
 
-function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; initialMode?: "sim" | "t3"; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
+function RunDialog({ flow, settings, prefill, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
-  const shared = !prefill?.project && settings?.project && flow.inputs.some((i) => i.id === "project") ? settings.project : null;
-  const [mode, setMode] = useState<"sim" | "t3">(initialMode);
+  const shared = settings?.project && flow.inputs.some((i) => i.id === "project") ? settings.project : null;
+  const [mode, setMode] = useState<"sim" | "t3">("sim");
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
         <h2>Run “{flow.name}”</h2>
-        {note && <p className="small">{note}</p>}
         {shared && (
           <p className="small">
             Project <code>{shared}</code> <span className="muted">(change it at the top of the page)</span>
@@ -809,7 +806,7 @@ function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf
               setStarting(true);
               try {
                 if (dirty) await save();
-                const { runId } = await api.start(flow.id, mode, shared ? { ...input, project: shared } : input, retryOf);
+                const { runId } = await api.start(flow.id, mode, shared ? { ...input, project: shared } : input);
                 onStarted(runId);
               } catch (e) {
                 setError((e as Error).message);
@@ -828,8 +825,6 @@ function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf
 function RunView({ runId, library, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
   const [detail, setDetail] = useState<RunDetail>();
   const [implementing, setImplementing] = useState(false);
-  const [rerunning, setRerunning] = useState(false);
-  const [retrying, setRetrying] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const rf = useReactFlow();
   useEffect(() => watchRun(runId, setDetail), [runId]);
@@ -850,9 +845,6 @@ function RunView({ runId, library, settings, go }: { runId: string; library: Map
   if (!detail || !flow) return <div className="home muted">Loading run…</div>;
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const chain = library.get("implement-chain");
-  const rerun = !detail.run.parentRunId && detail.run.input && !["running", "waiting"].includes(detail.run.status)
-    ? Object.fromEntries(flow.inputs.filter((i) => detail.run.input?.[i.id] != null).map((i) => [i.id, String(detail.run.input![i.id])]))
-    : undefined;
   const plan = result?.ending === "planned" ? /\/\S+\/plan\.md/.exec(result.message ?? "")?.[0] : undefined;
   return (
     <div className="editor">
@@ -861,7 +853,7 @@ function RunView({ runId, library, settings, go }: { runId: string; library: Map
           ← {detail.run.parentRunId ? "Parent run" : "Flows"}
         </button>
         <strong>{detail.run.title}</strong>
-        <span className={`status status-${shownStatus(detail.run.status)}`}>{shownStatus(detail.run.status)}</span>
+        <span className={`status status-${detail.run.status}`}>{detail.run.status}</span>
         <span className="muted small">read only · live</span>
         <span className="spacer" />
         {plan && chain && (
@@ -869,47 +861,10 @@ function RunView({ runId, library, settings, go }: { runId: string; library: Map
             Implement this plan
           </button>
         )}
-        {detail.retryOf && (
-          <button className="ghost" onClick={() => go(`#/run/${detail.retryOf}`)}>
-            Retry of an earlier run
-          </button>
-        )}
-        {detail.retries?.map((id, i) => (
-          <button key={id} className="ghost" onClick={() => go(`#/run/${id}`)}>
-            Retry {i + 1}
-          </button>
-        ))}
-        {detail.retry && chain && (
-          <button className="ghost" onClick={() => setRetrying(true)}>
-            Retry build
-          </button>
-        )}
-        {rerun && (
-          <button className="ghost" onClick={() => setRerunning(true)}>
-            Run again
-          </button>
-        )}
         <button className="ghost" onClick={() => go(`#/flow/${flow.id}`)}>
           Edit flow
         </button>
       </header>
-      {rerunning && rerun && (
-        <RunDialog flow={flow} settings={settings} prefill={rerun} initialMode={detail.source} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
-      )}
-      {retrying && detail.retry && chain && (
-        <RunDialog
-          flow={chain}
-          settings={settings}
-          prefill={detail.retry.input}
-          initialMode={detail.source}
-          note={`Starts at Build with the plan you approved, ${detail.retry.worktree ? `in the earlier worktree ${detail.retry.worktree}` : "in a fresh worktree (the earlier one is gone)"}.`}
-          retryOf={runId}
-          onClose={() => setRetrying(false)}
-          onStarted={(id) => go(`#/run/${id}`)}
-          dirty={false}
-          save={async () => {}}
-        />
-      )}
       {implementing && plan && chain && (
         <RunDialog flow={chain} settings={settings} prefill={{ ticket: plan }} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}

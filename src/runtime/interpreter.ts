@@ -66,7 +66,7 @@ const makeBody = (flow, defs) =>
   Effect.fn(function* (payload) {
     const input = {};
     for (const field of flow.inputs) input[field.id] = payload[field.id] ?? field.default ?? "";
-    const ctx = { input, nodes: {}, threads: {}, visits: new Map(), arrivals: new Map(), worktree: payload.worktree };
+    const ctx = { input, nodes: {}, threads: {}, visits: new Map(), arrivals: new Map() };
     const byId = new Map(flow.nodes.map((n) => [n.id, n]));
     const targetsOf = (id, exit) => flow.edges.filter((e) => e.from === id && e.exit === exit).map((e) => e.to);
     const sourcesOf = (joinId) => [...new Set(flow.edges.filter((e) => e.to === joinId).map((e) => e.from))];
@@ -97,7 +97,6 @@ const makeBody = (flow, defs) =>
               if (node.interactionMode) options.interactionMode = node.interactionMode;
               if (node.runtimeMode) options.runtimeMode = node.runtimeMode;
               if (node.workspace) options.workspace = node.workspace;
-              else if (ctx.worktree) options.workspace = { type: "existing_worktree", worktreePath: ctx.worktree };
               options.title = `${flow.name}: ${node.name}`;
             }
             if (node.timeout) options.timeout = node.timeout;
@@ -125,7 +124,7 @@ const makeBody = (flow, defs) =>
           }
           case "command": {
             const command = render(node.command, ctx, message);
-            const cwd = (node.cwd ? render(node.cwd, ctx, message) : ctx.worktree ?? render(flow.project, ctx, message)) || undefined;
+            const cwd = render(node.cwd ?? flow.project, ctx, message) || undefined;
             const result = yield* step(
               name,
               { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },
@@ -146,7 +145,7 @@ const makeBody = (flow, defs) =>
             return { exit, message };
           }
           case "subflow": {
-            const ended = yield* invoke(name, defs[node.flow], { ...ctx.input, message, ...(ctx.worktree ? { worktree: ctx.worktree } : {}) });
+            const ended = yield* invoke(name, defs[node.flow], { ...ctx.input, message });
             if (ended.outcome !== "completed") return yield* stop(`subflow "${node.name}" ${ended.outcome}: ${ended.reason}`);
             return { exit: ended.value.ending, message: ended.value.message };
           }
@@ -207,30 +206,12 @@ const makeBody = (flow, defs) =>
       });
 
     yield* title(`${flow.name}: ${runSubject(flow, input)}`);
-    if (flow.worktree && !ctx.worktree && input.project) {
-      // Starts from the fetched remote default branch so a stale checkout does not leak in; an explicit base wins.
-      // .env is gitignored, so git does not carry it; without it a private registry install fails.
-      const base = input.base && input.base !== "HEAD" ? JSON.stringify(input.base) : '"$(git fetch -q origin 2>/dev/null && git rev-parse -q --verify origin/HEAD >/dev/null && echo origin/HEAD || echo HEAD)"';
-      const made = yield* step(
-        "worktree",
-        { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },
-        Effect.promise(() =>
-          runShell(
-            `dir="\${AGENTFLOWS_WORKTREES:-$HOME/.agentflows/worktrees}/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-$$" && git worktree add -q -b "flows/$(basename "$dir")" "$dir" ${base} && { for f in .env .env.local; do [ -f "$f" ] && cp "$f" "$dir/"; done; echo "$dir"; }`,
-            input.project,
-          ),
-        ),
-      );
-      if (made.code !== 0) return yield* stop(`could not create a worktree: ${made.output}`);
-      ctx.worktree = made.output.trim().split("\n").pop();
-    }
     const arrivals = yield* fork(flow.start, payload.message ?? "", "", undefined);
     const starved = arrivals.find((a) => a.kind === "join");
     if (starved) return yield* stop(`join "${byId.get(starved.join).name}" never got input from every source`);
     const end = arrivals.find((a) => a.kind === "end");
     if (!end) return yield* stop("the flow finished without reaching an end node");
-    const ownWorktree = flow.worktree && ctx.worktree !== payload.worktree;
-    return { ending: end.node, message: ownWorktree ? `${end.message}\n\nWorktree: ${ctx.worktree}` : end.message };
+    return { ending: end.node, message: end.message };
   });
 
 // What the run is about: inputs that differ from their defaults (a PR link reads "PR #n"), then the project folder.
@@ -251,7 +232,7 @@ const runSubject = (flow, input) => {
 const DEFS = {};
 for (const id of ORDER) {
   const flow = FLOWS[id];
-  const fields = { message: Schema.optional(Schema.String), worktree: Schema.optional(Schema.String) };
+  const fields = { message: Schema.optional(Schema.String) };
   for (const input of flow.inputs) fields[input.id] = input.required ? Schema.String : Schema.optional(Schema.String);
   DEFS[id] = workflow(
     id === ORDER[ORDER.length - 1] ? PREFIX : `${PREFIX}--${id}`,

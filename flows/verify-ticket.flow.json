@@ -64,7 +64,7 @@
       "id": "device",
       "kind": "agent",
       "name": "Device pass",
-      "prompt": "Use the isolated-device skill before any device action. Lease a simulator through simlock with `--ttl 2h`, pin its udid on every call, and release it when done. Boot no simulator or emulator outside simlock. Check out nothing on the remote; work from the local checkout only and do not push.\n\nWalk the device checklist in the incoming message for the PR named in it. For each item record passed / failed / skipped with its screenshot as a markdown image using the absolute path, like ![item 1](/abs/path/item-1.png), and say why anything was skipped (for example a login that needs a visible device and a person). Never report a check that did not run as passing.",
+      "prompt": "Use the isolated-device skill before any device action. Lease a simulator through simlock, pin its udid on every call, and release it when done. Check out nothing on the remote; work from the local checkout only and do not push.\n\nWalk the device checklist in the incoming message for the PR named in it. For each item record passed / failed / skipped with its screenshot as a markdown image using the absolute path, like ![item 1](/abs/path/item-1.png), and say why anything was skipped (for example a login that needs a visible device and a person). Never report a check that did not run as passing.",
       "exits": [
         {
           "id": "done",

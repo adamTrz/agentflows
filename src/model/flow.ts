@@ -32,7 +32,8 @@ export type HumanNode = NodeBase & {
   timeout?: string;
 };
 
-export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string };
+/** `timeout` applies on the Flows runner only; T3 keeps its 30-minute limit. */
+export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string; timeout?: string };
 
 export type ConditionRule = {
   exit: string;
@@ -78,8 +79,6 @@ export type Flow = {
   inputs: FlowInput[];
   /** Project folder or id for agent nodes; may use {{input.x}}. */
   project?: string;
-  /** Runs in a fresh git worktree of `project`; subflows share it. */
-  worktree?: boolean;
   model?: ModelSelection;
   start: string[];
   /** Editor-only: where the flow input pin sits. */

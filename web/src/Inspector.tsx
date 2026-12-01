@@ -433,10 +433,10 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
       <div className="inspector">
         <h2>{detail.run.title}</h2>
         <p>
-          <span className={`status status-${detail.run.status}`}>{detail.run.status}</span> <span className="muted small">{detail.source === "sim" ? "simulated run" : "T3 workflow run"} · {detail.run.runId}</span>
+          <span className={`status status-${detail.run.status}`}>{detail.run.status}</span> <span className="muted small">{detail.source === "runner" ? "simulated run" : "T3 workflow run"} · {detail.run.runId}</span>
         </p>
         {detail.run.detail && <pre className="result">{detail.run.detail}</pre>}
-        {detail.source === "t3" && ["running", "waiting", "paused"].includes(detail.run.status) && <CancelRun runId={detail.run.runId} />}
+        {["running", "waiting", "paused"].includes(detail.run.status) && <CancelRun runId={detail.run.runId} />}
         {open.map((s) => (
           <AskCard key={s.name} runId={detail.run.runId} step={s} />
         ))}

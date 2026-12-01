@@ -1,0 +1,6 @@
+agent: Copilot 1.0.117 caps: {"load":true,"session":{"close":{},"list":{}},"mcp":{"http":true,"sse":true}}
+session: 0bca7edc-d7e6-4699-ad63-fe6384ad9414 models: auto,auto,claude-sonnet-5.5,claude-sonnet-5,gpt-6.2-sol,gpt-6.1-sol,gpt-6.1-terra,gpt-6-sol,gpt-6-luna,gpt-5.6-sol,gpt-5.6-luna,gpt-5.3-codex | config model options: auto,auto,claude-sonnet-5.5,claude-sonnet-5,gpt-6.2-sol,gpt-6.1-sol,gpt-6.1-terra,gpt-6-sol,gpt-6-luna,gpt-5.6-sol,gpt-5.6-luna,gpt-5.3-codex
+turn 1: stopReason end_turn usage {"inputTokens":95445,"outputTokens":638,"totalTokens":96083,"thoughtTokens":0,"cachedReadTokens":63157,"cachedWriteTokens":32280} ms 11274
+submitted: {"exit":"fixed","message":"Fixed add in math.js: it subtracted (a - b), now returns a + b. Not run or tested."}
+updates: {"config_option_update":2,"available_commands_update":2,"session_info_update":1,"usage_update":3,"tool_call":4,"tool_call_update":4,"permission_requests":2,"agent_message_chunk":15} last usage_update: {"sessionUpdate":"usage_update","used":31568,"size":200000}
+cancel: stopReason cancelled after ms 2010

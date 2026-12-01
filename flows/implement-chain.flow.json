@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "implement-chain",
   "name": "Implement chain",
-  "version": 2,
+  "version": 1,
   "description": "Agreed ticket or plan in, reviewed code and draft PR text out. Asks before building and before any commit.",
   "inputs": [
     {
@@ -32,38 +32,20 @@
     }
   ],
   "project": "{{input.project}}",
-  "worktree": true,
   "model": {
     "instanceId": "claudeAgent",
     "model": "claude-opus-5-5"
   },
   "start": [
-    "has-plan"
+    "plan"
   ],
   "nodes": [
-    {
-      "id": "has-plan",
-      "kind": "condition",
-      "name": "Plan given?",
-      "notes": "A calling flow passes the plan it already approved; a run on its own plans first.",
-      "rules": [
-        {
-          "exit": "given",
-          "name": "Approved plan passed in",
-          "matches": "\\S"
-        }
-      ],
-      "position": {
-        "x": 222,
-        "y": 453
-      }
-    },
     {
       "id": "plan",
       "kind": "agent",
       "name": "Plan",
       "interactionMode": "plan",
-      "prompt": "Ticket: {{input.ticket}}\n(If that is a file path, read it. If it is a number, read it with `az boards work-item show --id <n> --output json`; read only.)\n\nInvestigate the code and write an implementation plan: files to change, the smallest change that meets every acceptance criterion, the tests to add, and open questions with the default you would pick. Do not edit any file. The incoming message may hold review feedback on an earlier plan (revise the plan to answer it).",
+      "prompt": "Ticket: {{input.ticket}}\n(If that is a file path, read it. If it is a number, read it with `az boards work-item show --id <n> --output json`; read only.)\n\nInvestigate the code and write an implementation plan: files to change, the smallest change that meets every acceptance criterion, the tests to add, and open questions with the default you would pick. Do not edit any file. The incoming message may hold triage notes from an earlier flow (use them as context and check them against the code) or review feedback on an earlier plan (revise the plan to answer it).",
       "exits": [
         {
           "id": "ready",
@@ -71,8 +53,8 @@
         }
       ],
       "position": {
-        "x": 1872,
-        "y": 482
+        "x": 222,
+        "y": 346
       },
       "model": {
         "instanceId": "claudeAgent",
@@ -101,8 +83,8 @@
         }
       ],
       "position": {
-        "x": 2202,
-        "y": 419
+        "x": 552,
+        "y": 316
       }
     },
     {
@@ -110,7 +92,7 @@
       "kind": "agent",
       "name": "Build",
       "continueThreadOf": "build",
-      "prompt": "Implement the approved plan for ticket {{input.ticket}}.\n\nApproved plan:\n{{nodes.has-plan.message}}{{nodes.plan.message}}\n\nRules: change only what the ticket needs; add or update tests; this run already made a fresh worktree for you, so work only in it and never make another; install dependencies first if it has none; run `{{input.verify}}` before you finish. Never run git commit, git push, or open a PR. If the incoming message holds failing output or review findings, fix exactly those.",
+      "prompt": "Implement the approved plan for ticket {{input.ticket}}.\n\nApproved plan:\n{{nodes.plan.message}}\n\nRules: change only what the ticket needs; add or update tests; run `{{input.verify}}` before you finish. Never run git commit, git push, or open a PR. If the incoming message holds failing output or review findings, fix exactly those.",
       "exits": [
         {
           "id": "built",
@@ -124,8 +106,8 @@
         }
       ],
       "position": {
-        "x": 552,
-        "y": 346
+        "x": 882,
+        "y": 210
       }
     },
     {
@@ -134,8 +116,8 @@
       "name": "Verify",
       "command": "{{input.verify}}",
       "position": {
-        "x": 882,
-        "y": 282
+        "x": 1212,
+        "y": 71
       }
     },
     {
@@ -150,8 +132,8 @@
         }
       ],
       "position": {
-        "x": 1212,
-        "y": 342
+        "x": 1542,
+        "y": 200
       }
     },
     {
@@ -160,8 +142,8 @@
       "name": "Two-axis review",
       "flow": "two-axis-review",
       "position": {
-        "x": 1212,
-        "y": 153
+        "x": 1542,
+        "y": 50
       }
     },
     {
@@ -176,8 +158,8 @@
         }
       ],
       "position": {
-        "x": 1872,
-        "y": 190
+        "x": 2202,
+        "y": 12
       }
     },
     {
@@ -197,8 +179,8 @@
         }
       ],
       "position": {
-        "x": 1542,
-        "y": 342
+        "x": 1872,
+        "y": 211
       }
     },
     {
@@ -223,8 +205,8 @@
         }
       ],
       "position": {
-        "x": 1542,
-        "y": 146
+        "x": 1872,
+        "y": 77
       }
     },
     {
@@ -249,8 +231,8 @@
         }
       ],
       "position": {
-        "x": 1872,
-        "y": 12
+        "x": 2202,
+        "y": 168
       }
     },
     {
@@ -259,8 +241,8 @@
       "name": "Approved to ship",
       "description": "PR text approved; nothing was committed or pushed by the flow",
       "position": {
-        "x": 2202,
-        "y": 146
+        "x": 2532,
+        "y": 168
       }
     },
     {
@@ -268,8 +250,8 @@
       "kind": "end",
       "name": "Rejected",
       "position": {
-        "x": 2202,
-        "y": 12
+        "x": 2532,
+        "y": 302
       }
     },
     {
@@ -277,22 +259,12 @@
       "kind": "end",
       "name": "Abandoned",
       "position": {
-        "x": 1872,
-        "y": 353
+        "x": 2202,
+        "y": 346
       }
     }
   ],
   "edges": [
-    {
-      "from": "has-plan",
-      "exit": "given",
-      "to": "build"
-    },
-    {
-      "from": "has-plan",
-      "exit": "otherwise",
-      "to": "plan"
-    },
     {
       "from": "plan",
       "exit": "ready",
@@ -396,6 +368,6 @@
   ],
   "startPosition": {
     "x": 12,
-    "y": 483
+    "y": 365
   }
 }

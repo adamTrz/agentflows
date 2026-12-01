@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "investigate-and-decide",
   "name": "Investigate and decide",
-  "version": 4,
+  "version": 3,
   "description": "Unclear ticket or problem in, decision log and plan out. Use before you know what to build.",
   "inputs": [
     {
@@ -213,7 +213,7 @@
     {
       "id": "shipped",
       "kind": "end",
-      "name": "Approved to ship",
+      "name": "Ready to ship",
       "position": {
         "x": 2202,
         "y": 257
@@ -222,7 +222,7 @@
     {
       "id": "rejected",
       "kind": "end",
-      "name": "Rejected",
+      "name": "Rejected at ship",
       "position": {
         "x": 2202,
         "y": 391

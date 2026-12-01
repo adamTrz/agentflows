@@ -4,28 +4,31 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { checkReadiness } from "./model/validate.ts";
-import { answerQuestion } from "./runner/host.ts";
-import { runSim, simulate } from "./sim/run.ts";
+import { answerQuestion } from "./runner/runner.ts";
+import { simulate } from "./sim/run.ts";
 import { liveT3Home, startServer } from "./server/server.ts";
 
-const root = resolve(import.meta.dirname, "..");
 const USAGE = `agentflows <command>
 
   check [flow]                    structural validation and readiness for one or all flows
   compile <flow> [--out file]     print or write the generated T3 workflow file
-  sim <flow> [--input k=v ...]    run a flow in the simulator (sims/<flow>.sim.json answers agents)
+  run <flow> [--input k=v ...] [--run-id id]   run a flow in the Flows runner, in this process
+                                  (sims/<flow>.sim.json answers agents); an existing run id resumes it
+  sim <flow> ...                  same as run
   answer <run> <step> <choice> [reason]   answer a simulated run's question
-  run <run> [--runs dir]          run or resume a run on the Flows runner (the server starts this)
   serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
+
+Every command takes --root <folder> (default AGENTFLOWS_ROOT, else this repo) for flows/, sims/ and .runs/.
 
 Environment: T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, "run-id": { type: "string" }, runs: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, "run-id": { type: "string" }, root: { type: "string" } },
 });
+const root = resolve(values.root ?? process.env.AGENTFLOWS_ROOT ?? join(import.meta.dirname, ".."));
 const [command, ...rest] = positionals;
 const library = () => loadLibrary(join(root, "flows"));
 
@@ -53,6 +56,7 @@ try {
       } else process.stdout.write(out.source);
       break;
     }
+    case "run":
     case "sim": {
       const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
       const scriptFile = join(root, "sims", `${rest[0]}.sim.json`);
@@ -63,11 +67,6 @@ try {
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
       const detail = await simulate(rest[0], library(), input, script, runsDir, runId);
       console.log(JSON.stringify(detail.run, null, 2));
-      break;
-    }
-    case "run": {
-      const detail = await runSim(values.runs ?? join(root, ".runs"), rest[0]);
-      console.log(`${detail.run.runId} ${detail.run.status}${detail.run.detail ? `: ${detail.run.detail}` : ""}`);
       break;
     }
     case "answer":

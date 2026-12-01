@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "ticket-to-fix",
   "name": "Ticket to fix",
-  "version": 4,
+  "version": 2,
   "description": "Clear ticket in, fix out: quick triage, you choose fix or drop, then the implement chain.",
   "inputs": [
     {
@@ -44,7 +44,7 @@
       "id": "triage",
       "kind": "agent",
       "name": "Triage",
-      "prompt": "READ ONLY. Never edit files, commit, push, or post, comment or change state on GitHub or Azure.\n\nTicket: {{input.ticket}}\n(If it is a number, read it with `az boards work-item show --id <n> --output json`. If it is a file path, read it.)\n\nInvestigate whether this is worth fixing in this repo: does the problem exist in the current code (cite file:line), is the request clear enough to build, is it already done or duplicated, and roughly how big is the change (files, tests, risk). Then choose an exit: `worth-fixing`, `not-worth-it` (already done, not reproducible, or not this repo) or `needs-info` (unclear or missing acceptance criteria). Start your message with a one-line verdict, then the reasons. For `worth-fixing`, add an implementation plan: files to change, the smallest change that meets every acceptance criterion, the tests to add. End with open questions and the default you would pick for each. Approving this plan starts the build; there is no second plan.",
+      "prompt": "READ ONLY. Never edit files, commit, push, or post, comment or change state on GitHub or Azure.\n\nTicket: {{input.ticket}}\n(If it is a number, read it with `az boards work-item show --id <n> --output json`. If it is a file path, read it.)\n\nInvestigate whether this is worth fixing in this repo: does the problem exist in the current code (cite file:line), is the request clear enough to build, is it already done or duplicated, and roughly how big is the change (files, tests, risk). Then choose an exit: `worth-fixing`, `not-worth-it` (already done, not reproducible, or not this repo) or `needs-info` (unclear or missing acceptance criteria). Start your message with a one-line verdict, then the reasons, then open questions.",
       "exits": [
         {
           "id": "worth-fixing",
@@ -77,7 +77,7 @@
         {
           "id": "fix",
           "name": "Fix it",
-          "description": "Build the triage plan; a reason is passed on as guidance"
+          "description": "Run the implement chain; a reason is passed on as guidance"
         },
         {
           "id": "drop",
@@ -106,7 +106,7 @@
     {
       "id": "shipped",
       "kind": "end",
-      "name": "Approved to ship",
+      "name": "Ready to ship",
       "position": {
         "x": 1212,
         "y": 302
@@ -115,7 +115,7 @@
     {
       "id": "rejected",
       "kind": "end",
-      "name": "Rejected",
+      "name": "Rejected at ship",
       "position": {
         "x": 1212,
         "y": 436

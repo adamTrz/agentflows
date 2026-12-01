@@ -1,0 +1,3 @@
+turn 1: stopReason end_turn usage {"inputTokens":8,"outputTokens":937,"cachedReadTokens":213841,"cachedWriteTokens":33066,"totalTokens":247852} ms 12409
+submitted: {"exit":"fixed","message":"Fixed math.js: add was `a - b`, now `a + b`. It is the only file in the sample directory and nothing else calls add, so there was no other caller to update. Not run: no tests exist in this directory. Changes left uncommitted."}
+cancel: stopReason cancelled after ms 2010

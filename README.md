@@ -30,7 +30,9 @@ The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`.
 ```
 node src/cli.ts check [flow]
 node src/cli.ts compile <flow> [--out file]
-node src/cli.ts sim <flow> [--input k=v ...]
+node src/cli.ts run <flow> [--input k=v ...] [--run-id id]   # Flows runner; "sim" is the same
 node src/cli.ts answer <run> <step> <choice> [reason]
 node src/cli.ts serve [--port 4747]
 ```
+
+Every command takes `--root <folder>` (or `AGENTFLOWS_ROOT`) for `flows/`, `sims/` and `.runs/`; the default is this repo.
