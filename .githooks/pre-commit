@@ -1,0 +1,4 @@
+#!/bin/sh
+# Rejects the commit when the type-check fails. It checks the working tree, not only what is staged.
+# Tests stay out because they take tens of seconds; run `npm run verify` for those.
+exec npm run --silent typecheck
