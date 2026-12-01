@@ -1,10 +1,7 @@
 import type { Flow } from "../../src/model/flow.ts";
-import type { RunView } from "../../src/model/run.ts";
+import type { PullRequest, RunSummary, RunView, Ticket } from "../../src/model/run.ts";
 import type { Issue } from "../../src/model/validate.ts";
 
-export type PullRequest = { number: string; url: string | null };
-export type Ticket = { id: string; url: string | null };
-export type RunSummary = { runId: string; flowId: string; flowName: string; subject: string; project: string | null; pr: PullRequest | null; ticket: Ticket | null; produced: number | null; status: string; outcome: string | null; stuck: boolean; source: "sim" | "t3"; startedAt: string; endedAt: string | null };
 export type Usage = {
   available: boolean;
   runs: {

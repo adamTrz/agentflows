@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
-import { isActiveRun } from "./model/run.ts";
+import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
@@ -88,10 +88,10 @@ try {
     case "wait": {
       const url = `http://127.0.0.1:${values.port ?? 4747}/api/runs`;
       for (;;) {
-        const runs: any[] = await (await fetch(url)).json();
+        const runs: RunSummary[] = await (await fetch(url)).json();
         const run = runs.find((r) => r.runId === rest[0]);
         if (!run) throw new Error(`No run ${rest[0]} on ${url}`);
-        if (!isActiveRun(run.status) || run.stuck || String(run.outcome).startsWith("Needs you")) {
+        if (!isActiveRun(run.status) || run.stuck || run.needsYou) {
           console.log(JSON.stringify(run, null, 2));
           break;
         }

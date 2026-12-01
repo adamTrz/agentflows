@@ -54,6 +54,28 @@ export type RunView = RunDetail & {
   retries?: string[];
 };
 
+export type PullRequest = { number: string; url: string | null };
+export type Ticket = { id: string; url: string | null };
+
+/** A run as `GET /api/runs` lists it. `needsYou` is true while a Human step waits for an answer. */
+export type RunSummary = {
+  runId: string;
+  flowId: string;
+  flowName: string;
+  subject: string;
+  project: string | null;
+  pr: PullRequest | null;
+  ticket: Ticket | null;
+  produced: number | null;
+  status: string;
+  outcome: string | null;
+  needsYou: boolean;
+  stuck: boolean;
+  source: "sim" | "t3";
+  startedAt: string;
+  endedAt: string | null;
+};
+
 /** Running or waiting on a person: the run is still being worked on. */
 export const isActiveRun = (status: string) => status === "running" || status === "waiting";
 

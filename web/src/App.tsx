@@ -12,8 +12,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, FlowNode, NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
-import { isActiveRun, type RunView } from "../../src/model/run.ts";
-import { api, watchRun, type PullRequest, type RunSummary, type ProjectDefaults, type Settings, type Ticket, type Usage } from "./api.ts";
+import { isActiveRun, type PullRequest, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
+import { api, watchRun, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
 import { autoLayout } from "./layout.ts";
@@ -287,7 +287,7 @@ function PrBadge({ pr }: { pr: PullRequest | null }) {
 
 // A finished run's outcome column says how it ended, so the badge stays neutral.
 const shownStatus = (status: string) => (status === "completed" ? "ended" : status);
-const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.outcome?.startsWith("Needs you") ? "needs you" : "running");
+const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.needsYou ? "needs you" : "running");
 
 function Home({ flows, settings, onSettings, go, onCreated }: { flows: Flow[]; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow) => void }) {
   const [runs, setRuns] = useState<RunSummary[]>([]);
