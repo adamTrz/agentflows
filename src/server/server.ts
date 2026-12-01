@@ -9,7 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { answerQuestion, readRun, type RunDetail } from "../runner/host.ts";
+import { isOpenRun, type Produced, type RunDetail, type RunView } from "../model/run.ts";
+import { answerQuestion, readRun } from "../runner/host.ts";
 import { cancelRun, orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
@@ -115,8 +116,6 @@ export function prRepoMismatch(input: Record<string, unknown>, folder: string | 
   return `PR ${prNumber(pr)} is in ${repo.split("/").pop()}, but the project is ${folder!.split("/").pop()}. Pick that repo's checkout as the project.`;
 }
 
-export type Produced = { target: string; step: string; how: string };
-
 const stepText = (r: any): string => (typeof r === "string" ? r : (r?.value?.message ?? r?.message ?? ""));
 
 // What a run's agents made: items they list as "Produced: <path or URL>", files they name that changed during the run,
@@ -171,7 +170,7 @@ export function startServer(opts: ServerOptions) {
   const isSim = (runId: string) => existsSync(join(runsDir, runId, "run.json"));
 
   // Normalizes `t3 workflow show --json` into the canvas shape; questions carry their request.
-  const t3Detail = async (runId: string): Promise<RunDetail & { source: "t3"; flowId: string; children: { runId: string; step: string }[] }> => {
+  const t3Detail = async (runId: string): Promise<RunDetail & Pick<RunView, "flowId" | "children"> & { source: "t3" }> => {
     const raw = JSON.parse(await t3(["workflow", "show", runId, "--json"]));
     const run = raw.run ?? raw;
     const steps = (raw.steps ?? []).map((s: any) => ({ ...s, request: s.request ?? s.question?.request }));
@@ -225,12 +224,12 @@ export function startServer(opts: ServerOptions) {
 
   // A finished parent whose Implement chain did not reach "Approved to ship" can restart that chain alone, with the approved plan.
   const retryOf = async (detail: { run: { status: string; parentRunId: string | null }; children?: { runId: string; step: string }[]; flowId: string }) => {
-    if (detail.run.parentRunId || ["running", "waiting", "paused"].includes(detail.run.status)) return null;
+    if (detail.run.parentRunId || isOpenRun(detail.run.status)) return null;
     const parent = library().get(detail.flowId);
     const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === nodeIdOfStep(c.step)));
     if (!child) return null;
     const kid = await (isSim(child.runId) ? Promise.resolve(simDetail(child.runId)) : t3Detail(child.runId)).catch(() => null);
-    if (!kid || ["running", "waiting", "paused"].includes(kid.run.status) || (kid.run.result as { ending?: string } | null)?.ending === "ship-approved") return null;
+    if (!kid || isOpenRun(kid.run.status) || (kid.run.result as { ending?: string } | null)?.ending === "ship-approved") return null;
     const input = { ...((kid.run.input ?? runInputs().get(child.runId) ?? {}) as Record<string, unknown>) };
     const worktree = (input.worktree as string | undefined) ?? runWorktree(kid.steps);
     delete input.worktree;
@@ -309,7 +308,7 @@ export function startServer(opts: ServerOptions) {
       const status = detail.run.status as string;
       if (status === "paused" && !paused) notify(`${flow.name} paused`, detail.run.detail ?? "Open the run canvas.", runId);
       paused = status === "paused";
-      if (["running", "waiting", "paused"].includes(status)) return;
+      if (isOpenRun(status)) return;
       clearInterval(timer);
       const worktree = runWorktree(detail.steps);
       if (worktree) stopServersIn(worktree);
@@ -353,7 +352,7 @@ export function startServer(opts: ServerOptions) {
   const producedFile = join(runsDir, "produced.json");
   const producedCounts = async (runs: { runId: string; status: string }[]) => {
     const known: Record<string, number> = existsSync(producedFile) ? JSON.parse(readFileSync(producedFile, "utf8")) : {};
-    const ended = runs.filter((r) => !["running", "waiting", "paused"].includes(r.status) && !(r.runId in known));
+    const ended = runs.filter((r) => !isOpenRun(r.status) && !(r.runId in known));
     await Promise.all(ended.map(async (r) => (known[r.runId] = (await getDetail(r.runId).catch(() => null))?.produced.length ?? 0)));
     if (ended.length) writeFileSync(producedFile, JSON.stringify(known, null, 2) + "\n");
     return known;

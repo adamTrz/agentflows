@@ -1,0 +1,61 @@
+// Run shapes shared by the runner, the server and the canvas. A run's record (run.json) uses the shape
+// `t3 workflow show --json` uses, so the canvas reads runner runs and T3 runs the same way.
+
+export type RunStatus = "running" | "waiting" | "paused" | "completed" | "stopped" | "cancelled";
+export type StepStatus = "running" | "completed" | "failed";
+
+/** What a Human step asks; T3 sends choices as plain values, the server folds in their descriptions. */
+export type AskRequest = { title?: string; choices?: ({ value: string; description?: string; requireReason?: boolean } | string)[]; data?: { message?: string } };
+
+export type RunStep = {
+  name: string;
+  kind: "step" | "agent" | "ask" | "wait";
+  status: StepStatus;
+  attempts: number;
+  detail: string | null;
+  threadId: string | null;
+  result: unknown;
+  startedAt: string;
+  endedAt: string | null;
+  request?: AskRequest;
+};
+
+export type RunDetail = {
+  run: {
+    runId: string;
+    workflow: string;
+    version: number;
+    title: string;
+    status: RunStatus;
+    detail: string | null;
+    result: unknown;
+    parentRunId: string | null;
+    parentStep: string | null;
+    input?: Record<string, unknown> | null;
+    engine?: "runner";
+    startedAt: string;
+    updatedAt: string;
+    endedAt: string | null;
+  };
+  steps: RunStep[];
+};
+
+/** A file, PR or work item an agent made during a run. */
+export type Produced = { target: string; step: string; how: string };
+
+/** A run as `GET /api/runs/<id>` serves it to the canvas: the record plus where it came from and what it led to. */
+export type RunView = RunDetail & {
+  source: "sim" | "t3";
+  flowId: string;
+  children: { runId: string; step: string }[];
+  produced?: Produced[];
+  retry?: { childRunId: string; input: Record<string, string>; worktree: string | null } | null;
+  retryOf?: string | null;
+  retries?: string[];
+};
+
+/** Running or waiting on a person: the run is still being worked on. */
+export const isActiveRun = (status: string) => status === "running" || status === "waiting";
+
+/** Not ended yet: active, or paused and able to resume. */
+export const isOpenRun = (status: string) => isActiveRun(status) || status === "paused";

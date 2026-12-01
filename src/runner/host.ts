@@ -6,44 +6,12 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
 import { nodeIdOfStep } from "../model/flow.ts";
-
-type Step = {
-  name: string;
-  kind: "step" | "agent" | "ask" | "wait";
-  status: "running" | "completed" | "failed";
-  attempts: number;
-  detail: string | null;
-  threadId: string | null;
-  result: unknown;
-  startedAt: string;
-  endedAt: string | null;
-  request?: unknown;
-};
-
-export type RunDetail = {
-  run: {
-    runId: string;
-    workflow: string;
-    version: number;
-    title: string;
-    status: "running" | "waiting" | "paused" | "completed" | "stopped" | "cancelled";
-    detail: string | null;
-    result: unknown;
-    parentRunId: string | null;
-    parentStep: string | null;
-    input?: unknown;
-    engine?: "runner";
-    startedAt: string;
-    updatedAt: string;
-    endedAt: string | null;
-  };
-  steps: Step[];
-};
+import type { RunDetail, RunStep } from "../model/run.ts";
 
 type LogEvent =
   | { at: string; event: "run_started"; run: RunDetail["run"] }
   | { at: string; event: "run_resumed" }
-  | { at: string; event: "step_started"; step: string; kind: Step["kind"] }
+  | { at: string; event: "step_started"; step: string; kind: RunStep["kind"] }
   | { at: string; event: string; step?: string; set: Record<string, unknown> };
 
 /** One visit of an agent step, after it got a slot. */
@@ -154,7 +122,7 @@ export function openJournal(dir: string) {
 }
 
 /** Runs `work` once per run under `name`; a replay returns the journaled result. */
-const journaled = <A>(name: string, kind: Step["kind"], work: (run: RunState) => Effect.Effect<A, unknown>) =>
+const journaled = <A>(name: string, kind: RunStep["kind"], work: (run: RunState) => Effect.Effect<A, unknown>) =>
   Effect.gen(function* () {
     const run = yield* CurrentRun;
     const done = run.detail.steps.find((s) => s.name === name);

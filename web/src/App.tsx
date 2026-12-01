@@ -12,7 +12,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, FlowNode, NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
-import { api, watchRun, type PullRequest, type RunDetail, type RunSummary, type ProjectDefaults, type Settings, type Ticket, type Usage } from "./api.ts";
+import { isActiveRun, type RunView } from "../../src/model/run.ts";
+import { api, watchRun, type PullRequest, type RunSummary, type ProjectDefaults, type Settings, type Ticket, type Usage } from "./api.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
 import { autoLayout } from "./layout.ts";
@@ -826,7 +827,7 @@ function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf
 }
 
 function RunView({ runId, library, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
-  const [detail, setDetail] = useState<RunDetail>();
+  const [detail, setDetail] = useState<RunView>();
   const [implementing, setImplementing] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -850,7 +851,7 @@ function RunView({ runId, library, settings, go }: { runId: string; library: Map
   if (!detail || !flow) return <div className="home muted">Loading run…</div>;
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const chain = library.get("implement-chain");
-  const rerun = !detail.run.parentRunId && detail.run.input && !["running", "waiting"].includes(detail.run.status)
+  const rerun = !detail.run.parentRunId && detail.run.input && !isActiveRun(detail.run.status)
     ? Object.fromEntries(flow.inputs.filter((i) => detail.run.input?.[i.id] != null).map((i) => [i.id, String(detail.run.input![i.id])]))
     : undefined;
   const plan = result?.ending === "planned" ? /\/\S+\/plan\.md/.exec(result.message ?? "")?.[0] : undefined;

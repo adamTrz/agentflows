@@ -5,7 +5,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { join } from "node:path";
 import { Effect } from "effect";
 import { hashOf } from "../compiler/compile.ts";
-import { alive, loadWorkflowFile, openJournal, readRun, runDefinition, type AgentBackend, type RunDetail } from "./host.ts";
+import { isActiveRun, type RunDetail } from "../model/run.ts";
+import { alive, loadWorkflowFile, openJournal, readRun, runDefinition, type AgentBackend } from "./host.ts";
 
 const CLI = new URL("../cli.ts", import.meta.url).pathname;
 
@@ -99,6 +100,6 @@ export function orphans(runsDir: string): string[] {
     const dir = join(runsDir, id);
     if (id.includes(".") || !existsSync(join(dir, "start.json"))) return false;
     const run = readRun(dir)?.run;
-    return !!run && !run.endedAt && ["running", "waiting"].includes(run.status) && !lockHolder(dir);
+    return !!run && !run.endedAt && isActiveRun(run.status) && !lockHolder(dir);
   });
 }
