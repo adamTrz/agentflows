@@ -1,7 +1,7 @@
 import { Marked } from "marked";
 import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Exit, Flow, FlowNode } from "../../src/model/flow.ts";
+import { nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { api, type RunDetail, type RunStep } from "./api.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
@@ -462,7 +462,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
         <h3>Steps</h3>
         <ol className="timeline">
           {detail.steps.map((s) => {
-            const node = flow.nodes.find((n) => n.id === s.name.split(/[@#]/)[0]);
+            const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
             const visit = s.name.match(/#(\d+)$/)?.[1];
             const exit = node && exitOfStep(node, s);
             return (
@@ -481,7 +481,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
     );
   }
   const run = runs.get(selected.id);
-  const child = detail.children.find((c) => c.step.split(/[@#]/)[0] === selected.id);
+  const child = detail.children.find((c) => nodeIdOfStep(c.step) === selected.id);
   return (
     <div className="inspector">
       <h2>

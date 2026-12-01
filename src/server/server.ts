@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, loadLibrary, workflowName } from "../compiler/compile.ts";
-import type { Flow } from "../model/flow.ts";
+import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { answerQuestion, readRun, type RunDetail } from "../runner/host.ts";
 import { cancelRun, orphans, spawnRunner } from "../runner/runner.ts";
@@ -227,7 +227,7 @@ export function startServer(opts: ServerOptions) {
   const retryOf = async (detail: { run: { status: string; parentRunId: string | null }; children?: { runId: string; step: string }[]; flowId: string }) => {
     if (detail.run.parentRunId || ["running", "waiting", "paused"].includes(detail.run.status)) return null;
     const parent = library().get(detail.flowId);
-    const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === c.step.split(/[@#/]/)[0]));
+    const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === nodeIdOfStep(c.step)));
     if (!child) return null;
     const kid = await (isSim(child.runId) ? Promise.resolve(simDetail(child.runId)) : t3Detail(child.runId)).catch(() => null);
     if (!kid || ["running", "waiting", "paused"].includes(kid.run.status) || (kid.run.result as { ending?: string } | null)?.ending === "ship-approved") return null;
@@ -302,7 +302,7 @@ export function startServer(opts: ServerOptions) {
       for (const s of detail.steps)
         if (s.kind === "agent" && s.status === "running" && Date.now() - Date.parse(s.startedAt) > STUCK_MS && !stuck.has(s.name)) {
           stuck.add(s.name);
-          notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === s.name.split(/[@#]/)[0])?.name ?? s.name}" has not finished in 30 minutes.`, runId);
+          notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name}" has not finished in 30 minutes.`, runId);
         }
       for (const c of detail.children ?? [])
         if (!kids.has(c.runId)) kids.add(c.runId), watchRun(c.runId, flow, sim, true);
@@ -511,7 +511,7 @@ export function startServer(opts: ServerOptions) {
           const flow = lib.get(flowId);
           const nodeName = (id: string) => flow?.nodes.find((n) => n.id === id)?.name ?? id;
           const ending = r.result?.ending;
-          const at = r.detail && flow?.nodes.find((n) => n.id === String(r.detail).split(" ").pop()!.split(/[@#]/)[0]);
+          const at = r.detail && flow?.nodes.find((n) => n.id === nodeIdOfStep(String(r.detail).split(" ").pop()!));
           const outcome = ending ? nodeName(ending) : at ? `${at.kind === "human" ? "Needs you" : "At"}: ${at.name}` : (r.detail ?? null);
           const runId = r.runId ?? r.id;
           const input = (source === "sim" ? r.input : inputs.get(runId)) as Record<string, unknown> | undefined;

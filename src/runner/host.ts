@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlink
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
+import { nodeIdOfStep } from "../model/flow.ts";
 
 type Step = {
   name: string;
@@ -244,7 +245,7 @@ export function makeHost(registry: Definition[]) {
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
             // The clock starts once the step has a slot.
             const limit = (options.timeout ?? AGENT_TIMEOUT) as Duration.Input;
-            const answer = yield* Effect.timeoutOption(run.backend.agent({ runId: run.detail.run.runId, name, nodeId: name.split(/[@#]/)[0], options }), limit);
+            const answer = yield* Effect.timeoutOption(run.backend.agent({ runId: run.detail.run.runId, name, nodeId: nodeIdOfStep(name), options }), limit);
             if (Option.isNone(answer)) return yield* Effect.fail(new Error(`timed out after ${limit}`));
             run.emit({ event: "step_updated", step: name, set: { threadId: answer.value.thread } });
             const { exit, message } = answer.value;

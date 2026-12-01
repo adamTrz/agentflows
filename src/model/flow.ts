@@ -124,7 +124,7 @@ export function joinSources(flow: Flow, joinId: string): string[] {
   return [...new Set(flow.edges.filter((e) => e.to === joinId).map((e) => e.from))];
 }
 
-/** The node a journaled step name belongs to: `review@1.0#2` -> `review`. */
+/** The node a journaled step name belongs to: `review@1.0#2` -> `review`, and T3's invoke launch `implement/start` -> `implement`. */
 export function nodeIdOfStep(stepName: string): string {
-  return stepName.split(/[@#]/)[0];
+  return stepName.split(/[@#/]/)[0];
 }
