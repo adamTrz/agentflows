@@ -16,12 +16,12 @@ GitHub Issues on adamTrz/agentflows, via `gh`. See `docs/agents/issue-tracker.md
 
 ### Triage labels
 
-The five default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+The five default triage labels. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context: `CONTEXT.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
+Single-context: `CONTEXT.md`, `docs/adr/` and `DECISIONS.md` at the root. See `docs/agents/domain.md`.
 
 ### Workflow
 
-Every change goes tickets → `/implement` → `/code-review` → `/pr` body → PR; read `docs/agents/workflow.md` before starting work or opening a PR.
+Ticket-to-PR pipeline, PR scoping and stacking: read `docs/agents/workflow.md` before starting a ticket or opening a PR.
