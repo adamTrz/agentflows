@@ -7,13 +7,15 @@ import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
-import { liveT3Home, startServer } from "./server/server.ts";
+import { liveT3Home, refuseOverOpenRuns, replacesChanged, startServer } from "./server/server.ts";
+import { t3Command, t3Runs } from "./server/t3-runs.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const USAGE = `agentflows <command>
 
   check [flow]                    structural validation and readiness for one or all flows
-  compile <flow> [--out file]     print or write the generated T3 workflow file
+  compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
+                                  will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (sims/<flow>.sim.json answers agents)
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   run <run> [--runs dir]          run or resume a run on the Flows runner (the server starts this)
@@ -49,9 +51,19 @@ try {
       break;
     }
     case "compile": {
-      const out = compileFlow(rest[0], library());
+      const lib = library();
+      const out = compileFlow(rest[0], lib);
       if (values.out) {
         if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
+        const installed = existsSync(values.out) ? readFileSync(values.out, "utf8") : "";
+        if (replacesChanged(installed, out.hash) && !values.force) {
+          const t3Cli = process.env.AGENTFLOWS_T3_CLI?.split(" ") ?? null;
+          const t3 = t3Command(t3Cli);
+          const adapter = t3Runs({ cli: t3, connected: () => true, runInputs: () => new Map(), logDir: join(root, ".runs", "t3") });
+          const list = async () => (await adapter.list()).runs.map((r) => ({ ...r, source: "t3" as const }));
+          const reachable = t3Cli ? () => t3(["workflow", "list", "--json"]).then(() => true, () => false) : undefined;
+          await refuseOverOpenRuns(lib.get(rest[0])!, { reachable, list: t3Cli ? list : async () => [] }, "run again with --force");
+        }
         writeFileSync(values.out, out.source);
         console.log(`wrote ${values.out} (hash ${out.hash})`);
       } else process.stdout.write(out.source);

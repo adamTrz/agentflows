@@ -17,9 +17,10 @@ process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
 const repo = new URL("..", import.meta.url).pathname;
 
 /** Starts the server on the given adapters and returns a JSON client for it. */
-async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null }: { workflowsDir?: string | null; t3Cli?: string[] | null } = {}) {
+async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null, flowFiles = {} }: { workflowsDir?: string | null; t3Cli?: string[] | null; flowFiles?: Record<string, string> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "flows-root-"));
   cpSync(join(repo, "flows"), join(root, "flows"), { recursive: true });
+  for (const [name, text] of Object.entries(flowFiles)) writeFileSync(join(root, "flows", name), text);
   const notes: { title: string; text: string; runId: string }[] = [];
   const notify = (title: string, text: string, runId: string) => void notes.push({ title, text, runId });
   const server = startServer({ root, port: 0, workflowsDir, t3Cli, runAdapters, notify });
@@ -181,4 +182,25 @@ test("installing a changed flow while the T3 CLI does not answer fails, since it
   assert.equal(refused.status, 409);
   assert.match(refused.data.error!, /^T3 is not answering, so Flows cannot check Investigate and decide for open runs/);
   assert.equal((await install({ force: true })).status, 200);
+});
+
+test("installing a changed flow fails once the T3 CLI stops answering, even when it answered at start", async (t) => {
+  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
+  const down = join(mkdtempSync(join(tmpdir(), "flows-t3down-")), "down");
+  const { call, root } = await serve(t, undefined, { workflowsDir, t3Cli: [process.execPath, join(repo, "test", "fake-t3.ts"), "--down-if", down] });
+  const install = () => call<{ error?: string }>("POST", "/api/flows/investigate-and-decide/install");
+  assert.equal((await install()).status, 200);
+  editFlow(root);
+  assert.match((await install()).data.error!, /^Investigate and decide has an open run on T3/);
+  writeFileSync(down, "");
+  const refused = await install();
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error!, /^T3 is not answering, so Flows cannot check Investigate and decide for open runs/);
+});
+
+test("a flow file that does not parse leaves the server up instead of crashing it on start", async (t) => {
+  const { call, notes } = await serve(t, [memoryRuns("t3", [structuredClone(asking)]).adapter], { flowFiles: { "half-edited.flow.json": "{ half-edited" } });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await call("GET", "/api/settings")).status, 200);
+  assert.deepEqual(notes, []);
 });
