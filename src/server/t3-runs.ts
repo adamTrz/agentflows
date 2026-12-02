@@ -1,4 +1,5 @@
 // Run-source adapter for runs on T3's Workflows engine, read and driven through the `t3` CLI.
+import { execFile } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { RunDetail } from "../model/run.ts";
@@ -14,6 +15,17 @@ export type T3Deps = {
   /** Where the local log of what a canvas saw goes: `<logDir>/<runId>/log.jsonl`. */
   logDir: string;
 };
+
+/** Runs `t3 <args>` through the configured CLI (e.g. ["node", "/path/bin.mjs"]) and resolves with its stdout. */
+export const t3Command =
+  (cli: string[] | null) =>
+  (args: string[]) =>
+    new Promise<string>((resolveRun, reject) => {
+      if (!cli) return reject(new Error("T3 CLI not configured (set AGENTFLOWS_T3_CLI)"));
+      execFile(cli[0], [...cli.slice(1), ...args], { timeout: 30000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) =>
+        err ? reject(new Error(`t3 ${args.join(" ")}: ${stderr || err.message}`.slice(0, 2000))) : resolveRun(stdout),
+      );
+    });
 
 export function t3Runs(t3: T3Deps): RunAdapter {
   const json = async (args: string[]) => JSON.parse(await t3.cli(args));

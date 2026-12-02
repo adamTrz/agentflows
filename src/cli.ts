@@ -7,17 +7,21 @@ import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
-import { liveT3Home, startServer } from "./server/server.ts";
+import { liveT3Home, refuseOverOpenRuns, replacesChanged, startServer } from "./server/server.ts";
+import { t3Command, t3Runs } from "./server/t3-runs.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const USAGE = `agentflows <command>
 
   check [flow]                    structural validation and readiness for one or all flows
-  compile <flow> [--out file]     print or write the generated T3 workflow file
+  compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
+                                  will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (sims/<flow>.sim.json answers agents)
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   run <run> [--runs dir]          run or resume a run on the Flows runner (the server starts this)
   serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>
+  install <flow> [--force] [--port 4747]   install a flow into T3 through the running server; refuses while
+                                  a changed flow has open T3 runs, which installing would retire, unless --force
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
 
 Environment: T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
@@ -25,10 +29,11 @@ AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, "run-id": { type: "string" }, runs: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" } },
 });
-const [command, ...rest] = positionals;
+const [command, ...rest] = values.help ? [] : positionals;
 const library = () => loadLibrary(join(root, "flows"));
+const server = `http://127.0.0.1:${values.port ?? 4747}`;
 
 try {
   switch (command) {
@@ -46,9 +51,19 @@ try {
       break;
     }
     case "compile": {
-      const out = compileFlow(rest[0], library());
+      const lib = library();
+      const out = compileFlow(rest[0], lib);
       if (values.out) {
         if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
+        const installed = existsSync(values.out) ? readFileSync(values.out, "utf8") : "";
+        if (replacesChanged(installed, out.hash) && !values.force) {
+          const t3Cli = process.env.AGENTFLOWS_T3_CLI?.split(" ") ?? null;
+          const t3 = t3Command(t3Cli);
+          const adapter = t3Runs({ cli: t3, connected: () => true, runInputs: () => new Map(), logDir: join(root, ".runs", "t3") });
+          const list = async () => (await adapter.list()).runs.map((r) => ({ ...r, source: "t3" as const }));
+          const reachable = t3Cli ? () => t3(["workflow", "list", "--json"]).then(() => true, () => false) : undefined;
+          await refuseOverOpenRuns(lib.get(rest[0])!, { reachable, list: t3Cli ? list : async () => [] }, "run again with --force");
+        }
         writeFileSync(values.out, out.source);
         console.log(`wrote ${values.out} (hash ${out.hash})`);
       } else process.stdout.write(out.source);
@@ -85,8 +100,16 @@ try {
       console.log(`agentflows on http://127.0.0.1:${port}`);
       break;
     }
+    case "install": {
+      if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
+      const res = await fetch(`${server}/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", body: JSON.stringify({ force: values.force === true }) });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error);
+      console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
+      break;
+    }
     case "wait": {
-      const url = `http://127.0.0.1:${values.port ?? 4747}/api/runs`;
+      const url = `${server}/api/runs`;
       for (;;) {
         const runs: RunSummary[] = await (await fetch(url)).json();
         const run = runs.find((r) => r.runId === rest[0]);

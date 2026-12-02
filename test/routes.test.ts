@@ -1,7 +1,7 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,13 +12,18 @@ import { startServer } from "../src/server/server.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
+// The T3 adapter reads T3's database for run inputs; this keeps it off the real one.
+process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
 const repo = new URL("..", import.meta.url).pathname;
 
 /** Starts the server on the given adapters and returns a JSON client for it. */
-async function serve(t: test.TestContext, runAdapters: RunAdapter[]) {
+async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null, flowFiles = {} }: { workflowsDir?: string | null; t3Cli?: string[] | null; flowFiles?: Record<string, string> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "flows-root-"));
   cpSync(join(repo, "flows"), join(root, "flows"), { recursive: true });
-  const server = startServer({ root, port: 0, workflowsDir: null, t3Cli: null, runAdapters });
+  for (const [name, text] of Object.entries(flowFiles)) writeFileSync(join(root, "flows", name), text);
+  const notes: { title: string; text: string; runId: string }[] = [];
+  const notify = (title: string, text: string, runId: string) => void notes.push({ title, text, runId });
+  const server = startServer({ root, port: 0, workflowsDir, t3Cli, runAdapters, notify });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -26,7 +31,15 @@ async function serve(t: test.TestContext, runAdapters: RunAdapter[]) {
     const res = await fetch(base + path, { method, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, data: (await res.json()) as T };
   };
-  return { call, root };
+  return { call, root, notes };
+}
+
+/** Resolves once `check` passes, polling every 20ms; fails after `ms`. */
+async function until(check: () => boolean, ms = 2000) {
+  for (const end = Date.now() + ms; !check(); ) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 20));
+  }
 }
 
 const asking = memoryRun({ runId: "ask-1", status: "waiting", detail: "question answer", input: { project: "/repo", ticket: "Fix the login button" } }, [
@@ -94,4 +107,100 @@ test("a T3 run is stuck when its adapter says the child it waits on has ended", 
   const { call } = await serve(t, [memoryRuns("t3", [waiting], ["parent-1/implement/start"]).adapter]);
   const { data } = await call<RunSummary[]>("GET", "/api/runs");
   assert.deepEqual(data.map((r) => [r.runId, r.stuck, r.outcome]), [["parent-1", true, "At: Implement chain"]]);
+});
+
+test("a run still open when the server starts is watched again: it notifies when it needs you and when it ends", async (t) => {
+  const open = structuredClone(asking);
+  const { notes } = await serve(t, [memoryRuns("t3", [open]).adapter]);
+  await until(() => notes.length === 1);
+  assert.deepEqual(notes[0], { title: "Investigate and decide needs you", text: "Worth fixing?", runId: "ask-1" });
+  Object.assign(open.run, { status: "completed", detail: "Answered", endedAt: "2026-12-01T11:00:00.000Z" });
+  await until(() => notes.length === 2);
+  assert.deepEqual(notes[1], { title: "Investigate and decide completed", text: "Answered", runId: "ask-1" });
+});
+
+test("a T3 run still open when the server starts is watched again once the T3 CLI answers, however late", async (t) => {
+  const { notes } = await serve(t, undefined, { t3Cli: [process.execPath, join(repo, "test", "fake-t3.ts")] });
+  await until(() => notes.length === 1, 8000);
+  assert.deepEqual(notes[0], { title: "Investigate and decide needs you", text: "Worth fixing?", runId: "t3-ask-1" });
+});
+
+/** Changes what the investigate-and-decide flow does, so installing it again would replace the installed file. */
+function editFlow(root: string) {
+  const file = join(root, "flows", "investigate-and-decide.flow.json");
+  const flow = JSON.parse(readFileSync(file, "utf8"));
+  flow.description = `${flow.description ?? ""} Edited.`;
+  writeFileSync(file, JSON.stringify(flow, null, 2));
+}
+
+test("installing a changed flow while it has open T3 runs fails and leaves the installed file alone", async (t) => {
+  const t3Runs: ReturnType<typeof memoryRun>[] = [];
+  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
+  const { call, root } = await serve(t, [memoryRuns("t3", t3Runs).adapter], { workflowsDir });
+  const install = (body?: object) => call<{ error?: string; version?: number }>("POST", "/api/flows/investigate-and-decide/install", body);
+  assert.equal((await install()).status, 200);
+  const installed = readFileSync(join(workflowsDir, "flow-investigate-and-decide.ts"), "utf8");
+  t3Runs.push(structuredClone(asking), memoryRun({ runId: "other-1", workflow: "flow-other" }), ended);
+  editFlow(root);
+  assert.deepEqual(await install(), {
+    status: 409,
+    data: { error: `Investigate and decide has an open run on T3 ("Fix the login button"). Installing the changed flow would retire it. Wait for it to end, or force the install from the CLI (agentflows install investigate-and-decide --force).` },
+  });
+  assert.equal(readFileSync(join(workflowsDir, "flow-investigate-and-decide.ts"), "utf8"), installed);
+});
+
+test("force installs a changed flow over its open T3 runs, and an unchanged flow installs without it", async (t) => {
+  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
+  const { call, root } = await serve(t, [memoryRuns("t3", [asking]).adapter], { workflowsDir });
+  const install = (body?: object) => call<{ error?: string; version?: number }>("POST", "/api/flows/investigate-and-decide/install", body);
+  const first = await install();
+  assert.equal(first.status, 200);
+  assert.deepEqual(await install(), first);
+  editFlow(root);
+  assert.equal((await install({ force: false })).status, 409);
+  const forced = await install({ force: true });
+  assert.deepEqual([forced.status, forced.data.version], [200, first.data.version! + 1]);
+});
+
+test("starting a T3 run installs the flow first, so it fails the same way while a changed flow has open runs", async (t) => {
+  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
+  const { call, root } = await serve(t, [memoryRuns("t3", [asking]).adapter], { workflowsDir });
+  assert.equal((await call("POST", "/api/flows/investigate-and-decide/install")).status, 200);
+  editFlow(root);
+  const start = await call<{ error: string }>("POST", "/api/flows/investigate-and-decide/runs", { mode: "t3", input: { ticket: "Fix it", project: "/repo" } });
+  assert.equal(start.status, 409);
+  assert.match(start.data.error, /^Investigate and decide has an open run on T3 \("Fix the login button"\)/);
+});
+
+test("installing a changed flow while the T3 CLI does not answer fails, since its open runs cannot be checked", async (t) => {
+  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
+  const { call, root } = await serve(t, [memoryRuns("t3", []).adapter], { workflowsDir, t3Cli: ["false"] });
+  const install = (body?: object) => call<{ error?: string }>("POST", "/api/flows/investigate-and-decide/install", body);
+  assert.equal((await install()).status, 200);
+  editFlow(root);
+  const refused = await install();
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error!, /^T3 is not answering, so Flows cannot check Investigate and decide for open runs/);
+  assert.equal((await install({ force: true })).status, 200);
+});
+
+test("installing a changed flow fails once the T3 CLI stops answering, even when it answered at start", async (t) => {
+  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
+  const down = join(mkdtempSync(join(tmpdir(), "flows-t3down-")), "down");
+  const { call, root } = await serve(t, undefined, { workflowsDir, t3Cli: [process.execPath, join(repo, "test", "fake-t3.ts"), "--down-if", down] });
+  const install = () => call<{ error?: string }>("POST", "/api/flows/investigate-and-decide/install");
+  assert.equal((await install()).status, 200);
+  editFlow(root);
+  assert.match((await install()).data.error!, /^Investigate and decide has an open run on T3/);
+  writeFileSync(down, "");
+  const refused = await install();
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error!, /^T3 is not answering, so Flows cannot check Investigate and decide for open runs/);
+});
+
+test("a flow file that does not parse leaves the server up instead of crashing it on start", async (t) => {
+  const { call, notes } = await serve(t, [memoryRuns("t3", [structuredClone(asking)]).adapter], { flowFiles: { "half-edited.flow.json": "{ half-edited" } });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await call("GET", "/api/settings")).status, 200);
+  assert.deepEqual(notes, []);
 });

@@ -120,11 +120,12 @@ A wire back to an earlier node is a loop. A condition counts its arrivals per ru
 
 - Checkpoints are T3's journal (`workflow_steps` in T3's state DB). A run survives a T3 restart and resumes from the last completed step.
 - The Flows server appends a local log for every T3 run it watches: `.runs/t3/<runId>/log.jsonl` (status and step statuses on change).
+- The Flows server watches every open run for notifications. On start, after its first check of the T3 CLI, it watches the runs that are still open again. Every 30 seconds it looks for open runs it does not watch yet, and asks T3 again if it did not answer.
 - Simulated runs write `.runs/<runId>/run.json` (same shape as `t3 workflow show --json`) and `.runs/<runId>/log.jsonl` (`run_started`, `step_started`, `step_completed`, `step_failed`, `run_ended`). Rerunning with the same run id replays the journal.
 
 ### 5.8 Versions
 
-T3 replays runs by step name, so a changed body under the same version would corrupt open runs. The generated file carries a hash of the compiled behavior (layout excluded). Install compares it with the installed file and raises `version` when behavior changed. **Gap:** v1 overwrites the old version, so open runs of it show as "retired". The working version must keep earlier versions in the generated file while T3 reports unfinished runs of them (`t3 workflow list --json` filtered by workflow and version), as T3's own rules require.
+T3 replays runs by step name, so a changed body under the same version would corrupt open runs. The generated file carries a hash of the compiled behavior (layout excluded). Install compares it with the installed file and raises `version` when behavior changed. Overwriting the old version retires its open runs, so install refuses a changed flow while T3 has open runs of it, or cannot be asked, unless forced (`agentflows install <flow> --force`, or `force: true` in the request). The editor has no force option yet. Starting a T3 run installs first, and `compile <flow> --out <file>` over a changed file asks T3 itself (`AGENTFLOWS_T3_CLI`), both under the same rule. The check asks T3 each time, so a T3 that stopped after start refuses too. **Gap:** a forced install still overwrites the old version, so open runs of it show as "retired". The working version must keep earlier versions in the generated file while T3 reports unfinished runs of them (`t3 workflow list --json` filtered by workflow and version), as T3's own rules require.
 
 ## 6. Editor and run canvas
 
