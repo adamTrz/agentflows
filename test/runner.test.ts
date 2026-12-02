@@ -215,3 +215,15 @@ test("a command timeout takes the fail exit with a timed out line", async () => 
   assert.match(message, /exit code 1/);
   assert.match(message, /started\n\[timed out after 1 second\]$/);
 });
+
+test("a timed-out command ends even when a process that left its group holds the output pipe", { timeout: 15000 }, async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const pid = join(runsDir, "pid");
+  const leave = `require("fs").writeFileSync(${JSON.stringify(pid)}, String(require("child_process").spawn("sleep", ["300"], { detached: true, stdio: "inherit" }).pid))`;
+  const flow = flowOf("escape", ["cmd"], [command("cmd", `node -e '${leave}'; sleep 60`, { timeout: "1 second" }), { id: "end", kind: "end", name: "End" }], [
+    ["cmd", "pass", "end"], ["cmd", "fail", "end"],
+  ]);
+  const detail = await simulate("escape", lib(flow), {}, script({}), runsDir, "escape");
+  process.kill(Number(readFileSync(pid, "utf8")), "SIGKILL");
+  assert.match((detail.run.result as { message: string }).message, /exit code 1\n\n\[timed out after 1 second\]$/);
+});

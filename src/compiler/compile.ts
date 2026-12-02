@@ -14,25 +14,35 @@ const RUNNER_SHELL = `const runShell = (signal, command, cwd, timeout = "30 minu
     const child = spawn("/bin/sh", ["-c", command], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => (stdout = (stdout + d).slice(-8000)));
-    child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-8000)));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout = (stdout + d).slice(-8000)));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr = (stderr + d).slice(-8000)));
     const kill = () => {
       try {
         if (child.pid) process.kill(-child.pid, "SIGKILL");
       } catch {}
     };
     let timedOut = false;
-    const timer = setTimeout(() => ((timedOut = true), kill()), Duration.toMillis(timeout));
+    let timer;
+    const arm = (left) => (timer = setTimeout(() => (left > 2 ** 31 - 1 ? arm(left - (2 ** 31 - 1)) : ((timedOut = true), kill())), Math.min(left, 2 ** 31 - 1)));
+    arm(Duration.toMillis(timeout));
     signal.addEventListener("abort", kill, { once: true });
+    if (signal.aborted) kill();
+    let ended = false;
     const done = (code) => {
+      if (ended) return;
+      ended = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", kill);
+      child.stdout.destroy();
+      child.stderr.destroy();
       const output = \`\${stdout}\${stderr}\`.slice(-8000);
       const line = \`[timed out after \${timeout}]\`;
       resolve(timedOut ? { code: 1, output: output && !output.endsWith("\\n") ? \`\${output}\\n\${line}\` : output + line } : { code, output });
     };
     child.on("error", (e) => ((stderr += e.message), done(1)));
     child.on("close", (code) => done(code ?? 1));
+    // A process that left the group can hold the pipes open, so a killed command ends when the shell exits.
+    child.on("exit", () => timedOut && done(1));
   });
 
 `;
