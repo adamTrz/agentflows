@@ -2,22 +2,18 @@
 // Every change is an event appended to .runs/<runId>/log.jsonl (the record) and folded into run.json
 // (a cache in the shape `t3 workflow show --json` uses, which keeps the canvas identical for T3 and runner runs).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
 import { nodeIdOfStep } from "../model/flow.ts";
 import type { RunDetail, RunStep } from "../model/run.ts";
+import { runSession, type AgentBackend, type DecodeOutput } from "./agent.ts";
 
 type LogEvent =
   | { at: string; event: "run_started"; run: RunDetail["run"] }
   | { at: string; event: "run_resumed" }
   | { at: string; event: "step_started"; step: string; kind: RunStep["kind"] }
   | { at: string; event: string; step?: string; set: Record<string, unknown> };
-
-/** One visit of an agent step, after it got a slot. */
-export type AgentBackend = {
-  agent: (call: { runId: string; name: string; nodeId: string; options: Record<string, unknown> }) => Effect.Effect<{ exit: string; message: string; thread: string }, unknown>;
-};
 
 class StopSignal {
   readonly _tag = "StopSignal";
@@ -211,14 +207,38 @@ export function makeHost(registry: Definition[]) {
           Effect.gen(function* () {
             yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: "Queued" } }));
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
-            // The clock starts once the step has a slot.
+            // The clock starts once the step has a slot; correction prompts count against it.
             const limit = (options.timeout ?? AGENT_TIMEOUT) as Duration.Input;
-            const answer = yield* Effect.timeoutOption(run.backend.agent({ runId: run.detail.run.runId, name, nodeId: nodeIdOfStep(name), options }), limit);
+            const decodeOutput: DecodeOutput = (output) => {
+              if (!options.returns) return { ok: true, value: output };
+              try {
+                return { ok: true, value: decode(options.returns, output) };
+              } catch (e) {
+                return { ok: false, misfit: (e as Error).message };
+              }
+            };
+            const transcript = join(run.dir, "steps", `${name.replace(/[^\w@#.-]/g, "_")}.jsonl`);
+            mkdirSync(dirname(transcript), { recursive: true });
+            const session = runSession(
+              run.backend,
+              {
+                runId: run.detail.run.runId,
+                step: name,
+                nodeId: nodeIdOfStep(name),
+                ...(typeof options.thread === "string" ? { resume: options.thread } : {}),
+                options,
+                ...(options.returns ? { outputSchema: Schema.toJsonSchemaDocument(options.returns as Schema.Top).schema } : {}),
+              },
+              String(options.brief),
+              decodeOutput,
+              {
+                opened: (sessionId) => run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } }),
+                update: (update) => appendFileSync(transcript, JSON.stringify({ at: now(), ...update }) + "\n"),
+              },
+            );
+            const answer = yield* Effect.timeoutOption(session, limit);
             if (Option.isNone(answer)) return yield* Effect.fail(new Error(`timed out after ${limit}`));
-            run.emit({ event: "step_updated", step: name, set: { threadId: answer.value.thread } });
-            const { exit, message } = answer.value;
-            const value = options.returns ? decode(options.returns, { exit, message }) : message;
-            return { value, thread: answer.value.thread };
+            return answer.value;
           }),
         ),
       );

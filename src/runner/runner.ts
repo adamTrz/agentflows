@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { hashOf } from "../compiler/compile.ts";
 import { isActiveRun, type RunDetail } from "../model/run.ts";
-import { alive, loadWorkflowFile, openJournal, readRun, runDefinition, type AgentBackend } from "./host.ts";
+import type { AgentBackend } from "./agent.ts";
+import { alive, loadWorkflowFile, openJournal, readRun, runDefinition } from "./host.ts";
 
 const CLI = new URL("../cli.ts", import.meta.url).pathname;
 
