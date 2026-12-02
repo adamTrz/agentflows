@@ -46,3 +46,11 @@ node src/cli.ts serve [--port 4747]
 ```
 
 Every command takes `--root <folder>`.
+
+## Releases
+
+Commits on `main` follow conventional commits. release-please keeps a release PR open; merging it publishes to npm from `.github/workflows/release.yml`.
+
+## License
+
+MIT

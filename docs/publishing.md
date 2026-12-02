@@ -74,9 +74,11 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 ## 6. Release plan
 
 1. Code (needs approval): split root (section 0), compile step, `files`/`bin`, `init`, rename. Owner decides name and minimum Node.
-2. **Owner**: create the public GitHub repo, add a LICENSE (owner's choice), set `repository.url`.
-3. **Owner**: create or log into an npm account; reserve the name with a first `0.1.0` publish (trusted publishing setup may need the package to exist first; not verified).
-4. **Owner**: on npmjs.com, add the trusted publisher (owner, repo, `release.yml`).
-5. Add release-please and `release.yml`; merge the first release PR to publish `0.2.0` from CI.
+2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
+3. **Owner**: create or log into an npm account with 2FA; reserve the name with a first `0.1.0` publish. The trusted publisher needs the package to exist first (`npm help trust`).
+4. **Owner**: add the trusted publisher (`npm trust github agentflows --repo adamTrz/agentflows --file release.yml --allow-publish`) and allow GitHub Actions to create pull requests.
+5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify` and `npm pack --dry-run` on every PR and push to main. **Owner**: merge the first release PR to publish `0.2.0` from CI.
+
+`scripts/release-setup.sh` walks the owner through steps 3 and 4 and opens the first release PR. Delete it after the first CI release.
 6. Smoke test on a clean machine: `npx agentflows init`, `serve`, a sim run.
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
