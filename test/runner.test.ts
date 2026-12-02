@@ -4,8 +4,9 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Flow, FlowNode } from "../src/model/flow.ts";
-import { answerQuestion, readRun, type RunDetail } from "../src/runner/host.ts";
+import { nodeIdOfStep, type Flow, type FlowNode } from "../src/model/flow.ts";
+import { answerQuestion, readRun } from "../src/runner/host.ts";
+import type { RunDetail } from "../src/model/run.ts";
 import { cancelRun, lockHolder, orphans, spawnRunner } from "../src/runner/runner.ts";
 import { simulate, startSim, type SimScript } from "../src/sim/run.ts";
 
@@ -168,6 +169,6 @@ test("at most 3 agent steps run at once; a fourth is queued until one ends", asy
   const queued = log.filter((e) => e.event === "step_queued");
   assert.equal(queued.length, 1);
   const opened = log.findIndex((e) => e.event === "step_updated" && e.step === queued[0].step && String(e.set.detail).startsWith("Do it."));
-  const firstDone = log.findIndex((e) => e.event === "step_completed" && ids.includes(e.step.split("@")[0]));
+  const firstDone = log.findIndex((e) => e.event === "step_completed" && ids.includes(nodeIdOfStep(e.step)));
   assert.ok(firstDone < opened, "the queued step opened only after another agent step finished");
 });

@@ -1,6 +1,6 @@
 import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
-import { exitsOf, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
-import type { RunDetail, RunStep } from "./api.ts";
+import { exitsOf, isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import type { RunStep, RunView } from "../../src/model/run.ts";
 
 export const START_ID = "__start";
 
@@ -38,12 +38,11 @@ export function exitOfStep(node: FlowNode, step: RunStep): string | undefined {
   }
 }
 
-export function nodeRuns(flow: Flow, detail: RunDetail | undefined): Map<string, NodeRun> {
+export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, NodeRun> {
   const runs = new Map<string, NodeRun>();
   if (!detail) return runs;
   for (const step of detail.steps) {
-    // T3 journals an invoke's launch as "<step>/start"; the step itself carries the status.
-    if (step.name.includes("/")) continue;
+    if (isLaunchStep(step.name)) continue;
     const id = nodeIdOfStep(step.name);
     if (!flow.nodes.some((n) => n.id === id)) continue;
     const entry = runs.get(id) ?? { status: "completed", visits: 0, steps: [] };
@@ -60,7 +59,7 @@ export function nodeRuns(flow: Flow, detail: RunDetail | undefined): Map<string,
 export function toReactFlow(
   flow: Flow,
   library: Map<string, Flow>,
-  opts: { issuesByNode?: Map<string, number>; detail?: RunDetail; selected?: string | null },
+  opts: { issuesByNode?: Map<string, number>; detail?: RunView; selected?: string | null },
 ): { nodes: RFNode[]; edges: RFEdge[] } {
   const runs = nodeRuns(flow, opts.detail);
   const taken = new Set<string>();

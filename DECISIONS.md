@@ -16,7 +16,7 @@ Each entry: the decision, the reason, and whether Adam has confirmed it (all unc
 
 ## D3. One generic graph walker embedded in each generated file, not structured code generation
 - Decision: the generated `.ts` file embeds the flow JSON plus a small interpreter (`src/runtime/interpreter.ts`) that walks the graph and calls `agent`, `ask`, `step`, `invoke` with deterministic step names.
-- Reason: flows contain cycles (correction loops), fan-out and joins; turning an arbitrary graph into structured `if`/`while` code is hard and fragile, while a walker is small and replay-safe because the engine journals every result and the walk is a pure function of the graph and journaled results. Step name = node id, plus `@<branch path>` inside parallel branches and `#<visit>` on revisits, so names are stable on replay even when branches finish in a different order. The canvas maps a step back to its node by the part before `@` or `#`.
+- Reason: flows contain cycles (correction loops), fan-out and joins; turning an arbitrary graph into structured `if`/`while` code is hard and fragile, while a walker is small and replay-safe because the engine journals every result and the walk is a pure function of the graph and journaled results. Step name = node id, plus `@<branch path>` inside parallel branches and `#<visit>` on revisits, so names are stable on replay even when branches finish in a different order. The canvas maps a step back to its node by the part before `@`, `#` or `/` (`nodeIdOfStep`; T3 journals an invoke's launch as `<step>/start`).
 - Unconfirmed.
 
 ## D4. A simulator runs the same generated file against a fake `T3`

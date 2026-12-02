@@ -1,9 +1,10 @@
 import { Marked } from "marked";
 import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Exit, Flow, FlowNode } from "../../src/model/flow.ts";
+import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
-import { api, type RunDetail, type RunStep } from "./api.ts";
+import { isOpenRun, type RunStep, type RunView } from "../../src/model/run.ts";
+import { api } from "./api.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { KIND_HINT, KIND_LABEL } from "./nodes.tsx";
 
@@ -311,7 +312,7 @@ export const duration = (from: string, to: string | null) => {
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 // T3 only says "cancelled" or gives a short error; say how long the step ran and why the run stopped.
-function stopNote(s: RunStep, run: RunDetail["run"]): string {
+function stopNote(s: RunStep, run: RunView["run"]): string {
   const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ?? "T3 gave no error"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
   const why = run.status === "cancelled" ? `\n\nThe run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
@@ -413,7 +414,7 @@ function Outputs({ paths }: { paths: string[] }) {
   );
 }
 
-export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow; detail: RunDetail; selected: FlowNode | null; onOpenRun: (id: string) => void }) {
+export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow; detail: RunView; selected: FlowNode | null; onOpenRun: (id: string) => void }) {
   const runs = nodeRuns(flow, detail);
   const open = detail.steps.filter((s) => s.kind === "ask" && s.status === "running");
   const result = detail.run.result as { ending?: string; message?: string } | null;
@@ -426,7 +427,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
   }, [endingName]);
   const produced = detail.produced ?? [];
   const mentioned = [...new Set(detail.steps.flatMap((s) => outputsIn(resultText(s))))].filter((p) => !produced.some((x) => x.target === p));
-  const running = ["running", "waiting", "paused"].includes(detail.run.status);
+  const running = isOpenRun(detail.run.status);
   const reportDialog = report && result?.message && <ReportDialog title={`${detail.run.title}: ${endingName}`} text={result.message} onClose={() => setReport(false)} />;
   if (!selected) {
     return (
@@ -436,7 +437,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
           <span className={`status status-${detail.run.status}`}>{detail.run.status}</span> <span className="muted small">{detail.source === "sim" ? "simulated run" : "T3 workflow run"} · {detail.run.runId}</span>
         </p>
         {detail.run.detail && <pre className="result">{detail.run.detail}</pre>}
-        {detail.source === "t3" && ["running", "waiting", "paused"].includes(detail.run.status) && <CancelRun runId={detail.run.runId} />}
+        {detail.source === "t3" && isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} />}
         {open.map((s) => (
           <AskCard key={s.name} runId={detail.run.runId} step={s} />
         ))}
@@ -461,8 +462,8 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
         )}
         <h3>Steps</h3>
         <ol className="timeline">
-          {detail.steps.map((s) => {
-            const node = flow.nodes.find((n) => n.id === s.name.split(/[@#]/)[0]);
+          {detail.steps.filter((s) => !isLaunchStep(s.name)).map((s) => {
+            const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
             const visit = s.name.match(/#(\d+)$/)?.[1];
             const exit = node && exitOfStep(node, s);
             return (
@@ -481,7 +482,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
     );
   }
   const run = runs.get(selected.id);
-  const child = detail.children.find((c) => c.step.split(/[@#]/)[0] === selected.id);
+  const child = detail.children.find((c) => nodeIdOfStep(c.step) === selected.id);
   return (
     <div className="inspector">
       <h2>

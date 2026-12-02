@@ -1,33 +1,7 @@
 import type { Flow } from "../../src/model/flow.ts";
+import type { PullRequest, RunSummary, RunView, Ticket } from "../../src/model/run.ts";
 import type { Issue } from "../../src/model/validate.ts";
 
-export type StepStatus = "running" | "completed" | "failed";
-export type RunStep = {
-  name: string;
-  kind: string;
-  status: StepStatus;
-  attempts: number;
-  detail: string | null;
-  threadId: string | null;
-  result: unknown;
-  startedAt: string;
-  endedAt: string | null;
-  request?: { title?: string; choices?: ({ value: string; description?: string; requireReason?: boolean } | string)[]; data?: { message?: string } };
-};
-export type RunDetail = {
-  run: { runId: string; workflow: string; title: string; status: string; detail: string | null; result: unknown; parentRunId: string | null; parentStep: string | null; input?: Record<string, unknown> | null; startedAt: string; endedAt: string | null };
-  steps: RunStep[];
-  retry?: { childRunId: string; input: Record<string, string>; worktree: string | null } | null;
-  retryOf?: string | null;
-  retries?: string[];
-  source: "sim" | "t3";
-  flowId: string;
-  children: { runId: string; step: string }[];
-  produced?: { target: string; step: string; how: string }[];
-};
-export type PullRequest = { number: string; url: string | null };
-export type Ticket = { id: string; url: string | null };
-export type RunSummary = { runId: string; flowId: string; flowName: string; subject: string; project: string | null; pr: PullRequest | null; ticket: Ticket | null; produced: number | null; status: string; outcome: string | null; stuck: boolean; source: "sim" | "t3"; startedAt: string; endedAt: string | null };
 export type Usage = {
   available: boolean;
   runs: {
@@ -67,13 +41,13 @@ export const api = {
   start: (id: string, mode: "sim" | "t3", input: Record<string, string>, retryOf?: string) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, { mode, input, retryOf }),
   runs: () => call<RunSummary[]>("GET", "/api/runs"),
   usage: () => call<Usage>("GET", "/api/usage"),
-  run: (id: string) => call<RunDetail>("GET", `/api/runs/${encodeURIComponent(id)}`),
+  run: (id: string) => call<RunView>("GET", `/api/runs/${encodeURIComponent(id)}`),
   answer: (id: string, step: string, choice: string, reason?: string) =>
     call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/answer`, { step, choice, reason }),
   cancel: (id: string, reason: string) => call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/cancel`, { reason }),
 };
 
-export function watchRun(id: string, onDetail: (d: RunDetail) => void): () => void {
+export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {
   const source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
   source.onmessage = (e) => onDetail(JSON.parse(e.data));
   return () => source.close();

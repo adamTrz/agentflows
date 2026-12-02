@@ -5,44 +5,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlink
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
-
-type Step = {
-  name: string;
-  kind: "step" | "agent" | "ask" | "wait";
-  status: "running" | "completed" | "failed";
-  attempts: number;
-  detail: string | null;
-  threadId: string | null;
-  result: unknown;
-  startedAt: string;
-  endedAt: string | null;
-  request?: unknown;
-};
-
-export type RunDetail = {
-  run: {
-    runId: string;
-    workflow: string;
-    version: number;
-    title: string;
-    status: "running" | "waiting" | "paused" | "completed" | "stopped" | "cancelled";
-    detail: string | null;
-    result: unknown;
-    parentRunId: string | null;
-    parentStep: string | null;
-    input?: unknown;
-    engine?: "runner";
-    startedAt: string;
-    updatedAt: string;
-    endedAt: string | null;
-  };
-  steps: Step[];
-};
+import { nodeIdOfStep } from "../model/flow.ts";
+import type { RunDetail, RunStep } from "../model/run.ts";
 
 type LogEvent =
   | { at: string; event: "run_started"; run: RunDetail["run"] }
   | { at: string; event: "run_resumed" }
-  | { at: string; event: "step_started"; step: string; kind: Step["kind"] }
+  | { at: string; event: "step_started"; step: string; kind: RunStep["kind"] }
   | { at: string; event: string; step?: string; set: Record<string, unknown> };
 
 /** One visit of an agent step, after it got a slot. */
@@ -153,7 +122,7 @@ export function openJournal(dir: string) {
 }
 
 /** Runs `work` once per run under `name`; a replay returns the journaled result. */
-const journaled = <A>(name: string, kind: Step["kind"], work: (run: RunState) => Effect.Effect<A, unknown>) =>
+const journaled = <A>(name: string, kind: RunStep["kind"], work: (run: RunState) => Effect.Effect<A, unknown>) =>
   Effect.gen(function* () {
     const run = yield* CurrentRun;
     const done = run.detail.steps.find((s) => s.name === name);
@@ -244,7 +213,7 @@ export function makeHost(registry: Definition[]) {
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
             // The clock starts once the step has a slot.
             const limit = (options.timeout ?? AGENT_TIMEOUT) as Duration.Input;
-            const answer = yield* Effect.timeoutOption(run.backend.agent({ runId: run.detail.run.runId, name, nodeId: name.split(/[@#]/)[0], options }), limit);
+            const answer = yield* Effect.timeoutOption(run.backend.agent({ runId: run.detail.run.runId, name, nodeId: nodeIdOfStep(name), options }), limit);
             if (Option.isNone(answer)) return yield* Effect.fail(new Error(`timed out after ${limit}`));
             run.emit({ event: "step_updated", step: name, set: { threadId: answer.value.thread } });
             const { exit, message } = answer.value;

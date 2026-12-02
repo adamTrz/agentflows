@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
-import { aboutRun, insideAny, ticketOf, mainRepo, producedIn, prOf, prRepoMismatch } from "../src/server/server.ts";
+import { aboutRun, insideAny, ticketOf, mainRepo, producedIn, prOf, prRepoMismatch, summarizeRun } from "../src/server/server.ts";
 import { effortOf, modelName } from "../web/src/models.ts";
 import { outputsIn, PATH, splitVerdict } from "../web/src/outputs.ts";
 
@@ -94,4 +94,55 @@ test("model slugs read like T3's picker", () => {
   assert.equal(modelName("acme/Apex"), "Apex");
   assert.equal(effortOf({ instanceId: "x", model: "y", options: [{ id: "reasoning_effort", value: "high" }] }), "High");
   assert.equal(effortOf({ instanceId: "x", model: "y" }), null);
+});
+
+const decide = {
+  id: "decide",
+  name: "Investigate and decide",
+  inputs: [{ id: "project" }, { id: "ticket" }],
+  nodes: [
+    { id: "investigate", kind: "agent", name: "Investigate" },
+    { id: "answer", kind: "human", name: "Your answer" },
+    { id: "build", kind: "subflow", name: "Implement" },
+    { id: "done", kind: "end", name: "Decided" },
+  ],
+} as Flow;
+const flows = new Map([["decide", decide]]);
+const NOW = Date.parse("2026-12-01T12:00:00Z");
+const listed = (over: Record<string, unknown> = {}) => ({
+  runId: "r1", workflow: "flow-decide", title: "Investigate and decide: ticket 42", status: "running", detail: null, result: null,
+  startedAt: "2026-12-01T11:00:00Z", updatedAt: "2026-12-01T11:59:00Z", endedAt: null, ...over,
+});
+const summarize = (over: Record<string, unknown> = {}, ctx: Partial<Parameters<typeof summarizeRun>[1]> = {}) =>
+  summarizeRun(listed(over), { source: "t3", flows, input: undefined, project: null, pr: null, ticket: null, childEnded: new Set(), now: NOW, ...ctx });
+
+test("a run waiting on a Human step needs you, whatever its outcome label says", () => {
+  const s = summarize({ status: "waiting", detail: "question answer#2" });
+  assert.equal(s.needsYou, true);
+  assert.equal(s.outcome, "Needs you: Your answer");
+  assert.equal(summarize({ status: "running", detail: "investigate" }).needsYou, false);
+});
+
+test("an ended run's outcome is its ending's name", () => {
+  const s = summarize({ status: "completed", detail: "question answer", result: { ending: "done" }, endedAt: "2026-12-01T11:30:00Z" });
+  assert.deepEqual([s.outcome, s.needsYou, s.endedAt], ["Decided", false, "2026-12-01T11:30:00Z"]);
+  assert.equal(summarize({ status: "running", detail: "At a step no node has" }).outcome, "At a step no node has");
+  assert.equal(summarize({ status: "running", detail: "investigate@0#2" }).outcome, "At: Investigate");
+  assert.equal(summarize({ status: "waiting", detail: "build/start" }).outcome, "At: Implement");
+});
+
+test("a T3 run is stuck when its agent step has been quiet for 30 minutes or its child ended without it", () => {
+  const quiet = { status: "waiting", detail: "investigate", updatedAt: "2026-12-01T11:29:00Z" };
+  assert.equal(summarize(quiet).stuck, true);
+  assert.equal(summarize({ ...quiet, updatedAt: "2026-12-01T11:31:00Z" }).stuck, false);
+  assert.equal(summarize(quiet, { source: "sim" }).stuck, false);
+  assert.equal(summarize({ status: "waiting", detail: "sub/start" }, { childEnded: new Set(["r1/sub/start"]) }).stuck, true);
+});
+
+test("a run's subject comes from its input, or else from its title without the flow name", () => {
+  assert.equal(summarize().subject, "ticket 42");
+  assert.equal(summarize({ title: "Something else" }).subject, "Something else");
+  assert.equal(summarize({}, { input: { project: "/repo", ticket: "Fix the login button" } }).subject, "Fix the login button");
+  const t3 = summarizeRun({ ...listed(), runId: undefined, id: "t3-run" }, { source: "t3", flows, input: undefined, project: null, pr: null, ticket: null, childEnded: new Set(), now: NOW });
+  assert.equal(t3.runId, "t3-run");
 });

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { Duration, Effect } from "effect";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import type { Flow } from "../model/flow.ts";
-import { readRun, type AgentBackend, type RunDetail } from "../runner/host.ts";
+import type { RunDetail } from "../model/run.ts";
+import { readRun, type AgentBackend } from "../runner/host.ts";
 import { prepareRun, runRunner, spawnRunner } from "../runner/runner.ts";
 
 export type SimScript = {

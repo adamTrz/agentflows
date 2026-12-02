@@ -7,9 +7,10 @@ import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, loadLibrary, workflowName } from "../compiler/compile.ts";
-import type { Flow } from "../model/flow.ts";
+import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { answerQuestion, readRun, type RunDetail } from "../runner/host.ts";
+import { isOpenRun, type Produced, type PullRequest, type RunDetail, type RunSource, type RunSummary, type RunView, type Ticket } from "../model/run.ts";
+import { answerQuestion, readRun } from "../runner/host.ts";
 import { cancelRun, orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
@@ -34,6 +35,56 @@ export const OUTPUT_MIME: Record<string, string> = {
 
 export function insideAny(file: string, roots: string[]) {
   return roots.some((root) => file === root || file.startsWith(root.endsWith("/") ? root : `${root}/`));
+}
+
+// T3 has no time limit on agent steps; a lost provider request leaves the run waiting forever.
+export const STUCK_MS = 30 * 60_000;
+
+export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
+
+/** A run as `t3 workflow list --json` or a runner's run.json lists it; T3 may call the id `id`. */
+export type ListedRun = {
+  runId?: string;
+  id?: string;
+  workflow: string;
+  title: string;
+  status: string;
+  detail: string | null;
+  result: unknown;
+  startedAt: string;
+  updatedAt: string;
+  endedAt?: string | null;
+};
+
+/** What the run list shows about a run. Outcome is the ending's name once ended, otherwise the node the run is at. */
+export function summarizeRun(
+  r: ListedRun,
+  ctx: {
+    source: RunSource;
+    flows: Map<string, Flow>;
+    input: Record<string, unknown> | undefined;
+    project: string | null;
+    pr: PullRequest | null;
+    ticket: Ticket | null;
+    /** `<parentRunId>/<parentStep>` of each ended child run. */
+    childEnded: ReadonlySet<string>;
+    now: number;
+  },
+): Omit<RunSummary, "produced"> {
+  const runId = (r.runId ?? r.id)!;
+  const flowId = flowIdOf(r.workflow);
+  const flow = ctx.flows.get(flowId);
+  const ending = (r.result as { ending?: string } | null)?.ending;
+  const atNode = !ending && r.detail ? flow?.nodes.find((n) => n.id === nodeIdOfStep(String(r.detail).split(" ").pop()!)) : undefined;
+  const needsYou = atNode?.kind === "human";
+  const outcome = ending ? (flow?.nodes.find((n) => n.id === ending)?.name ?? ending) : atNode ? `${needsYou ? "Needs you" : "At"}: ${atNode.name}` : (r.detail ?? null);
+  const subject = ctx.input ? aboutRun(flow, ctx.input) : flow && String(r.title).startsWith(`${flow.name}: `) ? String(r.title).slice(flow.name.length + 2) : r.title;
+  const stuck =
+    ctx.source === "t3" &&
+    r.status === "waiting" &&
+    (ctx.childEnded.has(`${runId}/${r.detail}`) || (atNode?.kind === "agent" && ctx.now - Date.parse(r.updatedAt) > STUCK_MS));
+  const { project, pr, ticket, source } = ctx;
+  return { runId, flowId, flowName: flow?.name ?? flowId, subject, project, pr, ticket, status: r.status, outcome, needsYou, stuck, source, startedAt: r.startedAt, endedAt: r.endedAt ?? null };
 }
 
 export function liveT3Home(dir: string) {
@@ -115,8 +166,6 @@ export function prRepoMismatch(input: Record<string, unknown>, folder: string | 
   return `PR ${prNumber(pr)} is in ${repo.split("/").pop()}, but the project is ${folder!.split("/").pop()}. Pick that repo's checkout as the project.`;
 }
 
-export type Produced = { target: string; step: string; how: string };
-
 const stepText = (r: any): string => (typeof r === "string" ? r : (r?.value?.message ?? r?.message ?? ""));
 
 // What a run's agents made: items they list as "Produced: <path or URL>", files they name that changed during the run,
@@ -167,11 +216,10 @@ export function startServer(opts: ServerOptions) {
       .then(() => (t3Status = { ok: true, detail: "connected" }))
       .catch((e) => (t3Status = { ok: false, detail: String(e.message).split("\n")[0].slice(0, 200) }));
 
-  const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
   const isSim = (runId: string) => existsSync(join(runsDir, runId, "run.json"));
 
   // Normalizes `t3 workflow show --json` into the canvas shape; questions carry their request.
-  const t3Detail = async (runId: string): Promise<RunDetail & { source: "t3"; flowId: string; children: { runId: string; step: string }[] }> => {
+  const t3Detail = async (runId: string): Promise<RunDetail & Pick<RunView, "flowId" | "children"> & { source: "t3" }> => {
     const raw = JSON.parse(await t3(["workflow", "show", runId, "--json"]));
     const run = raw.run ?? raw;
     const steps = (raw.steps ?? []).map((s: any) => ({ ...s, request: s.request ?? s.question?.request }));
@@ -225,12 +273,12 @@ export function startServer(opts: ServerOptions) {
 
   // A finished parent whose Implement chain did not reach "Approved to ship" can restart that chain alone, with the approved plan.
   const retryOf = async (detail: { run: { status: string; parentRunId: string | null }; children?: { runId: string; step: string }[]; flowId: string }) => {
-    if (detail.run.parentRunId || ["running", "waiting", "paused"].includes(detail.run.status)) return null;
+    if (detail.run.parentRunId || isOpenRun(detail.run.status)) return null;
     const parent = library().get(detail.flowId);
-    const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === c.step.split(/[@#/]/)[0]));
+    const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === nodeIdOfStep(c.step)));
     if (!child) return null;
     const kid = await (isSim(child.runId) ? Promise.resolve(simDetail(child.runId)) : t3Detail(child.runId)).catch(() => null);
-    if (!kid || ["running", "waiting", "paused"].includes(kid.run.status) || (kid.run.result as { ending?: string } | null)?.ending === "ship-approved") return null;
+    if (!kid || isOpenRun(kid.run.status) || (kid.run.result as { ending?: string } | null)?.ending === "ship-approved") return null;
     const input = { ...((kid.run.input ?? runInputs().get(child.runId) ?? {}) as Record<string, unknown>) };
     const worktree = (input.worktree as string | undefined) ?? runWorktree(kid.steps);
     delete input.worktree;
@@ -278,9 +326,6 @@ export function startServer(opts: ServerOptions) {
     execFile("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, text], () => {});
   };
 
-  // T3 has no time limit on agent steps; a lost provider request leaves the run waiting forever.
-  const STUCK_MS = 30 * 60_000;
-
   // Notifies whether or not a canvas is open: a Human step waits, an agent stops answering, the run pauses, or it ends.
   function watchRun(runId: string, flow: Flow, sim: boolean, subflow = false) {
     const asked = new Set<string>();
@@ -302,14 +347,14 @@ export function startServer(opts: ServerOptions) {
       for (const s of detail.steps)
         if (s.kind === "agent" && s.status === "running" && Date.now() - Date.parse(s.startedAt) > STUCK_MS && !stuck.has(s.name)) {
           stuck.add(s.name);
-          notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === s.name.split(/[@#]/)[0])?.name ?? s.name}" has not finished in 30 minutes.`, runId);
+          notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name}" has not finished in 30 minutes.`, runId);
         }
       for (const c of detail.children ?? [])
         if (!kids.has(c.runId)) kids.add(c.runId), watchRun(c.runId, flow, sim, true);
       const status = detail.run.status as string;
       if (status === "paused" && !paused) notify(`${flow.name} paused`, detail.run.detail ?? "Open the run canvas.", runId);
       paused = status === "paused";
-      if (["running", "waiting", "paused"].includes(status)) return;
+      if (isOpenRun(status)) return;
       clearInterval(timer);
       const worktree = runWorktree(detail.steps);
       if (worktree) stopServersIn(worktree);
@@ -353,7 +398,7 @@ export function startServer(opts: ServerOptions) {
   const producedFile = join(runsDir, "produced.json");
   const producedCounts = async (runs: { runId: string; status: string }[]) => {
     const known: Record<string, number> = existsSync(producedFile) ? JSON.parse(readFileSync(producedFile, "utf8")) : {};
-    const ended = runs.filter((r) => !["running", "waiting", "paused"].includes(r.status) && !(r.runId in known));
+    const ended = runs.filter((r) => !isOpenRun(r.status) && !(r.runId in known));
     await Promise.all(ended.map(async (r) => (known[r.runId] = (await getDetail(r.runId).catch(() => null))?.produced.length ?? 0)));
     if (ended.length) writeFileSync(producedFile, JSON.stringify(known, null, 2) + "\n");
     return known;
@@ -505,22 +550,13 @@ export function startServer(opts: ServerOptions) {
         const t3Runs: any[] = Array.isArray(listed) ? listed : (listed.runs ?? []);
         // A parent can miss its child's end and wait forever.
         const childEnded = new Set(t3Runs.filter((c) => c.parentRunId && c.endedAt).map((c) => `${c.parentRunId}/${c.parentStep}`));
-        // Outcome is the ending's name once ended, otherwise the node the run is at ("Needs you" for a Human step).
-        const summary = (r: any, source: "sim" | "t3") => {
-          const flowId = flowIdOf(r.workflow);
-          const flow = lib.get(flowId);
-          const nodeName = (id: string) => flow?.nodes.find((n) => n.id === id)?.name ?? id;
-          const ending = r.result?.ending;
-          const at = r.detail && flow?.nodes.find((n) => n.id === String(r.detail).split(" ").pop()!.split(/[@#]/)[0]);
-          const outcome = ending ? nodeName(ending) : at ? `${at.kind === "human" ? "Needs you" : "At"}: ${at.name}` : (r.detail ?? null);
+        const summary = (r: any, source: RunSource) => {
           const runId = r.runId ?? r.id;
           const input = (source === "sim" ? r.input : inputs.get(runId)) as Record<string, unknown> | undefined;
-          const subject = input ? aboutRun(flow, input) : flow && String(r.title).startsWith(`${flow.name}: `) ? String(r.title).slice(flow.name.length + 2) : r.title;
           const project = runProject(runId, input?.project, known);
           const pr = input ? prOf(input, project) : null;
           const ticket = input ? ticketOf(input, defaultsOf(project).tickets) : null;
-          const stuck = source === "t3" && r.status === "waiting" && (childEnded.has(`${runId}/${r.detail}`) || (at?.kind === "agent" && Date.now() - Date.parse(r.updatedAt) > STUCK_MS));
-          return { runId, flowId, flowName: flow?.name ?? flowId, subject, project, pr, ticket, status: r.status, outcome, stuck, source, startedAt: r.startedAt, endedAt: r.endedAt ?? null };
+          return summarizeRun(r, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() });
         };
         const sims = readdirSync(runsDir)
           .filter((d) => existsSync(join(runsDir, d, "run.json")) && !d.includes("."))

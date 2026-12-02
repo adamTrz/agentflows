@@ -7,7 +7,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { loadLibrary } from "../src/compiler/compile.ts";
 import { checkReadiness } from "../src/model/validate.ts";
-import { answerQuestion, type RunDetail } from "../src/runner/host.ts";
+import { answerQuestion } from "../src/runner/host.ts";
+import type { RunDetail } from "../src/model/run.ts";
 import { simulate } from "../src/sim/run.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "t3f-wt-"));
