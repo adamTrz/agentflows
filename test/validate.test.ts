@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
+import { checkModels } from "../src/model/models.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
 import { simulate } from "../src/sim/run.ts";
 
@@ -90,4 +91,87 @@ test("nested parallel branches join in the right place and every step name is un
   assert.deepEqual([...names].sort(), ["a", "after-inner@1", "b@0", "c@1", "d@1.0", "e@1.1", "end", "inner@1", "outer"].sort());
   const outer = detail.steps.find((s) => s.name === "outer")!.result as string;
   assert.equal(outer, "## From after-inner\n\nfrom after-inner\n\n## From b\n\nfrom b");
+});
+
+const caches = join(import.meta.dirname, "fixtures", "t3-caches");
+const claudeModel = (model: string, options?: { id: string; value: string | boolean }[]) => ({ instanceId: "claudeAgent", model, ...(options && { options }) });
+
+test("check reports an unknown model slug and names the valid ones", () => {
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-opus-9") }] });
+  const { errors } = checkModels(flow, caches);
+  assert.deepEqual(errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0].model"]]);
+  assert.match(errors[0].message, /claude-opus-9/);
+  assert.match(errors[0].message, /claude-opus-5-5, claude-haiku-4-5/);
+});
+
+test("a provider with no cache file is a warning, not an error", () => {
+  const flow = base({ nodes: [{ ...agent("a"), model: { instanceId: "codex", model: "gpt-x" } }] });
+  const { errors, warnings } = checkModels(flow, caches);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(warnings.map((i) => [i.code, i.path]), [["model_cache_missing", "nodes[0].model"]]);
+  assert.match(warnings[0].message, /codex\.json/);
+});
+
+test("check reports an unknown effort value and names the valid ones", () => {
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-opus-5-5", [{ id: "effort", value: "ultra" }]) }] });
+  const { errors } = checkModels(flow, caches);
+  assert.deepEqual(errors.map((i) => [i.code, i.path]), [["unknown_option_value", "nodes[0].model.options[0].value"]]);
+  assert.match(errors[0].message, /"ultra"/);
+  assert.match(errors[0].message, /low, medium, high/);
+});
+
+test("check reports an option the model does not have and names the ones it has", () => {
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-haiku-4-5", [{ id: "effort", value: "high" }]) }] });
+  const { errors } = checkModels(flow, caches);
+  assert.deepEqual(errors.map((i) => [i.code, i.path]), [["unknown_option", "nodes[0].model.options[0].id"]]);
+  assert.match(errors[0].message, /"effort"/);
+  assert.match(errors[0].message, /thinking/);
+});
+
+test("check covers the flow's default model and skips nodes that continue a thread", () => {
+  const flow = base({
+    model: claudeModel("claude-opus-9"),
+    nodes: [agent("a"), { ...agent("b"), continueThreadOf: "a", model: claudeModel("also-wrong") }],
+  });
+  assert.deepEqual(checkModels(flow, caches).errors.map((i) => [i.code, i.path]), [["unknown_model", "model"]]);
+  // The continuing node keeps a's model; readiness already asks to remove its own.
+  assert.ok(codes(flow).includes("thread_options_conflict"));
+});
+
+test("a model that needs a newer provider is an error that says which version", () => {
+  const flow = base({ nodes: [{ ...agent("a"), model: claudeModel("claude-fable-5-2") }] });
+  const { errors } = checkModels(flow, caches);
+  assert.deepEqual(errors.map((i) => [i.code, i.path]), [["model_update_required", "nodes[0].model"]]);
+  assert.match(errors[0].message, /2\.1\.321/);
+  assert.match(errors[0].message, /2\.1\.319/);
+});
+
+test("an unlisted model only warns when the provider's list is incomplete or a placeholder", () => {
+  const flow = base({
+    nodes: [
+      { ...agent("a"), model: { instanceId: "claudePartial", model: "claude-sonnet-9" } },
+      { ...agent("b"), model: { instanceId: "acpRegistry_github_copilot", model: "gpt-6.1-terra", options: [{ id: "reasoning_effort", value: "high" }] } },
+    ],
+  });
+  const { errors, warnings } = checkModels(flow, caches);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(warnings.map((i) => [i.code, i.path]), [["model_unlisted", "nodes[0].model"], ["model_unlisted", "nodes[1].model"]]);
+  assert.match(warnings[0].message, /claude-sonnet-9/);
+  assert.match(warnings[1].message, /gpt-6\.1-terra/);
+});
+
+test("an incomplete list still rejects update-required models and bad settings on listed ones", () => {
+  const partial = (model: string, options?: { id: string; value: string }[]) => ({ instanceId: "claudePartial", model, ...(options && { options }) });
+  const flow = base({
+    nodes: [
+      { ...agent("a"), model: partial("claude-fable-5-2") },
+      { ...agent("b"), model: partial("claude-opus-5-5", [{ id: "effort", value: "max" }]) },
+    ],
+  });
+  const { errors, warnings } = checkModels(flow, caches);
+  assert.deepEqual(errors.map((i) => [i.code, i.path]), [
+    ["model_update_required", "nodes[0].model"],
+    ["unknown_option_value", "nodes[1].model.options[0].value"],
+  ]);
+  assert.deepEqual(warnings, []);
 });

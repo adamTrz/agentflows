@@ -1,0 +1,15 @@
+{
+  "instanceId": "acpRegistry_github_copilot",
+  "driver": "acpRegistry",
+  "status": "ready",
+  "models": [
+    {
+      "slug": "default",
+      "name": "Default",
+      "isDefault": true,
+      "capabilities": {
+        "optionDescriptors": [{ "id": "allow_all", "label": "Permissions", "type": "select", "options": [{ "id": "off" }, { "id": "auto" }, { "id": "on" }] }]
+      }
+    }
+  ]
+}

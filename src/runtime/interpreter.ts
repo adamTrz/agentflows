@@ -1,6 +1,7 @@
 // The graph walker the compiler inlines into every generated workflow file, after a header that
 // defines FLOWS (flow id -> flow JSON), ORDER (children before parents) and PREFIX (workflow name
-// prefix). It runs inside T3's workflow loader: only the globals T3, Effect, Schema and Option exist.
+// prefix). It runs inside T3's workflow loader: only the globals T3, Effect, Schema and Option exist,
+// so it is plain JS and tsconfig excludes it from the type-check.
 // Everything with a side effect goes through a named T3 primitive, so a replay walks the same path.
 // --- inline below ---
 

@@ -1,0 +1,18 @@
+{
+  "displayName": "Claude",
+  "status": "ready",
+  "version": "2.1.319",
+  "modelsIncomplete": true,
+  "models": [
+    {
+      "slug": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "capabilities": {
+        "optionDescriptors": [
+          { "id": "effort", "label": "Reasoning", "type": "select", "options": [{ "id": "low" }, { "id": "high" }] }
+        ]
+      }
+    }
+  ],
+  "updateRequiredModels": [{ "slug": "claude-fable-5-2", "name": "Claude Fable 5.2", "minVersion": "2.1.321" }]
+}
