@@ -1,7 +1,7 @@
 // Local server for the editor and run canvas. Binds to 127.0.0.1 only; open it in T3's Browser panel
 // (preview_open with { kind: "environment-port", port }) or any browser on this machine.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
@@ -9,12 +9,14 @@ import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type Produced, type PullRequest, type RunDetail, type RunSource, type RunSummary, type RunView, type Ticket } from "../model/run.ts";
-import { answerQuestion, readRun } from "../runner/host.ts";
-import { cancelRun, orphans, spawnRunner } from "../runner/runner.ts";
+import { isOpenRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../model/run.ts";
+import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
+import { createRunSource, type RunAdapter } from "./run-source.ts";
+import { simRuns } from "./sim-runs.ts";
+import { t3Runs } from "./t3-runs.ts";
 
 export type ServerOptions = {
   root: string;
@@ -23,6 +25,8 @@ export type ServerOptions = {
   workflowsDir: string | null;
   /** How to call the `t3` CLI, e.g. ["node", "/path/apps/server/dist/bin.mjs"]. */
   t3Cli: string[] | null;
+  /** Where runs come from; tests pass an in-memory adapter. Defaults to the Flows runner, then T3. */
+  runAdapters?: RunAdapter[];
 };
 
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
@@ -216,53 +220,15 @@ export function startServer(opts: ServerOptions) {
       .then(() => (t3Status = { ok: true, detail: "connected" }))
       .catch((e) => (t3Status = { ok: false, detail: String(e.message).split("\n")[0].slice(0, 200) }));
 
-  const isSim = (runId: string) => existsSync(join(runsDir, runId, "run.json"));
-
-  // Normalizes `t3 workflow show --json` into the canvas shape; questions carry their request.
-  const t3Detail = async (runId: string): Promise<RunDetail & Pick<RunView, "flowId" | "children"> & { source: "t3" }> => {
-    const raw = JSON.parse(await t3(["workflow", "show", runId, "--json"]));
-    const run = raw.run ?? raw;
-    const steps = (raw.steps ?? []).map((s: any) => ({ ...s, request: s.request ?? s.question?.request }));
-    // `show` leaves out what an open ask asked; `questions` has it.
-    const questions = steps.some((s: any) => s.kind === "ask" && s.status === "running" && !s.request)
-      ? JSON.parse(await t3(["workflow", "questions", "--json"])).filter((q: any) => q.runId === runId)
-      : [];
-    for (const q of [...(raw.questions ?? []), ...questions]) {
-      const step = steps.find((s: any) => s.name === q.name);
-      if (step && !step.request) step.request = q.request;
-    }
-    // T3 sends choices as plain values plus `choiceDetails` for the described ones; the canvas wants one list.
-    for (const step of steps) {
-      const r = step.request;
-      if (r?.choiceDetails) r.choices = r.choices.map((c: any) => r.choiceDetails.find((d: any) => d.value === c) ?? { value: c });
-    }
-    const children = steps.filter((s: any) => s.childRunId).map((s: any) => ({ runId: s.childRunId, step: s.name }));
-    for (const ref of raw.references ?? []) if (ref.runId && ref.step) children.push({ runId: ref.runId, step: ref.step });
-    // An invoke journals "<step>/start"; its child run is only findable through the run list.
-    if (!children.length && steps.some((s: any) => s.name.endsWith("/start"))) {
-      const listed = JSON.parse(await t3(["workflow", "list", "--json"]));
-      for (const r of Array.isArray(listed) ? listed : []) if (r.parentRunId === runId) children.push({ runId: r.runId ?? r.id, step: r.parentStep });
-    }
-    return { run, steps, source: "t3", flowId: flowIdOf(run.workflow), children };
-  };
-
-  const simDetail = (runId: string) => {
-    const detail = readRun(join(runsDir, runId))!;
-    const children = readdirSync(runsDir)
-      .filter((d) => d.startsWith(`${runId}.`) && !d.slice(runId.length + 1).includes("."))
-      .map((d) => ({ runId: d, step: readRun(join(runsDir, d))!.run.parentStep! }));
-    return { ...detail, source: "sim" as const, flowId: flowIdOf(detail.run.workflow), children };
-  };
-
+  // What the canvas shows: the run as its adapter reads it, plus what it produced and its retries.
   const getDetail = async (runId: string) => {
-    const detail = await (isSim(runId) ? Promise.resolve(simDetail(runId)) : t3Detail(runId));
-    const input = detail.run.input ?? (isSim(runId) ? null : runInputs().get(runId) ?? null);
+    const { linked = [], ...detail } = await runs.detail(runId);
     const retries = readRetries();
+    const view = { ...detail, flowId: flowIdOf(detail.run.workflow) };
     return {
-      ...detail,
-      run: { ...detail.run, input },
-      produced: producedIn(detail.steps, detail.run.startedAt, linkedPrs(detail.steps)),
-      retry: await retryOf(detail),
+      ...view,
+      produced: producedIn(detail.steps, detail.run.startedAt, linked),
+      retry: await retryOf(view),
       retryOf: retries[runId] ?? null,
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
     };
@@ -277,25 +243,14 @@ export function startServer(opts: ServerOptions) {
     const parent = library().get(detail.flowId);
     const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === nodeIdOfStep(c.step)));
     if (!child) return null;
-    const kid = await (isSim(child.runId) ? Promise.resolve(simDetail(child.runId)) : t3Detail(child.runId)).catch(() => null);
+    const kid = await runs.detail(child.runId).catch(() => null);
     if (!kid || isOpenRun(kid.run.status) || (kid.run.result as { ending?: string } | null)?.ending === "ship-approved") return null;
-    const input = { ...((kid.run.input ?? runInputs().get(child.runId) ?? {}) as Record<string, unknown>) };
+    const input = { ...((kid.run.input ?? {}) as Record<string, unknown>) };
     const worktree = (input.worktree as string | undefined) ?? runWorktree(kid.steps);
     delete input.worktree;
     const exists = !!worktree && existsSync(worktree);
     const strings = Object.fromEntries(Object.entries(input).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]));
     return { childRunId: child.runId, input: exists ? { ...strings, worktree: worktree! } : strings, worktree: exists ? worktree : null };
-  };
-
-  // T3 keeps its own journal; this adds a local log of what the canvas saw change, for the run record.
-  const lastSeen = new Map<string, string>();
-  const logT3 = (detail: RunDetail) => {
-    const key = detail.run.runId;
-    const sig = JSON.stringify([detail.run.status, detail.steps.map((s) => [s.name, s.status])]);
-    if (lastSeen.get(key) === sig) return;
-    lastSeen.set(key, sig);
-    mkdirSync(join(runsDir, "t3", key), { recursive: true });
-    appendFileSync(join(runsDir, "t3", key, "log.jsonl"), JSON.stringify({ at: new Date().toISOString(), status: detail.run.status, steps: detail.steps.map((s) => ({ name: s.name, status: s.status })) }) + "\n");
   };
 
   // A small "Flows" app posts the notification, so clicking it opens the run here instead of Script Editor.
@@ -327,7 +282,7 @@ export function startServer(opts: ServerOptions) {
   };
 
   // Notifies whether or not a canvas is open: a Human step waits, an agent stops answering, the run pauses, or it ends.
-  function watchRun(runId: string, flow: Flow, sim: boolean, subflow = false) {
+  function watchRun(runId: string, flow: Flow, source: RunSource, subflow = false) {
     const asked = new Set<string>();
     const stuck = new Set<string>();
     const kids = new Set<string>();
@@ -336,7 +291,7 @@ export function startServer(opts: ServerOptions) {
     const timer = setInterval(async () => {
       if (busy) return;
       busy = true;
-      const detail = await getDetail(runId).catch(() => null);
+      const detail = await runs.detail(runId).catch(() => null);
       busy = false;
       if (!detail) return;
       for (const s of detail.steps)
@@ -350,7 +305,7 @@ export function startServer(opts: ServerOptions) {
           notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name}" has not finished in 30 minutes.`, runId);
         }
       for (const c of detail.children ?? [])
-        if (!kids.has(c.runId)) kids.add(c.runId), watchRun(c.runId, flow, sim, true);
+        if (!kids.has(c.runId)) kids.add(c.runId), watchRun(c.runId, flow, source, true);
       const status = detail.run.status as string;
       if (status === "paused" && !paused) notify(`${flow.name} paused`, detail.run.detail ?? "Open the run canvas.", runId);
       paused = status === "paused";
@@ -361,7 +316,7 @@ export function startServer(opts: ServerOptions) {
       if (subflow) return;
       const ending = (detail.run.result as { ending?: string } | null)?.ending;
       notify(`${flow.name} ${status}`, ending ? `Ended at "${flow.nodes.find((n) => n.id === ending)?.name ?? ending}"` : (detail.run.detail ?? status), runId);
-    }, sim ? 1000 : 5000);
+    }, runs.poll(source).watch);
   }
 
   // shortcut: reads T3's own database, read-only, for run inputs and token use the CLI does not report; breaks if T3 changes its schema.
@@ -394,11 +349,15 @@ export function startServer(opts: ServerOptions) {
     }, [] as { step: string; url: string }[]);
   };
 
+  const runs = createRunSource(
+    opts.runAdapters ?? [simRuns(runsDir), t3Runs({ cli: t3, connected: () => t3Status.ok, runInputs, linkedPrs, logDir: join(runsDir, "t3") })],
+  );
+
   // Ended runs do not change, so what they produced is worked out once.
   const producedFile = join(runsDir, "produced.json");
-  const producedCounts = async (runs: { runId: string; status: string }[]) => {
+  const producedCounts = async (listed: { runId: string; status: string }[]) => {
     const known: Record<string, number> = existsSync(producedFile) ? JSON.parse(readFileSync(producedFile, "utf8")) : {};
-    const ended = runs.filter((r) => !isOpenRun(r.status) && !(r.runId in known));
+    const ended = listed.filter((r) => !isOpenRun(r.status) && !(r.runId in known));
     await Promise.all(ended.map(async (r) => (known[r.runId] = (await getDetail(r.runId).catch(() => null))?.produced.length ?? 0)));
     if (ended.length) writeFileSync(producedFile, JSON.stringify(known, null, 2) + "\n");
     return known;
@@ -526,7 +485,7 @@ export function startServer(opts: ServerOptions) {
           }
           const runId = (out.run ?? out).runId;
           noteRetry(runId);
-          watchRun(runId, flow, false);
+          watchRun(runId, flow, "t3");
           return { runId };
         }
         const scriptFile = join(simsDir, `${flow.id}.sim.json`);
@@ -536,7 +495,7 @@ export function startServer(opts: ServerOptions) {
         startSim(flow.id, lib, input, script, runsDir, runId);
         started.set(runId, Date.now());
         await new Promise((r) => setTimeout(r, 300));
-        watchRun(runId, flow, true);
+        watchRun(runId, flow, "sim");
         return { runId };
       },
     ],
@@ -545,24 +504,13 @@ export function startServer(opts: ServerOptions) {
       /^\/api\/runs$/,
       () => withProjects(async (known) => {
         const lib = library();
-        const inputs = runInputs();
-        const listed = t3Status.ok ? JSON.parse(await t3(["workflow", "list", "--json"]).catch(() => "[]")) : [];
-        const t3Runs: any[] = Array.isArray(listed) ? listed : (listed.runs ?? []);
-        // A parent can miss its child's end and wait forever.
-        const childEnded = new Set(t3Runs.filter((c) => c.parentRunId && c.endedAt).map((c) => `${c.parentRunId}/${c.parentStep}`));
-        const summary = (r: any, source: RunSource) => {
-          const runId = r.runId ?? r.id;
-          const input = (source === "sim" ? r.input : inputs.get(runId)) as Record<string, unknown> | undefined;
+        const all = (await runs.list()).map(({ run, input, source, childEnded }) => {
+          const runId = (run.runId ?? run.id)!;
           const project = runProject(runId, input?.project, known);
           const pr = input ? prOf(input, project) : null;
           const ticket = input ? ticketOf(input, defaultsOf(project).tickets) : null;
-          return summarizeRun(r, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() });
-        };
-        const sims = readdirSync(runsDir)
-          .filter((d) => existsSync(join(runsDir, d, "run.json")) && !d.includes("."))
-          .map((d) => summary(simDetail(d).run, "sim"));
-        const real = t3Runs.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((r) => summary(r, "t3"));
-        const all = [...real, ...sims] as any[];
+          return summarizeRun(run, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() });
+        });
         const counts = await producedCounts(all);
         return all.map((r) => ({ ...r, produced: counts[r.runId] ?? null })).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
       }),
@@ -572,19 +520,7 @@ export function startServer(opts: ServerOptions) {
       "POST",
       /^\/api\/runs\/([^/]+)\/answer$/,
       async (m, body) => {
-        const runId = decodeURIComponent(m[1]);
-        const detail = await getDetail(runId);
-        const open = detail.steps.find((s) => s.name === body.step && s.kind === "ask" && s.status === "running") as any;
-        if (!open) throw Object.assign(new Error(`No open question "${body.step}".`), { status: 409 });
-        const choices = (open.request?.choices ?? []).map((c: any) => (typeof c === "string" ? { value: c } : c));
-        const picked = choices.find((c: any) => c.value === body.choice);
-        if (!picked) throw Object.assign(new Error(`"${body.choice}" is not a choice.`), { status: 400 });
-        const details = open.request?.choiceDetails ?? choices;
-        if (details.some((c: any) => c.value === body.choice && c.requireReason) && !body.reason?.trim())
-          throw Object.assign(new Error("This choice needs a reason."), { status: 400 });
-        const value = body.reason ? { choice: body.choice, reason: body.reason } : { choice: body.choice };
-        if (detail.source === "sim") answerQuestion(runsDir, runId, body.step, body.choice, body.reason);
-        else await t3(["workflow", "signal", JSON.stringify(value), "--run", runId, "--wait", body.step]);
+        await runs.answer(decodeURIComponent(m[1]), { step: body.step, choice: body.choice, reason: body.reason });
         return { ok: true };
       },
     ],
@@ -594,8 +530,7 @@ export function startServer(opts: ServerOptions) {
       async (m, body) => {
         const runId = decodeURIComponent(m[1]);
         const reason = String(body.reason ?? "").trim() || "Cancelled from Flows.";
-        if (isSim(runId)) cancelRun(runsDir, runId, reason);
-        else await t3(["workflow", "cancel", runId, "--reason", reason]);
+        await runs.cancel(runId, reason);
         return { ok: true };
       },
     ],
@@ -742,6 +677,7 @@ export function startServer(opts: ServerOptions) {
   }
 
   function streamRun(runId: string, req: IncomingMessage, res: ServerResponse) {
+    const every = runs.poll(runs.sourceOf(runId)).canvas;
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     let last = "";
     let busy = false;
@@ -750,7 +686,7 @@ export function startServer(opts: ServerOptions) {
       busy = true;
       try {
         const detail = await getDetail(runId);
-        if (detail.source === "t3") logT3(detail);
+        runs.shown(detail);
         const text = JSON.stringify(detail);
         if (text !== last) res.write(`data: ${text}\n\n`), (last = text);
       } catch (e: any) {
@@ -761,7 +697,7 @@ export function startServer(opts: ServerOptions) {
     };
     tick();
     // shortcut: polls (T3 has no per-step push events yet); upgrade to MCP milestone events plus show on change.
-    const timer = setInterval(tick, isSim(runId) ? 400 : 1500);
+    const timer = setInterval(tick, every);
     req.on("close", () => clearInterval(timer));
   }
 
