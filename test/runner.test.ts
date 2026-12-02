@@ -172,3 +172,46 @@ test("at most 3 agent steps run at once; a fourth is queued until one ends", asy
   const firstDone = log.findIndex((e) => e.event === "step_completed" && ids.includes(nodeIdOfStep(e.step)));
   assert.ok(firstDone < opened, "the queued step opened only after another agent step finished");
 });
+
+const command = (id: string, cmd: string, extra: object = {}): FlowNode => ({ id, kind: "command", name: id, command: cmd, ...extra });
+const gone = async (pid: number) => {
+  for (let i = 0; i < 100; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return false;
+};
+
+test("cancel during a command kills its whole process group", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const pids = join(runsDir, "pids");
+  const long = flowOf("long", ["cmd"], [command("cmd", `echo $$ > ${pids}; sleep 600 & echo $! >> ${pids}; wait`), { id: "end", kind: "end", name: "End" }], [
+    ["cmd", "pass", "end"], ["cmd", "fail", "end"],
+  ]);
+  const live = start("long", lib(long), {}, script({}), runsDir, "long");
+  await until(runsDir, "long", (d) => running("cmd")(d) && existsSync(pids) && readFileSync(pids, "utf8").trim().split("\n").length === 2);
+  const group = readFileSync(pids, "utf8").trim().split("\n").map(Number);
+  cancelRun(runsDir, "long", "Stop it.");
+  for (const pid of group) assert.ok(await gone(pid), `pid ${pid} of the command's group is still alive`);
+  await live;
+  const detail = read(runsDir, "long");
+  assert.equal(detail.run.status, "cancelled");
+  assert.equal(detail.steps.find((s) => s.name === "cmd")?.detail, "cancelled");
+});
+
+test("a command timeout takes the fail exit with a timed out line", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const slow = flowOf("slow-cmd", ["cmd"], [command("cmd", "echo started; sleep 60", { timeout: "1 second" }), { id: "passed", kind: "end", name: "Passed" }, { id: "failed", kind: "end", name: "Failed" }], [
+    ["cmd", "pass", "passed"], ["cmd", "fail", "failed"],
+  ]);
+  const detail = await simulate("slow-cmd", lib(slow), {}, script({}), runsDir, "slow-cmd");
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  const { ending, message } = detail.run.result as { ending: string; message: string };
+  assert.equal(ending, "failed");
+  assert.match(message, /exit code 1/);
+  assert.match(message, /started\n\[timed out after 1 second\]$/);
+});

@@ -53,11 +53,13 @@ type Flow = {
 | --- | --- | --- | --- |
 | `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?` | its `exits` | `agent(step, { brief, project or thread, returns: {exit, message}, ... })` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | `ask(step, { title, choices, data: {flow, node, message}, timeout })` |
-| `command` | `command`, `cwd?` | `pass`, `fail` | `step(step, ..., exec(command))`, exit code 0 is `pass` |
+| `command` | `command`, `cwd?`, `timeout?` (Flows runner only) | `pass`, `fail` | `step(step, ..., runShell(command))`, exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | `step(step, ..., succeed(chosenExit))` |
 | `join` | none | `output` | `step(step, ..., succeed(combinedMessage))` once all sources delivered |
 | `subflow` | `flow` (another flow id) | the child flow's `end` node ids | `invoke(step, childDefinition, { ...inputs, message })` |
 | `end` | `description?` | none | `step(step, ..., succeed(message))`; the run returns `{ ending, message }` |
+
+Command steps: in T3 output `runShell` is `exec` with a fixed 30 minutes. For the Flows runner the compiler swaps in a `runShell` that starts the command in its own process group, kills the group when the run is cancelled, and applies the node `timeout` (30 minutes without one). A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`.
 
 Mapping to the brief: Agent steps (agent); Human approval and decision (human, any number of choices; Easel only had two fixed exits); parallel branches (one exit wired to several nodes, or several `start` nodes); joins (join); conditions (condition, by visit count or message regex); correction loops (a wire back to an earlier node, bounded by a condition or passing through a human node); subflows (subflow); named endings (end nodes).
 

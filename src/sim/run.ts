@@ -39,7 +39,7 @@ export const runSim = (runsDir: string, runId: string) =>
 
 /** Compiles `flowId` (once per run), saves the script and starts a detached runner on it. */
 export function startSim(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId: string) {
-  prepareRun(runsDir, runId, () => compileFlow(flowId, library), workflowName(flowId), payload);
+  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload);
   writeFileSync(join(runsDir, runId, "sim.json"), JSON.stringify(script));
   return spawnRunner(runsDir, runId);
 }
