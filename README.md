@@ -5,15 +5,25 @@ Visual Flows for T3 Code. You draw a graph of Agent, Human, Command, Condition, 
 - Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 - Flows: `flows/implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents).
 
-## Run it
+## Install
+
+```sh
+npm i -g agentflows                           # or: npx agentflows serve
+agentflows serve                              # http://127.0.0.1:4747
+```
+
+Everything it writes (`config.json`, `flows/`, `runs/`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root. A new data folder starts with the example flows. Needs Node 26.
+
+## Run it from a checkout
 
 ```sh
 npm install                                   # exact pins
 npm test                                      # simulator and validation tests
 npm run build:web                             # editor and canvas into web/dist
-node src/cli.ts check                         # readiness of every flow
-node src/cli.ts serve                         # http://127.0.0.1:4747, simulator only
+node src/cli.ts check --root .sandbox/home    # readiness of every flow
+npm run serve                                 # http://127.0.0.1:4747, simulator only, data in .sandbox/home
 scripts/serve-isolated.sh                     # same, wired to the isolated T3 build in research/t3home
+npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
 To open it inside T3, ask an agent in a thread to run `preview_open` with `{ target: { kind: "environment-port", port: 4747 } }`.
@@ -34,3 +44,5 @@ node src/cli.ts sim <flow> [--input k=v ...]
 node src/cli.ts answer <run> <step> <choice> [reason]
 node src/cli.ts serve [--port 4747]
 ```
+
+Every command takes `--root <folder>`.

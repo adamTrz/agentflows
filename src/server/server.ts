@@ -13,13 +13,14 @@ import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSou
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
+import { packageDir, readConfig, writeConfig, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { simRuns } from "./sim-runs.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
 
 export type ServerOptions = {
-  root: string;
+  home: Home;
   port: number;
   /** Where Install writes generated files: T3CODE_WORKFLOWS of the T3 server that should run them. */
   workflowsDir: string | null;
@@ -213,11 +214,9 @@ export async function refuseOverOpenRuns(flow: Flow, check: OpenRunsCheck, force
 }
 
 export function startServer(opts: ServerOptions) {
-  const flowsDir = join(opts.root, "flows");
-  const runsDir = join(opts.root, ".runs");
-  const simsDir = join(opts.root, "sims");
-  const webDist = join(opts.root, "web", "dist");
-  mkdirSync(runsDir, { recursive: true });
+  const { flowsDir, runsDir } = opts.home;
+  const simsDir = join(packageDir, "sims");
+  const webDist = join(packageDir, "web", "dist");
   // When a runner was last started per run, so a slow starter is not started twice.
   const started = new Map<string, number>();
 
@@ -270,7 +269,7 @@ export function startServer(opts: ServerOptions) {
   // A small "Flows" app posts the notification, so clicking it opens the run here instead of Script Editor.
   const notifierDir = join(runsDir, "notifier");
   const notifierApp = join(notifierDir, "Flows.app");
-  const notifierSource = join(opts.root, "scripts", "notifier.applescript");
+  const notifierSource = join(packageDir, "scripts", "notifier.applescript");
   const notifier = (() => {
     try {
       if (existsSync(notifierApp) && statSync(notifierApp).mtimeMs >= statSync(notifierSource).mtimeMs) return true;
@@ -413,15 +412,14 @@ export function startServer(opts: ServerOptions) {
     return out;
   };
 
-  const prefsFile = join(opts.root, ".settings.json");
-  const prefs = (): { project?: string; defaults?: Record<string, ProjectDefaults> } => (existsSync(prefsFile) ? JSON.parse(readFileSync(prefsFile, "utf8")) : {});
+  const prefs = () => readConfig(opts.home);
   const defaultsOf = (folder: string | null): ProjectDefaults => {
     const saved = folder ? prefs().defaults?.[folder] : undefined;
     const origin = folder ? originOf(folder) : null;
     return { tickets: saved?.tickets ?? { kind: "none", url: "" }, code: saved?.code ?? { url: origin?.startsWith("https://") ? origin : "" } };
   };
   const projectSuggestions = () => {
-    const dirs = [join(homedir(), "Documents", "GitHub"), join(opts.root, ".sandbox")];
+    const dirs = [...prefs().projectDirs, ...(existsSync(join(packageDir, ".git")) ? [join(packageDir, ".sandbox")] : [])];
     return dirs.flatMap((d) => (existsSync(d) ? readdirSync(d).map((n) => join(d, n)).filter((p) => existsSync(join(p, ".git")) && statSync(join(p, ".git")).isDirectory()) : []));
   };
 
@@ -434,7 +432,7 @@ export function startServer(opts: ServerOptions) {
         const project = String(body.project ?? "").trim();
         if (project && !(project.startsWith("/") && existsSync(project) && statSync(project).isDirectory()))
           throw Object.assign(new Error("The project must be an existing folder, given as an absolute path."), { status: 400 });
-        writeFileSync(prefsFile, JSON.stringify({ ...prefs(), project: project || undefined }, null, 2) + "\n");
+        writeConfig(opts.home, { project: project || undefined });
         return { project: project || null, defaults: defaultsOf(project || null) };
       },
     ],
@@ -452,8 +450,7 @@ export function startServer(opts: ServerOptions) {
         const kind = body.tickets?.kind;
         if (!["none", "azure", "github"].includes(kind)) throw Object.assign(new Error("Pick a ticket tracker."), { status: 400 });
         const defaults: ProjectDefaults = { tickets: { kind, url: kind === "none" ? "" : link(body.tickets.url, "ticket tracker link") }, code: { url: link(body.code?.url, "repo link") } };
-        const all = prefs();
-        writeFileSync(prefsFile, JSON.stringify({ ...all, defaults: { ...all.defaults, [project]: defaults } }, null, 2) + "\n");
+        writeConfig(opts.home, { defaults: { ...prefs().defaults, [project]: defaults } });
         return defaults;
       },
     ],

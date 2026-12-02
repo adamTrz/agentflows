@@ -1,14 +1,14 @@
-// One detached process per run. It holds .runs/<runId>/lock, runs the compiled snapshot saved at start,
+// One detached process per run. It holds runs/<runId>/lock, runs the compiled snapshot saved at start,
 // and resumes from the journal when it is started again on a run that has not ended.
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { Effect } from "effect";
 import { hashOf } from "../compiler/compile.ts";
 import { isActiveRun, type RunDetail } from "../model/run.ts";
 import { alive, loadWorkflowFile, openJournal, readRun, runDefinition, type AgentBackend } from "./host.ts";
 
-const CLI = new URL("../cli.ts", import.meta.url).pathname;
+const CLI = new URL(`../cli${extname(import.meta.url)}`, import.meta.url).pathname;
 
 type Start = { workflow: string; hash: string; payload: unknown };
 

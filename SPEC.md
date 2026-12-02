@@ -119,9 +119,9 @@ A wire back to an earlier node is a loop. A condition counts its arrivals per ru
 ### 5.7 Run log and checkpoints
 
 - Checkpoints are T3's journal (`workflow_steps` in T3's state DB). A run survives a T3 restart and resumes from the last completed step.
-- The Flows server appends a local log for every T3 run it watches: `.runs/t3/<runId>/log.jsonl` (status and step statuses on change).
+- The Flows server appends a local log for every T3 run it watches: `runs/t3/<runId>/log.jsonl` in the data folder (status and step statuses on change).
 - The Flows server watches every open run for notifications. On start, after its first check of the T3 CLI, it watches the runs that are still open again. Every 30 seconds it looks for open runs it does not watch yet, and asks T3 again if it did not answer.
-- Simulated runs write `.runs/<runId>/run.json` (same shape as `t3 workflow show --json`) and `.runs/<runId>/log.jsonl` (`run_started`, `step_started`, `step_completed`, `step_failed`, `run_ended`). Rerunning with the same run id replays the journal.
+- Simulated runs write `runs/<runId>/run.json` (same shape as `t3 workflow show --json`) and `runs/<runId>/log.jsonl` (`run_started`, `step_started`, `step_completed`, `step_failed`, `run_ended`). Rerunning with the same run id replays the journal.
 
 ### 5.8 Versions
 

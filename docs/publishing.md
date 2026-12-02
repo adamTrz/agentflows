@@ -1,15 +1,15 @@
 # Publishing Flows
 
-Proposal, not implemented. Facts checked 2026-12-01.
+Proposal. Facts checked 2026-12-01. Sections 0 and 2 are implemented (`src/home.ts`, `tsconfig.build.json`); the rest is not.
 
-Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the name `agentflows`, and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions and the data folder location below.
+Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the name `agentflows`, and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions.
 
 ## 0. Blocker before any channel
 
 `src/cli.ts:11` sets `root` to the package folder, and the server writes `flows/`, `.runs/` and `.settings.json` under it (`src/server/server.ts:144-151`, `:375`). Installed globally, that is inside `node_modules`, possibly read-only and wiped on upgrade. Split it:
 
 - **Package assets** (read-only): `web/dist`, `src/runtime/interpreter.ts` (read as text by `src/compiler/compile.ts:7`), example flows and sims.
-- **User data folder** (writable): one folder for everything the app writes: `config.json`, `agents.json`, flows, `runs/` and `worktrees/`. Default `~/.agentflows` (unconfirmed; the macOS-native `~/Library/Application Support/agentflows` is harder to find from a terminal). Override with `--root`, then `AGENTFLOWS_HOME`. This is the settable root from v2 decision 11. The current `~/.agentflows/worktrees` moves under it.
+- **User data folder** (writable): one folder for everything the app writes: `config.json`, `agents.json`, flows, `runs/` and `worktrees/`. Default `~/.agentflows` (confirmed by Adam 2026-12-01). Override with `--root`, then `AGENTFLOWS_HOME`. This is the settable root from v2 decision 11. Worktrees stay at `~/.agentflows/worktrees` (or `AGENTFLOWS_WORKTREES`) whatever the root, so they match the default only; see the `shortcut:` in `src/server/cleanup.ts`.
 
 `projectSuggestions` only scans `~/Documents/GitHub` (`server.ts:383`); read it from config instead.
 
@@ -30,13 +30,13 @@ Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning 
 ## 2. Package contents
 
 ```json
-"bin": { "<name>": "dist/cli.js" },
-"files": ["dist", "web/dist", "flows", "sims"],
+"bin": { "agentflows": "dist/src/cli.js" },
+"files": ["dist", "web/dist", "flows", "sims", "scripts/notifier.applescript"],
 "engines": { "node": ">=26" },
 "repository": { "type": "git", "url": "git+https://github.com/<owner>/<repo>.git" }
 ```
 
-Drop `"private": true`. `files` is an allowlist, so `research/` (5.1 GB), `.runs/`, `.sandbox/`, `.settings.json`, `node_modules`, `test/`, `docs/` and `scripts/` stay out by construction. Ship `flows/` as examples that `init` copies into the user root, and `sims/` so the simulator works on first run with no agent installed. Check with `npm pack --dry-run`. `effect` is the only runtime dependency.
+The emit keeps the `src/` level because the server imports `web/src/outputs.ts`. Drop `"private": true`. `files` is an allowlist, so `research/` (5.1 GB), `.runs/`, `.sandbox/`, `.settings.json`, `node_modules`, `test/`, `docs/` and `scripts/` stay out by construction. Ship `flows/` as examples that `init` copies into the user root, and `sims/` so the simulator works on first run with no agent installed. Check with `npm pack --dry-run`. `effect` is the only runtime dependency.
 
 ## 3. Versioning and releases
 
