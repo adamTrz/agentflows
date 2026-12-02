@@ -12,7 +12,9 @@
     "build:web": "vite build web",
     "dev:web": "vite web",
     "serve": "node src/cli.ts serve",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "verify": "npm run typecheck && npm test && npm run build:web",
+    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "effect": "4.1.5"
