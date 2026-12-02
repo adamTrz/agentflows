@@ -68,8 +68,10 @@ function apply(detail: RunDetail | undefined, e: LogEvent): RunDetail | undefine
   if (!detail) return detail;
   detail.run.updatedAt = e.at;
   if (e.event === "run_resumed") {
-    // Completed steps replay; anything left running is redone.
-    detail.steps = detail.steps.filter((s) => s.status === "completed");
+    // Completed steps replay; anything left running is redone. An agent step keeps its session id, so it can be continued (#36).
+    detail.steps = detail.steps
+      .filter((s) => s.status === "completed" || (s.kind === "agent" && s.threadId))
+      .map((s) => (s.status === "completed" ? s : { ...s, status: "failed", detail: "the runner stopped during this step", endedAt: e.at }));
     Object.assign(detail.run, { status: "running", detail: null, endedAt: null });
   } else if (e.event === "step_started" && "kind" in e) {
     const step = detail.steps.find((s) => s.name === e.step);
@@ -208,41 +210,42 @@ export function makeHost(registry: Definition[]) {
             yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: "Queued" } }));
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
             // The clock starts once the step has a slot; correction prompts count against it.
-            const limit = (options.timeout ?? AGENT_TIMEOUT) as Duration.Input;
-            const decodeOutput: DecodeOutput = (output) => {
-              if (!options.returns) return { ok: true, value: output };
-              try {
-                return { ok: true, value: decode(options.returns, output) };
-              } catch (e) {
-                return { ok: false, misfit: (e as Error).message };
-              }
-            };
-            const transcript = join(run.dir, "steps", `${name.replace(/[^\w@#.-]/g, "_")}.jsonl`);
+            const returns = options.returns;
+            const decodeOutput: DecodeOutput | undefined = returns
+              ? (output) => {
+                  try {
+                    return { ok: true, value: decode(returns, output) };
+                  } catch (e) {
+                    return { ok: false, misfit: e instanceof Error ? e.message : String(e) };
+                  }
+                }
+              : undefined;
+            const transcript = join(run.dir, "steps", `${name}.jsonl`);
             mkdirSync(dirname(transcript), { recursive: true });
-            const session = runSession(
+            // shortcut: one synchronous append per update and no size cap; buffer and flush on a timer when chunk updates show up in cancel latency.
+            const write = (line: object) => appendFileSync(transcript, JSON.stringify({ at: now(), ...line }) + "\n");
+            return yield* runSession(
               run.backend,
               {
                 runId: run.detail.run.runId,
                 step: name,
                 nodeId: nodeIdOfStep(name),
-                ...(typeof options.thread === "string" ? { resume: options.thread } : {}),
+                ...(typeof options.thread === "string" ? { continueThread: options.thread } : {}),
                 options,
-                ...(options.returns ? { outputSchema: Schema.toJsonSchemaDocument(options.returns as Schema.Top).schema } : {}),
+                ...(returns ? { outputSchema: Schema.toJsonSchemaDocument(returns as Schema.Top).schema } : {}),
               },
               String(options.brief),
               decodeOutput,
+              (options.timeout ?? AGENT_TIMEOUT) as Duration.Input,
               {
                 opened: (sessionId) => {
                   // A redone step appends to the same file, so each session starts with its id.
-                  appendFileSync(transcript, JSON.stringify({ at: now(), kind: "session", sessionId }) + "\n");
+                  write({ kind: "session", sessionId });
                   run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
                 },
-                update: (update) => appendFileSync(transcript, JSON.stringify({ at: now(), ...update }) + "\n"),
+                update: write,
               },
             );
-            const answer = yield* Effect.timeoutOption(session, limit);
-            if (Option.isNone(answer)) return yield* Effect.fail(new Error(`timed out after ${limit}`));
-            return answer.value;
           }),
         ),
       );

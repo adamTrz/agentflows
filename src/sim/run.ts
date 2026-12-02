@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import type { Flow } from "../model/flow.ts";
 import type { RunDetail } from "../model/run.ts";
-import type { AgentBackend, SessionUpdate } from "../runner/agent.ts";
+import type { AgentBackend } from "../runner/agent.ts";
 import { readRun } from "../runner/host.ts";
 import { prepareRun, runRunner, spawnRunner } from "../runner/runner.ts";
 
@@ -17,32 +17,30 @@ export type SimScript = {
 };
 
 /**
- * Agents answer from the script after their delay, once per prompt. `rejected` lists what the first prompts
- * submit instead of the answer (null submits nothing), so a script can exercise the runner's correction loop.
+ * Agents answer from the script after their delay, which applies to every prompt. `rejected` lists what the first
+ * prompts submit instead of the answer (null submits nothing), so a script can exercise the runner's correction loop.
  */
 export function simBackend(script: SimScript): AgentBackend {
   // Counted per script, not per run, so a subflow's second run gets the next answer.
   const visits = new Map<string, number>();
   return {
     id: "sim",
-    open: async ({ runId, step, nodeId, resume }) => {
+    open: async ({ runId, step, nodeId, continueThread, onUpdate }) => {
       const visit = (visits.get(nodeId) ?? 0) + 1;
       visits.set(nodeId, visit);
       const answers = script.agents[nodeId];
       if (!answers?.length) throw new Error(`sim script has no answer for agent "${nodeId}"`);
       const answer = answers[Math.min(visit, answers.length) - 1];
       const submits = [...(answer.rejected ?? []), { exit: answer.exit, message: answer.message }];
-      const listeners: ((update: SessionUpdate) => void)[] = [];
       let turn = 0;
       return {
-        id: resume ?? `sim-thread-${runId}-${step}`,
+        id: continueThread ?? `sim-thread-${runId}-${step}`,
         prompt: async (_text, signal) => {
           await sleep(answer.delayMs ?? 1200, undefined, { signal });
           const output = submits[Math.min(turn++, submits.length - 1)];
-          for (const f of listeners) f({ kind: "submitted", output });
-          return { stopReason: "end_turn", output: output ?? undefined };
+          onUpdate({ kind: "submitted", output });
+          return { stopReason: "end_turn", output: output ?? undefined, reply: answer.message };
         },
-        onUpdate: (f) => void listeners.push(f),
         close: async () => {},
       };
     },

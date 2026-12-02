@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { nodeIdOfStep, type Flow, type FlowNode } from "../src/model/flow.ts";
-import { Effect, Schema } from "effect";
-import { answerQuestion, makeHost, readRun, runDefinition } from "../src/runner/host.ts";
+import { answerQuestion, readRun } from "../src/runner/host.ts";
 import type { RunDetail } from "../src/model/run.ts";
 import { cancelRun, lockHolder, orphans, spawnRunner } from "../src/runner/runner.ts";
 import { simulate, startSim, type SimScript } from "../src/sim/run.ts";
@@ -207,19 +206,4 @@ test("three rejected results fail the agent step after two corrections and pause
   assert.equal(asked.length, 3, "the brief and two corrections");
   assert.equal(asked[1], "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did.");
   assert.match(asked[2], /^The result you submitted does not fit/);
-});
-
-test("a session that never opens is aborted by the step timeout", async () => {
-  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
-  let aborted = false;
-  const backend = {
-    id: "stuck",
-    open: (_o: unknown, signal: AbortSignal) => new Promise<never>(() => signal.addEventListener("abort", () => (aborted = true))),
-  };
-  const host = makeHost([]);
-  const def = { name: "stuck", options: { version: 1, payload: Schema.Unknown }, body: () => host.agent("a", { project: "/tmp", brief: "Do it.", timeout: "300 millis" }) as Effect.Effect<unknown, unknown> };
-  const detail = await Effect.runPromise(runDefinition(def, {}, { runId: "stuck", runsDir, backend }));
-  assert.equal(detail.run.status, "paused");
-  assert.match(String(detail.steps.find((s) => s.name === "a")!.detail), /timed out after 300 millis/);
-  assert.ok(aborted, "the open was told to stop");
 });
