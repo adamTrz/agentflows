@@ -1,3 +1,4 @@
+// Plain .ts, not .tsx, so `node --test` can import it: keep logic that tests need here, out of the components.
 import type { ModelSelection } from "../../src/model/flow.ts";
 
 const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);

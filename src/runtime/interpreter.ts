@@ -2,6 +2,7 @@
 // defines FLOWS (flow id -> flow JSON), ORDER (children before parents) and PREFIX (workflow name
 // prefix). It runs inside T3's workflow loader: only the globals T3, Effect, Schema and Option exist.
 // Everything with a side effect goes through a named T3 primitive, so a replay walks the same path.
+// Plain JS that sees only T3's globals, so tsconfig excludes it from the type-check.
 // --- inline below ---
 
 const { workflow, agent, ask, step, invoke, title, stop } = T3;
