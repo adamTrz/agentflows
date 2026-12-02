@@ -4,6 +4,7 @@ Spec in [SPEC.md](SPEC.md), decisions in [DECISIONS.md](DECISIONS.md). Commands:
 
 - **Verify**: `npm run verify`. Typecheck also runs on pre-commit.
 - **Waiting on a run**: `node src/cli.ts wait <run>`.
+- **Replacing an installed flow**: `install` and `compile --out` guard open T3 runs only when `AGENTFLOWS_T3_CLI` is set (for `install`, in the server's environment).
 - **UI checks**: `preview_snapshot` without `includeImage`; take an image only when layout or styling is the question.
 
 ## Agent skills
