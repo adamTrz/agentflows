@@ -27,7 +27,8 @@ export type AgentSession = {
 
 export type AgentBackend = {
   id: string;
-  open(o: OpenSession): Promise<AgentSession>;
+  /** The signal aborts when the step is cancelled or times out while the session is still opening. */
+  open(o: OpenSession, signal: AbortSignal): Promise<AgentSession>;
 };
 
 /** Decodes a submitted result: the value, or why it does not fit. */
@@ -41,7 +42,10 @@ const correctionPrompt = (misfit: string | undefined) =>
     ? "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did."
     : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`submit_output\` again with a corrected result.`;
 
-/** Opens a session, prompts the brief, and asks again up to twice until a submitted result decodes. Closes the session on every outcome. */
+/**
+ * Opens a session, prompts the brief, and asks again up to twice until a submitted result decodes.
+ * A result that decodes completes the step however the turn ended. Closes the session on every outcome.
+ */
 export const runSession = (
   backend: AgentBackend,
   open: OpenSession,
@@ -52,22 +56,22 @@ export const runSession = (
   Effect.scoped(
     Effect.gen(function* () {
       const session = yield* Effect.acquireRelease(
-        Effect.tryPromise({ try: () => backend.open(open), catch: (e) => e }),
+        Effect.interruptible(Effect.tryPromise({ try: (signal) => backend.open(open, signal), catch: (e) => e })),
         (s) => Effect.promise(() => s.close().catch(() => {})),
       );
-      on.opened(session.id);
       session.onUpdate(on.update);
+      on.opened(session.id);
       let text = brief;
       for (let correction = 0; ; correction++) {
         on.update({ kind: "prompt", text });
         const turn = yield* Effect.tryPromise({ try: (signal) => session.prompt(text, signal), catch: (e) => e });
-        if (turn.stopReason !== "end_turn") return yield* Effect.fail(new Error(`the agent's turn was cut short: ${turn.stopReason}`));
         let misfit: string | undefined;
         if (turn.output !== undefined) {
           const decoded = decode(turn.output);
           if (decoded.ok) return { value: decoded.value, thread: session.id };
           misfit = decoded.misfit;
         }
+        if (turn.stopReason !== "end_turn") return yield* Effect.fail(new Error(`the agent's turn was cut short: ${turn.stopReason}`));
         if (correction >= CORRECTIONS)
           return yield* Effect.fail(new Error(misfit === undefined ? "the agent did not return a result: its turn ended with none accepted" : `the agent's result did not fit: ${misfit}`));
         text = correctionPrompt(misfit);

@@ -232,7 +232,11 @@ export function makeHost(registry: Definition[]) {
               String(options.brief),
               decodeOutput,
               {
-                opened: (sessionId) => run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } }),
+                opened: (sessionId) => {
+                  // A redone step appends to the same file, so each session starts with its id.
+                  appendFileSync(transcript, JSON.stringify({ at: now(), kind: "session", sessionId }) + "\n");
+                  run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
+                },
                 update: (update) => appendFileSync(transcript, JSON.stringify({ at: now(), ...update }) + "\n"),
               },
             );

@@ -11,7 +11,7 @@ import { prepareRun, runRunner, spawnRunner } from "../runner/runner.ts";
 
 export type SimScript = {
   /** Per agent node id: one entry per visit; the last entry repeats. */
-  agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: (unknown | null)[] }[]>;
+  agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: unknown[] }[]>;
   /** Per command node id: canned results instead of running the command. */
   commands?: Record<string, { code: number; output: string }[]>;
 };
@@ -38,9 +38,9 @@ export function simBackend(script: SimScript): AgentBackend {
         id: resume ?? `sim-thread-${runId}-${step}`,
         prompt: async (_text, signal) => {
           await sleep(answer.delayMs ?? 1200, undefined, { signal });
-          const output = submits[Math.min(turn++, submits.length - 1)] ?? undefined;
-          for (const f of listeners) f({ kind: "submitted", output: output ?? null });
-          return { stopReason: "end_turn", output };
+          const output = submits[Math.min(turn++, submits.length - 1)];
+          for (const f of listeners) f({ kind: "submitted", output });
+          return { stopReason: "end_turn", output: output ?? undefined };
         },
         onUpdate: (f) => void listeners.push(f),
         close: async () => {},
