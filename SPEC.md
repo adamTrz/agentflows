@@ -66,7 +66,7 @@ Mapping to the brief: Agent steps (agent); Human approval and decision (human, a
 ### 3.2 Messages and templates
 
 - Every node outputs `{ exit, message }`. The message flows along the chosen exit's edges.
-- Agent briefs are `prompt` (rendered) + "Incoming message" + "How to finish" (lists exits; asks for `{exit, message}`). T3 enforces the shape through `returns` (up to two correction prompts by the engine).
+- Agent briefs are `prompt` (rendered) + "Incoming message" + "How to finish" (lists exits; asks for `{exit, message}`). T3 enforces the shape through `returns` (up to two correction prompts by the engine). The Flows runner does the same once for every agent backend (`src/runner/agent.ts`, same wording, tool `submit_output`).
 - Templates in `prompt`, `title`, `command`, `cwd`, `project`: `{{input.<id>}}`, `{{message}}` (incoming), `{{nodes.<id>.message}}` / `{{nodes.<id>.exit}}` (latest output of that node).
 - A human answer passes on `reason + "---" + incoming message` (or just the incoming message without a reason).
 - A join's output is one Markdown section per source node, in source order (`## From <name>`).

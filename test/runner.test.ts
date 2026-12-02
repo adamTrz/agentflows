@@ -304,3 +304,38 @@ test("a cancelled command's runner exits even when a process that left its group
     sweep(pidsIn(pid));
   }
 });
+
+const transcript = (runsDir: string, runId: string, step: string) =>
+  readFileSync(join(runsDir, runId, "steps", `${step}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const prompts = (runsDir: string, runId: string, step: string) => transcript(runsDir, runId, step).filter((u) => u.kind === "prompt").map((u) => u.text as string);
+const single = flowOf("single", ["a"], [agent("a"), { id: "end", kind: "end", name: "End" }], [["a", "done", "end"]]);
+
+test("a rejected result gets a correction prompt on the same session, and the corrected result completes the step", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const rejected: SimScript = { agents: { a: [{ exit: "done", message: "fixed", delayMs: 5, rejected: [{ exit: "nope", message: "x" }] }] } };
+  const detail = await simulate("single", lib(single), {}, rejected, runsDir, "fix");
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  const step = detail.steps.find((s) => s.name === "a")!;
+  assert.deepEqual(step.result, { value: { exit: "done", message: "fixed" }, thread: "sim-thread-fix-a" });
+  assert.equal(step.threadId, "sim-thread-fix-a");
+  const asked = prompts(runsDir, "fix", "a");
+  assert.equal(asked.length, 2);
+  assert.match(asked[0], /^Do it\./);
+  assert.match(asked[1], /^The result you submitted does not fit: Expected "done"[\s\S]*Do not redo the work: call `submit_output` again with a corrected result\.$/);
+});
+
+test("three rejected results fail the agent step after two corrections and pause the run", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const wrong = { exit: "nope", message: "x" };
+  const rejected: SimScript = { agents: { a: [{ exit: "done", message: "never", delayMs: 5, rejected: [null, wrong, wrong] }] } };
+  const detail = await simulate("single", lib(single), {}, rejected, runsDir, "fail");
+  assert.equal(detail.run.status, "paused");
+  assert.equal(detail.run.endedAt, null);
+  const step = detail.steps.find((s) => s.name === "a")!;
+  assert.equal(step.status, "failed");
+  assert.match(String(step.detail), /the agent's result did not fit: Expected "done"/);
+  const asked = prompts(runsDir, "fail", "a");
+  assert.equal(asked.length, 3, "the brief and two corrections");
+  assert.equal(asked[1], "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did.");
+  assert.match(asked[2], /^The result you submitted does not fit/);
+});
