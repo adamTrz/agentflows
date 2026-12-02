@@ -3,7 +3,7 @@
 Each entry: the decision, the reason, and whether Adam has confirmed it (all unconfirmed unless stated).
 
 ## D1. Throwaway fixture repo gets one local baseline commit
-- Decision: `scripts/make-sample-repo.sh` creates `.sandbox/sample-repo` (gitignored) with a single local "fixture baseline" commit.
+- Decision: `scripts/make-sample-repo.sh` creates `.sandbox/sample-repo` (gitignored) with a single local "fixture baseline" commit, copied from the template in `test/fixtures/playground/` plus a `TICKET.md` made from seed issue 1. `scripts/seed-playground.ts` pushes the same template, with the issues and PRs in `test/fixtures/playground-seed/`, to the GitHub playground.
 - Reason: the review and implement flows diff against a base ref; a repo with no commit has no base. The fixture is generated, never pushed, and is not part of agentflows history, so the "no commit" rule for agentflows itself is untouched.
 - Unconfirmed.
 
