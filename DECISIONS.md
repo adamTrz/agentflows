@@ -3,7 +3,7 @@
 Each entry: the decision, the reason, and whether Adam has confirmed it (all unconfirmed unless stated).
 
 ## D1. Throwaway fixture repo gets one local baseline commit
-- Decision: `scripts/make-sample-repo.sh` creates `.sandbox/sample-repo` (gitignored) with a single local "fixture baseline" commit.
+- Decision: `scripts/make-sample-repo.sh` creates `.sandbox/sample-repo` (gitignored) with a single local "fixture baseline" commit, copied from the template in `test/fixtures/playground/` plus a `TICKET.md` made from seed issue 1. `scripts/seed-playground.ts` pushes the same template, with the issues and PRs in `test/fixtures/playground-seed/`, to the GitHub playground.
 - Reason: the review and implement flows diff against a base ref; a repo with no commit has no base. The fixture is generated, never pushed, and is not part of agentflows history, so the "no commit" rule for agentflows itself is untouched.
 - Unconfirmed.
 
@@ -51,4 +51,10 @@ Each entry: the decision, the reason, and whether Adam has confirmed it (all unc
 ## D10. What runs live against real systems, and how it is fenced
 - Decision: the two-axis review runs live in the isolated T3 against a real PR, reading a shallow clone of the PR head in `.sandbox/` whose push URL is set to an invalid value. Verify-ticket and morning-digest run in the simulator; the read-only `gh` and `az` commands their prompts use were run directly once to prove access (`gh pr list`, `az boards query`). No flow posts, comments or changes state; every review, verify and digest prompt says so.
 - Reason: the brief allows reading real PRs and Azure items but nothing else. A live verify run would need an app build and a device lease, and a live digest adds little over the review run for the cost of letting more unattended agents loose with write-capable credentials. Reported as skipped, not passed.
+- Unconfirmed.
+
+## D11. Playground seed script: where it differs from testing.md 2.1
+- Decision: the seed script is `scripts/seed-playground.ts`, not `.sh`. Each seed branch gets its own tag (`baseline-fix-duration`, `baseline-slugify-shortcut`) next to `baseline`. `--reset` moves `main` and `seed/*` to the tags on the remote, and makes them from the template only when a tag is missing. GitHub writes go only to `adamTrz/agentflows-playground`, pinned in the script; `.sandbox/playground.json` must name the same repo, so seeding stays off until Adam writes that file. A different repo is accepted only with `--remote <local bare repo>` and a stand-in `gh` in `AGENTFLOWS_GH`, run with no token and an unreachable `GH_HOST`. Seeding stops before any write when a seed ref already holds another commit.
+- Reason: the script reads `gh` JSON and is tested end to end in `npm test`, which is easier in TypeScript. Reset needs a tag per branch to go back to. Resetting to the remote tags keeps the playground stable when the template changes.
+- To roll the playground forward after the template or a seed PR changes: delete the `baseline*` tags on the remote, then run `--reset`.
 - Unconfirmed.
