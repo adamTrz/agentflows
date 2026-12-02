@@ -190,7 +190,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           <Field label="Working folder">
             <input className="mono" value={n.cwd ?? ""} placeholder="flow project" onChange={(e) => update({ cwd: e.target.value || undefined })} />
           </Field>
-          <Field label="Timeout" hint='e.g. "10 minutes"; Flows runner only, T3 always allows 30 minutes; on timeout the step takes "fail"'>
+          <Field label="Timeout" hint='e.g. "10 minutes"; runner only (T3 stops at 30 minutes); ends in "fail"'>
             <input value={n.timeout ?? ""} placeholder="30 minutes" onChange={(e) => update({ timeout: e.target.value || undefined })} />
           </Field>
         </>

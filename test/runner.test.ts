@@ -174,6 +174,10 @@ test("at most 3 agent steps run at once; a fourth is queued until one ends", asy
 });
 
 const command = (id: string, cmd: string, extra: object = {}): FlowNode => ({ id, kind: "command", name: id, command: cmd, ...extra });
+const oneCommand = (id: string, cmd: string, extra: object = {}) =>
+  flowOf(id, ["cmd"], [command("cmd", cmd, extra), { id: "passed", kind: "end", name: "Passed" }, { id: "failed", kind: "end", name: "Failed" }], [
+    ["cmd", "pass", "passed"], ["cmd", "fail", "failed"],
+  ]);
 const gone = async (pid: number) => {
   for (let i = 0; i < 100; i++) {
     try {
@@ -185,30 +189,88 @@ const gone = async (pid: number) => {
   }
   return false;
 };
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** Kills what a test left running, so a failed assertion does not leave sleeps behind. */
+const sweep = (pids: number[]) => {
+  for (const pid of pids)
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+};
+const pidsIn = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(Number) : []);
+// The shell's pid, then a background sleep's pid; the second visit (a redone step) exits at once.
+const groupCommand = (dir: string) =>
+  `n=$(($(cat ${dir}/visits 2>/dev/null || echo 0) + 1)); echo $n > ${dir}/visits; [ $n -ge 2 ] && exit 0; echo $$ > ${dir}/pids; sleep 600 & echo $! >> ${dir}/pids; wait`;
+const groupUp = (dir: string) => (d: RunDetail) => running("cmd")(d) && pidsIn(join(dir, "pids")).length === 2;
+// Spawns a sleep in its own session holding the command's stdout, then waits.
+const escapeCommand = (pidFile: string) =>
+  `node -e 'require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(require("child_process").spawn("sleep", ["300"], { detached: true, stdio: "inherit" }).pid))'; sleep 60`;
 
 test("cancel during a command kills its whole process group", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
-  const pids = join(runsDir, "pids");
-  const long = flowOf("long", ["cmd"], [command("cmd", `echo $$ > ${pids}; sleep 600 & echo $! >> ${pids}; wait`), { id: "end", kind: "end", name: "End" }], [
-    ["cmd", "pass", "end"], ["cmd", "fail", "end"],
-  ]);
-  const live = start("long", lib(long), {}, script({}), runsDir, "long");
-  await until(runsDir, "long", (d) => running("cmd")(d) && existsSync(pids) && readFileSync(pids, "utf8").trim().split("\n").length === 2);
-  const group = readFileSync(pids, "utf8").trim().split("\n").map(Number);
-  cancelRun(runsDir, "long", "Stop it.");
-  for (const pid of group) assert.ok(await gone(pid), `pid ${pid} of the command's group is still alive`);
-  await live;
-  const detail = read(runsDir, "long");
-  assert.equal(detail.run.status, "cancelled");
-  assert.equal(detail.steps.find((s) => s.name === "cmd")?.detail, "cancelled");
+  try {
+    const live = start("long", lib(oneCommand("long", groupCommand(runsDir))), {}, script({}), runsDir, "long");
+    await until(runsDir, "long", groupUp(runsDir));
+    cancelRun(runsDir, "long", "Stop it.");
+    for (const pid of pidsIn(join(runsDir, "pids"))) assert.ok(await gone(pid), `pid ${pid} of the command's group is still alive`);
+    await live;
+    const detail = read(runsDir, "long");
+    assert.equal(detail.run.status, "cancelled");
+    assert.equal(detail.steps.find((s) => s.name === "cmd")?.detail, "cancelled");
+  } finally {
+    sweep(pidsIn(join(runsDir, "pids")));
+  }
+});
+
+test("a resumed runner kills the group its dead predecessor left before it redoes the command", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  try {
+    const flow = lib(oneCommand("resume-cmd", groupCommand(runsDir)));
+    const first = start("resume-cmd", flow, {}, script({}), runsDir, "resume-cmd");
+    await until(runsDir, "resume-cmd", groupUp(runsDir));
+    await kill(runsDir, "resume-cmd");
+    await first;
+    const [shell, sleeper] = pidsIn(join(runsDir, "pids"));
+    assert.ok(isAlive(shell) && isAlive(sleeper), "a killed runner leaves its command group running");
+    await start("resume-cmd", flow, {}, script({}), runsDir, "resume-cmd");
+    const detail = read(runsDir, "resume-cmd");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.equal((detail.run.result as { ending: string }).ending, "passed");
+    for (const pid of [shell, sleeper]) assert.ok(await gone(pid), `pid ${pid} of the old group is still alive`);
+    const log = events(runsDir, "resume-cmd");
+    const killed = log.findIndex((e) => e.event === "group_ended" && e.pgid === shell && e.killed);
+    const redone = log.findLastIndex((e) => e.event === "step_started" && e.step === "cmd");
+    assert.ok(killed > 0 && killed < redone, "the old group is killed before the step is redone");
+  } finally {
+    sweep(pidsIn(join(runsDir, "pids")));
+  }
+});
+
+test("a cancel after the runner died kills the command group it left", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  try {
+    const first = start("orphan-cmd", lib(oneCommand("orphan-cmd", groupCommand(runsDir))), {}, script({}), runsDir, "orphan-cmd");
+    await until(runsDir, "orphan-cmd", groupUp(runsDir));
+    await kill(runsDir, "orphan-cmd");
+    await first;
+    cancelRun(runsDir, "orphan-cmd", "Gone.");
+    await until(runsDir, "orphan-cmd", (d) => d.run.status === "cancelled");
+    for (const pid of pidsIn(join(runsDir, "pids"))) assert.ok(await gone(pid), `pid ${pid} of the old group is still alive`);
+  } finally {
+    sweep(pidsIn(join(runsDir, "pids")));
+  }
 });
 
 test("a command timeout takes the fail exit with a timed out line", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
-  const slow = flowOf("slow-cmd", ["cmd"], [command("cmd", "echo started; sleep 60", { timeout: "1 second" }), { id: "passed", kind: "end", name: "Passed" }, { id: "failed", kind: "end", name: "Failed" }], [
-    ["cmd", "pass", "passed"], ["cmd", "fail", "failed"],
-  ]);
-  const detail = await simulate("slow-cmd", lib(slow), {}, script({}), runsDir, "slow-cmd");
+  const detail = await simulate("slow-cmd", lib(oneCommand("slow-cmd", "echo started; sleep 60", { timeout: "1 second" })), {}, script({}), runsDir, "slow-cmd");
   assert.equal(detail.run.status, "completed", String(detail.run.detail));
   const { ending, message } = detail.run.result as { ending: string; message: string };
   assert.equal(ending, "failed");
@@ -219,11 +281,26 @@ test("a command timeout takes the fail exit with a timed out line", async () => 
 test("a timed-out command ends even when a process that left its group holds the output pipe", { timeout: 15000 }, async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
   const pid = join(runsDir, "pid");
-  const leave = `require("fs").writeFileSync(${JSON.stringify(pid)}, String(require("child_process").spawn("sleep", ["300"], { detached: true, stdio: "inherit" }).pid))`;
-  const flow = flowOf("escape", ["cmd"], [command("cmd", `node -e '${leave}'; sleep 60`, { timeout: "1 second" }), { id: "end", kind: "end", name: "End" }], [
-    ["cmd", "pass", "end"], ["cmd", "fail", "end"],
-  ]);
-  const detail = await simulate("escape", lib(flow), {}, script({}), runsDir, "escape");
-  process.kill(Number(readFileSync(pid, "utf8")), "SIGKILL");
-  assert.match((detail.run.result as { message: string }).message, /exit code 1\n\n\[timed out after 1 second\]$/);
+  try {
+    const detail = await simulate("escape", lib(oneCommand("escape", escapeCommand(pid), { timeout: "1 second" })), {}, script({}), runsDir, "escape");
+    assert.match((detail.run.result as { message: string }).message, /exit code 1\n\n\[timed out after 1 second\]$/);
+  } finally {
+    sweep(pidsIn(pid));
+  }
+});
+
+test("a cancelled command's runner exits even when a process that left its group holds the output pipe", { timeout: 15000 }, async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const pid = join(runsDir, "pid");
+  try {
+    const live = start("escape-cancel", lib(oneCommand("escape-cancel", escapeCommand(pid))), {}, script({}), runsDir, "escape-cancel");
+    await until(runsDir, "escape-cancel", (d) => running("cmd")(d) && pidsIn(pid).length === 1);
+    const cancelled = Date.now();
+    cancelRun(runsDir, "escape-cancel", "Stop it.");
+    await live;
+    assert.ok(Date.now() - cancelled < 5000, `the runner took ${Date.now() - cancelled} ms to exit`);
+    assert.equal(read(runsDir, "escape-cancel").run.status, "cancelled");
+  } finally {
+    sweep(pidsIn(pid));
+  }
 });

@@ -59,7 +59,7 @@ type Flow = {
 | `subflow` | `flow` (another flow id) | the child flow's `end` node ids | `invoke(step, childDefinition, { ...inputs, message })` |
 | `end` | `description?` | none | `step(step, ..., succeed(message))`; the run returns `{ ending, message }` |
 
-Command steps: in T3 output `runShell` is `exec` with a fixed 30 minutes. For the Flows runner the compiler swaps in a `runShell` that starts the command in its own process group, kills the group when the run is cancelled, and applies the node `timeout` (30 minutes without one). A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`.
+Command steps: in T3 output `runShell` is `exec` with a fixed 30 minutes. For the Flows runner the compiler swaps in a `runShell` that starts the command in its own process group, kills the group when the step is interrupted (a run cancel, for one), and applies the node `timeout` (30 minutes without one). The group id is journaled, so a runner that resumes a run, or records a cancel, after its predecessor died kills the old group before any step is redone. A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`.
 
 Mapping to the brief: Agent steps (agent); Human approval and decision (human, any number of choices; Easel only had two fixed exits); parallel branches (one exit wired to several nodes, or several `start` nodes); joins (join); conditions (condition, by visit count or message regex); correction loops (a wire back to an earlier node, bounded by a condition or passing through a human node); subflows (subflow); named endings (end nodes).
 
