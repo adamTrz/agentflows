@@ -1,4 +1,4 @@
-// Plain .ts, not .tsx, so `node --test` can import it: keep logic that tests need here, out of the components.
+// `node --test` cannot import .tsx, so logic a test needs lives in plain .ts modules like this one, not in components.
 import type { ModelSelection } from "../../src/model/flow.ts";
 
 const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
