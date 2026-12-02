@@ -2,15 +2,13 @@
 
 Source spec: `docs/v2-agent-agnostic.md`. Plan: `plan.md`. Testing: `testing.md`. Spike: `research/v2-spike/` on branch `origin/flows-v2` (not on main).
 
-Who decided, in short:
-- "Claude for Adam": my recommendation, accepted by Claude on Adam's behalf. Unconfirmed until Adam confirms it himself.
-- "Adam": accepted by Adam. Decisions 1 to 9 and 12 to 14 were confirmed on 2026-12-02 ("all as recommended").
+Who decided: every decision below is Adam's. Decisions 1 to 9 and 12 to 14 were confirmed on 2026-12-02 ("all as recommended"); 10 and 11 were confirmed earlier. Items Adam has not decided are under "Still open" at the end.
 
-Nothing here is approval to implement.
+Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #22.
 
 ## 1. Where the runner runs
 
-- Question: does the Flows runner run inside the Flows server process (as sim runs do today, `src/server/server.ts:413`), or as its own process?
+- Question: does the Flows runner run inside the Flows server process, or as its own process? (Before milestone 1, sim runs ran inside the server; since then `startSim` and the orphan restart in `src/server/server.ts` both call `spawnRunner`.)
 - Answer: a separate detached process per run. It owns `.runs/<runId>/lock`. The server only watches `.runs`.
 - Who: Adam (2026-12-02).
 - Why: a server restart then kills neither the run nor its agent processes, so "a run survives a restart of the Flows server" holds without a resume. The canvas already reads run state from `.runs`.
@@ -18,7 +16,7 @@ Nothing here is approval to implement.
 
 ## 2. Cancel and timeouts for command steps
 
-- Question: command steps run inside the walker through `exec` with a fixed 30-minute timeout (`src/runtime/interpreter.ts:11-17`, import in the header at `src/compiler/compile.ts:61`). How does the runner cancel them and apply the node timeout?
+- Question: command steps run inside the walker through `exec` with a fixed 30-minute timeout (`runShell` in `src/runtime/interpreter.ts`, with the `exec` import in the generated header in `src/compiler/compile.ts`). How does the runner cancel them and apply the node timeout?
 - Answer: a header seam. The generated header defines `runShell`. T3 output keeps the current exec version. Runner output gets a version that starts the command in its own process group, kills the group on cancel and applies the node timeout. The walker is otherwise unchanged. Command nodes get an optional `timeout`, honoured by the runner only (T3 keeps its 30 minutes). Prior art: the compile-time swap on `origin/flows-v2`.
 - Who: Adam (2026-12-02).
 - Why: one function, one walker (D-v2-2 holds), and D-v2-3 items 5 and 6 become true for command nodes.
@@ -27,7 +25,7 @@ Nothing here is approval to implement.
 ## 3. Engine when T3 is present (spec 9.2)
 
 - Question: with T3 configured, which engine runs a flow?
-- Answer: T3 by default when the T3 CLI is configured (`AGENTFLOWS_T3_CLI`, `src/cli.ts:75`); the runner otherwise. The Start dialog has a per-run engine switch. Each run is tagged with its engine.
+- Answer: T3 by default when the T3 CLI is configured (`AGENTFLOWS_T3_CLI`, read in `src/cli.ts`); the runner otherwise. The Start dialog has a per-run engine switch. Each run is tagged with its engine.
 - Who: Adam (2026-12-02).
 - Why: the existing T3 setup keeps working, including answers from T3's Workflows page and phone. The switch lets the runner be tried on real work.
 - Turned down: always the runner (drops T3 features); always T3 when present (the runner stays untested on Adam's machine).
@@ -43,10 +41,10 @@ Nothing here is approval to implement.
 ## 5. Permission policy (spec 9.5, extended)
 
 - Question: (a) what does a node with no `runtimeMode` mean in the runner (T3 uses the user's T3 default, `research/t3code/apps/server/src/workflows/WorkflowAgentThreads.ts:217`)? (b) For `approval-required`, does a permission request become a canvas question or is it refused?
-- Answer: (a) a per-machine default in Settings, starting at `full-access` and shown plainly. A flow that wants less sets `runtimeMode` on the node. (b) Approval-required requests become canvas questions (approve or deny, with the request text) plus a notification. Unknown request kinds are refused.
+- Answer: (a) a per-user default in Settings, starting at `full-access` and shown plainly. A flow that wants less sets `runtimeMode` on the node. (b) Approval-required requests become canvas questions (approve or deny, with the request text) plus a notification. Unknown request kinds are refused.
 - Who: Adam (2026-12-02).
 - Why: none of the 8 files in `flows/` sets `runtimeMode`; they run on Adam's T3 default (`full-access`) today, and every agent step runs shell (tests, gh, az, git). A stricter default would turn each step into a string of approval questions. A refusal on approval-required would stall the agent with no way to recover.
-- Turned down: (a) `auto-accept-edits` as the default (my recommendation); guessing approval-required from exit names like review or verify (fragile). (b) refuse every approval-required request.
+- Turned down: (a) `auto-accept-edits` as the default (the first draft's recommendation); guessing approval-required from exit names like review or verify (fragile). (b) refuse every approval-required request.
 
 ## 6. Remembering model substitutions (spec 9.4)
 
@@ -67,10 +65,10 @@ Nothing here is approval to implement.
 ## 8. Agent timeout and concurrency (spec 9.3)
 
 - Question: default timeout for an agent step without one, and how many agent steps run at once?
-- Answer: 45 minutes and 3 agent steps across all runs (built in milestone 1). Editable in the user `config.json`, not a Settings screen, in v2 (`shortcut:` until someone asks for a screen). The clock starts when the step's session opens, not while it is queued. Correction prompts count against the same clock (as T3 does, `workflowAgent.ts:370`).
+- Answer: 45 minutes and 3 agent steps across all runs (built in milestone 1). Editable in the user `config.json`, not a Settings screen, in v2 (`shortcut:` until someone asks for a screen). The clock starts when the step gets its agent slot, not while it is queued (wording aligned with the code on 2026-12-02; the intent, no clock while queued, is unchanged). Correction prompts count against the same clock (as T3 does, `workflowAgent.ts:370`).
 - Who: Adam (2026-12-02).
 - Why: the slowest live agent step took 25 minutes under heavy load (`SPEC.md` section 11). Three covers the shipped fan-out of two reviews plus a claim check.
-- Turned down: no default timeout (keep the 30-minute "looks stuck" heuristic, `server.ts:235`); unlimited concurrency.
+- Turned down: no default timeout (keep the 30-minute "looks stuck" heuristic, `STUCK_MS` in `src/server/server.ts`); unlimited concurrency.
 
 ## 9. Skill readiness note (spec 9.7)
 
@@ -85,7 +83,7 @@ Nothing here is approval to implement.
 
 - Question: Claude reports USD over ACP; Copilot reports tokens but no cost over ACP. What do the canvas and Usage show?
 - Answer: tokens for every agent. Cost only where the agent reports it over ACP: USD for Claude, "n/a" for Copilot. Never add USD and premium requests together.
-- Who: Adam.
+- Who: Adam (before 2026-12-02).
 - Why: there is no verified way to get Copilot's premium requests over ACP; a guessed cost is worse than none.
 - Turned down: premium requests from the Copilot CLI usage file (not produced on the ACP path); an estimated cost.
 
@@ -94,9 +92,9 @@ Nothing here is approval to implement.
 - Question: this repo's `flows/`, a per-project folder, or `~/.flows/`?
 - Answer: unchanged for v2: `flows/` under the Flows root. The root becomes settable at startup, so a user without this repo can point Flows at any folder. `.runs/`, `agents.json` and the substitution file live under that root.
 - Update 2026-12-02: the settable root now belongs to the publish-npm thread (user data folder, `--root`, `AGENTFLOWS_HOME`, `docs/publishing.md` section 0), and the per-project plan adds a committable `.agentflows/` per repo. v2 reads its agent config and substitutions from the user data folder once that lands; until then from the current root, marked `shortcut:`.
-- Who: Adam.
+- Who: Adam (before 2026-12-02).
 - Why: no other decision depends on it. A per-project or home layout is a separate product choice with its own migration.
-- Checked: the root is hard-coded today (`src/cli.ts:11`, used at `:28`, `:56`, `:58`), so a settable root is new work.
+- Checked: the root is hard-coded today (the `root` constant in `src/cli.ts`), so a settable root is new work.
 - Turned down: per-project folder and `~/.flows/` for v2.
 
 ## 12. Test repos
@@ -121,9 +119,15 @@ Nothing here is approval to implement.
 
 ## Still open or unconfirmed
 
+Needs Adam (raised in the review of PR #29):
+- Settings screen or `config.json`. Decision 5 puts the default `runtimeMode` in Settings and decision 6 has Settings list and clear the substitutions, while decision 8 says v2 has no Settings screen (`config.json` only). Recommendation: no Settings screen in v2. The default `runtimeMode` goes in the user `config.json` next to the timeout and slot count, substitutions are a hand-editable file in the user data folder, and the run page shows both. Each is marked `shortcut:` until someone asks for a screen.
+- Whether the agent timeout pauses while a permission question is open (decisions 5 and 8). Recommendation: pause it, so a person who is away does not time out a step that is only waiting for them; the run still shows `waiting`.
+
+Other:
+
 - Every default in `docs/v2-agent-agnostic.md` sections 2 to 8 not named above stays unconfirmed (spec status line).
 - Not verified live: other ACP agents, Copilot model switching over ACP, plan mode in a real prompt, `claude --resume` on an adapter session, a run over hours, `kill -9` of the runner mid agent step, Windows.
 - Claude cancel is only partly verified: one of two attempts returned `end_turn` (decision 7 covers the handling, not the cause).
 - Not checked: that a concurrency of 3 covers the widest parallel branch in every shipped flow.
 - How the settable root is passed is the publish-npm thread's call.
-- Implementation of steps 2 to 10 in `plan.md` has not started.
+- Steps 2, 3 and 7a are in progress; the other steps in `plan.md` have not started.

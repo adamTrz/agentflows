@@ -1,6 +1,6 @@
 # Flows v2 agent agnostic: testing plan
 
-Status: approved by Adam on 2026-12-02 (decisions 12 to 14). Nothing seeded or pushed yet; seeding the playground waits for Adam's OK on section 2.1.
+Status: approved by Adam on 2026-12-02 (decisions 12 to 14), updated after the review on PR #29. Nothing seeded or pushed yet; seeding the playground waits for Adam's OK on section 2.1.
 
 ## 1. Layers
 
@@ -8,12 +8,21 @@ Status: approved by Adam on 2026-12-02 (decisions 12 to 14). Nothing seeded or p
 | --- | --- | --- | --- |
 | Runner tests | journal, lock, resume, cancel, timeouts, slots, command groups, correction loop, permission policy, late-cancel rule | none | `npm test`, every change |
 | Fake ACP agent | the `AcpBackend` JSON-RPC exchange without a real agent: `initialize`, `session/new` with the MCP server, `submit_output`, a bad submit then a correction, `session/cancel`, `session/resume` and `session/load`, `session/request_permission` (approve, ask, unknown) | none | `npm test`, every change |
+| Server adapter | the runner adapter behind `run-source.ts` reads a run folder made by the fake ACP agent: engine and agent tags, usage, PRs, transcript, questions, cancel; the Start dialog's substitution question (as in `test/routes.test.ts` and `test/run-adapters.test.ts`, no browser) | none | `npm test`, every change |
 | Contract tests | one real agent behaves like the fake: a session opens in the local fixture, `submit_output` is accepted, usage is recorded, cancel stops a turn, a new process continues the session | yes, small model | opt-in `npm run test:contract`, per agent |
 | End to end | a shipped flow runs to an ending on a real agent against the fixture or the playground | yes | manual, from a checklist script, per cell below |
+| Browser checklist | each row of spec section 6 shows its without-T3 behaviour on the canvas, one checklist line per row | no (uses a fake-agent run) | manual, steps 8c and 9b and before a release |
 
-The fake ACP agent is a small script under `test/fixtures/` that speaks ACP over stdio and follows a scenario file (like `sims/*.sim.json`, but at the protocol level). The contract tests and the fake share one scenario list, so a fake that drifts from a real agent shows up as a contract failure on the next adapter upgrade.
+The fake ACP agent is a small script under `test/fixtures/` that speaks ACP over stdio and follows a scenario file (like `sims/*.sim.json`, but at the protocol level). The contract tests and the fake share one scenario list, so a fake that drifts from a real agent shows up as a contract failure on the next adapter upgrade. The scenario format covers:
+- Session state kept in a file under the test's temp folder, so a new fake process restores a session on `session/resume` or `session/load` after the runner (and the first fake) is killed.
+- A log of every prompt the fake receives, so the crash-resume test can assert that only the `submit_output` prompt was sent after the resume.
+- A late `end_turn` after `session/cancel` as a variant, because a real Claude cancel did that once in two attempts (decisions.md, decision 7).
 
-"Only Claude" and "only Copilot" are simulated by limiting the agent config to one entry (a `--agents claude` flag or a test agent config), not by uninstalling anything.
+Contract assertions that real agents can vary on:
+- "Cancel stops a turn": the turn ends within 30 seconds of the cancel, the runner records `cancelled` and discards a late result. It does not assert `stopReason: cancelled`.
+- "A new process continues the session": prompt 1 sets a codeword, the agent process is stopped, a new process resumes or loads the session and prompt 2 asks for the codeword. A miss on the cheap model is re-run once, then reported as failed.
+
+"Only Claude" and "only Copilot" are simulated by limiting the agent config to one entry with the `--agents <id>` flag (step 5, #24), not by uninstalling anything.
 
 ## 2. Fixture repo: one template, two homes
 
@@ -21,8 +30,9 @@ One template folder in this repo, `test/fixtures/playground/`, is the source of 
 
 Contents:
 - A small ES module library, no dependencies, `npm test` with `node:test` as the verify command.
-- `slugify.js` with today's seeded bug (punctuation and repeated dashes, from `make-sample-repo.sh`).
+- `slugify.js` with today's seeded bug (punctuation and repeated dashes, from `make-sample-repo.sh`), keeping today's passing test.
 - `duration.js` with a second seeded bug, for example `parseDuration("1h30m")` returns 60 minutes, with a passing test that misses the case.
+- A green baseline: `npm test` passes, so `implement-chain`'s verify catches regressions. Each seeded bug has a repro kept outside `npm test` (for example `repro/*.repro.js`, which `node --test` does not pick up by default) that fails on the baseline.
 - `AGENTS.md` with the same three standards as today.
 - `.agentflows/project.json` once the per-project plan lands (tickets: GitHub issues, verify: `npm test`); until then the server's per-folder defaults are set once by the setup script.
 
@@ -35,7 +45,10 @@ Recommendation: both. The local repo keeps every per-change test free of network
 
 ### 2.1 Seeding the playground (to be run once, after approval)
 
-A script, `scripts/seed-playground.sh <owner/repo>`, idempotent, writes only to the repo it is given and refuses any other name than the one in a local, gitignored config:
+A script, `scripts/seed-playground.sh <owner/repo>` (step 7b, #37), idempotent, writes only to the repo it is given:
+- It refuses any `owner/repo` other than the one in `.sandbox/playground.json` (gitignored with `.sandbox/`), exiting non-zero before any `gh` or `git` call. A test covers this.
+- `--dry-run` prints one line per item below, in the table's order, and makes no `gh` write or `git push`.
+- `--reset` is described after the table.
 
 | Item | Purpose | Used by |
 | --- | --- | --- |
@@ -48,6 +61,8 @@ A script, `scripts/seed-playground.sh <owner/repo>`, idempotent, writes only to 
 | Label `agentflows-run` | marks anything a flow creates | reset |
 
 PRs A and B stay open and are never merged, so the data is the same on every run. `morning-digest` sees both open PRs and the open issues.
+
+The shipped flows are draft only, so nothing applies the `agentflows-run` label today and reset's "close labelled items" has nothing to do yet. It is there for the seed script's own items and any future flow option that posts.
 
 Reset: `scripts/seed-playground.sh --reset` moves `main` and the `seed/*` branches back to their tags (force push, playground only), closes issues and PRs labelled `agentflows-run`, deletes `flows/*` branches. Running reset is a push, so it is run by Adam or with his OK each time.
 
@@ -75,6 +90,8 @@ Engines: T3, runner. Agents: sim, fake ACP, Claude (`claude-agent-acp`), Copilot
 | --- | --- |
 | runner x sim x all 8 flows | every change (`npm test`, exists today) |
 | runner x fake ACP x `two-axis-review` and `implement-chain`, plus the protocol scenarios | every change (`npm test`) |
+| server adapter x a fake-ACP run folder | every change (`npm test`) |
+| browser checklist x spec section 6 rows | steps 8c and 9b, and before a release |
 | compile output for T3 x all flows: compiles, `runShell` stays the exec version | every change (`npm test`) |
 | contract x Claude, contract x Copilot | on an adapter or CLI upgrade, and before a release |
 | runner x Claude only x `implement-chain` on the local fixture | on an adapter or CLI upgrade |
@@ -83,7 +100,13 @@ Engines: T3, runner. Agents: sim, fake ACP, Claude (`claude-agent-acp`), Copilot
 | T3 x as written x `live-smoke`, `implement-chain` | when the walker, the compiler or the T3 version changes |
 | runner x sim x the fixture as "own project" (section 2.3) | before a release, once packaging lands |
 
-Done for an end to end cell: the run ends at its expected ending, the run page shows the model that ran and its usage, no commit or push happened outside the playground, and the result is recorded as passed, failed or skipped in a run log, never inferred.
+Done for an end to end cell: the run ends at its expected ending, the run page shows the model that ran and its usage, no commit or push happened outside the playground, and the result is recorded as passed, failed or skipped, never inferred.
+
+How "no commit or push" is checked:
+- Before the run, save `git for-each-ref --format='%(refname) %(objectname)'` and `git worktree list` of the fixture and of this repo; after the run, diff. `implement-chain` creates a `flows/*` branch and worktree per run (`flow.worktree`), so a new ref is expected. What must not appear is a new commit: every new ref points at a commit that already existed, and no existing ref moved.
+- For the playground, compare `git ls-remote` before and after, and read `gh api repos/<owner>/<repo>/events` for pushes, PRs and comments during the run.
+
+Where results go: `docs/v2/agent-agnostic/e2e-log.md`, committed with the step 10 work or the release PR. One table row per cell per run: date, cell, agent and adapter version, model, run id, result (passed, failed, skipped), note. A failed cell gets its own ticket that blocks #28.
 
 ## 4. Environment notes
 
