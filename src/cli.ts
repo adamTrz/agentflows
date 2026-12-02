@@ -4,15 +4,16 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
+import { checkModels } from "./model/models.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
-import { liveT3Home, startServer } from "./server/server.ts";
+import { liveT3Home, startServer, t3Home } from "./server/server.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const USAGE = `agentflows <command>
 
-  check [flow]                    structural validation and readiness for one or all flows
+  check [flow]                    structural validation, readiness and T3 models for one or all flows
   compile <flow> [--out file]     print or write the generated T3 workflow file
   sim <flow> [--input k=v ...]    run a flow in the simulator (sims/<flow>.sim.json answers agents)
   answer <run> <step> <choice> [reason]   answer a simulated run's question
@@ -22,7 +23,7 @@ const USAGE = `agentflows <command>
                                   a changed flow has open T3 runs, which installing would retire, unless --force
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
 
-Environment: T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
+Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;
 
 const { positionals, values } = parseArgs({
@@ -37,13 +38,16 @@ try {
   switch (command) {
     case "check": {
       const lib = library();
+      const caches = join(t3Home(), "caches");
       let bad = 0;
       for (const flow of lib.values()) {
         if (rest[0] && flow.id !== rest[0]) continue;
-        const issues = checkReadiness(flow, lib);
+        const models = checkModels(flow, caches);
+        const issues = [...checkReadiness(flow, lib), ...models.errors];
         bad += issues.length ? 1 : 0;
         console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version}`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);
+        for (const i of models.warnings) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
       }
       process.exitCode = bad ? 1 : 0;
       break;
