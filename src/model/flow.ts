@@ -128,3 +128,8 @@ export function joinSources(flow: Flow, joinId: string): string[] {
 export function nodeIdOfStep(stepName: string): string {
   return stepName.split(/[@#/]/)[0];
 }
+
+/** T3 journals an invoke's launch as `<step>/start` next to the step itself, which carries the status: not a visit of its own. */
+export function isLaunchStep(stepName: string): boolean {
+  return stepName.includes("/");
+}
