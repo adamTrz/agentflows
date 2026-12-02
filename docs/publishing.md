@@ -6,12 +6,12 @@ Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning 
 
 ## 0. Blocker before any channel
 
-`src/cli.ts:11` sets `root` to the package folder, and the server writes `flows/`, `.runs/` and `.settings.json` under it (`src/server/server.ts:144-151`, `:375`). Installed globally, that is inside `node_modules`, possibly read-only and wiped on upgrade. Split it:
+Implemented in `src/home.ts`. Before, the CLI set `root` to the package folder and the server wrote `flows/`, `.runs/` and `.settings.json` under it. Installed globally, that is inside `node_modules`, possibly read-only and wiped on upgrade. The split:
 
 - **Package assets** (read-only): `web/dist`, `src/runtime/interpreter.ts` (read as text by `src/compiler/compile.ts:7`), example flows and sims.
 - **User data folder** (writable): one folder for everything the app writes: `config.json`, `agents.json`, flows, `runs/` and `worktrees/`. Default `~/.agentflows` (confirmed by Adam 2026-12-01). Override with `--root`, then `AGENTFLOWS_HOME`. This is the settable root from v2 decision 11. Worktrees stay at `~/.agentflows/worktrees` (or `AGENTFLOWS_WORKTREES`) whatever the root, so they match the default only; see the `shortcut:` in `src/server/cleanup.ts`.
 
-`projectSuggestions` only scans `~/Documents/GitHub` (`server.ts:383`); read it from config instead.
+Project suggestions come from `projectDirs` in `config.json` (default `~/Documents/GitHub`).
 
 ## 1. Install channels
 
@@ -73,12 +73,12 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 
 ## 6. Release plan
 
-1. Code (needs approval): split root (section 0), compile step, `files`/`bin`, `init`, rename. Owner decides name and minimum Node.
+1. Done: split root (section 0), compile step, `files`/`bin`, rename. `init` waits for the per-project config plan.
 2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
 3. **Owner**: create or log into an npm account with 2FA; reserve the name with a first `0.1.0` publish. The trusted publisher needs the package to exist first (`npm help trust`).
 4. **Owner**: add the trusted publisher (`npm trust github agentflows --repo adamTrz/agentflows --file release.yml --allow-publish`) and allow GitHub Actions to create pull requests.
-5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify` and `npm pack --dry-run` on every PR and push to main. **Owner**: merge the first release PR to publish `0.2.0` from CI.
+5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the first release PR to publish `0.2.0` from CI.
+6. Smoke test on a clean machine: `npx agentflows serve` and a sim run (`init` once it exists).
+7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
 
 `scripts/release-setup.sh` walks the owner through steps 3 and 4 and opens the first release PR. Delete it after the first CI release.
-6. Smoke test on a clean machine: `npx agentflows init`, `serve`, a sim run.
-7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.

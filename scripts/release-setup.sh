@@ -213,7 +213,9 @@ if ! gh api "repos/$REPO/contents/.github/workflows/release.yml" >/dev/null 2>&1
   warn "release.yml is not on main yet. Merge the publishing PR, then re-run."; exit 1
 fi
 node_major=$(node -p 'process.versions.node.split(".")[0]')
-[[ "$node_major" -ge 26 ]] || { warn "Node $node_major is active; switch to Node 26 (fnm use 26) and re-run."; exit 1; }
+[[ "$node_major" -ge 26 ]] || { warn "Node $node_major is active; switch to Node 26 and re-run."; exit 1; }
+npm_ok=$(node -e 'const [a,b]=process.argv[1].split(".").map(Number);console.log(a>11||(a===11&&b>=10))' "$(npm -v)")
+[[ "$npm_ok" == true ]] || { warn "npm $(npm -v) has no npm trust; it needs 11.10 or newer (npm i -g npm@11)."; exit 1; }
 say "✓ release.yml is on main, Node $node_major, npm $(npm -v)"
 pause
 
@@ -258,7 +260,8 @@ else
   say "Lets .github/workflows/release.yml in $REPO publish $PKG without a token."
   npm trust github "$PKG" --repo "$REPO" --file release.yml --allow-publish --yes
 fi
-npm trust list "$PKG"
+npm trust list "$PKG" | grep -q "release.yml" || { warn "npm trust list shows no release.yml publisher; check it on npmjs.com."; exit 1; }
+say "✓ release.yml may publish $PKG"
 pause
 
 stage "Let Actions open the release PR"
@@ -266,7 +269,8 @@ allowed=$(gh api "repos/$REPO/actions/permissions/workflow" --jq .can_approve_pu
 if [[ "$allowed" == "true" ]]; then
   say "✓ GitHub Actions may already create pull requests"
 elif confirm "Turn on 'Allow GitHub Actions to create and approve pull requests' for $REPO?"; then
-  gh api -X PUT "repos/$REPO/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
+  current=$(gh api "repos/$REPO/actions/permissions/workflow" --jq .default_workflow_permissions)
+  gh api -X PUT "repos/$REPO/actions/permissions/workflow" -f default_workflow_permissions="$current" -F can_approve_pull_request_reviews=true
   say "✓ now: $(gh api "repos/$REPO/actions/permissions/workflow" --jq .can_approve_pull_request_reviews)"
 else
   SKIPPED+=("Settings → Actions → General → Allow GitHub Actions to create and approve pull requests")
@@ -276,7 +280,12 @@ pause
 stage "Open the first release PR"
 say "Runs the Release workflow on main, so release-please opens the 0.2.0 release PR."
 gh workflow run release.yml --repo "$REPO" --ref main
-note "Watch it: gh run watch --repo $REPO \$(gh run list --repo $REPO --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+sleep 5
+run=$(gh run list --repo "$REPO" --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run watch "$run" --repo "$REPO" --exit-status || { warn "The Release run failed: gh run view $run --repo $REPO --log-failed"; exit 1; }
+pr=$(gh pr list --repo "$REPO" --label "autorelease: pending" --json url --jq '.[0].url')
+[[ -n "$pr" ]] || { warn "No release PR is open; check the run: gh run view $run --repo $REPO"; exit 1; }
+say "✓ release PR: $pr"
 say "Merging that PR publishes 0.2.0 from CI. Optional, once it works:"
 step "npmjs.com → $PKG → Settings → Publishing access → require 2FA and disallow tokens."
 open_url "https://www.npmjs.com/package/$PKG/access"

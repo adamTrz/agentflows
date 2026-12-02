@@ -18,4 +18,8 @@ jobs:
           node-version-file: .node-version
       - run: npm ci
       - run: npm run verify
-      - run: npm pack --dry-run
+      - name: Install the packed tarball and run it
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          npm i -g "$RUNNER_TEMP"/agentflows-*.tgz
+          AGENTFLOWS_HOME="$RUNNER_TEMP/home" agentflows check

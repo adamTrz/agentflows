@@ -17,8 +17,10 @@ export type Home = { dir: string; flowsDir: string; runsDir: string; configFile:
 
 export type Config = { project?: string; defaults?: Record<string, ProjectDefaults>; projectDirs?: string[] };
 
-export function resolveHome(flag: string | undefined, env: NodeJS.ProcessEnv = process.env, home = homedir()) {
-  return resolve(flag || env.AGENTFLOWS_HOME || join(home, ".agentflows"));
+export const defaultHome = (user = homedir()) => join(user, ".agentflows");
+
+export function resolveHome(flag: string | undefined, env: NodeJS.ProcessEnv = process.env, user = homedir()) {
+  return resolve(flag || env.AGENTFLOWS_HOME || defaultHome(user));
 }
 
 /** Creates the data folder; a missing flows folder starts with the example flows. */
