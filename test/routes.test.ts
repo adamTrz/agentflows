@@ -12,10 +12,12 @@ import { startServer } from "../src/server/server.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
+// The T3 adapter reads T3's database for run inputs; this keeps it off the real one.
+process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
 const repo = new URL("..", import.meta.url).pathname;
 
 /** Starts the server on the given adapters and returns a JSON client for it. */
-async function serve(t: test.TestContext, runAdapters: RunAdapter[], { workflowsDir = null, t3Cli = null }: { workflowsDir?: string | null; t3Cli?: string[] | null } = {}) {
+async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null }: { workflowsDir?: string | null; t3Cli?: string[] | null } = {}) {
   const root = mkdtempSync(join(tmpdir(), "flows-root-"));
   cpSync(join(repo, "flows"), join(root, "flows"), { recursive: true });
   const notes: { title: string; text: string; runId: string }[] = [];
@@ -31,9 +33,9 @@ async function serve(t: test.TestContext, runAdapters: RunAdapter[], { workflows
   return { call, root, notes };
 }
 
-/** Resolves once `check` passes, polling every 20ms; fails after two seconds. */
-async function until(check: () => boolean) {
-  for (const end = Date.now() + 2000; !check(); ) {
+/** Resolves once `check` passes, polling every 20ms; fails after `ms`. */
+async function until(check: () => boolean, ms = 2000) {
+  for (const end = Date.now() + ms; !check(); ) {
     if (Date.now() > end) throw new Error("timed out");
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -116,6 +118,12 @@ test("a run still open when the server starts is watched again: it notifies when
   assert.deepEqual(notes[1], { title: "Investigate and decide completed", text: "Answered", runId: "ask-1" });
 });
 
+test("a T3 run still open when the server starts is watched again once the T3 CLI answers, however late", async (t) => {
+  const { notes } = await serve(t, undefined, { t3Cli: [process.execPath, join(repo, "test", "fake-t3.ts")] });
+  await until(() => notes.length === 1, 8000);
+  assert.deepEqual(notes[0], { title: "Investigate and decide needs you", text: "Worth fixing?", runId: "t3-ask-1" });
+});
+
 /** Changes what the investigate-and-decide flow does, so installing it again would replace the installed file. */
 function editFlow(root: string) {
   const file = join(root, "flows", "investigate-and-decide.flow.json");
@@ -135,7 +143,7 @@ test("installing a changed flow while it has open T3 runs fails and leaves the i
   editFlow(root);
   assert.deepEqual(await install(), {
     status: 409,
-    data: { error: 'Investigate and decide has 1 open run on T3 (ask-1). Installing the changed flow would retire it. Wait for it to end, or force the install (agentflows install investigate-and-decide --force).' },
+    data: { error: `Investigate and decide has an open run on T3 ("Fix the login button"). Installing the changed flow would retire it. Wait for it to end, or force the install from the CLI (agentflows install investigate-and-decide --force).` },
   });
   assert.equal(readFileSync(join(workflowsDir, "flow-investigate-and-decide.ts"), "utf8"), installed);
 });
@@ -160,7 +168,7 @@ test("starting a T3 run installs the flow first, so it fails the same way while 
   editFlow(root);
   const start = await call<{ error: string }>("POST", "/api/flows/investigate-and-decide/runs", { mode: "t3", input: { ticket: "Fix it", project: "/repo" } });
   assert.equal(start.status, 409);
-  assert.match(start.data.error, /^Investigate and decide has 1 open run on T3 \(ask-1\)/);
+  assert.match(start.data.error, /^Investigate and decide has an open run on T3 \("Fix the login button"\)/);
 });
 
 test("installing a changed flow while the T3 CLI does not answer fails, since its open runs cannot be checked", async (t) => {
@@ -171,6 +179,6 @@ test("installing a changed flow while the T3 CLI does not answer fails, since it
   editFlow(root);
   const refused = await install();
   assert.equal(refused.status, 409);
-  assert.match(refused.data.error!, /^Cannot check T3 for open runs of Investigate and decide \(t3 workflow list --json: .*\)\. Force the install \(agentflows install investigate-and-decide --force\) if none are open\.$/);
+  assert.match(refused.data.error!, /^T3 is not answering, so Flows cannot check Investigate and decide for open runs/);
   assert.equal((await install({ force: true })).status, 200);
 });

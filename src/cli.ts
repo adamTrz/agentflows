@@ -31,6 +31,7 @@ const { positionals, values } = parseArgs({
 });
 const [command, ...rest] = values.help ? [] : positionals;
 const library = () => loadLibrary(join(root, "flows"));
+const server = `http://127.0.0.1:${values.port ?? 4747}`;
 
 try {
   switch (command) {
@@ -88,15 +89,15 @@ try {
       break;
     }
     case "install": {
-      const url = `http://127.0.0.1:${values.port ?? 4747}/api/flows/${encodeURIComponent(rest[0] ?? "")}/install`;
-      const res = await fetch(url, { method: "POST", body: JSON.stringify({ force: values.force === true }) });
+      if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
+      const res = await fetch(`${server}/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", body: JSON.stringify({ force: values.force === true }) });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error);
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
       break;
     }
     case "wait": {
-      const url = `http://127.0.0.1:${values.port ?? 4747}/api/runs`;
+      const url = `${server}/api/runs`;
       for (;;) {
         const runs: RunSummary[] = await (await fetch(url)).json();
         const run = runs.find((r) => r.runId === rest[0]);
