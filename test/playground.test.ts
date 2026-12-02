@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -61,7 +61,7 @@ function seedEnv() {
   writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${join(root, "test/fake-gh.ts")}" "$@"\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const state = join(dir, "gh.json");
-  const env = { ...process.env, AGENTFLOWS_PLAYGROUND_CONFIG: config, FAKE_GH_STATE: state, PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}` };
+  const env = { ...process.env, AGENTFLOWS_PLAYGROUND_CONFIG: config, FAKE_GH_STATE: state, AGENTFLOWS_GH: join(bin, "gh") };
   const seed = (...args: string[]) => spawnSync(process.execPath, [join(root, "scripts/seed-playground.ts"), ...args], { env, encoding: "utf8" });
   const gh = () => (existsSync(state) ? JSON.parse(readFileSync(state, "utf8")) : undefined);
   return { dir, seed, gh };
@@ -72,13 +72,13 @@ test("the seed dry run lists the testing plan's items and touches nothing", () =
   const out = seed(REPO, "--dry-run");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(out.stdout.trim().split("\n").slice(1), [
+    "- label agentflows-run",
     `- branch main from test/fixtures/playground, tag baseline, in ${REPO}`,
-    "- issue 1: slugify should strip punctuation and trim dashes",
-    "- issue 2: Durations with hours and minutes are parsed wrong",
-    "- issue 3: Support localized slugs",
+    "- issue: slugify should strip punctuation and trim dashes",
+    "- issue: Durations with hours and minutes are parsed wrong",
+    "- issue: Support localized slugs",
     "- pull request from seed/fix-duration (tag baseline-fix-duration) into main: Add minutes to hours in parseDuration",
     "- pull request from seed/slugify-shortcut (tag baseline-slugify-shortcut) into main: Strip punctuation in slugify",
-    "- label agentflows-run",
   ]);
   const reset = seed(REPO, "--dry-run", "--reset");
   assert.equal(reset.status, 0, reset.stderr);
@@ -93,6 +93,10 @@ test("the seed script refuses any repo but the configured one, and runs nothing 
     assert.equal(out.status, 1);
     assert.match(out.stderr, new RegExp(`^Refusing ${args[0]}: the only repo this script writes to is ${REPO}`));
   }
+  const bare = join(dir, "remote.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  const unfaked = spawnSync(process.execPath, [join(root, "scripts/seed-playground.ts"), REPO, "--remote", bare], { env: { ...process.env, AGENTFLOWS_PLAYGROUND_CONFIG: join(dir, "playground.json") }, encoding: "utf8" });
+  assert.match(unfaked.stderr, /--remote is for tests and needs AGENTFLOWS_GH/);
   writeFileSync(join(dir, "playground.json"), "{}");
   assert.match(seed(REPO, "--dry-run").stderr, /has no "repo"/);
   assert.equal(gh(), undefined);

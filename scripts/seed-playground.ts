@@ -1,5 +1,6 @@
 // Seeds or resets the private GitHub playground from test/fixtures/playground and test/fixtures/playground-seed.
-// Usage: node scripts/seed-playground.ts <owner/repo> [--dry-run] [--reset] [--remote <local bare repo>]
+// Usage: node scripts/seed-playground.ts <owner/repo> [--dry-run] [--reset]
+// Tests add --remote <local bare repo> with AGENTFLOWS_GH set to a stand-in gh, so nothing reaches GitHub.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,11 +11,10 @@ const templateDir = join(root, "test/fixtures/playground");
 const seedDir = join(root, "test/fixtures/playground-seed");
 const configFile = process.env.AGENTFLOWS_PLAYGROUND_CONFIG ?? join(root, ".playground.json");
 
-export const LABEL = { name: "agentflows-run", color: "5319e7", description: "Created by an agentflows run; closed on reset" };
-const PULLS = [
-  { key: "fix-duration", branch: "seed/fix-duration", tag: "baseline-fix-duration" },
-  { key: "slugify-shortcut", branch: "seed/slugify-shortcut", tag: "baseline-slugify-shortcut" },
-];
+const LABEL = { name: "agentflows-run", color: "5319e7", description: "Created by an agentflows run; closed on reset" };
+const PULLS = ["fix-duration", "slugify-shortcut"].map((key) => ({ key, branch: `seed/${key}`, tag: `baseline-${key}` }));
+// shortcut: lookups read the first 500 labels, issues and PRs, fine for a playground; page through them if it ever holds more.
+const LIMIT = "500";
 // Fixed identity and dates make every rebuild produce the same commit hashes, so reruns see the refs as unchanged.
 const buildEnv = {
   ...process.env,
@@ -35,17 +35,17 @@ function readDoc(file: string): Doc {
   return { key: basename(file, ".md"), title: first.replace(/^# /, ""), body: rest.join("\n").trim() + "\n" };
 }
 
-export function seedContent() {
+function seedContent() {
   const issues = readdirSync(join(seedDir, "issues")).filter((f) => f.endsWith(".md")).sort().map((f) => readDoc(join(seedDir, "issues", f)));
   const pulls = PULLS.map((p) => ({ ...p, ...readDoc(join(seedDir, "pulls", `${p.key}.md`)), files: join(seedDir, "pulls", p.key) }));
   return { issues, pulls };
 }
 
-export function planLines(repo: string, reset: boolean): string[] {
+function planLines(repo: string, reset: boolean): string[] {
   const { issues, pulls } = seedContent();
   if (reset) {
     return [
-      `force push main to tag baseline in ${repo}`,
+      `force push main to tag baseline in ${repo} (made from test/fixtures/playground if the tag is missing)`,
       ...pulls.map((p) => `force push branch ${p.branch} to tag ${p.tag}`),
       `close open issues labelled ${LABEL.name}`,
       `close open pull requests labelled ${LABEL.name}`,
@@ -53,15 +53,15 @@ export function planLines(repo: string, reset: boolean): string[] {
     ];
   }
   return [
-    `branch main from test/fixtures/playground, tag baseline, in ${repo}`,
-    ...issues.map((i, n) => `issue ${n + 1}: ${i.title}`),
-    ...pulls.map((p) => `pull request from ${p.branch} (tag ${p.tag}) into main: ${p.title}`),
     `label ${LABEL.name}`,
+    `branch main from test/fixtures/playground, tag baseline, in ${repo}`,
+    ...issues.map((i) => `issue: ${i.title}`),
+    ...pulls.map((p) => `pull request from ${p.branch} (tag ${p.tag}) into main: ${p.title}`),
   ];
 }
 
 /** Builds main and the seed branches in a fresh local repo and returns their commit hashes. */
-function buildCommits(dir: string) {
+function buildCommits(dir: string, pulls: ReturnType<typeof seedContent>["pulls"]) {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: buildEnv }).toString().trim();
   const commitTree = (from: string, message: string) => {
     for (const f of readdirSync(dir)) if (f !== ".git") rmSync(join(dir, f), { recursive: true, force: true });
@@ -72,9 +72,9 @@ function buildCommits(dir: string) {
     return git("rev-parse", "HEAD");
   };
   git("init", "-q", "-b", "main");
-  const refs: Record<string, string> = { "refs/heads/main": commitTree(templateDir, "Playground baseline"), "refs/tags/baseline": "" };
-  refs["refs/tags/baseline"] = refs["refs/heads/main"];
-  for (const p of seedContent().pulls) {
+  const main = commitTree(templateDir, "Playground baseline");
+  const refs: Record<string, string> = { "refs/heads/main": main, "refs/tags/baseline": main };
+  for (const p of pulls) {
     git("checkout", "-q", "--detach", refs["refs/heads/main"]);
     const sha = commitTree(p.files, p.title);
     refs[`refs/heads/${p.branch}`] = sha;
@@ -103,6 +103,7 @@ function parseArgs(argv: string[]) {
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new Error("Usage: seed-playground.ts <owner/repo> [--dry-run] [--reset] [--remote <local bare repo>]");
   if (opts.remote && !(existsSync(opts.remote) && statSync(opts.remote).isDirectory())) throw new Error(`--remote must be a local repo folder: ${opts.remote}`);
+  if (opts.remote && !process.env.AGENTFLOWS_GH) throw new Error("--remote is for tests and needs AGENTFLOWS_GH, so issues and PRs don't go to the real repo");
   return opts;
 }
 
@@ -118,30 +119,35 @@ function run(argv: string[]) {
   }
 
   const remote = opts.remote || `git@github.com:${opts.repo}.git`;
-  const gh = (...args: string[]) => execFileSync("gh", args, { encoding: "utf8" }).trim();
+  const gh = (...args: string[]) => execFileSync(process.env.AGENTFLOWS_GH ?? "gh", args, { encoding: "utf8" }).trim();
   const ghJson = <T>(...args: string[]): T => JSON.parse(gh(...args) || "[]");
   const work = mkdtempSync(join(tmpdir(), "agentflows-seed-"));
   try {
-    const refs = buildCommits(work);
+    const { issues, pulls } = seedContent();
+    const refs = buildCommits(work, pulls);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: work, encoding: "utf8" }).trim();
     const remoteRefs = new Map(git("ls-remote", remote).split("\n").filter(Boolean).map((l) => l.split("\t").reverse() as [string, string]));
 
     if (opts.reset) {
-      git("push", "--force", remote, ...Object.entries(refs).map(([ref, sha]) => `${sha}:${ref}`));
-      console.log("reset main, seed branches and their tags");
+      git("fetch", "-q", remote, "refs/tags/*:refs/tags/*");
+      const branches = [["refs/heads/main", "refs/tags/baseline"], ...pulls.map((p) => [`refs/heads/${p.branch}`, `refs/tags/${p.tag}`])];
+      const specs = branches.flatMap(([branch, tag]) => (remoteRefs.has(tag) ? [`${tag}:${branch}`] : [`${refs[branch]}:${branch}`, `${refs[tag]}:${tag}`]));
+      git("push", "-q", "--force", remote, ...specs);
+      // shortcut: a seed PR or issue that a run closed or merged stays that way; reopen it by hand, or delete and reseed the repo.
+      console.log("reset main and the seed branches to their tags");
       for (const kind of ["issue", "pr"]) {
-        for (const { number } of ghJson<{ number: number }[]>(kind, "list", "-R", opts.repo, "--state", "open", "--label", LABEL.name, "--limit", "500", "--json", "number")) {
+        for (const { number } of ghJson<{ number: number }[]>(kind, "list", "-R", opts.repo, "--state", "open", "--label", LABEL.name, "--limit", LIMIT, "--json", "number")) {
           gh(kind, "close", String(number), "-R", opts.repo);
           console.log(`closed ${kind} #${number}`);
         }
       }
       const flowBranches = [...remoteRefs.keys()].filter((r) => r.startsWith("refs/heads/flows/"));
-      if (flowBranches.length) git("push", remote, "--delete", ...flowBranches);
+      if (flowBranches.length) git("push", "-q", remote, "--delete", ...flowBranches);
       console.log(`deleted ${flowBranches.length} flows/* branches`);
       return;
     }
 
-    const labels = ghJson<{ name: string }[]>("label", "list", "-R", opts.repo, "--limit", "500", "--json", "name");
+    const labels = ghJson<{ name: string }[]>("label", "list", "-R", opts.repo, "--limit", LIMIT, "--json", "name");
     if (labels.some((l) => l.name === LABEL.name)) console.log(`label ${LABEL.name}: exists`);
     else {
       gh("label", "create", LABEL.name, "-R", opts.repo, "--color", LABEL.color, "--description", LABEL.description);
@@ -154,30 +160,25 @@ function run(argv: string[]) {
     }
     // main goes first so an empty repo takes it as the default branch.
     for (const [ref, sha] of missing) {
-      git("push", remote, `${sha}:${ref}`);
+      git("push", "-q", remote, `${sha}:${ref}`);
       console.log(`${ref}: pushed`);
     }
 
-    const { issues, pulls } = seedContent();
-    const existing = ghJson<{ number: number; title: string }[]>("issue", "list", "-R", opts.repo, "--state", "all", "--limit", "500", "--json", "number,title");
+    const existing = ghJson<{ number: number; title: string }[]>("issue", "list", "-R", opts.repo, "--state", "all", "--limit", LIMIT, "--json", "number,title");
     const numbers: Record<string, number> = {};
     for (const issue of issues) {
       const found = existing.find((e) => e.title === issue.title);
-      if (found) console.log(`issue #${found.number} ${issue.title}: exists`);
-      else {
-        const url = gh("issue", "create", "-R", opts.repo, "--title", issue.title, "--body", issue.body);
-        console.log(`issue ${issue.title}: created ${url}`);
+      if (found) {
+        numbers[issue.key] = found.number;
+        console.log(`issue #${found.number} ${issue.title}: exists`);
+        continue;
       }
-      numbers[issue.key] = found?.number ?? 0;
-    }
-    if (Object.values(numbers).includes(0)) {
-      for (const e of ghJson<{ number: number; title: string }[]>("issue", "list", "-R", opts.repo, "--state", "all", "--limit", "500", "--json", "number,title")) {
-        const issue = issues.find((i) => i.title === e.title);
-        if (issue) numbers[issue.key] = e.number;
-      }
+      const url = gh("issue", "create", "-R", opts.repo, "--title", issue.title, "--body", issue.body);
+      numbers[issue.key] = Number(url.split("/").at(-1));
+      console.log(`issue ${issue.title}: created ${url}`);
     }
 
-    const prs = ghJson<{ number: number; headRefName: string }[]>("pr", "list", "-R", opts.repo, "--state", "all", "--limit", "500", "--json", "number,headRefName");
+    const prs = ghJson<{ number: number; headRefName: string }[]>("pr", "list", "-R", opts.repo, "--state", "all", "--limit", LIMIT, "--json", "number,headRefName");
     for (const p of pulls) {
       const found = prs.find((pr) => pr.headRefName === p.branch);
       if (found) {
