@@ -145,3 +145,33 @@ test("a model that needs a newer provider is an error that says which version", 
   assert.match(errors[0].message, /2\.1\.321/);
   assert.match(errors[0].message, /2\.1\.319/);
 });
+
+test("an unlisted model only warns when the provider's list is incomplete or a placeholder", () => {
+  const flow = base({
+    nodes: [
+      { ...agent("a"), model: { instanceId: "claudePartial", model: "claude-sonnet-9" } },
+      { ...agent("b"), model: { instanceId: "acpRegistry_github_copilot", model: "gpt-6.1-terra", options: [{ id: "reasoning_effort", value: "high" }] } },
+    ],
+  });
+  const { errors, warnings } = checkModels(flow, caches);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(warnings.map((i) => [i.code, i.path]), [["model_unlisted", "nodes[0].model"], ["model_unlisted", "nodes[1].model"]]);
+  assert.match(warnings[0].message, /claude-sonnet-9/);
+  assert.match(warnings[1].message, /gpt-6\.1-terra/);
+});
+
+test("an incomplete list still rejects update-required models and bad settings on listed ones", () => {
+  const partial = (model: string, options?: { id: string; value: string }[]) => ({ instanceId: "claudePartial", model, ...(options && { options }) });
+  const flow = base({
+    nodes: [
+      { ...agent("a"), model: partial("claude-fable-5-2") },
+      { ...agent("b"), model: partial("claude-opus-5-5", [{ id: "effort", value: "max" }]) },
+    ],
+  });
+  const { errors, warnings } = checkModels(flow, caches);
+  assert.deepEqual(errors.map((i) => [i.code, i.path]), [
+    ["model_update_required", "nodes[0].model"],
+    ["unknown_option_value", "nodes[1].model.options[0].value"],
+  ]);
+  assert.deepEqual(warnings, []);
+});

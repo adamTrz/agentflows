@@ -8,6 +8,8 @@ type CachedModel = { slug: string; capabilities?: { optionDescriptors?: OptionDe
 type ProviderCache = {
   version?: string | null;
   models?: CachedModel[];
+  /** T3 sets this when the list may be missing models the account can use. */
+  modelsIncomplete?: boolean;
   /** Models T3 knows but the installed provider is too old to run. */
   updateRequiredModels?: { slug: string; minVersion?: string }[];
 };
@@ -41,6 +43,14 @@ export function checkModels(flow: Flow, cacheDir: string): { errors: Issue[]; wa
         code: "model_update_required",
         path,
         message: `"${selection.model}" needs ${selection.instanceId} ${tooNew.minVersion ?? "a newer version"} or newer; T3 has ${cache.version ?? "an older one"}. Update it, or pick another model.`,
+      });
+    // ACP providers such as Copilot list only a "default" stand-in; their real models appear per session.
+    const placeholder = models.length > 0 && models.every((m) => m.slug === "default");
+    if (!model && (cache.modelsIncomplete || placeholder))
+      return warnings.push({
+        code: "model_unlisted",
+        path,
+        message: `T3's model list for ${selection.instanceId} is incomplete and has no "${selection.model}", so it was not checked.`,
       });
     if (!model)
       return errors.push({
