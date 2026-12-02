@@ -292,13 +292,45 @@ export function makeHost(registry: Definition[]) {
   return { workflow, step, agent, ask, invoke, title, stop };
 }
 
+// Command process groups, journaled in the top-level run's log (subflow runs share its runner process).
+let groupLog: ((event: Record<string, unknown>) => void) | undefined;
+const liveGroups = new Set<number>();
+const RUNNER = {
+  groupStarted: (pgid: number) => {
+    liveGroups.add(pgid);
+    groupLog?.({ event: "group_started", pgid });
+  },
+  groupEnded: (pgid: number) => {
+    if (liveGroups.delete(pgid)) groupLog?.({ event: "group_ended", pgid });
+  },
+};
+
+/** Kills the command groups a dead runner of this run left behind, so a redone step never runs next to its old copy. */
+// shortcut: the pgid is killed without checking it still belongs to that command; a reused pid would hit an unrelated group. Compare the group's start time through `ps` when that bites.
+function killLeftGroups(dir: string, emit: (event: Record<string, unknown>) => void) {
+  const open = new Set<number>();
+  for (const line of readFileSync(join(dir, "log.jsonl"), "utf8").split("\n")) {
+    try {
+      const e = JSON.parse(line);
+      if (e.event === "group_started") open.add(e.pgid);
+      if (e.event === "group_ended") open.delete(e.pgid);
+    } catch {}
+  }
+  for (const pgid of open) {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {}
+    emit({ event: "group_ended", pgid, killed: true });
+  }
+}
+
 let loading: Promise<unknown> = Promise.resolve();
 
 /** Serialized: the global T3 is set before the import is awaited, so two loads at once would cross. */
 export function loadWorkflowFile(file: string): Promise<Definition[]> {
   const load = loading.then(async () => {
     const registry: Definition[] = [];
-    Object.assign(globalThis, { T3: makeHost(registry), Effect, Schema, Option, Duration, Schedule });
+    Object.assign(globalThis, { T3: makeHost(registry), RUNNER, Effect, Schema, Option, Duration, Schedule });
     await import(`${pathToFileURL(file).href}?load=${Date.now()}${Math.random()}`);
     return registry;
   });
@@ -321,7 +353,11 @@ export function runDefinition(
     const dir = join(opts.runsDir, opts.runId);
     const { state, emit } = openJournal(dir);
     if (state.detail?.run.endedAt) return Effect.succeed(state.detail);
-    if (state.detail) emit({ event: "run_resumed" });
+    if (!opts.parentRunId) groupLog = emit;
+    if (state.detail) {
+      emit({ event: "run_resumed" });
+      if (!opts.parentRunId) killLeftGroups(dir, emit);
+    }
     else
       emit({
         event: "run_started",

@@ -32,7 +32,8 @@ export type HumanNode = NodeBase & {
   timeout?: string;
 };
 
-export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string };
+/** `timeout` applies on the Flows runner only; T3 keeps its 30 minutes. */
+export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string; timeout?: string };
 
 export type ConditionRule = {
   exit: string;
