@@ -1,10 +1,10 @@
 # Flows v2 agent agnostic: decision log
 
-Source spec: `docs/v2-agent-agnostic.md`. Spike: `research/v2-spike/`.
+Source spec: `docs/v2-agent-agnostic.md`. Plan: `plan.md`. Testing: `testing.md`. Spike: `research/v2-spike/` on branch `origin/flows-v2` (not on main).
 
 Who decided, in short:
 - "Claude for Adam": my recommendation, accepted by Claude on Adam's behalf. Unconfirmed until Adam confirms it himself.
-- "Adam": my recommendation, accepted by Adam (the turn came with no answer text, which the flow treats as accepting).
+- "Adam": accepted by Adam. Decisions 1 to 9 and 12 to 14 were confirmed on 2026-12-02 ("all as recommended").
 
 Nothing here is approval to implement.
 
@@ -12,15 +12,15 @@ Nothing here is approval to implement.
 
 - Question: does the Flows runner run inside the Flows server process (as sim runs do today, `src/server/server.ts:413`), or as its own process?
 - Answer: a separate detached process per run. It owns `.runs/<runId>/lock`. The server only watches `.runs`.
-- Who: Claude for Adam (unconfirmed).
+- Who: Adam (2026-12-02).
 - Why: a server restart then kills neither the run nor its agent processes, so "a run survives a restart of the Flows server" holds without a resume. The canvas already reads run state from `.runs`.
 - Turned down: in-process runner (every server restart becomes a crash resume that may redo a half-finished agent turn); one long-lived runner daemon for all runs (one crash stops every run, and it needs its own lifecycle).
 
 ## 2. Cancel and timeouts for command steps
 
 - Question: command steps run inside the walker through `exec` with a fixed 30-minute timeout (`src/runtime/interpreter.ts:11-17`, import in the header at `src/compiler/compile.ts:61`). How does the runner cancel them and apply the node timeout?
-- Answer: a header seam. The generated header defines `runShell`. T3 output keeps the current exec version. Runner output gets a version that starts the command in its own process group, kills the group on cancel and applies the node timeout. The walker is otherwise unchanged.
-- Who: Claude for Adam (unconfirmed).
+- Answer: a header seam. The generated header defines `runShell`. T3 output keeps the current exec version. Runner output gets a version that starts the command in its own process group, kills the group on cancel and applies the node timeout. The walker is otherwise unchanged. Command nodes get an optional `timeout`, honoured by the runner only (T3 keeps its 30 minutes). Prior art: the compile-time swap on `origin/flows-v2`.
+- Who: Adam (2026-12-02).
 - Why: one function, one walker (D-v2-2 holds), and D-v2-3 items 5 and 6 become true for command nodes.
 - Turned down: keep `exec` and document that command steps cannot be cancelled and always time out at 30 minutes; move commands into a new host primitive (T3 has no such primitive, so the T3 output would diverge).
 
@@ -28,7 +28,7 @@ Nothing here is approval to implement.
 
 - Question: with T3 configured, which engine runs a flow?
 - Answer: T3 by default when the T3 CLI is configured (`AGENTFLOWS_T3_CLI`, `src/cli.ts:75`); the runner otherwise. The Start dialog has a per-run engine switch. Each run is tagged with its engine.
-- Who: Claude for Adam (unconfirmed).
+- Who: Adam (2026-12-02).
 - Why: the existing T3 setup keeps working, including answers from T3's Workflows page and phone. The switch lets the runner be tried on real work.
 - Turned down: always the runner (drops T3 features); always T3 when present (the runner stays untested on Adam's machine).
 
@@ -36,7 +36,7 @@ Nothing here is approval to implement.
 
 - Question: bundle `@agentclientprotocol/claude-agent-acp` as a agentflows dependency, or have users install it?
 - Answer: configure, not bundle. `agents.json` defaults to `claude-agent-acp` on PATH. The README names the tested version 0.113.0 and the install command. Readiness says when it is missing, with that command.
-- Who: Claude for Adam (unconfirmed).
+- Who: Adam (2026-12-02).
 - Why: bundling is a dependency change and pulls in the Claude Agent SDK. The adapter churns (renamed once in November, 0.113.0 published three days before the check), so bundling means a agentflows release per adapter fix. Copilot needs nothing extra (`copilot --acp` is built in).
 - Turned down: bundle a pinned version.
 
@@ -44,15 +44,15 @@ Nothing here is approval to implement.
 
 - Question: (a) what does a node with no `runtimeMode` mean in the runner (T3 uses the user's T3 default, `research/t3code/apps/server/src/workflows/WorkflowAgentThreads.ts:217`)? (b) For `approval-required`, does a permission request become a canvas question or is it refused?
 - Answer: (a) a per-machine default in Settings, starting at `full-access` and shown plainly. A flow that wants less sets `runtimeMode` on the node. (b) Approval-required requests become canvas questions (approve or deny, with the request text) plus a notification. Unknown request kinds are refused.
-- Who: Claude for Adam (unconfirmed). (a) changed my recommendation; (b) is my recommendation.
+- Who: Adam (2026-12-02).
 - Why: none of the 8 files in `flows/` sets `runtimeMode`; they run on Adam's T3 default (`full-access`) today, and every agent step runs shell (tests, gh, az, git). A stricter default would turn each step into a string of approval questions. A refusal on approval-required would stall the agent with no way to recover.
 - Turned down: (a) `auto-accept-edits` as the default (my recommendation); guessing approval-required from exit names like review or verify (fragile). (b) refuse every approval-required request.
 
 ## 6. Remembering model substitutions (spec 9.4)
 
 - Question: when a flow names a provider or model this machine lacks, where is the Start dialog's answer remembered?
-- Answer: per machine, in a gitignored file next to `agents.json`, keyed by flow-file provider and model (for example `acpRegistry_github_copilot/gpt-6.1-terra` to `claude/opus`) and applied across all flows. Settings lists and clears the mappings. Each run records the model that actually ran.
-- Who: Claude for Adam (unconfirmed).
+- Answer: per user, in the user data folder (owned by the publish-npm thread), never in a project's committable `.agentflows/`, keyed by flow-file provider and model (for example `acpRegistry_github_copilot/gpt-6.1-terra` to `claude/opus`) and applied across all flows. Settings lists and clears the mappings. Each run records the model that actually ran.
+- Who: Adam (2026-12-02).
 - Why: flow files stay portable; one person's "I only have Claude" does not overwrite another's; one answer covers every flow.
 - Turned down: write the mapping into the flow file; key it per flow.
 
@@ -60,15 +60,15 @@ Nothing here is approval to implement.
 
 - Question: a turn can end normally after `session/cancel` (`research/v2-spike/claude-acp.log:17`: `end_turn` 4.5 s after cancel). What happens to that result?
 - Answer: on a user cancel of the run, discard it and mark the step cancelled. On a step timeout, an accepted `submit_output` that arrives before the session stops completes the step. The transcript keeps the late result either way.
-- Who: Claude for Adam (unconfirmed).
+- Who: Adam (2026-12-02).
 - Why: a cancelled run must stay cancelled. A timeout exists to unstick a run, so a valid result that arrives as the timer fires is what the person wanted.
 - Turned down: always discard; always journal the result as completed.
 
 ## 8. Agent timeout and concurrency (spec 9.3)
 
 - Question: default timeout for an agent step without one, and how many agent steps run at once?
-- Answer: 45 minutes and 3 agent steps across all runs, both editable in Settings. The clock starts when the step's session opens, not while it is queued. Correction prompts count against the same clock (as T3 does, `workflowAgent.ts:370`).
-- Who: Claude for Adam (unconfirmed).
+- Answer: 45 minutes and 3 agent steps across all runs (built in milestone 1). Editable in the user `config.json`, not a Settings screen, in v2 (`shortcut:` until someone asks for a screen). The clock starts when the step's session opens, not while it is queued. Correction prompts count against the same clock (as T3 does, `workflowAgent.ts:370`).
+- Who: Adam (2026-12-02).
 - Why: the slowest live agent step took 25 minutes under heavy load (`SPEC.md` section 11). Three covers the shipped fan-out of two reviews plus a claim check.
 - Turned down: no default timeout (keep the 30-minute "looks stuck" heuristic, `server.ts:235`); unlimited concurrency.
 
@@ -76,9 +76,9 @@ Nothing here is approval to implement.
 
 - Question: warn when a prompt names a skill the step's agent does not have?
 - Answer: yes, a non-blocking readiness warning computed from each agent's known skill folders (spec section 3). It fires only when a prompt names a skill that exists for some agent on this machine but not for the step's resolved agent.
-- Who: Claude for Adam (unconfirmed).
+- Who: Adam (2026-12-02).
 - Why: cheap, and it catches the real `pr-body` case. Matching only names that exist somewhere avoids false warnings on ordinary words.
-- Known consequence, accepted: the uncommitted change in `flows/implement-chain.flow.json` moves the PR draft step to Copilot (`gpt-6.1-terra`) with a fallback to `~/.claude/skills/pr-body/SKILL.md`, so the warning fires on it today even though the step copes.
+- Known consequence, accepted: `flows/implement-chain.flow.json` (now committed) moves the PR draft step to Copilot (`gpt-6.1-terra`) with a fallback to `~/.claude/skills/pr-body/SKILL.md`, so the warning fires on it today even though the step copes.
 - Turned down: no check; a blocking error; detecting skills through an agent session.
 
 ## 10. Cost display
@@ -93,17 +93,37 @@ Nothing here is approval to implement.
 
 - Question: this repo's `flows/`, a per-project folder, or `~/.flows/`?
 - Answer: unchanged for v2: `flows/` under the Flows root. The root becomes settable at startup, so a user without this repo can point Flows at any folder. `.runs/`, `agents.json` and the substitution file live under that root.
+- Update 2026-12-02: the settable root now belongs to the publish-npm thread (user data folder, `--root`, `AGENTFLOWS_HOME`, `docs/publishing.md` section 0), and the per-project plan adds a committable `.agentflows/` per repo. v2 reads its agent config and substitutions from the user data folder once that lands; until then from the current root, marked `shortcut:`.
 - Who: Adam.
 - Why: no other decision depends on it. A per-project or home layout is a separate product choice with its own migration.
 - Checked: the root is hard-coded today (`src/cli.ts:11`, used at `:28`, `:56`, `:58`), so a settable root is new work.
 - Turned down: per-project folder and `~/.flows/` for v2.
 
+## 12. Test repos
+
+- Question: run the end to end tests against a local generated repo, a GitHub repo, or both?
+- Answer: both, from one template folder in this repo. The local repo (built by `scripts/make-sample-repo.sh`, no remote) serves `npm test`, the contract tests and implement chain runs. The private GitHub playground `adamTrz/agentflows-playground` holds the same code plus seeded issues and open PRs, for the flows that read GitHub. Details in `testing.md`.
+- Who: Adam (2026-12-02).
+- Why: per-change tests stay free of network and accounts; the GitHub-reading flows get real, stable data.
+- Turned down: the playground only (every test needs network and a login); the local repo only (`pr-review`, `morning-digest` and `verify-ticket` have nothing to read).
+
+## 13. Writes to external systems during tests
+
+- Question: may flows write to the playground?
+- Answer: yes, to `adamTrz/agentflows-playground` only: open PRs, comment, push branches. Every other external system stays read only. Shipped flow prompts stay draft only; the write permission covers the seed and reset scripts and any future flow option that posts. Seeding the playground waits for Adam's OK on the seed plan.
+- Who: Adam (2026-12-02).
+
+## 14. Agents in the test matrix
+
+- Question: which agents get contract tests and live cells?
+- Answer: Claude through `claude-agent-acp` 0.113.0 (installed globally under Node 26) and Copilot through `copilot --acp`. Codex is left out for now (it needs `codex-acp`, which is not installed). Contract tests use the cheapest model: `haiku` for Claude, `auto` for Copilot.
+- Who: Adam (2026-12-02).
+
 ## Still open or unconfirmed
 
-- Decisions 1 to 9 are unconfirmed: Claude accepted them on Adam's behalf. Adam needs to confirm or change each.
 - Every default in `docs/v2-agent-agnostic.md` sections 2 to 8 not named above stays unconfirmed (spec status line).
-- Not verified live: other ACP agents, Copilot model switching over ACP, plan mode in a real prompt, `claude --resume` on an adapter session, a run over hours, `kill -9` of the runner mid-step, Windows.
+- Not verified live: other ACP agents, Copilot model switching over ACP, plan mode in a real prompt, `claude --resume` on an adapter session, a run over hours, `kill -9` of the runner mid agent step, Windows.
 - Claude cancel is only partly verified: one of two attempts returned `end_turn` (decision 7 covers the handling, not the cause).
 - Not checked: that a concurrency of 3 covers the widest parallel branch in every shipped flow.
-- How the settable root is passed (flag, environment variable, or both) is not decided.
-- Implementation is not approved.
+- How the settable root is passed is the publish-npm thread's call.
+- Implementation of steps 2 to 10 in `plan.md` has not started.

@@ -1,6 +1,6 @@
 # Flows v2: agent agnostic
 
-Status: investigation and spec. Nothing implemented. Every decision below is unconfirmed until Adam says otherwise. Spike code and logs: `research/v2-spike/`.
+Status: spec. Decisions confirmed by Adam on 2026-12-02 (`v2/agent-agnostic/decisions.md`); the current plan and steps are in `v2/agent-agnostic/plan.md`, testing in `v2/agent-agnostic/testing.md`. Milestone 1 (runner core) is on main in `src/runner/`. Spike code and logs: `research/v2-spike/` on branch `origin/flows-v2` (not on main). Paths below that name `src/sim/fakeT3.ts` describe the code before milestone 1; that file is gone.
 
 ## 1. Goal
 
@@ -54,10 +54,10 @@ Consequence: any other ACP agent (Gemini CLI, Codex through an adapter, and the 
 
 ### D-v2-2. Engine: keep one walker, two hosts
 
-The graph walker (`src/runtime/interpreter.ts`) stays the single implementation of flow semantics. It already runs against two hosts: T3 and the fake in `src/sim/fakeT3.ts` (verified by reading: it uses only `workflow`, `step`, `agent`, `ask`, `invoke`, `title`, `stop`).
+The graph walker (`src/runtime/interpreter.ts`) stays the single implementation of flow semantics. It already runs against two hosts: T3 and the Flows runner host in `src/runner/host.ts` (verified by reading: it uses only `workflow`, `step`, `agent`, `ask`, `invoke`, `title`, `stop`).
 
 - **With T3:** compile and install as today. No change.
-- **Without T3, or by choice:** the **Flows runner**, grown out of `fakeT3.ts`. It provides the same seven primitives, journals to `.runs/<runId>/`, and calls an `AgentBackend` for `agent` steps.
+- **Without T3, or by choice:** the **Flows runner** (`src/runner/`, milestone 1). It provides the same seven primitives, journals to `.runs/<runId>/`, and calls an `AgentBackend` for `agent` steps.
 
 The simulator becomes the runner with a `SimBackend` (answers from `sims/*.sim.json`). Tests then exercise the real runner, not a look-alike.
 
@@ -65,7 +65,7 @@ Rejected: a second engine with its own semantics (two walkers drift); generating
 
 ### D-v2-3. What the runner needs to be trustworthy
 
-`fakeT3.ts` lacks these today (verified by reading). Each is required before the runner is offered for real work:
+The old simulator lacked these. Each is required before the runner is offered for real work. Milestone 1 built 1 to 4, 6 and 7 for sim runs; 5 (agent sessions and command groups), 8 and 9 are plan steps 2 to 4:
 
 1. **Atomic journal.** Write `run.json` to a temp file and rename. Append-only `log.jsonl` is the record; `run.json` is a cache rebuilt from it if it is torn.
 2. **One owner per run.** A lock file `.runs/<runId>/lock` with pid and start time; a second runner refuses; a stale lock (dead pid) is taken over.
@@ -123,7 +123,7 @@ flows/*.flow.json
    |
    +-- compile --> T3 workflows folder --> T3 engine (when T3 is chosen)
    |
-   +-- Flows runner (src/runner, from src/sim/fakeT3.ts)
+   +-- Flows runner (src/runner)
          walker (src/runtime/interpreter.ts, unchanged)
          journal + lock + snapshot in .runs/<runId>/
          steps: command (child process), ask (canvas answer file), invoke, title, stop
@@ -205,11 +205,11 @@ Rejected: silent fallback (the user would not know a review ran on another model
 
 ## 8. Milestones
 
-Sizes: S up to 1 day, M 2 to 3 days, L about a week. Order is the suggested order.
+Superseded by the steps in `v2/agent-agnostic/plan.md`; kept for the sizes. Sizes: S up to 1 day, M 2 to 3 days, L about a week.
 
 | # | Milestone | Size | Done when |
 | --- | --- | --- | --- |
-| 1 | Runner core from `fakeT3.ts`: atomic journal, lock, snapshot, resume, cancel, timeouts, concurrency; `SimBackend`; sim tests moved onto it | L | all current tests pass on the runner; a kill and restart mid-run resumes |
+| 1 | Runner core (done, on main): atomic journal, lock, snapshot, resume, cancel, timeouts, concurrency; `SimBackend`; sim tests moved onto it | L | all current tests pass on the runner; a kill and restart mid-run resumes |
 | 2 | `AcpBackend`: JSON-RPC client, per-step MCP `submit_output`, two corrections, usage and transcript capture, permission policy | M | one agent step on Claude and on Copilot in a sample repo, journaled |
 | 3 | Workspaces and threads: worktree creation and cleanup, `continueThreadOf` through resume or load | S | implement chain's Build loop keeps its context on both agents |
 | 4 | Agent config and model selection: `agents.json`, detection, readiness warnings, Start dialog substitution, recorded on the run | M | `two-axis-review` runs with only Claude, showing the substitution |
