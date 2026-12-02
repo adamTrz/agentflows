@@ -16,7 +16,7 @@ import { outputsIn } from "../../web/src/outputs.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { simRuns } from "./sim-runs.ts";
-import { t3Runs } from "./t3-runs.ts";
+import { t3Command, t3Runs } from "./t3-runs.ts";
 
 export type ServerOptions = {
   root: string;
@@ -187,6 +187,31 @@ export function producedIn(steps: { name: string; result: unknown }[], startedAt
   return [...out.values()];
 }
 
+/** Whether writing a compiled flow over this installed file changes what it does. */
+export const replacesChanged = (installed: string, hash: string) => !!installed && !installed.includes(`(hash ${hash})`);
+
+/** Where to look for a flow's open runs. `reachable` asks the T3 CLI; it is left out when none is configured. */
+export type OpenRunsCheck = {
+  reachable?: () => Promise<boolean>;
+  list: () => Promise<{ run: ListedRun & { runId: string }; input: Record<string, unknown> | undefined; source: RunSource }[]>;
+};
+
+/**
+ * Replacing an installed flow retires its open T3 runs, so that is refused while it has any, or while T3
+ * cannot say. `force` finishes the refusal with how to install anyway.
+ */
+export async function refuseOverOpenRuns(flow: Flow, check: OpenRunsCheck, force: string) {
+  const refuse = (message: string) => {
+    throw Object.assign(new Error(message), { status: 409 });
+  };
+  if (check.reachable && !(await check.reachable()))
+    refuse(`T3 is not answering, so Flows cannot check ${flow.name} for open runs, which installing the changed flow would retire. Try again when T3 answers, or ${force}.`);
+  const open = (await check.list()).filter((r) => r.source === "t3" && r.run.workflow === workflowName(flow.id) && isOpenRun(r.run.status));
+  const about = open.map(({ run, input }) => `"${(input && aboutRun(flow, input)) || run.title}"`).join(", ");
+  if (open.length === 1) refuse(`${flow.name} has an open run on T3 (${about}). Installing the changed flow would retire it. Wait for it to end, or ${force}.`);
+  if (open.length > 1) refuse(`${flow.name} has ${open.length} open runs on T3 (${about}). Installing the changed flow would retire them. Wait for them to end, or ${force}.`);
+}
+
 export function startServer(opts: ServerOptions) {
   const flowsDir = join(opts.root, "flows");
   const runsDir = join(opts.root, ".runs");
@@ -199,13 +224,7 @@ export function startServer(opts: ServerOptions) {
   const library = () => loadLibrary(flowsDir);
   const writeFlow = (flow: Flow) => writeFileSync(join(flowsDir, `${flow.id}.flow.json`), JSON.stringify(flow, null, 2) + "\n");
 
-  const t3 = (args: string[]) =>
-    new Promise<string>((resolveRun, reject) => {
-      if (!opts.t3Cli) return reject(new Error("T3 CLI not configured (set AGENTFLOWS_T3_CLI)"));
-      execFile(opts.t3Cli[0], [...opts.t3Cli.slice(1), ...args], { timeout: 30000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) =>
-        err ? reject(new Error(`t3 ${args.join(" ")}: ${stderr || err.message}`.slice(0, 2000))) : resolveRun(stdout),
-      );
-    });
+  const t3 = t3Command(opts.t3Cli);
 
   let t3Status = { ok: false, detail: opts.t3Cli ? "checking" : "no T3 CLI configured" };
   const checkT3 = () =>
@@ -318,14 +337,19 @@ export function startServer(opts: ServerOptions) {
 
   // Watchers live in memory, so the server watches the open runs again on start and looks again every
   // REWATCH_MS. T3 lists no runs until its CLI answers, so this waits for that check first.
+  // A flow file that does not load is logged and tried again on the next look, never left to crash the server.
   const watchOpenRuns = async () => {
-    await t3Checked;
-    const lib = library();
-    for (const { run, source } of await runs.list().catch(() => [])) {
-      if (!isOpenRun(run.status)) continue;
-      const flow = lib.get(flowIdOf(run.workflow));
-      if (flow) watchRun(run.runId, flow, source);
-      else console.error(`not watching run ${run.runId}: no flow for ${run.workflow}`);
+    try {
+      await t3Checked;
+      const lib = library();
+      for (const { run, source } of await runs.list()) {
+        if (!isOpenRun(run.status)) continue;
+        const flow = lib.get(flowIdOf(run.workflow));
+        if (flow) watchRun(run.runId, flow, source);
+        else console.error(`not watching run ${run.runId}: no flow for ${run.workflow}`);
+      }
+    } catch (e) {
+      console.error("watching open runs:", (e as Error).message);
     }
   };
 
@@ -602,21 +626,11 @@ export function startServer(opts: ServerOptions) {
     ],
   ];
 
-  // Replacing an installed flow retires its open T3 runs, so that needs `force` while it has any,
-  // or while T3 cannot say.
-  async function refuseOverOpenRuns(flow: Flow) {
-    const force = `force the install from the CLI (agentflows install ${flow.id} --force)`;
-    const refuse = (message: string) => {
-      throw Object.assign(new Error(message), { status: 409 });
-    };
-    await t3Checked;
-    if (opts.t3Cli && !t3Status.ok)
-      refuse(`T3 is not answering, so Flows cannot check ${flow.name} for open runs, which installing the changed flow would retire. Try again when T3 answers, or ${force}.`);
-    const open = (await runs.list()).filter((r) => r.source === "t3" && r.run.workflow === workflowName(flow.id) && isOpenRun(r.run.status));
-    const about = open.map(({ run, input }) => `"${(input && aboutRun(flow, input)) || run.title}"`).join(", ");
-    if (open.length === 1) refuse(`${flow.name} has an open run on T3 (${about}). Installing the changed flow would retire it. Wait for it to end, or ${force}.`);
-    if (open.length > 1) refuse(`${flow.name} has ${open.length} open runs on T3 (${about}). Installing the changed flow would retire them. Wait for them to end, or ${force}.`);
-  }
+  // Asks T3 now, not at the last check: a T3 that stopped since then lists no runs instead of failing.
+  const openRuns: OpenRunsCheck = {
+    reachable: opts.t3Cli ? async () => (await (t3Checked = checkT3()), t3Status.ok) : undefined,
+    list: () => runs.list(),
+  };
 
   async function install(flowId: string, force = false) {
     const lib = library();
@@ -624,8 +638,8 @@ export function startServer(opts: ServerOptions) {
     const target = join(opts.workflowsDir!, compiled.fileName);
     const installed = existsSync(target) ? readFileSync(target, "utf8") : "";
     const flow = lib.get(flowId)!;
-    const changed = !!installed && !installed.includes(`(hash ${compiled.hash})`);
-    if (changed && !force) await refuseOverOpenRuns(flow);
+    const changed = replacesChanged(installed, compiled.hash);
+    if (changed && !force) await refuseOverOpenRuns(flow, openRuns, `force the install from the CLI (agentflows install ${flowId} --force)`);
     let note = "";
     const sameVersion = installed.includes(`"version": ${flow.version},`) && installed.includes(`const PREFIX = "${workflowName(flowId)}"`);
     if (changed && sameVersion) {

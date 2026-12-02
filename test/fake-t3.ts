@@ -1,7 +1,10 @@
 // A stand-in for the `t3` CLI: it lists one open T3 run, a moment late, as a T3 just starting up would.
-export {};
+// `--down-if <file>` before the T3 arguments makes it fail, as a T3 that stopped would, once that file exists.
+import { existsSync } from "node:fs";
 
-const [, command, runId] = process.argv.slice(2);
+const args = process.argv.slice(2);
+if (args[0] === "--down-if" && existsSync(args.splice(0, 2)[1])) process.exit(1);
+const [, command, runId] = args;
 const run = {
   runId: "t3-ask-1",
   workflow: "flow-investigate-and-decide",
