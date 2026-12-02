@@ -27,6 +27,8 @@ export type ServerOptions = {
   t3Cli: string[] | null;
   /** Where runs come from; tests pass an in-memory adapter. Defaults to the Flows runner, then T3. */
   runAdapters?: RunAdapter[];
+  /** Posts a notification; tests pass a recorder. Defaults to a macOS notification. */
+  notify?: (title: string, text: string, runId: string) => void;
 };
 
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
@@ -43,6 +45,8 @@ export function insideAny(file: string, roots: string[]) {
 
 // T3 has no time limit on agent steps; a lost provider request leaves the run waiting forever.
 export const STUCK_MS = 30 * 60_000;
+/** How long to wait before asking an unreachable T3 CLI again. */
+const T3_RECHECK_MS = 30_000;
 
 export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
 
@@ -201,10 +205,12 @@ export function startServer(opts: ServerOptions) {
     });
 
   let t3Status = { ok: false, detail: opts.t3Cli ? "checking" : "no T3 CLI configured" };
-  if (opts.t3Cli)
+  const checkT3 = () =>
     t3(["workflow", "list", "--json"])
-      .then(() => (t3Status = { ok: true, detail: "connected" }))
-      .catch((e) => (t3Status = { ok: false, detail: String(e.message).split("\n")[0].slice(0, 200) }));
+      .then(() => void (t3Status = { ok: true, detail: "connected" }))
+      .catch((e) => void (t3Status = { ok: false, detail: String(e.message).split("\n")[0].slice(0, 200) }));
+  // Settles once the latest check of the T3 CLI has; until then the T3 adapter lists no runs.
+  let t3Checked = opts.t3Cli ? checkT3() : Promise.resolve();
 
   // What the canvas shows: the run as its adapter reads it, plus what it produced and its retries.
   const getDetail = async (runId: string) => {
@@ -257,7 +263,7 @@ export function startServer(opts: ServerOptions) {
     }
   })();
   // shortcut: one pending.txt, so two notifications in the same second keep only the last; clicking any opens the latest run.
-  const notify = (title: string, text: string, runId: string) => {
+  const notify = opts.notify ?? ((title: string, text: string, runId: string) => {
     if (notifier) {
       const line = (v: string) => v.replace(/\s+/g, " ").trim();
       writeFileSync(join(notifierDir, "pending.txt"), [line(title), line(text), `http://localhost:${opts.port}/#/run/${encodeURIComponent(runId)}`].join("\n"));
@@ -265,13 +271,15 @@ export function startServer(opts: ServerOptions) {
     }
     // Text goes in as argv so run output never becomes AppleScript.
     execFile("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, text], () => {});
-  };
+  });
 
   // Notifies whether or not a canvas is open: a Human step waits, an agent stops answering, the run pauses, or it ends.
+  // Each run is watched once; the timers stop when the server closes.
+  const watchers = new Map<string, ReturnType<typeof setInterval>>();
   function watchRun(runId: string, flow: Flow, source: RunSource, subflow = false) {
+    if (watchers.has(runId)) return;
     const asked = new Set<string>();
     const stuck = new Set<string>();
-    const kids = new Set<string>();
     let paused = false;
     let busy = false;
     const timer = setInterval(async () => {
@@ -290,8 +298,7 @@ export function startServer(opts: ServerOptions) {
           stuck.add(s.name);
           notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name}" has not finished in 30 minutes.`, runId);
         }
-      for (const c of detail.children ?? [])
-        if (!kids.has(c.runId)) kids.add(c.runId), watchRun(c.runId, flow, source, true);
+      for (const c of detail.children ?? []) watchRun(c.runId, flow, source, true);
       const status = detail.run.status as string;
       if (status === "paused" && !paused) notify(`${flow.name} paused`, detail.run.detail ?? "Open the run canvas.", runId);
       paused = status === "paused";
@@ -303,7 +310,26 @@ export function startServer(opts: ServerOptions) {
       const ending = (detail.run.result as { ending?: string } | null)?.ending;
       notify(`${flow.name} ${status}`, ending ? `Ended at "${flow.nodes.find((n) => n.id === ending)?.name ?? ending}"` : (detail.run.detail ?? status), runId);
     }, runs.poll(source).watch);
+    watchers.set(runId, timer);
   }
+
+  // Watchers live in memory, so a restarted server watches the runs still open again. T3 lists no runs
+  // until its CLI answers, so this waits for that check and, while T3 is unreachable, checks again later.
+  const watchOpenRuns = async () => {
+    await t3Checked;
+    const lib = library();
+    for (const { run, source } of await runs.list().catch(() => [])) {
+      if (!isOpenRun(run.status)) continue;
+      const flow = lib.get(flowIdOf(run.workflow));
+      if (flow) watchRun(run.runId, flow, source);
+      else console.error(`not watching run ${run.runId}: no flow for ${run.workflow}`);
+    }
+    if (opts.t3Cli && !t3Status.ok)
+      setTimeout(() => {
+        t3Checked = checkT3();
+        watchOpenRuns();
+      }, T3_RECHECK_MS).unref();
+  };
 
   // shortcut: reads T3's own database, read-only, for run inputs and token use the CLI does not report; breaks if T3 changes its schema.
   const t3Db = <T>(read: (db: DatabaseSync) => T, fallback: T): T => {
@@ -427,11 +453,11 @@ export function startServer(opts: ServerOptions) {
     [
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/install$/,
-      (m) => {
+      (m, body) => {
         if (!opts.workflowsDir) throw Object.assign(new Error("No workflows folder configured (T3CODE_WORKFLOWS)."), { status: 400 });
         if (liveT3Home(opts.workflowsDir) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1")
           throw Object.assign(new Error("Refusing to write into ~/.t3. Set AGENTFLOWS_ALLOW_LIVE_T3=1 to install into the live T3 home."), { status: 403 });
-        return install(m[1]);
+        return install(m[1], body.force === true);
       },
     ],
     [
@@ -454,7 +480,7 @@ export function startServer(opts: ServerOptions) {
         const mismatch = prRepoMismatch(input, input.project);
         if (mismatch) throw Object.assign(new Error(mismatch), { status: 400 });
         if (body.mode === "t3") {
-          install(flow.id);
+          await install(flow.id, body.force === true);
           // An agent step pauses when its folder is not a registered T3 project; adding an existing one fails, which is fine.
           const project = (flow.project ?? "").replace(/\{\{\s*input\.([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => input[k] ?? flow.inputs.find((i) => i.id === k)?.default ?? "");
           if (project.startsWith("/")) await t3(["project", "add", project, "--title", project.split("/").pop()!]).catch(() => {});
@@ -578,12 +604,31 @@ export function startServer(opts: ServerOptions) {
     ],
   ];
 
-  function install(flowId: string) {
+  // Replacing an installed flow retires its open T3 runs, so that needs `force` while it has any.
+  async function install(flowId: string, force = false) {
     const lib = library();
     let compiled = compileFlow(flowId, lib);
     const target = join(opts.workflowsDir!, compiled.fileName);
     const installed = existsSync(target) ? readFileSync(target, "utf8") : "";
     const flow = lib.get(flowId)!;
+    if (installed && !installed.includes(`(hash ${compiled.hash})`) && !force) {
+      await t3Checked;
+      if (opts.t3Cli && !t3Status.ok)
+        throw Object.assign(
+          new Error(`Cannot check T3 for open runs of ${flow.name} (${t3Status.detail}). Force the install (agentflows install ${flowId} --force) if none are open.`),
+          { status: 409 },
+        );
+      const open = (await runs.list()).filter((r) => r.source === "t3" && r.run.workflow === workflowName(flowId) && isOpenRun(r.run.status));
+      const one = open.length === 1;
+      if (open.length)
+        throw Object.assign(
+          new Error(
+            `${flow.name} has ${open.length} open run${one ? "" : "s"} on T3 (${open.map((r) => r.run.runId).join(", ")}). ` +
+              `Installing the changed flow would retire ${one ? "it" : "them"}. Wait for ${one ? "it" : "them"} to end, or force the install (agentflows install ${flowId} --force).`,
+          ),
+          { status: 409 },
+        );
+    }
     let note = "";
     const sameVersion = installed.includes(`"version": ${flow.version},`) && installed.includes(`const PREFIX = "${workflowName(flowId)}"`);
     if (installed && !installed.includes(`(hash ${compiled.hash})`) && sameVersion) {
@@ -699,6 +744,8 @@ export function startServer(opts: ServerOptions) {
   setInterval(resumeOrphans, 5000).unref();
 
   server.listen(opts.port, "127.0.0.1");
+  server.on("close", () => watchers.forEach((timer) => clearInterval(timer)));
+  watchOpenRuns();
   const sweep = () => {
     try {
       for (const r of sweepWorktrees()) if (r.action !== "kept") console.log(`worktree ${r.action}: ${r.path} (${r.reason})`);

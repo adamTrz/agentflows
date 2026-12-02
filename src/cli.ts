@@ -18,6 +18,8 @@ const USAGE = `agentflows <command>
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   run <run> [--runs dir]          run or resume a run on the Flows runner (the server starts this)
   serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>
+  install <flow> [--force] [--port 4747]   install a flow into T3 through the running server; refuses while
+                                  a changed flow has open T3 runs, which installing would retire, unless --force
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
 
 Environment: T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
@@ -25,9 +27,9 @@ AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, "run-id": { type: "string" }, runs: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" } },
 });
-const [command, ...rest] = positionals;
+const [command, ...rest] = values.help ? [] : positionals;
 const library = () => loadLibrary(join(root, "flows"));
 
 try {
@@ -83,6 +85,14 @@ try {
         t3Cli: process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null,
       });
       console.log(`agentflows on http://127.0.0.1:${port}`);
+      break;
+    }
+    case "install": {
+      const url = `http://127.0.0.1:${values.port ?? 4747}/api/flows/${encodeURIComponent(rest[0] ?? "")}/install`;
+      const res = await fetch(url, { method: "POST", body: JSON.stringify({ force: values.force === true }) });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error);
+      console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
       break;
     }
     case "wait": {
