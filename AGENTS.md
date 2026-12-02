@@ -7,3 +7,21 @@ Spec in [SPEC.md](SPEC.md), decisions in [DECISIONS.md](DECISIONS.md). Commands 
 - **Server**: `node src/cli.ts serve` on 127.0.0.1:4747. Before restarting it or reinstalling flows, check `GET /api/runs` for runs in `running` or `waiting`. To wait on a run, use `node src/cli.ts wait <run>` instead of a sleep loop.
 - **T3 models**: valid model slugs and effort option ids per provider are in `~/.t3/caches/<provider>.json`. A node with `continueThreadOf` runs on that thread's model.
 - **UI checks**: use `preview_snapshot` without `includeImage` to read the page. Take an image only when layout or styling is the question.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on adamTrz/agentflows, via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md`, `docs/adr/` and `DECISIONS.md` at the root. See `docs/agents/domain.md`.
+
+### Workflow
+
+Ticket-to-PR pipeline, PR scoping and stacking: read `docs/agents/workflow.md` before starting a ticket or opening a PR.
