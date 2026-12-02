@@ -1,4 +1,5 @@
 // A stand-in for the `gh` CLI that keeps labels, issues and pull requests in the JSON file named by FAKE_GH_STATE.
+// It fails any call whose -R is not FAKE_GH_REPO, so a call that would act on the wrong repo shows up in tests.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 type Item = { number: number; title: string; body: string; state: string; labels: string[]; headRefName?: string };
@@ -12,6 +13,10 @@ const flag = (name: string) => {
   const i = rest.indexOf(name);
   return i < 0 ? undefined : rest[i + 1];
 };
+if (flag("-R") !== process.env.FAKE_GH_REPO) {
+  console.error(`fake gh: -R ${flag("-R")} is not ${process.env.FAKE_GH_REPO}`);
+  process.exit(1);
+}
 const items = kind === "pr" ? state.prs : state.issues;
 
 if (kind === "label" && command === "list") console.log(JSON.stringify(state.labels.map((name) => ({ name }))));
