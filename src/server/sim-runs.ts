@@ -5,15 +5,16 @@ import { answerQuestion, readRun } from "../runner/host.ts";
 import { cancelRun } from "../runner/runner.ts";
 import type { RunAdapter } from "./run-source.ts";
 
-/** A child run's folder is `<parentRunId>.<n>`, so a top-level run's id has no dot. */
 export function simRuns(runsDir: string): RunAdapter {
+  const has = (runId: string) => existsSync(join(runsDir, runId, "run.json"));
   return {
     source: "sim",
     poll: { watch: 1000, canvas: 400 },
-    has: (runId) => existsSync(join(runsDir, runId, "run.json")),
+    has,
     list: async () => ({
+      // A child run's folder is `<parentRunId>.<n>`, so a top-level run's id has no dot.
       runs: readdirSync(runsDir)
-        .filter((d) => existsSync(join(runsDir, d, "run.json")) && !d.includes("."))
+        .filter((d) => has(d) && !d.includes("."))
         .map((d) => readRun(join(runsDir, d))!.run)
         .map((run) => ({ run, input: run.input ?? undefined })),
       childEnded: new Set(),

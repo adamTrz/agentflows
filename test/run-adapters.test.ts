@@ -21,7 +21,7 @@ test("the sim adapter lists top-level runner runs and finds each run's direct ch
   assert.deepEqual((await sim.list()).runs.map((r) => [r.run.runId, r.input]), [["sim-a", { ticket: "42" }]]);
   assert.deepEqual((await sim.detail("sim-a")).children, [{ runId: "sim-a.1", step: "implement" }]);
   assert.deepEqual([sim.has("sim-a.1"), sim.has("plans"), sim.has("t3-run")], [true, false, false]);
-  await assert.rejects(sim.cancel("sim-a", "no"), /not started by the Flows runner/);
+  await assert.rejects(sim.cancel("sim-a", "Wrong ticket."), /not started by the Flows runner/);
 });
 
 /** A `t3` CLI that answers from canned JSON per command and records what it was asked. */
@@ -36,7 +36,6 @@ function fakeT3(answers: Record<string, unknown>, over: Partial<T3Deps> = {}) {
     },
     connected: () => true,
     runInputs: () => new Map([["t-1", { ticket: "42" }]]),
-    linkedPrs: (steps) => steps.filter((s) => s.threadId).map((s) => ({ step: s.name, url: `https://h/o/r/pull/${s.threadId}` })),
     logDir: mkdtempSync(join(tmpdir(), "flows-t3log-")),
     ...over,
   };
@@ -53,12 +52,12 @@ test("the T3 adapter lists top-level Flows runs with their inputs and which chil
   ];
   const { adapter } = fakeT3({ "workflow list": list });
   const { runs, childEnded } = await adapter.list();
-  assert.deepEqual(runs.map((r) => [r.run.id, r.input]), [["t-1", { ticket: "42" }]]);
+  assert.deepEqual(runs.map((r) => [r.run.runId, r.input]), [["t-1", { ticket: "42" }]]);
   assert.deepEqual([...childEnded], ["t-1/build/start"]);
   assert.deepEqual((await fakeT3({}, { connected: () => false }).adapter.list()).runs, []);
 });
 
-test("the T3 adapter folds questions, choice details, children and linked PRs into a run's detail", async () => {
+test("the T3 adapter folds questions, choice details, children and inputs into a run's detail", async () => {
   const show = {
     run: flowRun({ runId: "t-1", parentRunId: null, parentStep: null, endedAt: null }),
     steps: [
@@ -68,12 +67,11 @@ test("the T3 adapter folds questions, choice details, children and linked PRs in
     ],
   };
   const questions = [{ runId: "t-1", name: "answer", request: { title: "Fix?", choices: ["yes", "no"], choiceDetails: [{ value: "no", requireReason: true }] } }];
-  const { adapter } = fakeT3({ "workflow show": show, "workflow questions": questions, "workflow list": [flowRun({ runId: "t-2", parentRunId: "t-1", parentStep: "build" })] });
+  const { adapter } = fakeT3({ "workflow show": show, "workflow questions": questions, "workflow list": { runs: [flowRun({ id: "t-2", parentRunId: "t-1", parentStep: "build" })] } });
   const detail = await adapter.detail("t-1");
   assert.deepEqual(detail.steps[1].request?.choices, [{ value: "yes" }, { value: "no", requireReason: true }]);
   assert.deepEqual(detail.children, [{ runId: "t-2", step: "build" }]);
   assert.deepEqual(detail.run.input, { ticket: "42" });
-  assert.deepEqual(detail.linked, [{ step: "investigate", url: "https://h/o/r/pull/7" }]);
 });
 
 test("the T3 adapter answers and cancels through the CLI, and logs each state a canvas showed once", async () => {

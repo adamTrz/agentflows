@@ -11,14 +11,17 @@ export type T3Deps = {
   connected: () => boolean;
   /** Each T3 run's input, which the CLI does not report. */
   runInputs: () => Map<string, Record<string, unknown>>;
-  /** PRs T3 linked to the steps' agent threads. */
-  linkedPrs: (steps: { name: string; threadId?: string | null }[]) => { step: string; url: string }[];
   /** Where the local log of what a canvas saw goes: `<logDir>/<runId>/log.jsonl`. */
   logDir: string;
 };
 
 export function t3Runs(t3: T3Deps): RunAdapter {
   const json = async (args: string[]) => JSON.parse(await t3.cli(args));
+  // `t3 workflow list --json` gives an array, or `{ runs }`; T3 may call a run's id `id`.
+  const listRuns = async (): Promise<any[]> => {
+    const listed = await json(["workflow", "list", "--json"]);
+    return (Array.isArray(listed) ? listed : (listed.runs ?? [])).map((r: any) => ({ ...r, runId: r.runId ?? r.id }));
+  };
   const lastSeen = new Map<string, string>();
   return {
     source: "t3",
@@ -26,11 +29,10 @@ export function t3Runs(t3: T3Deps): RunAdapter {
     // T3 is asked about any run no other adapter has.
     has: () => true,
     async list() {
-      const listed = t3.connected() ? JSON.parse(await t3.cli(["workflow", "list", "--json"]).catch(() => "[]")) : [];
-      const all: any[] = Array.isArray(listed) ? listed : (listed.runs ?? []);
+      const all = t3.connected() ? await listRuns().catch(() => []) : [];
       const inputs = t3.runInputs();
       return {
-        runs: all.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((run) => ({ run, input: inputs.get(run.runId ?? run.id) })),
+        runs: all.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((run) => ({ run, input: inputs.get(run.runId) })),
         // A parent can miss its child's end and wait forever.
         childEnded: new Set(all.filter((c) => c.parentRunId && c.endedAt).map((c) => `${c.parentRunId}/${c.parentStep}`)),
       };
@@ -57,10 +59,9 @@ export function t3Runs(t3: T3Deps): RunAdapter {
       for (const ref of raw.references ?? []) if (ref.runId && ref.step) children.push({ runId: ref.runId, step: ref.step });
       // An invoke journals "<step>/start"; its child run is only findable through the run list.
       if (!children.length && steps.some((s: any) => s.name.endsWith("/start"))) {
-        const listed = await json(["workflow", "list", "--json"]);
-        for (const r of Array.isArray(listed) ? listed : []) if (r.parentRunId === runId) children.push({ runId: r.runId ?? r.id, step: r.parentStep });
+        for (const r of await listRuns()) if (r.parentRunId === runId) children.push({ runId: r.runId, step: r.parentStep });
       }
-      return { run: { ...run, input: run.input ?? t3.runInputs().get(runId) ?? null }, steps, children, linked: t3.linkedPrs(steps) };
+      return { run: { ...run, input: run.input ?? t3.runInputs().get(runId) ?? null }, steps, children };
     },
     answer: async (runId, step, value) => void (await t3.cli(["workflow", "signal", JSON.stringify(value), "--run", runId, "--wait", step])),
     cancel: async (runId, reason) => void (await t3.cli(["workflow", "cancel", runId, "--reason", reason])),

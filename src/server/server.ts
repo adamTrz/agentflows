@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../model/run.ts";
+import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type Ticket } from "../model/run.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
@@ -45,20 +45,6 @@ export function insideAny(file: string, roots: string[]) {
 export const STUCK_MS = 30 * 60_000;
 
 export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
-
-/** A run as `t3 workflow list --json` or a runner's run.json lists it; T3 may call the id `id`. */
-export type ListedRun = {
-  runId?: string;
-  id?: string;
-  workflow: string;
-  title: string;
-  status: string;
-  detail: string | null;
-  result: unknown;
-  startedAt: string;
-  updatedAt: string;
-  endedAt?: string | null;
-};
 
 /** What the run list shows about a run. Outcome is the ending's name once ended, otherwise the node the run is at. */
 export function summarizeRun(
@@ -222,12 +208,12 @@ export function startServer(opts: ServerOptions) {
 
   // What the canvas shows: the run as its adapter reads it, plus what it produced and its retries.
   const getDetail = async (runId: string) => {
-    const { linked = [], ...detail } = await runs.detail(runId);
+    const detail = await runs.detail(runId);
     const retries = readRetries();
     const view = { ...detail, flowId: flowIdOf(detail.run.workflow) };
     return {
       ...view,
-      produced: producedIn(detail.steps, detail.run.startedAt, linked),
+      produced: producedIn(detail.steps, detail.run.startedAt, linkedPrs(detail.steps)),
       retry: await retryOf(view),
       retryOf: retries[runId] ?? null,
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
@@ -350,7 +336,7 @@ export function startServer(opts: ServerOptions) {
   };
 
   const runs = createRunSource(
-    opts.runAdapters ?? [simRuns(runsDir), t3Runs({ cli: t3, connected: () => t3Status.ok, runInputs, linkedPrs, logDir: join(runsDir, "t3") })],
+    opts.runAdapters ?? [simRuns(runsDir), t3Runs({ cli: t3, connected: () => t3Status.ok, runInputs, logDir: join(runsDir, "t3") })],
   );
 
   // Ended runs do not change, so what they produced is worked out once.
@@ -505,8 +491,7 @@ export function startServer(opts: ServerOptions) {
       () => withProjects(async (known) => {
         const lib = library();
         const all = (await runs.list()).map(({ run, input, source, childEnded }) => {
-          const runId = (run.runId ?? run.id)!;
-          const project = runProject(runId, input?.project, known);
+          const project = runProject(run.runId, input?.project, known);
           const pr = input ? prOf(input, project) : null;
           const ticket = input ? ticketOf(input, defaultsOf(project).tickets) : null;
           return summarizeRun(run, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() });

@@ -1,16 +1,12 @@
 // The run-source seam: list, detail, answer and cancel for runs, whoever runs them. The server's routes
 // call this module and never ask which kind a run is; each kind is an adapter (sim-runs.ts, t3-runs.ts).
-import type { RunDetail, RunSource, RunView } from "../model/run.ts";
-import type { ListedRun } from "./server.ts";
+import type { ListedRun, RunDetail, RunSource, RunView } from "../model/run.ts";
 
 /** A top-level run as an adapter lists it, with the input it started with when the adapter knows it. */
-export type AdapterListing = { run: ListedRun; input: Record<string, unknown> | undefined };
+export type AdapterListing = { run: ListedRun & { runId: string }; input: Record<string, unknown> | undefined };
 
 /** A run as an adapter reads it. `run.input` is filled in when the adapter knows it. */
-export type AdapterDetail = RunDetail & Pick<RunView, "children"> & {
-  /** PRs the run's agent threads opened, as the adapter's engine linked them. */
-  linked?: { step: string; url: string }[];
-};
+export type AdapterDetail = RunDetail & Pick<RunView, "children">;
 
 /** One kind of run behind the seam. */
 export type RunAdapter = {
@@ -45,8 +41,8 @@ export function createRunSource(adapters: RunAdapter[]) {
 
   const detail = async (runId: string): Promise<SourcedDetail> => {
     const adapter = adapterOf(runId);
-    const { run, steps, children, linked } = await adapter.detail(runId);
-    return { run: { ...run, input: run.input ?? null }, steps, source: adapter.source, children, linked };
+    const { run, steps, children } = await adapter.detail(runId);
+    return { run: { ...run, input: run.input ?? null }, steps, source: adapter.source, children };
   };
 
   return {

@@ -60,6 +60,20 @@ export type RunView = RunDetail & {
 export type PullRequest = { number: string; url: string | null };
 export type Ticket = { id: string; url: string | null };
 
+/** A run as `t3 workflow list --json` or a runner's run.json lists it; T3 may call the id `id`. */
+export type ListedRun = {
+  runId?: string;
+  id?: string;
+  workflow: string;
+  title: string;
+  status: string;
+  detail: string | null;
+  result: unknown;
+  startedAt: string;
+  updatedAt: string;
+  endedAt?: string | null;
+};
+
 /** A run as `GET /api/runs` lists it. `needsYou` is true while a Human step waits for an answer. */
 export type RunSummary = {
   runId: string;

@@ -2,9 +2,7 @@
 import type { RunDetail, RunSource, RunStep } from "../src/model/run.ts";
 import type { AdapterDetail, RunAdapter } from "../src/server/run-source.ts";
 
-export type MemoryRun = AdapterDetail;
-
-export function memoryRuns(source: RunSource, runs: MemoryRun[], childEnded: string[] = []) {
+export function memoryRuns(source: RunSource, runs: AdapterDetail[], childEnded: string[] = []) {
   const answers: { runId: string; step: string; choice: string; reason?: string }[] = [];
   const cancels: { runId: string; reason: string }[] = [];
   const find = (runId: string) => runs.find((r) => r.run.runId === runId);
@@ -24,7 +22,7 @@ export function memoryRuns(source: RunSource, runs: MemoryRun[], childEnded: str
 }
 
 /** A run record with sensible defaults. */
-export function memoryRun(run: Partial<RunDetail["run"]> & { runId: string }, steps: Partial<RunStep>[] = [], children: MemoryRun["children"] = []): MemoryRun {
+export function memoryRun(run: Partial<RunDetail["run"]> & { runId: string }, steps: Partial<RunStep>[] = [], children: AdapterDetail["children"] = []): AdapterDetail {
   return {
     run: {
       workflow: "flow-investigate-and-decide",
