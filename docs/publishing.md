@@ -48,7 +48,7 @@ Drop `"private": true`. `files` is an allowlist, so `research/` (5.1 GB), `.runs
 
 ## 4. Setup wizard: `<name> init`
 
-Superseded for the per-project half by `docs/per-project.md`: project settings live in a committable `.agentflows/` folder, not `.flows.json`, and `init` is #33. The per-user half below (agents, engine, `init` on first `serve` without config) has no ticket yet.
+Superseded for the per-project half by `docs/per-project.md`: project settings live in a committable `.agentflows/` folder, not `.flows.json`, and `init` is #33. The per-user half below (agents, engine, `init` on first `serve` without config) is #44.
 
 Runs on `init`, and on first `serve` without config. Builds on what the server stores today: `.settings.json` holds `project` and per-project `defaults` (`tickets: {kind: none|azure|github, url}`, `code: {url}`), with `code.url` already defaulting to the https git origin (`server.ts:375-416`).
 

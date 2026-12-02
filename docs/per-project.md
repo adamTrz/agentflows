@@ -1,6 +1,6 @@
 # Using agentflows in your own project
 
-Plan, not implemented. Decisions D-pp-1 to D-pp-7 are Adam's (confirmed 2026-12-02); D-pp-6 was changed afterwards to fit PR #16 and waits for his OK. Builds on `docs/publishing.md` (sections 0 and 4) and PR #16 (`publish-npm`), which splits the package from the user data folder. Tickets: #30, #31, #32, #33; all depend on #16 (#32 through #31). This plan describes the design as it stands on top of #16; once #16 merges, re-check the "Depends on PR #16" notes in #30 to #33, since `src/home.ts` may change in review.
+Plan, not implemented. Decisions D-pp-1 to D-pp-8 are Adam's (confirmed 2026-12-02); D-pp-6 was revised to fit PR #16 and reconfirmed the same day. Builds on `docs/publishing.md` (sections 0 and 4) and PR #16 (`publish-npm`), which splits the package from the user data folder. Tickets: #30, #31, #32, #33; all depend on #16 (#32 through #31). This plan describes the design as it stands on top of #16; once #16 merges, re-check the "Depends on PR #16" notes in #30 to #33, since `src/home.ts` may change in review.
 
 ## 1. Goal
 
@@ -57,8 +57,6 @@ Built-in examples (package), user flows (user folder), project flows (`.agentflo
 
 An invalid flow in any layer is reported with its path and skipped; it does not hide the others, and `check` exits non-zero.
 
-#16 seeds a new data folder with copies of the examples. Those copies are user flows, so on a seeded folder every example shows as personal, the built-in layer only adds examples from later releases, and improved examples stay shadowed by the old copies. Whether to stop seeding once the built-in layer exists needs Adam (section 8); until then the seeding stays as #16 has it.
-
 Project flows from two repos can share an id, and `install` writes `flow-<id>` into one T3 workflows folder. `install` refuses to replace an installed flow that came from another project and names both; namespacing project flow ids is left for later.
 
 ### D-pp-5. The `project` input fills itself
@@ -67,7 +65,7 @@ When a flow has an input named `project`, the Start dialog fills it with the act
 
 ### D-pp-6. Known projects first, folder scan kept
 
-Changed from Adam's D-pp-6, pending his OK. Adam's version dropped the `~/Documents/GitHub` scan. #16 made that scan configurable (`projectDirs`), which answers the "one person's layout" objection, so it stays.
+Confirmed by Adam on 2026-12-02, revised from his first version, which dropped the `~/Documents/GitHub` scan. #16 made that scan configurable (`projectDirs`), which answers the "one person's layout" objection, so it stays.
 
 Every project seen by `init` or `serve` is added to the user's known-projects list (`knownProjects` in `config.json`). The project picker shows known projects first, then the `projectDirs` scan. Known projects whose folder is gone are hidden from the picker but kept in the list.
 
@@ -75,10 +73,14 @@ Every project seen by `init` or `serve` is added to the user's known-projects li
 
 `agentflows init` in a repo: detects the git remote and whether `gh` or `az` is installed; asks for the ticket tracker if it cannot tell; writes `.agentflows/project.json`; registers the project. A GitLab or other remote gets its code link, and the tracker is asked from the kinds that exist today (`none`, `azure`, `github`). `--yes` and flags for CI, as in publishing.md section 4. Running it again shows the current values and changes only what you answer.
 
+### D-pp-8. New data folders are not seeded
+
+Confirmed by Adam on 2026-12-02. #16 copies the example flows into a new data folder. Once the built-in layer exists (#31), that stops: a new data folder starts with no user flows, so examples show as built-in and improved examples reach users on upgrade. Copies already seeded stay personal flows.
+
 ## 4. Code changes
 
 1. (#30) `src/home.ts` (from #16): `findProject(cwd)`, `readProject(root)`, `writeProject(root, data)`, known projects in `config.json`. It stays the only place that reads or writes settings.
-2. (#31) `loadLibrary` takes a list of `{ dir, source }` layers and returns each flow with its source; `install` refuses a cross-project id clash.
+2. (#31) `openHome` stops seeding example flows (D-pp-8); `loadLibrary` takes a list of `{ dir, source }` layers and returns each flow with its source; `install` refuses a cross-project id clash.
 3. (#30) Server: `/api/settings` reads the active project (precedence in D-pp-3) and its `project.json`; defaults routes write `project.json`; picker reads known projects, then `projectDirs`.
 4. (#30) Migration, lazy and per project: when a project becomes active and its folder exists, has no `project.json` and has a `defaults[folder]` entry in `config.json`, write `project.json` from it and remove that entry (by writing a new `defaults` object, since `writeConfig` merges shallowly). An existing `project.json` is never overwritten; missing folders are skipped. Removing the entry is what makes it run once.
 5. (#30, #31) CLI: `--project`; `check`, `compile`, `install` and `sim` use the layered library; `sim` looks in `.agentflows/sims` before the package `sims/`.
@@ -105,7 +107,6 @@ Every project seen by `init` or `serve` is added to the user's known-projects li
 
 Lands after #16, because both touch `cli.ts` and the settings code. Steps 1 to 6 above are one change: #30, #31 and #32 share one PR. If it grows too large to review, stack #31 and #32 on #30 (`docs/agents/workflow.md`). `init` (#33) is a second PR and needs only #30.
 
-## 8. Needs Adam
+## 8. Related
 
-- **D-pp-6**: keep the `projectDirs` scan next to known projects (as written above), or drop it as originally decided. Recommendation: keep it; #16 already made it configurable.
-- **Seeding vs the built-in layer**: stop seeding new data folders once #31 lands, so examples show as built-in and upgrades reach users. Existing seeded copies stay personal. Recommendation: stop seeding in #31.
+- The per-user half of the setup wizard in `docs/publishing.md` section 4 (agents, engine, `init` on first `serve`) is #44.
