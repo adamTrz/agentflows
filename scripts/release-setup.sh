@@ -88,11 +88,13 @@ FIRST="0.1.0"
 
 # published_state prints "missing", "ours", "theirs", or fails on any registry error.
 published_state() {
-  local out
-  if out=$(npm view "$PKG" maintainers --json 2>&1); then
+  local out err
+  err=$(mktemp)
+  if out=$(npm view "$PKG" maintainers --json 2>"$err"); then
+    rm -f "$err"
     if node -e 'const m=[].concat(JSON.parse(process.argv[1])).map(x=>typeof x==="string"?x.split(" ")[0]:x.name);process.exit(m.includes(process.argv[2])?0:1)' "$out" "$NPM_USER"; then echo ours; else echo theirs; fi
-  elif [[ "$out" == *E404* ]]; then echo missing
-  else printf '%s\n' "$out" >&2; return 1
+  elif grep -q E404 "$err"; then rm -f "$err"; echo missing
+  else cat "$err" >&2; rm -f "$err"; return 1
   fi
 }
 
@@ -109,7 +111,11 @@ say "✓ gh is an admin of $REPO, release.yml is on main, Node $node_major, npm 
 pause
 
 # npm profile get tfa prints nothing: tfa is an object, so read its mode from the JSON.
-tfa_mode() { npm profile get --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).tfa?.mode??"")}catch{console.log("")}})' || true; }
+tfa_mode() {
+  local json
+  json=$(npm profile get --json 2>/dev/null) || { echo "unknown (npm profile get failed)"; return 0; }
+  node -e 'try{console.log(JSON.parse(process.argv[1]).tfa?.mode??"")}catch{console.log("unknown (unreadable npm profile)")}' "$json"
+}
 
 stage "npm account, logged in, 2FA on"
 if npm whoami >/dev/null 2>&1; then
@@ -159,7 +165,7 @@ pause
 
 stage "Trust GitHub Actions to publish"
 say "Lets .github/workflows/release.yml in $REPO publish $PKG without a token."
-trusted=$(npm trust list "$PKG" 2>/dev/null || true)
+trusted=$(npm trust list "$PKG") || fail "npm trust list $PKG failed with the error above. If npm asked you to sign in, finish that, then re-run."
 if [[ "$trusted" == *"$REPO"* && "$trusted" == *release.yml* ]]; then
   say "✓ release.yml in $REPO is already a trusted publisher"
 else
