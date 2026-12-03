@@ -183,7 +183,7 @@ Hard boundary in every review, verify and digest prompt: read only on GitHub and
 2. Claim checks on Opus or on Terra? Default: Opus (D7).
 3. Should reaching an ending cancel parallel siblings (Easel does)? Default in v1: no; spec says yes for the working version.
 4. Should the implement chain commit and open a PR after approval (as a later step), or always stop at approval? Default: stop (D8).
-5. Where flows live: this repo, a per-project `.t3/flows/`, or `~/.t3/flows`. Default: this repo.
+5. Where flows live: settled by `docs/per-project.md` (D-pp-4): built-in examples, personal flows in the data folder, and a project's `.agentflows/flows`.
 6. Device pass: run on a leased headless simulator (automation) or a visible one (logins that need a person)? Default: leased, with those items reported as skipped.
 7. Upstream a graph view to T3 instead of keeping a separate canvas? Default: separate canvas now, propose upstream later.
 

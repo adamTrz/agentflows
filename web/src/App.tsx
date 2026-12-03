@@ -10,10 +10,12 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Flow, FlowNode, NodeKind } from "../../src/model/flow.ts";
+import type { Flow, FlowNode, FlowSource, NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { isActiveRun, type PullRequest, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
-import { api, watchRun, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
+import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
+import { defaultTarget, saveNote, sourceBadge, type SaveTarget } from "./layers.ts";
+import { sharedProject } from "./prefill.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
 import { autoLayout } from "./layout.ts";
@@ -53,31 +55,37 @@ function newNode(kind: NodeKind, id: string, position: { x: number; y: number })
 
 export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
-  const [flows, setFlows] = useState<Flow[]>([]);
+  const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
+  const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
+  const reload = () => api.flows().then(setLib);
   useEffect(() => {
-    const onHash = () => (setRoute(parseRoute()), api.flows().then(setFlows));
+    const onHash = () => (setRoute(parseRoute()), reload());
     addEventListener("hashchange", onHash);
-    api.flows().then(setFlows);
     api.settings().then(setSettings);
     return () => removeEventListener("hashchange", onHash);
   }, []);
+  // The library has the active project's flows, so it is read again when the project changes.
+  useEffect(() => void reload(), [settings?.project]);
   const library = useMemo(() => new Map(flows.map((f) => [f.id, f])), [flows]);
   const go = (hash: string) => (location.hash = hash);
+  const saved = (f: Flow, source: FlowSource) =>
+    setLib((l) => ({ ...l, flows: l.flows.some((x) => x.id === f.id) ? l.flows.map((x) => (x.id === f.id ? f : x)) : [...l.flows, f], sources: { ...l.sources, [f.id]: source } }));
 
   return (
     <ReactFlowProvider>
-      {route.view === "home" && <Home flows={flows} settings={settings} onSettings={setSettings} go={go} onCreated={(f) => setFlows((fs) => [...fs, f])} />}
+      {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
           key={route.id}
           initial={library.get(route.id)!}
+          source={lib.sources[route.id]}
           library={library}
           settings={settings}
           onSettings={setSettings}
           go={go}
-          onSaved={(f) => setFlows((fs) => fs.map((x) => (x.id === f.id ? f : x)))}
+          onSaved={saved}
         />
       )}
       {route.view === "run" && library.size > 0 && <RunView key={route.id} runId={route.id} library={library} settings={settings} go={go} />}
@@ -97,9 +105,9 @@ function ProjectPicker({ settings, onSettings }: { settings: Settings | null; on
     setTyping(false);
     if (value === (settings.project ?? "")) return;
     try {
-      const { project, defaults } = await api.setProject(value);
+      const picked = await api.setProject(value);
       setError("");
-      onSettings({ ...settings, project, defaults });
+      onSettings({ ...settings, ...picked, projects: settings.projects.includes(value) ? settings.projects : [value, ...settings.projects] });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -135,7 +143,7 @@ function ProjectPicker({ settings, onSettings }: { settings: Settings | null; on
           Defaults
         </button>
       )}
-      {editing && <DefaultsDialog settings={settings} onClose={() => setEditing(false)} onSaved={(defaults) => (onSettings({ ...settings, defaults }), setEditing(false))} />}
+      {editing && <DefaultsDialog settings={settings} onClose={() => setEditing(false)} onSaved={(defaults) => onSettings({ ...settings, defaults })} />}
     </>
   );
 }
@@ -143,6 +151,7 @@ function ProjectPicker({ settings, onSettings }: { settings: Settings | null; on
 function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; onClose: () => void; onSaved: (d: ProjectDefaults) => void }) {
   const [d, setD] = useState(settings.defaults);
   const [error, setError] = useState("");
+  const [wrote, setWrote] = useState("");
   const host = /^https:\/\/([^/]+)/.exec(d.code.url)?.[1];
   const ticketsUrl = d.tickets.kind === "github" && !d.tickets.url ? d.code.url : d.tickets.url;
   return (
@@ -150,7 +159,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
       <div className="dialog" role="dialog" aria-label="Project defaults" onClick={(e) => e.stopPropagation()}>
         <h2>Defaults for {settings.project!.split("/").pop()}</h2>
         <p className="small">
-          Saved for <code>{settings.project}</code>
+          Saved in <code>{settings.projectFile}</code>, which you commit so whoever clones the repo gets the same settings.
         </p>
         <label className="field">
           <span className="field-label">Ticket tracker</span>
@@ -178,14 +187,22 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
           <span className="field-hint">{host ? `${host === "github.com" ? "GitHub" : `GitHub Enterprise (${host})`}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
         {error && <div className="error">{error}</div>}
+        {wrote && (
+          <p className="small" role="status">
+            Wrote <code>{wrote}</code>. Commit it to share these settings.
+          </p>
+        )}
         <div className="dialog-buttons">
           <button className="ghost" onClick={onClose}>
-            Cancel
+            {wrote ? "Close" : "Cancel"}
           </button>
           <button
             className="primary"
             onClick={() =>
-              api.setDefaults({ ...d, tickets: { ...d.tickets, url: ticketsUrl } }).then(onSaved, (e) => setError((e as Error).message))
+              api.setDefaults({ ...d, tickets: { ...d.tickets, url: ticketsUrl } }).then(
+                (res) => (setWrote(res.file), setError(""), onSaved(res.defaults)),
+                (e) => setError((e as Error).message),
+              )
             }
           >
             Save
@@ -289,9 +306,30 @@ function PrBadge({ pr }: { pr: PullRequest | null }) {
 const shownStatus = (status: string) => (status === "completed" ? "ended" : status);
 const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.needsYou ? "needs you" : "running");
 
-function Home({ flows, settings, onSettings, go, onCreated }: { flows: Flow[]; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow) => void }) {
+function SourceBadge({ source, project }: { source: FlowSource | undefined; project: string | null }) {
+  const badge = sourceBadge(source, project);
+  return badge ? <span className={`tag source-${source}`} title={badge.title}>{badge.label}</span> : null;
+}
+
+/** Where a save goes: the project or the personal flows. */
+function TargetPicker({ target, onChange, project, label }: { target: SaveTarget; onChange: (t: SaveTarget) => void; project: string | null; label: string }) {
+  return (
+    <select aria-label={label} className="target-picker" value={target} onChange={(e) => onChange(e.target.value as SaveTarget)}>
+      <option value="project" disabled={!project}>
+        {project ? `To project ${project.split("/").pop()}` : "To project (choose one first)"}
+      </option>
+      <option value="personal">To my flows</option>
+    </select>
+  );
+}
+
+function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow, source: FlowSource) => void }) {
+  const { flows, sources, invalid } = lib;
+  const project = settings?.project ?? null;
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [newId, setNewId] = useState("");
+  const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
+  const target = newTarget ?? defaultTarget(project);
   const [hideSims, setHideSims] = useState(() => {
     try {
       return localStorage.getItem("hideSims") === "1";
@@ -317,6 +355,7 @@ function Home({ flows, settings, onSettings, go, onCreated }: { flows: Flow[]; s
               <strong>{f.name}</strong>
               <span className="muted small">
                 {f.nodes.length} nodes · v{f.version}
+                <SourceBadge source={sources[f.id]} project={project} />
               </span>
               <span className="small">{f.description}</span>
             </button>
@@ -328,17 +367,30 @@ function Home({ flows, settings, onSettings, go, onCreated }: { flows: Flow[]; s
               const id = newId.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-");
               if (!id) return;
               const flow: Flow = { format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] };
-              const saved = await api.save(flow);
-              onCreated(saved.flow);
+              const saved = await api.save(flow, target);
+              onCreated(saved.flow, saved.source);
               go(`#/flow/${id}`);
             }}
           >
             <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <TargetPicker target={target} onChange={setNewTarget} project={project} label="Save the new flow" />
             <button type="submit" disabled={!newId.trim()}>
               + New flow
             </button>
           </form>
         </div>
+        {invalid.length > 0 && (
+          <div className="error" role="alert">
+            {invalid.length === 1 ? "One flow file did not load" : `${invalid.length} flow files did not load`}, so they are left out:
+            <ul>
+              {invalid.map((f) => (
+                <li key={f.file}>
+                  <code>{f.file}</code>: {f.issues.map((i) => i.message).join(" ")}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
       <section>
         <div className="section-head">
@@ -533,8 +585,12 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   );
 }
 
-function Editor({ initial, library, settings, onSettings, go, onSaved }: { initial: Flow; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow) => void }) {
+function Editor({ initial, source, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
   const [flow, setFlow] = useState<Flow>(initial);
+  const project = settings?.project ?? null;
+  const [picked, setPicked] = useState<SaveTarget | null>(null);
+  const target = picked ?? defaultTarget(project);
+  const note = saveNote(source, target, project);
   const [selected, setSelected] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [toast, setToast] = useState<string>("");
@@ -636,11 +692,11 @@ function Editor({ initial, library, settings, onSettings, go, onSaved }: { initi
 
   const save = async () => {
     try {
-      const res = await api.save(flow);
+      const res = await api.save(flow, target);
       setFlow(res.flow);
-      onSaved(res.flow);
+      onSaved(res.flow, res.source);
       setDirty(false);
-      setToast(res.issues.length ? `Saved. Not ready to run: ${res.issues.length} issue(s).` : "Saved. Ready to run.");
+      setToast(`Saved to ${res.file}. ${res.issues.length ? `Not ready to run: ${res.issues.length} issue(s).` : "Ready to run."}`);
     } catch (e) {
       setToast(`Not saved: ${(e as Error).message}`);
     }
@@ -666,6 +722,7 @@ function Editor({ initial, library, settings, onSettings, go, onSaved }: { initi
           ← Flows
         </button>
         <strong>{flow.name}</strong>
+        <SourceBadge source={source} project={project} />
         <span className="muted small">v{flow.version}{dirty ? " · unsaved" : ""}</span>
         <button className={`ready-badge ${issues.length ? "not-ready" : "ready"}`} onClick={() => setShowIssues((s) => !s)}>
           {issues.length ? `Not ready · ${issues.length}` : "Ready"}
@@ -675,7 +732,8 @@ function Editor({ initial, library, settings, onSettings, go, onSaved }: { initi
         <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)))}>
           Auto-arrange
         </button>
-        <button onClick={save} disabled={!dirty}>
+        <TargetPicker target={target} onChange={setPicked} project={project} label="Save to" />
+        <button onClick={save} disabled={!dirty} title={note?.text}>
           Save
         </button>
         <button onClick={install} disabled={!!issues.length || !settings?.workflowsDir} title={settings?.workflowsDir ? `Writes ${settings.workflowsDir}` : "Set T3CODE_WORKFLOWS to install"}>
@@ -685,6 +743,7 @@ function Editor({ initial, library, settings, onSettings, go, onSaved }: { initi
           Run…
         </button>
       </header>
+      {note?.warning && <div className="save-warning small" role="note">{note.text}</div>}
       {showIssues && issues.length > 0 && (
         <ul className="issues floating">
           {issues.map((i, k) => {
@@ -766,7 +825,7 @@ function Editor({ initial, library, settings, onSettings, go, onSaved }: { initi
 
 function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; initialMode?: "sim" | "t3"; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
-  const shared = !prefill?.project && settings?.project && flow.inputs.some((i) => i.id === "project") ? settings.project : null;
+  const shared = sharedProject(flow, settings?.project ?? null, prefill);
   const [mode, setMode] = useState<"sim" | "t3">(initialMode);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);

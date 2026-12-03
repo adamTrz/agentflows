@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
@@ -8,38 +8,49 @@ import { checkModels } from "./model/models.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
-import { liveT3Home, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
+import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
-import { openHome, packageDir, resolveHome } from "./home.ts";
+import { checkProject, findProject, flowLayers, openHome, resolveHome, simScriptFile } from "./home.ts";
 
 const USAGE = `agentflows <command>
 
-  check [flow]                    structural validation, readiness and T3 models for one or all flows
+  check [flow]                    structural validation, readiness and T3 models for one or all flows, with
+                                  where each comes from: built-in, personal or project
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
-  sim <flow> [--input k=v ...]    run a flow in the simulator (sims/<flow>.sim.json answers agents)
+  sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
+                                  project's .agentflows/sims, else the package's sims/)
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   run <run> [--runs dir]          run or resume a run on the Flows runner (the server starts this)
   serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>
   install <flow> [--force] [--port 4747]   install a flow into T3 through the running server; refuses while
-                                  a changed flow has open T3 runs, which installing would retire, unless --force
+                                  a changed flow has open T3 runs, which installing would retire, unless --force,
+                                  and refuses a flow id installed from another project
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
 ~/.agentflows). check, compile, sim, run and serve use it; install and wait talk to the running server,
-which uses the folder it was started with. A new data folder starts with the example flows.
+which uses the folder it was started with.
+
+--project <folder> is the repo to use. Without it, serve, check, compile, install and sim use the git
+repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
+serve then falls back to the project last picked in the editor. Flows come from three layers: the
+built-in examples, your personal flows (<data>/flows) and the project's .agentflows/flows; on the same
+id, project wins over personal, personal over built-in.
 
 Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
 const home = () => (opened ??= openHome(resolveHome(values.root)));
-const library = () => loadLibrary(home().flowsDir);
+// shortcut: commands other than serve ignore the editor's last pick, since a pick can be stale for the folder you run from; add it if people ask.
+const project = () => (values.project ? checkProject(resolve(values.project), home()) : findProject(process.cwd(), home()));
+const library = () => loadLibrary(flowLayers(home(), project()));
 const server = `http://127.0.0.1:${values.port ?? 4747}`;
 
 try {
@@ -53,10 +64,17 @@ try {
         const models = checkModels(flow, caches);
         const issues = [...checkReadiness(flow, lib), ...models.errors];
         bad += issues.length ? 1 : 0;
-        console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version}`);
+        console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version} (${lib.sourceOf(flow.id)})`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);
         for (const i of models.warnings) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
       }
+      for (const flow of lib.invalid) {
+        if (rest[0] && flow.id !== rest[0]) continue;
+        bad++;
+        console.log(`INVALID   ${flow.file} (${flow.source})`);
+        for (const i of flow.issues) console.log(`  ${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`);
+      }
+      if (rest[0] && !lib.has(rest[0]) && !lib.invalid.some((f) => f.id === rest[0])) throw new Error(`No flow "${rest[0]}".`);
       process.exitCode = bad ? 1 : 0;
       break;
     }
@@ -66,6 +84,7 @@ try {
       if (values.out) {
         if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
         const installed = existsSync(values.out) ? readFileSync(values.out, "utf8") : "";
+        refuseOtherProject(installed, rest[0], lib);
         if (replacesChanged(installed, out.hash) && !values.force) {
           const t3Cli = process.env.AGENTFLOWS_T3_CLI?.split(" ") ?? null;
           const t3 = t3Command(t3Cli);
@@ -81,7 +100,7 @@ try {
     }
     case "sim": {
       const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
-      const scriptFile = join(packageDir, "sims", `${rest[0]}.sim.json`);
+      const scriptFile = simScriptFile(rest[0], project());
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
@@ -102,6 +121,8 @@ try {
       const port = Number(values.port ?? 4747);
       startServer({
         home: home(),
+        projectFlag: values.project,
+        cwd: process.cwd(),
         port,
         workflowsDir: process.env.T3CODE_WORKFLOWS ?? null,
         t3Cli: process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null,
@@ -111,7 +132,7 @@ try {
     }
     case "install": {
       if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
-      const res = await fetch(`${server}/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", body: JSON.stringify({ force: values.force === true }) });
+      const res = await fetch(`${server}/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", body: JSON.stringify({ force: values.force === true, project: project() }) });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error);
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
