@@ -2,14 +2,16 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
 import { compileFlow, loadLibrary, workflowName } from "../src/compiler/compile.ts";
 import type { Flow } from "../src/model/flow.ts";
-import { alive, makeHost, readRun, runDefinition } from "../src/runner/host.ts";
+import type { RuntimeMode } from "../src/runner/agent.ts";
+import { openHome, runtimeModeOf } from "../src/home.ts";
+import { alive, answerQuestion, makeHost, readRun, runDefinition } from "../src/runner/host.ts";
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
@@ -31,8 +33,9 @@ function fakeAgent(sessions: SessionScript[]) {
   const file = join(dir, "scenario.json");
   writeFileSync(file, JSON.stringify({ log, sessions } satisfies Scenario));
   return {
-    backend: acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, file] }),
+    backend: acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, file], cancelGrace: 1500 }),
     prompts: () => readLines(log).filter((l) => "text" in l),
+    log: () => readLines(log),
     pids: () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : [])),
     dir,
   };
@@ -52,7 +55,24 @@ const scenario = (name: string) => {
   return s;
 };
 
-async function runOneStep(session: SessionScript, options: Record<string, unknown> = {}) {
+/** Polls until `check` returns something truthy. */
+async function until<A>(check: () => A, what: string, ms = 10000): Promise<NonNullable<A>> {
+  for (const start = Date.now(); Date.now() - start < ms; await wait(50)) {
+    const got = check();
+    if (got) return got;
+  }
+  throw new Error(`gave up waiting for ${what}`);
+}
+
+/** The run's state as the journal has it while it runs. */
+const live = (runsDir: string) => readRun(join(runsDir, "r"));
+
+/** Runs one agent step on the fake; `during` gets the runs folder and the fake while the run goes. */
+async function runOneStep(
+  session: SessionScript,
+  options: Record<string, unknown> = {},
+  more: { runtimeMode?: RuntimeMode; during?: (runsDir: string, agent: ReturnType<typeof fakeAgent>) => Promise<void> } = {},
+) {
   const agent = fakeAgent([session]);
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
   const host = makeHost([]);
@@ -61,11 +81,17 @@ async function runOneStep(session: SessionScript, options: Record<string, unknow
     options: { version: 1, payload: Schema.Unknown },
     body: () => host.agent("a", { project: agent.dir, brief: session.brief ?? "Do it.", returns: RETURNS, ...options }) as Effect.Effect<unknown, unknown>,
   };
-  const detail = await Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend: agent.backend }));
+  const running = Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend: agent.backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) }));
+  const [detail] = await Promise.all([running, more.during?.(runsDir, agent)]);
   const step = detail.steps.find((s) => s.name === "a")!;
   await assertNoLeaks(agent);
-  return { detail, step, transcript: readLines(join(runsDir, "r", "steps", "a.jsonl")), prompts: agent.prompts(), runsDir };
+  return { detail, step, transcript: readLines(join(runsDir, "r", "steps", "a.jsonl")), prompts: agent.prompts(), log: agent.log(), runsDir };
 }
+
+const cancelOnFirstPrompt = async (runsDir: string, agent: ReturnType<typeof fakeAgent>) => {
+  await until(() => agent.prompts().length > 0, "the first prompt");
+  writeFileSync(join(runsDir, "r", "cancel.json"), JSON.stringify({ reason: "Stop." }));
+};
 
 test("submit_output's input schema is the step's result schema, so the exits are an enum; a misfit is recorded and reported", async () => {
   const dir = mkdtempSync(join(tmpdir(), "t3f-mcp-"));
@@ -345,4 +371,275 @@ test("a resumed session whose prompt then fails leads to a redo, and the failed 
   // The redo session plays turn 0, then turn 1 (it hung once already), then would repeat the last turn.
   assert.equal(step.usage?.totalTokens, 110 + 110 + 25);
   near(step.usage?.cost?.amount, 0.01 + 0.002 + 0.013);
+});
+
+const DONE = { exit: "done", message: "late" };
+const LATE_USAGE = { inputTokens: 4, outputTokens: 6, totalTokens: 10 };
+
+test("a run cancel sends session/cancel; a late result, after a cancelled or a late end_turn, is discarded and kept in the transcript with its tokens", async () => {
+  for (const stopReason of ["cancelled", "end_turn"]) {
+    const { detail, step, transcript, log } = await runOneStep(
+      { name: "late", turns: [{ say: "Working.", waitForCancel: true, submit: [DONE], usage: LATE_USAGE, cost: 0.03, stopReason }] },
+      {},
+      { during: cancelOnFirstPrompt },
+    );
+    assert.equal(detail.run.status, "cancelled", stopReason);
+    assert.equal(step.status, "failed");
+    assert.equal(step.detail, "cancelled");
+    assert.equal(step.result, null);
+    assert.ok(log.some((l) => l.cancel === step.threadId), "the fake got session/cancel");
+    assert.deepEqual(transcript.filter((l) => l.kind === "submitted").map((l) => l.output), [DONE]);
+    const late = transcript.find((l) => l.kind === "late_result");
+    assert.deepEqual([late.stopReason, late.discarded], [stopReason, "the run was cancelled"]);
+    assert.deepEqual(step.usage, { ...LATE_USAGE, cost: { amount: 0.03, currency: "USD" } });
+  }
+});
+
+test("on a timeout, an accepted result inside the grace period completes the step, after a cancelled or a late end_turn", async () => {
+  for (const stopReason of ["cancelled", "end_turn"]) {
+    const { detail, step, transcript, log } = await runOneStep({ name: "late", turns: [{ waitForCancel: true, submit: [DONE], usage: LATE_USAGE, stopReason }] }, { timeout: "300 millis" });
+    assert.equal(detail.run.status, "completed", `${stopReason}: ${step.detail}`);
+    assert.deepEqual((step.result as { value: unknown }).value, DONE);
+    assert.ok(log.some((l) => l.cancel === step.threadId));
+    assert.equal(transcript.find((l) => l.kind === "late_result").accepted, true);
+    assert.equal(step.usage?.totalTokens, 10);
+  }
+});
+
+test("on a timeout, a turn that stops without an accepted result, or does not stop within the grace period, fails as timed out", async () => {
+  for (const turn of [{ waitForCancel: true as const }, { waitForCancel: true as const, submit: [{ exit: "nope", message: "x" }] }, { waitForCancel: "ignore-cancel" as const }]) {
+    const started = Date.now();
+    const { step } = await runOneStep({ name: "slow", turns: [turn] }, { timeout: "300 millis" });
+    assert.equal(step.status, "failed");
+    assert.match(String(step.detail), /timed out after 300 millis/, JSON.stringify(turn));
+    if (turn.waitForCancel === "ignore-cancel") assert.ok(Date.now() - started >= 1800, "waited out the grace period");
+  }
+});
+
+const ASKS = [{ title: "Run npm test", rawInput: { command: "npm test" } }];
+
+test("full-access, auto and auto-accept-edits approve permission requests without a question", async () => {
+  for (const mode of ["full-access", "auto", "auto-accept-edits"]) {
+    const { step, log, detail, transcript } = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, { runtimeMode: mode });
+    assert.equal(step.status, "completed", `${mode}: ${step.detail}`);
+    assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }], mode);
+    assert.deepEqual(detail.steps.map((s) => s.name), ["a"]);
+    assert.equal(transcript.find((l) => l.kind === "permission_answered").by, mode);
+    assert.equal(transcript.find((l) => l.kind === "session").runtimeMode, mode);
+  }
+});
+
+test("approval-required asks <step>/permission-<n> with the request text; the run waits, and approve or deny picks the option", async () => {
+  for (const [choice, optionId] of [["approve", "allow"], ["deny", "reject"]]) {
+    let waiting: unknown;
+    const { step, log, detail } = await runOneStep(
+      { name: "perm", turns: [{ permission: [...ASKS, { title: "Push the branch", rawInput: { command: "git push" } }], submit: [{ exit: "done", message: "ok" }] }] },
+      { runtimeMode: "approval-required" },
+      {
+        during: async (runsDir) => {
+          for (const n of [1, 2]) {
+            const q = await until(() => live(runsDir)?.steps.find((s) => s.name === `a/permission-${n}` && s.status === "running"), `question ${n}`);
+            waiting ??= { status: live(runsDir)!.run.status, request: q.request, kind: q.kind };
+            answerQuestion(runsDir, "r", q.name, choice);
+          }
+        },
+      },
+    );
+    assert.equal(step.status, "completed", String(step.detail));
+    assert.deepEqual(waiting, { status: "waiting", kind: "ask", request: { title: "a asks permission: Run npm test", choices: ["approve", "deny"], data: { message: '{\n  "command": "npm test"\n}' } } });
+    assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId }, { outcome: "selected", optionId }]);
+    assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, s.status, (s.result as { choice: string }).choice]), [["a/permission-1", "completed", choice], ["a/permission-2", "completed", choice]]);
+    assert.equal(detail.run.status, "completed");
+  }
+});
+
+test("requests other than permission are refused, and the step goes on", async () => {
+  const { step, log, transcript } = await runOneStep({ name: "unknown", turns: [{ request: "fs/read_text_file", submit: [{ exit: "done", message: "ok" }] }] });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.match(log.find((l) => l.request).error, /agentflows does not support fs\/read_text_file/);
+  assert.equal(transcript.find((l) => l.kind === "agent_request_refused").method, "fs/read_text_file");
+});
+
+test("a deny the agent offers no reject option for, or an approval with no allow option, cancels the turn and the step's failure names the request", async () => {
+  const allowOnly = [{ optionId: "yes", name: "Yes", kind: "allow_once" }];
+  const rejectOnly = [{ optionId: "no", name: "No", kind: "reject_once" }];
+  const cases = [
+    { mode: "approval-required", options: allowOnly, detail: /the request "Run npm test" was denied and the agent offered no option to deny only that request/ },
+    { mode: "full-access", options: rejectOnly, detail: /the agent asked to approve "Run npm test" but offered no option to allow it/ },
+  ];
+  for (const c of cases) {
+    // A compliant agent ends its turn as cancelled once a permission answer is cancelled.
+    const { step, log } = await runOneStep({ name: "deny", turns: [{ permission: [{ ...ASKS[0], options: c.options }], stopReason: "cancelled" }] }, { runtimeMode: c.mode }, {
+      during: async (runsDir) => {
+        if (c.mode !== "approval-required") return;
+        answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "deny");
+      },
+    });
+    assert.equal(step.status, "failed");
+    assert.match(String(step.detail), c.detail);
+    assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "cancelled" });
+  }
+});
+
+test("a node runtimeMode that is not a mode fails the step before the agent starts, instead of approving everything", async () => {
+  const agent = fakeAgent([{ name: "typo", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }]);
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  const host = makeHost([]);
+  const def = { name: "one", options: { version: 1, payload: Schema.Unknown }, body: () => host.agent("a", { project: agent.dir, brief: "x", returns: RETURNS, runtimeMode: "approval_required" }) as Effect.Effect<unknown, unknown> };
+  const detail = await Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend: agent.backend }));
+  assert.equal(detail.run.status, "paused");
+  assert.match(String(detail.steps[0].detail), /runtimeMode "approval_required"; it takes one of full-access, auto, auto-accept-edits, approval-required/);
+  assert.deepEqual(agent.pids(), [], "no agent was started");
+});
+
+test("an answer file read halfway through is no answer yet, and answers are written whole", async () => {
+  const { step, detail } = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, { runtimeMode: "approval-required" }, {
+    during: async (runsDir) => {
+      await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question");
+      const file = join(runsDir, "r", "answers", "a", "permission-1.json");
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, '{"cho');
+      await wait(600);
+      assert.equal(live(runsDir)?.steps.find((s) => s.name === "a/permission-1")?.status, "running", "the runner kept polling");
+      answerQuestion(runsDir, "r", "a/permission-1", "approve");
+      assert.deepEqual(readdirSync(dirname(file)), ["permission-1.json"], "no temp file left behind");
+    },
+  });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(detail.steps.find((s) => s.name === "a/permission-1")?.result, { choice: "approve" });
+});
+
+test("a run cancel while a permission question is open answers the request cancelled and closes the question", async () => {
+  const { detail, log } = await runOneStep({ name: "perm", turns: [{ permission: ASKS, waitForCancel: true }] }, { runtimeMode: "approval-required" }, {
+    during: async (runsDir) => {
+      await until(() => live(runsDir)?.steps.some((s) => s.name === "a/permission-1"), "the question");
+      writeFileSync(join(runsDir, "r", "cancel.json"), JSON.stringify({ reason: "Stop." }));
+    },
+  });
+  assert.equal(detail.run.status, "cancelled");
+  assert.deepEqual(detail.steps.map((s) => [s.name, s.status, s.detail]), [["a", "failed", "cancelled"], ["a/permission-1", "failed", "cancelled"]]);
+  assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "cancelled" });
+});
+
+test("two permission questions open at once on parallel branches are both answered, and the run resumes", async () => {
+  const agent = fakeAgent([
+    { name: "left", match: "^Left", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "left" }] }] },
+    { name: "right", match: "^Right", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "right" }] }] },
+  ]);
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  const host = makeHost([]);
+  const def = {
+    name: "two",
+    options: { version: 1, payload: Schema.Unknown },
+    body: () =>
+      Effect.all([host.agent("left", { project: agent.dir, brief: "Left.", returns: RETURNS }), host.agent("right", { project: agent.dir, brief: "Right.", returns: RETURNS })], {
+        concurrency: "unbounded",
+      }) as Effect.Effect<unknown, unknown>,
+  };
+  const running = Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend: agent.backend, runtimeMode: "approval-required" }));
+  const open = () => live(runsDir)?.steps.filter((s) => s.kind === "ask" && s.status === "running").map((s) => s.name).sort();
+  await until(() => open()?.length === 2, "both questions");
+  assert.deepEqual(open(), ["left/permission-1", "right/permission-1"]);
+  assert.equal(live(runsDir)!.run.status, "waiting");
+  answerQuestion(runsDir, "r", "left/permission-1", "approve");
+  await until(() => open()?.length === 1, "one question left");
+  assert.equal(live(runsDir)!.run.status, "waiting", "still waiting on the other question");
+  answerQuestion(runsDir, "r", "right/permission-1", "approve");
+  const detail = await running;
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  assert.deepEqual((detail.run.result as { value: { message: string } }[]).map((r) => r.value.message), ["left", "right"]);
+  await assertNoLeaks(agent);
+});
+
+test("a step waiting on a permission question longer than its timeout does not time out, and the clock resumes after the answer", async () => {
+  const answerAfter = (ms: number) => async (runsDir: string) => {
+    await until(() => live(runsDir)?.steps.some((s) => s.name === "a/permission-1"), "the question");
+    await wait(ms);
+    answerQuestion(runsDir, "r", "a/permission-1", "approve");
+    return void (answeredAt = Date.now());
+  };
+  let answeredAt = 0;
+  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run.
+  const options = { runtimeMode: "approval-required", timeout: "2 seconds" };
+  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(3000) });
+  assert.equal(done.step.status, "completed", String(done.step.detail));
+
+  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(3000) });
+  assert.equal(hung.step.status, "failed");
+  assert.match(String(hung.step.detail), /timed out after 2 seconds/);
+  const cancelAt = Date.parse(hung.transcript.find((l) => l.kind === "cancel_sent").at);
+  // The runner picks the answer up on its next poll, so the clock resumes when the question ends, not when the file lands.
+  const resumedAt = Date.parse(hung.detail.steps.find((s) => s.name === "a/permission-1")!.endedAt!);
+  assert.ok(resumedAt >= answeredAt && cancelAt > resumedAt, "the clock ran on after the answer");
+  assert.ok(cancelAt - resumedAt < 2000, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
+});
+
+test("a node with no runtimeMode takes the default from the user config.json; a node's own runtimeMode wins", async () => {
+  const home = openHome(mkdtempSync(join(tmpdir(), "t3f-home-")));
+  assert.equal(runtimeModeOf(home), "full-access", "no config.json is the default");
+  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "approval-required" }));
+  const runtimeMode = runtimeModeOf(home);
+  assert.equal(runtimeMode, "approval-required");
+  prepareRun(home.runsDir, "r", () => ({ source: "// x\n", hash: "h" }), "w", {}, runtimeMode);
+  assert.equal(JSON.parse(readFileSync(join(home.runsDir, "r", "start.json"), "utf8")).runtimeMode, "approval-required", "the run keeps the default it started with");
+  const session = { name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] };
+  const asked = await runOneStep(session, {}, {
+    runtimeMode,
+    during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "approve"),
+  });
+  assert.equal(asked.step.status, "completed", String(asked.step.detail));
+  assert.equal(asked.transcript.find((l) => l.kind === "session").runtimeModeFrom, "user config");
+  const own = await runOneStep(session, { runtimeMode: "full-access" }, { runtimeMode });
+  assert.deepEqual(own.detail.steps.map((s) => s.name), ["a"]);
+  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "yolo" }));
+  assert.throws(() => runtimeModeOf(home), /runtimeMode must be one of full-access, auto, auto-accept-edits, approval-required, not "yolo"/);
+});
+
+test("approval-required from start.json holds through runRunner after a runner dies with a question open, on a resumed or a redone attempt", async () => {
+  for (const continues of ["resume", undefined] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "t3f-acp-"));
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+    const log = join(dir, "prompts.jsonl");
+    const file = join(dir, "scenario.json");
+    writeFileSync(file, JSON.stringify({ log, state: join(dir, "state.json"), continues, sessions: [{ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }] } satisfies Scenario));
+    const pids = () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : []));
+    prepareRun(runsDir, "r", () => compileFlow("resume", new Map([["resume", oneAgentFlow(dir)]]), "runner"), workflowName("resume"), {}, "approval-required");
+    const runner = () => spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+    const events = () => readLines(join(runsDir, "r", "log.jsonl"));
+    const asked = (resumed: boolean) => (resumed ? events().some((e) => e.event === "run_resumed") : true) && live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running");
+    const runners: ReturnType<typeof spawn>[] = [];
+    try {
+      const first = runner();
+      runners.push(first);
+      await until(() => asked(false), "the first runner's question");
+      first.kill("SIGKILL");
+      await once(first, "exit");
+      // An answer meant for the dead runner's question is not taken for the new one.
+      answerQuestion(runsDir, "r", "a/permission-1", "deny");
+      const second = runner();
+      runners.push(second);
+      let out = "";
+      second.stdout!.on("data", (d) => (out += d));
+      second.stderr!.on("data", (d) => (out += d));
+      await until(() => asked(true), "the question asked again");
+      answerQuestion(runsDir, "r", "a/permission-1", "approve");
+      const [code] = await once(second, "exit");
+      assert.equal(code, 0, out);
+      const detail = readRun(join(runsDir, "r"))!;
+      assert.equal(detail.run.status, "completed", `${continues}: ${detail.run.detail}`);
+      assert.deepEqual(readLines(log).filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }], "only the new question's answer reached the agent");
+      const sessions = readLines(join(runsDir, "r", "steps", "a.jsonl")).filter((l) => l.kind === "session");
+      assert.deepEqual(sessions.map((l) => [l.runtimeMode, l.runtimeModeFrom]), sessions.map(() => ["approval-required", "user config"]));
+      assert.equal(!!sessions.at(-1).resumed, continues === "resume", "resumed or redone as the agent offers");
+      for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
+      assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
+    } finally {
+      for (const r of runners) r.kill("SIGKILL");
+      for (const pid of pids()) {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {}
+      }
+    }
+  }
 });

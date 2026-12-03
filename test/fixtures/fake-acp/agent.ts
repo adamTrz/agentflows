@@ -26,6 +26,15 @@ export type Turn = {
   hang?: boolean;
   /** Like `fail`, only the first time any process of the scenario gets here; later visits play the turn. */
   failOnce?: string;
+  /** Ask the client for permission, one request after the other, after `say`; each outcome is logged as { permission }. */
+  permission?: { title: string; kind?: string; rawInput?: unknown; options?: { optionId: string; name: string; kind: string }[] }[];
+  /** Send the client a request of this method (one it does not support); the answer is logged as { request, error }. */
+  request?: string;
+  /**
+   * Wait for session/cancel after the permissions, then do the rest of the turn (submit, usage, cost) as a late result
+   * and end with `stopReason`, by default "cancelled". "ignore-cancel" never ends the turn.
+   */
+  waitForCancel?: true | "ignore-cancel";
 };
 
 /** What the runner should end with on a one-step run of the scenario; the contract tests (#24) check real agents against it. */
@@ -47,8 +56,14 @@ export type FlowScript = { input: Record<string, string>; ending: string; sessio
  */
 export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript> };
 
-type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; prompts: string[] };
+type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
 type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
+
+const ALLOW_REJECT = [
+  { optionId: "allow", name: "Allow", kind: "allow_once" },
+  { optionId: "always", name: "Always allow", kind: "allow_always" },
+  { optionId: "reject", name: "Reject", kind: "reject_once" },
+];
 
 if (import.meta.main) {
   const scenario: Scenario = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -77,7 +92,14 @@ if (import.meta.main) {
     return tools.map((t: { name: string }) => [t.name, mcp] as const);
   };
 
+  const logLine = (line: object) => scenario.log && appendFileSync(scenario.log, JSON.stringify(line) + "\n");
   const acp: Peer = peer(process.stdin, process.stdout, {
+    notification: (method, params) => {
+      if (method !== "session/cancel") return;
+      logLine({ cancel: params.sessionId });
+      const s = sessions.get(params.sessionId);
+      if (s) s.cancelled ? s.cancelled() : (s.cancelSeen = true);
+    },
     request: async (method, params) => {
       if (method === "initialize")
         return {
@@ -125,12 +147,23 @@ if (import.meta.main) {
     const first = (turn.hang || turn.failOnce) && !saved().once.includes(onceKey);
     if (first) save((all) => all.once.push(onceKey));
     if (first && turn.hang) return new Promise(() => {});
+    s.cancelSeen = false;
     if (turn.stubborn) {
       const child = spawn("sh", ["-c", 'trap "" TERM; echo ready; exec sleep 30'], { stdio: ["ignore", "pipe", "ignore"] });
       logPid(child.pid);
       await once(child.stdout, "data");
     }
     if (turn.say) update(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: turn.say } });
+    for (const [i, p] of (turn.permission ?? []).entries()) {
+      const toolCall = { toolCallId: `perm-${s.turns}-${i}`, title: p.title, kind: p.kind ?? "execute", status: "pending", rawInput: p.rawInput };
+      const res = await acp.request("session/request_permission", { sessionId: s.id, toolCall, options: p.options ?? ALLOW_REJECT });
+      logLine({ permission: res.outcome });
+    }
+    if (turn.request) logLine({ request: turn.request, error: await acp.request(turn.request, { sessionId: s.id }).then(() => null, (e: Error) => e.message) });
+    if (turn.waitForCancel === "ignore-cancel" || (turn.waitForCancel && !s.cancelSeen)) {
+      await new Promise<void>((resolve) => (s.cancelled = turn.waitForCancel === true ? resolve : () => {}));
+      s.cancelled = undefined;
+    }
     for (const [i, args] of (turn.submit ?? []).entries()) {
       const toolCallId = `call-${s.turns}-${i}`;
       update(s.id, { sessionUpdate: "tool_call", toolCallId, title: "submit_output", kind: "other", status: "pending", rawInput: args });
@@ -146,6 +179,6 @@ if (import.meta.main) {
     }
     if (turn.fail) throw new RpcError(-32000, turn.fail);
     if (first && turn.failOnce) throw new RpcError(-32000, turn.failOnce);
-    return { stopReason: turn.stopReason ?? "end_turn", ...(turn.usage ? { usage: turn.usage } : {}) };
+    return { stopReason: turn.stopReason ?? (turn.waitForCancel ? "cancelled" : "end_turn"), ...(turn.usage ? { usage: turn.usage } : {}) };
   }
 }

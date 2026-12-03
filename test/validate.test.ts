@@ -35,6 +35,12 @@ test("a command node takes an optional timeout duration", () => {
   assert.deepEqual(validateFlow(command("soon")).map((i) => [i.code, i.path]), [["invalid_duration", "nodes[0].timeout"]]);
 });
 
+test("an agent node's runtimeMode is one of the four modes, so a typo cannot pass as a mode", () => {
+  const withMode = (runtimeMode: string) => base({ nodes: [{ ...agent("a"), runtimeMode } as never] });
+  assert.deepEqual(validateFlow(withMode("approval-required")), []);
+  assert.deepEqual(validateFlow(withMode("approval_required")).map((i) => [i.code, i.path]), [["invalid_runtime_mode", "nodes[0].runtimeMode"]]);
+});
+
 test("readiness catches unbounded loops, lonely joins, unknown exits and unreachable nodes", () => {
   const flow = base({
     nodes: [agent("a"), agent("b"), { id: "j", kind: "join", name: "j" }, { id: "e", kind: "end", name: "e" }, agent("orphan")],

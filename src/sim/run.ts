@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import type { Flow } from "../model/flow.ts";
 import type { RunDetail } from "../model/run.ts";
-import type { AgentBackend } from "../runner/agent.ts";
+import type { AgentBackend, RuntimeMode } from "../runner/agent.ts";
 import { readRun } from "../runner/host.ts";
 import { prepareRun, runRunner, spawnRunner } from "../runner/runner.ts";
 
@@ -52,15 +52,23 @@ export const runSim = (runsDir: string, runId: string) =>
   runRunner(runsDir, runId, simBackend(JSON.parse(readFileSync(join(runsDir, runId, "sim.json"), "utf8"))));
 
 /** Compiles `flowId` (once per run), saves the script and starts a detached runner on it. */
-export function startSim(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId: string) {
-  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload);
+export function startSim(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId: string, runtimeMode?: RuntimeMode) {
+  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode);
   writeFileSync(join(runsDir, runId, "sim.json"), JSON.stringify(script));
   return spawnRunner(runsDir, runId);
 }
 
 /** Runs `flowId` on the runner with the sim backend and waits for the runner to exit. */
-export async function simulate(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId = `sim-${Date.now().toString(36)}`): Promise<RunDetail> {
-  const child = startSim(flowId, library, payload, script, runsDir, runId);
+export async function simulate(
+  flowId: string,
+  library: Map<string, Flow>,
+  payload: Record<string, string>,
+  script: SimScript,
+  runsDir: string,
+  runId = `sim-${Date.now().toString(36)}`,
+  runtimeMode?: RuntimeMode,
+): Promise<RunDetail> {
+  const child = startSim(flowId, library, payload, script, runsDir, runId, runtimeMode);
   child.ref();
   await once(child, "exit");
   const detail = readRun(join(runsDir, runId));

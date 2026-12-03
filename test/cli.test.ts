@@ -73,6 +73,18 @@ test("check, run in a repo with .agentflows/flows, lists each flow with its sour
   assert.deepEqual(readdirSync(join(fresh, "flows")), []);
 });
 
+test("check reports a project flow whose agent node has an unknown runtimeMode", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  gitInit(root);
+  mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
+  const typo = { ...soloFlow, nodes: soloFlow.nodes.map((n) => (n.kind === "agent" ? { ...n, runtimeMode: "approval_required" } : n)) };
+  writeFileSync(join(root, ".agentflows", "flows", "solo.flow.json"), JSON.stringify(typo));
+  const { code, out } = await inRepo(["check"], root, join(mkdtempSync(join(tmpdir(), "flows-home-")), "data"));
+  assert.equal(code, 1);
+  assert.match(out, new RegExp(`^INVALID   ${join(root, ".agentflows", "flows", "solo.flow.json")} \\(project\\)$`, "m"));
+  assert.match(out, /^  invalid_runtime_mode at nodes\[0\]\.runtimeMode: runtimeMode is one of "full-access", "auto", "auto-accept-edits", "approval-required"\.$/m);
+});
+
 test("compile and sim in a repo use its project flow and its .agentflows/sims script", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
   gitInit(root);

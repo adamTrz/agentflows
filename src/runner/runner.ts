@@ -6,12 +6,13 @@ import { extname, join } from "node:path";
 import { Effect } from "effect";
 import { hashOf } from "../compiler/compile.ts";
 import { isActiveRun, type RunDetail } from "../model/run.ts";
-import type { AgentBackend } from "./agent.ts";
+import type { AgentBackend, RuntimeMode } from "./agent.ts";
 import { alive, loadWorkflowFile, openJournal, readRun, runDefinition } from "./host.ts";
 
 const CLI = new URL(`../cli${extname(import.meta.url)}`, import.meta.url).pathname;
 
-type Start = { workflow: string; hash: string; payload: unknown };
+/** `runtimeMode` is the per-user default when the run started, so a resumed run keeps the policy it began with. */
+type Start = { workflow: string; hash: string; payload: unknown; runtimeMode?: RuntimeMode };
 
 // shortcut: liveness is by pid only, so a reused pid keeps a stale lock looking held; compare startedAt with `ps` if that happens.
 export function lockHolder(dir: string): { pid: number; startedAt: string } | null {
@@ -44,14 +45,14 @@ function takeLock(dir: string) {
   };
 }
 
-/** Saves the compiled flow and its hash once; a resumed run keeps the snapshot it started with. */
-export function prepareRun(runsDir: string, runId: string, compile: () => { source: string; hash: string }, workflow: string, payload: unknown) {
+/** Saves the compiled flow, its hash and the default runtime mode once; a resumed run keeps what it started with. */
+export function prepareRun(runsDir: string, runId: string, compile: () => { source: string; hash: string }, workflow: string, payload: unknown, runtimeMode?: RuntimeMode) {
   const dir = join(runsDir, runId);
   mkdirSync(dir, { recursive: true });
   if (existsSync(join(dir, "start.json"))) return;
   const compiled = compile();
   writeFileSync(join(dir, "workflow.ts"), compiled.source);
-  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload } satisfies Start, null, 2));
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload, ...(runtimeMode ? { runtimeMode } : {}) } satisfies Start, null, 2));
 }
 
 /** Starts `agentflows run` for the run as a detached process with its output in runner.log. */
@@ -74,7 +75,7 @@ export async function runRunner(runsDir: string, runId: string, backend: AgentBa
     if (hashOf(source.slice(source.indexOf("\n") + 1)) !== start.hash) throw new Error(`workflow.ts does not match its hash ${start.hash}`);
     const root = (await loadWorkflowFile(file)).find((d) => d.name === start.workflow);
     if (!root) throw new Error(`workflow.ts did not register ${start.workflow}`);
-    return await Effect.runPromise(runDefinition(root, start.payload, { runId, runsDir, backend }));
+    return await Effect.runPromise(runDefinition(root, start.payload, { runId, runsDir, backend, ...(start.runtimeMode ? { runtimeMode: start.runtimeMode } : {}) }));
   } catch (e) {
     // Paused, so the server does not restart a runner that cannot get going.
     const { state, emit } = openJournal(dir);
