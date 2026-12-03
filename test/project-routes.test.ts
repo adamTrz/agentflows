@@ -1,0 +1,227 @@
+import "./git-isolation.ts";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openHome, packageDir, readConfig, writeConfig, type Home } from "../src/home.ts";
+import { startServer, type ServerOptions } from "../src/server/server.ts";
+import type { FlowLibrary, Settings } from "../web/src/api.ts";
+import type { RunView } from "../src/model/run.ts";
+import { memoryRun, memoryRuns } from "./memory-runs.ts";
+
+process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
+process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
+
+const temp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `flows-${name}-`)));
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
+function repo(opts: { project?: boolean; origin?: string } = {}) {
+  const dir = temp("repo");
+  git(dir, "init", "-q", "-b", "main");
+  if (opts.origin) git(dir, "remote", "add", "origin", opts.origin);
+  if (opts.project !== false) mkdirSync(join(dir, ".agentflows"));
+  return dir;
+}
+const defaults = { tickets: { kind: "github" as const, url: "https://github.com/o/app" }, code: { url: "https://github.com/o/app" } };
+
+async function serve(t: test.TestContext, opts: Partial<ServerOptions> & { home?: Home } = {}) {
+  const home = opts.home ?? openHome(join(temp("home"), "data"));
+  const server = startServer({ workflowsDir: null, t3Cli: null, runAdapters: [memoryRuns("sim", []).adapter], notify: () => {}, port: 0, ...opts, home });
+  await once(server, "listening");
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async <T>(method: string, path: string, body?: unknown) => {
+    const res = await fetch(base + path, { method, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, data: (await res.json()) as T };
+  };
+  return { call, home };
+}
+
+test("settings report the project found from the folder serve runs in, with its project.json", async (t) => {
+  const root = repo({ origin: "https://github.com/o/from-origin.git" });
+  writeFileSync(join(root, ".agentflows", "project.json"), JSON.stringify(defaults));
+  mkdirSync(join(root, "src"));
+  const { call } = await serve(t, { cwd: join(root, "src") });
+  const { data } = await call<Settings>("GET", "/api/settings");
+  assert.deepEqual([data.project, data.projectFile, data.defaults], [root, join(root, ".agentflows", "project.json"), defaults]);
+});
+
+test("settings report --project over the folder, and the last pick when neither names one", async (t) => {
+  const [flagged, found, picked] = [repo({ project: false, origin: "git@github.com:o/flagged.git" }), repo(), repo({ project: false })];
+  const flag = await serve(t, { projectFlag: flagged, cwd: found });
+  const { data } = await flag.call<Settings>("GET", "/api/settings");
+  assert.deepEqual([data.project, data.defaults], [flagged, { tickets: { kind: "none", url: "" }, code: { url: "https://github.com/o/flagged" } }]);
+
+  const home = openHome(join(temp("home"), "data"));
+  writeConfig(home, { project: picked });
+  const remembered = await serve(t, { home, cwd: temp("not-a-repo") });
+  assert.equal((await remembered.call<Settings>("GET", "/api/settings")).data.project, picked);
+});
+
+test("saving defaults writes .agentflows/project.json, creating the folder, with no absolute paths, and names the file", async (t) => {
+  const root = repo({ project: false });
+  const { call, home } = await serve(t, { projectFlag: root });
+  const saved = await call<{ defaults: unknown; file: string }>("PUT", "/api/settings/defaults", defaults);
+  const file = join(root, ".agentflows", "project.json");
+  assert.deepEqual(saved, { status: 200, data: { defaults, file } });
+  const text = readFileSync(file, "utf8");
+  assert.deepEqual(JSON.parse(text), defaults);
+  assert.doesNotMatch(text, /"\//);
+  assert.equal(readConfig(home).defaults, undefined);
+});
+
+test("an old config.json entry moves into project.json when its project becomes active", async (t) => {
+  const [root, other] = [repo({ project: false }), repo({ project: false })];
+  const home = openHome(join(temp("home"), "data"));
+  writeConfig(home, { defaults: { [root]: defaults, [other]: defaults } });
+  const { call } = await serve(t, { home });
+  assert.equal(existsSync(join(root, ".agentflows")), false);
+  assert.equal((await call("PUT", "/api/settings", { project: root })).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, ".agentflows", "project.json"), "utf8")), defaults);
+  assert.deepEqual(Object.keys(readConfig(home).defaults!), [other]);
+  assert.deepEqual((await call<Settings>("GET", "/api/settings")).data.defaults, defaults);
+});
+
+test("the picker lists known projects first, then the projectDirs scan; a deleted project is hidden and kept", async (t) => {
+  const scan = temp("scan");
+  mkdirSync(join(scan, "scanned", ".git"), { recursive: true });
+  const [started, picked] = [repo(), repo({ project: false })];
+  const home = openHome(join(temp("home"), "data"));
+  writeConfig(home, { projectDirs: [scan] });
+  const { call } = await serve(t, { home, cwd: started });
+  await call("PUT", "/api/settings", { project: picked });
+  assert.deepEqual((await call<Settings>("GET", "/api/settings")).data.projects, [started, picked, join(scan, "scanned")]);
+  rmSync(picked, { recursive: true });
+  assert.deepEqual((await call<Settings>("GET", "/api/settings")).data.projects, [started, join(scan, "scanned")]);
+  assert.deepEqual(readConfig(home).knownProjects, [started, picked]);
+});
+
+test("the data folder's repo cannot be picked as a project", async (t) => {
+  const root = repo({ project: false });
+  const { call } = await serve(t, { home: openHome(join(root, ".agentflows")) });
+  const res = await call<{ error: string }>("PUT", "/api/settings", { project: root });
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /holds the agentflows data folder/);
+});
+
+/** Every file under the package's flows/ with its contents and modification time. */
+const packageFlows = () => readdirSync(join(packageDir, "flows")).map((f) => [f, readFileSync(join(packageDir, "flows", f), "utf8"), statSync(join(packageDir, "flows", f)).mtimeMs]);
+
+test("saving a built-in flow as personal makes a copy in the data folder that wins over the built-in", async (t) => {
+  const { call, home } = await serve(t);
+  const before = packageFlows();
+  const lib = await call<FlowLibrary>("GET", "/api/flows");
+  assert.equal(lib.data.sources["pr-review"], "built-in");
+  const flow = { ...lib.data.flows.find((f) => f.id === "pr-review")!, name: "My PR review" };
+  const saved = await call<{ source: string; file: string }>("PUT", "/api/flows/pr-review?to=personal", flow);
+  assert.deepEqual([saved.status, saved.data.source, saved.data.file], [200, "personal", join(home.flowsDir, "pr-review.flow.json")]);
+  const after = await call<FlowLibrary>("GET", "/api/flows");
+  assert.deepEqual([after.data.sources["pr-review"], after.data.flows.find((f) => f.id === "pr-review")!.name], ["personal", "My PR review"]);
+  assert.deepEqual(packageFlows(), before);
+});
+
+test("no save writes under the package: not to a project, not with no target, not when install raises a built-in's version", async (t) => {
+  const root = repo();
+  const workflowsDir = temp("wf");
+  const { call, home } = await serve(t, { projectFlag: root, workflowsDir });
+  const before = packageFlows();
+  const flow = (await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "investigate-and-decide")!;
+  assert.equal((await call("POST", "/api/flows/investigate-and-decide/install")).status, 200);
+  writeFileSync(join(workflowsDir, "flow-investigate-and-decide.ts"), readFileSync(join(workflowsDir, "flow-investigate-and-decide.ts"), "utf8").replace(/\(hash \w+\)/, "(hash 0000000000000000)"));
+  const raised = await call<{ version: number; note: string }>("POST", "/api/flows/investigate-and-decide/install");
+  const copy = join(home.flowsDir, "investigate-and-decide.flow.json");
+  assert.deepEqual([raised.status, raised.data.version], [200, flow.version + 1]);
+  assert.ok(raised.data.note.includes(`Saved your own copy at ${copy}, so the built-in investigate-and-decide no longer applies`), raised.data.note);
+  assert.equal(JSON.parse(readFileSync(copy, "utf8")).version, flow.version + 1);
+
+  const review = (await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "pr-review");
+  const asProject = await call<{ source: string; file: string }>("PUT", "/api/flows/pr-review?to=project", review);
+  assert.deepEqual([asProject.data.source, asProject.data.file], ["project", join(root, ".agentflows", "flows", "pr-review.flow.json")]);
+  assert.equal((await call("PUT", "/api/flows/pr-review?to=built-in", flow)).status, 400);
+  assert.deepEqual(await call("PUT", "/api/flows/pr-review", review), { status: 400, data: { error: "Say where to save the flow: ?to=project or ?to=personal." } });
+  assert.deepEqual(packageFlows(), before);
+});
+
+test("saving a project flow as personal leaves the project copy winning in that project", async (t) => {
+  const root = repo();
+  const { call, home } = await serve(t, { projectFlag: root });
+  const flow = (await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "pr-review")!;
+  await call("PUT", "/api/flows/pr-review?to=project", { ...flow, name: "Project review" });
+  const saved = await call<{ source: string; file: string }>("PUT", "/api/flows/pr-review?to=personal", { ...flow, name: "My review" });
+  assert.deepEqual([saved.data.source, saved.data.file], ["project", join(home.flowsDir, "pr-review.flow.json")]);
+  assert.equal((await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "pr-review")!.name, "Project review");
+});
+
+test("install builds the flow of the project it is asked for, and refuses a flow id installed from another project unless forced", async (t) => {
+  const [a, b] = [repo(), repo()];
+  const workflowsDir = temp("wf");
+  const { call } = await serve(t, { workflowsDir });
+  const flow = (await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "investigate-and-decide")!;
+  for (const [root, name] of [[a, "A"], [b, "B"]]) {
+    mkdirSync(join(root, ".agentflows", "flows"));
+    writeFileSync(join(root, ".agentflows", "flows", "investigate-and-decide.flow.json"), JSON.stringify({ ...flow, description: name }));
+  }
+  const target = join(workflowsDir, "flow-investigate-and-decide.ts");
+  assert.equal((await call("POST", "/api/flows/investigate-and-decide/install", { project: a })).status, 200);
+  assert.match(readFileSync(target, "utf8"), new RegExp(`^// Generated by agentflows from ${a}/\\.agentflows/flows/investigate-and-decide\\.flow\\.json`));
+  const installed = readFileSync(target, "utf8");
+  const refused = await call<{ error: string }>("POST", "/api/flows/investigate-and-decide/install", { project: b });
+  assert.equal(refused.status, 409);
+  assert.ok(refused.data.error.includes(`installed from project ${a}`) && refused.data.error.includes(`comes from project ${b}`), refused.data.error);
+  const personal = await call<{ error: string }>("POST", "/api/flows/investigate-and-decide/install", { project: null });
+  assert.match(personal.data.error, /comes from the built-in examples/);
+  assert.equal(readFileSync(target, "utf8"), installed);
+  const forced = await call<{ note: string }>("POST", "/api/flows/investigate-and-decide/install", { project: b, force: true });
+  assert.deepEqual([forced.status, forced.data.note.startsWith(`Replaced flow-investigate-and-decide installed from project ${a}.`)], [200, true]);
+  assert.match(readFileSync(target, "utf8"), new RegExp(`^// Generated by agentflows from ${b}/`));
+});
+
+test("a flow installed from a project folder that is gone no longer blocks installing the same id", async (t) => {
+  const [moved, now] = [repo(), repo()];
+  const workflowsDir = temp("wf");
+  const { call } = await serve(t, { workflowsDir });
+  const flow = (await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "investigate-and-decide")!;
+  for (const root of [moved, now]) {
+    mkdirSync(join(root, ".agentflows", "flows"));
+    writeFileSync(join(root, ".agentflows", "flows", "investigate-and-decide.flow.json"), JSON.stringify({ ...flow, description: root }));
+  }
+  assert.equal((await call("POST", "/api/flows/investigate-and-decide/install", { project: moved })).status, 200);
+  rmSync(moved, { recursive: true });
+  const res = await call<{ note: string }>("POST", "/api/flows/investigate-and-decide/install", { project: now });
+  assert.deepEqual([res.status, res.data.note.startsWith(`Replaced flow-investigate-and-decide installed from ${moved}, which no longer exists.`)], [200, true]);
+});
+
+test("a credential in the git remote never reaches project.json: the prefill drops it and a link carrying one is refused", async (t) => {
+  const root = repo({ project: false, origin: "https://user:ghp_SECRET123@github.com/o/r.git" });
+  const { call } = await serve(t, { projectFlag: root });
+  const { data } = await call<Settings>("GET", "/api/settings");
+  assert.equal(data.defaults.code.url, "https://github.com/o/r");
+  assert.equal((await call("PUT", "/api/settings/defaults", data.defaults)).status, 200);
+  const refused = await call<{ error: string }>("PUT", "/api/settings/defaults", { ...defaults, code: { url: "https://user:ghp_SECRET123@github.com/o/r" } });
+  assert.deepEqual(refused, { status: 400, data: { error: "The repo link has a user name or token in it. Remove it: project.json is committed." } });
+  assert.doesNotMatch(readFileSync(join(root, ".agentflows", "project.json"), "utf8"), /SECRET|user/);
+});
+
+test("an old config.json entry with a credential in its link moves into project.json without it", async (t) => {
+  const root = repo({ project: false });
+  const home = openHome(join(temp("home"), "data"));
+  writeConfig(home, { defaults: { [root]: { tickets: { kind: "github", url: "https://x:tok@github.com/o/r" }, code: { url: "https://x:tok@github.com/o/r" } } } });
+  await serve(t, { home, projectFlag: root });
+  assert.deepEqual(JSON.parse(readFileSync(join(root, ".agentflows", "project.json"), "utf8")), { tickets: { kind: "github", url: "https://github.com/o/r" }, code: { url: "https://github.com/o/r" } });
+});
+
+test("a run's detail carries its flow and subflows from the run's own project, whatever project is active", async (t) => {
+  const root = repo();
+  const lib = (await (await serve(t)).call<FlowLibrary>("GET", "/api/flows")).data;
+  const review = lib.flows.find((f) => f.id === "pr-review")!;
+  mkdirSync(join(root, ".agentflows", "flows"));
+  writeFileSync(join(root, ".agentflows", "flows", "pr-review.flow.json"), JSON.stringify({ ...review, name: "Project review" }));
+  const run = memoryRun({ runId: "r-1", workflow: "flow-pr-review", input: { project: root, pr: "1" } });
+  const { call } = await serve(t, { runAdapters: [memoryRuns("sim", [run]).adapter] });
+  const { data } = await call<RunView>("GET", "/api/runs/r-1");
+  assert.deepEqual(Object.keys(data.flows!).sort(), ["pr-review", "two-axis-review"]);
+  assert.equal(data.flows!["pr-review"].name, "Project review");
+});

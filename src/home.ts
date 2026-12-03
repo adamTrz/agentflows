@@ -1,8 +1,9 @@
-// Where agentflows reads its own files (the package, read-only) and writes the user's (one data folder).
-// All config reads and writes go through here.
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Where agentflows reads its own files (the package, read-only) and writes the user's (one data folder),
+// and which repo is the active project. All config reads and writes go through here.
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import type { Layer } from "./compiler/compile.ts";
 import type { ProjectDefaults } from "./server/server.ts";
 
 const findPackage = (dir: string): string => {
@@ -15,7 +16,7 @@ export const packageDir = findPackage(import.meta.dirname);
 
 export type Home = { dir: string; flowsDir: string; runsDir: string; configFile: string };
 
-export type Config = { project?: string; defaults?: Record<string, ProjectDefaults>; projectDirs?: string[] };
+export type Config = { project?: string; defaults?: Record<string, ProjectDefaults>; projectDirs?: string[]; knownProjects?: string[] };
 
 export const defaultHome = (user = homedir()) => join(user, ".agentflows");
 
@@ -25,12 +26,10 @@ export function resolveHome(flag: string | undefined, env: NodeJS.ProcessEnv = p
   return resolve(expandTilde(flag || env.AGENTFLOWS_HOME || defaultHome(user), user));
 }
 
-/** Creates the data folder; a missing flows folder starts with the example flows. */
-// shortcut: examples are copied once, so upgrades never refresh them and a copy that fails halfway is never redone; layer the package examples under the user's flows when the per-project library lands.
+/** Creates the data folder. It starts with no flows of its own: the examples come from the package. */
 export function openHome(dir: string): Home {
   const home = { dir, flowsDir: join(dir, "flows"), runsDir: join(dir, "runs"), configFile: join(dir, "config.json") };
-  const examples = join(packageDir, "flows");
-  if (!existsSync(home.flowsDir)) cpSync(examples, home.flowsDir, { recursive: true, filter: (f) => f === examples || f.endsWith(".flow.json") });
+  mkdirSync(home.flowsDir, { recursive: true });
   mkdirSync(home.runsDir, { recursive: true });
   return home;
 }
@@ -46,4 +45,118 @@ export function readConfig(home: Home, user = homedir()): Config & { projectDirs
 // shortcut: writes the live file in place and reads it with a bare JSON.parse, so a crash mid-write or a hand-edit typo breaks every route that reads config; write to a temp file and rename if that ever happens.
 export function writeConfig(home: Home, patch: Partial<Config>) {
   writeFileSync(home.configFile, JSON.stringify({ ...stored(home), ...patch }, null, 2) + "\n");
+}
+
+const isDir = (path: string) => existsSync(path) && statSync(path).isDirectory();
+const real = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
+
+/** A worktree's main checkout, read from its `.git` file; any other folder is its own. */
+export function mainRepo(path: string) {
+  const git = join(path, ".git");
+  if (!existsSync(git) || statSync(git).isDirectory()) return path;
+  const dir = /^gitdir:\s*(.+?)\/\.git\/worktrees\//m.exec(readFileSync(git, "utf8"))?.[1];
+  return dir ? resolve(path, dir) : path;
+}
+
+/** The git root at or above `from`, as its main checkout when it is a worktree; null outside git. */
+export function gitRoot(from: string): string | null {
+  for (let dir = resolve(from); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return mainRepo(dir);
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+/** The repo whose settings and project flows apply to a folder: its git root, or the folder itself outside git. */
+export const projectRoot = (folder: string) => gitRoot(folder) ?? resolve(folder);
+
+export const projectFolder = (root: string) => join(root, ".agentflows");
+export const projectFile = (root: string) => join(projectFolder(root), "project.json");
+
+/** The data folder can sit where a project folder would (a dotfiles repo at $HOME, or `--root <repo>/.agentflows`); then the repo is no project. */
+export const isDataFolder = (root: string, home: Home) => real(projectFolder(root)) === real(home.dir);
+
+/** The project above `from`: its git root, when that has an `.agentflows/` folder that is not the data folder. */
+export function findProject(from: string, home: Home): string | null {
+  const root = gitRoot(from);
+  return root && isDir(projectFolder(root)) && !isDataFolder(root, home) ? root : null;
+}
+
+/** A folder named as the project, by `--project` or the picker: refused when missing, relative or the data folder's repo. */
+export function checkProject(folder: string, home: Home) {
+  const fail = (message: string) => {
+    throw Object.assign(new Error(message), { status: 400 });
+  };
+  if (!folder.startsWith("/") || !isDir(folder)) fail(`The project must be an existing folder, given as an absolute path: ${folder}`);
+  if (isDataFolder(projectRoot(folder), home)) fail(`${projectRoot(folder)} holds the agentflows data folder (${home.dir}), so it cannot be a project.`);
+  return folder;
+}
+
+/** The project `serve` starts on: `--project`, then the folder it runs from, then the last pick, then none. */
+export function activeProject(home: Home, { flag, cwd }: { flag?: string; cwd?: string }): string | null {
+  if (flag) return checkProject(resolve(flag), home);
+  const found = cwd ? findProject(cwd, home) : null;
+  if (found) return found;
+  const picked = stored(home).project;
+  return picked && isDir(picked) && !isDataFolder(projectRoot(picked), home) ? picked : null;
+}
+
+/** The project's committed settings, or null when it has no `project.json`. */
+export function readProject(root: string): ProjectDefaults | null {
+  const file = projectFile(root);
+  if (!existsSync(file)) return null;
+  const { tickets, code } = JSON.parse(readFileSync(file, "utf8"));
+  return { tickets, code };
+}
+
+/** A link without the user name and password a clone URL can carry, so a token never reaches a committed file. */
+export function withoutCredentials(url: string) {
+  try {
+    const u = new URL(url);
+    if (!u.username && !u.password) return url;
+    u.username = u.password = "";
+    return u.href.replace(/\/$/, url.endsWith("/") ? "/" : "");
+  } catch {
+    return url;
+  }
+}
+
+/** Writes `.agentflows/project.json`, creating the folder; returns the file written. Links lose any credentials. */
+export function writeProject(root: string, data: ProjectDefaults) {
+  const file = projectFile(root);
+  mkdirSync(dirname(file), { recursive: true });
+  const tickets = { ...data.tickets, url: withoutCredentials(data.tickets.url) };
+  writeFileSync(file, JSON.stringify({ tickets, code: { url: withoutCredentials(data.code.url) } }, null, 2) + "\n");
+  return file;
+}
+
+/** Adds a project to `knownProjects`, once. */
+export function rememberProject(home: Home, folder: string) {
+  const known = stored(home).knownProjects ?? [];
+  if (!known.includes(folder)) writeConfig(home, { knownProjects: [...known, folder] });
+}
+
+/** Moves a project's old `defaults` entry in `config.json` into its `project.json`, once; never over an existing file. */
+export function migrateDefaults(home: Home, folder: string) {
+  const defaults = stored(home).defaults ?? {};
+  const root = projectRoot(folder);
+  const key = [folder, root].find((k) => defaults[k]);
+  if (!key || !isDir(folder) || existsSync(projectFile(root))) return;
+  writeProject(root, defaults[key]);
+  const { [key]: _moved, ...rest } = defaults;
+  writeConfig(home, { defaults: rest });
+}
+
+/** Where flows are read from, lowest precedence first: the package's examples, the user's own, the project's. */
+export function flowLayers(home: Home, project: string | null): Layer[] {
+  return [
+    { dir: join(packageDir, "flows"), source: "built-in" },
+    { dir: home.flowsDir, source: "personal" },
+    ...(project ? [{ dir: join(projectFolder(projectRoot(project)), "flows"), source: "project" as const }] : []),
+  ];
+}
+
+/** Where a sim script for a flow is: the project's `.agentflows/sims` first, then the package's `sims/`. */
+export function simScriptFile(flowId: string, project: string | null) {
+  const own = project ? join(projectFolder(projectRoot(project)), "sims", `${flowId}.sim.json`) : null;
+  return own && existsSync(own) ? own : join(packageDir, "sims", `${flowId}.sim.json`);
 }
