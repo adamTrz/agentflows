@@ -1,6 +1,7 @@
 // A fake ACP agent for tests: speaks ACP over stdio, starts the MCP servers it is given and follows a scenario file.
 // Usage: node agent.ts <scenario.json>. It spends no tokens and calls no real agent.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { appendFileSync, readFileSync } from "node:fs";
 import { peer, RpcError, type Peer } from "../../../src/runner/jsonrpc.ts";
 
@@ -15,13 +16,31 @@ export type Turn = {
   /** The session's running cost, sent as a usage_update. */
   cost?: number;
   stopReason?: string;
+  /** Exit with code 1 after the turn's updates, leaving the prompt unanswered. */
+  crash?: boolean;
+  /** Answer the prompt with a JSON-RPC error carrying this message. */
+  fail?: string;
+  /** Start a child in the agent's group that ignores SIGTERM. */
+  stubborn?: boolean;
 };
 
-/** One session's behaviour, chosen by the first prompt that matches `match` (a regular expression); no `match` takes any. */
-export type SessionScript = { name: string; about?: string; match?: string; turns: Turn[] };
+/** What the runner should end with on a one-step run of the scenario; the contract tests (#24) check real agents against it. */
+export type Expect = { status: "completed" | "failed"; prompts: number; correction?: "misfit" | "no-result"; totalTokens?: number; cost?: number };
 
-/** `log` names a file that gets one JSON line per prompt received. */
-export type Scenario = { log?: string; sessions: SessionScript[] };
+/**
+ * One session's behaviour, chosen by the first prompt that matches `match` (a regular expression); no `match` takes any.
+ * `brief` is the step's prompt on a one-step run; `turns` drive the fake only, since a real agent cannot follow them.
+ */
+export type SessionScript = { name: string; about?: string; match?: string; brief?: string; expect?: Expect; turns: Turn[] };
+
+/** A flow run on the fake: its input, the ending it should reach, and a session per agent step matched by prompt. */
+export type FlowScript = { input: Record<string, string>; ending: string; sessions: SessionScript[] };
+
+/**
+ * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
+ * check that none outlives its session.
+ */
+export type Scenario = { log?: string; sessions: SessionScript[]; flows?: Record<string, FlowScript> };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number };
 
@@ -29,10 +48,13 @@ if (import.meta.main) {
   const scenario: Scenario = JSON.parse(readFileSync(process.argv[2], "utf8"));
   const sessions = new Map<string, Session>();
   let n = 0;
+  const logPid = (pid: number | undefined) => scenario.log && pid && appendFileSync(scenario.log, JSON.stringify({ pid }) + "\n");
+  logPid(process.pid);
 
   const startMcp = async (server: { name: string; command: string; args: string[]; env?: { name: string; value: string }[] }, cwd: string) => {
     const env = { ...process.env, ...Object.fromEntries((server.env ?? []).map((e) => [e.name, e.value])) };
     const child = spawn(server.command, server.args, { cwd, stdio: ["pipe", "pipe", "inherit"], env });
+    logPid(child.pid);
     const mcp = peer(child.stdout, child.stdin);
     child.on("exit", () => mcp.fail(new Error(`MCP server ${server.name} exited`)));
     await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-acp", version: "0" } });
@@ -65,6 +87,11 @@ if (import.meta.main) {
     s.script ??= scenario.sessions.find((x) => !x.match || new RegExp(x.match).test(text));
     if (!s.script) throw new RpcError(-32603, `no scenario session matches the prompt: ${text.slice(0, 200)}`);
     const turn = s.script.turns[Math.min(s.turns++, s.script.turns.length - 1)];
+    if (turn.stubborn) {
+      const child = spawn("sh", ["-c", 'trap "" TERM; echo ready; exec sleep 30'], { stdio: ["ignore", "pipe", "ignore"] });
+      logPid(child.pid);
+      await once(child.stdout, "data");
+    }
     if (turn.say) update(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: turn.say } });
     for (const [i, args] of (turn.submit ?? []).entries()) {
       const toolCallId = `call-${s.turns}-${i}`;
@@ -74,6 +101,12 @@ if (import.meta.main) {
       update(s.id, { sessionUpdate: "tool_call_update", toolCallId, status: res.isError ? "failed" : "completed", content: res.content.map((c: unknown) => ({ type: "content", content: c })) });
     }
     if (turn.cost !== undefined) update(s.id, { sessionUpdate: "usage_update", used: turn.usage?.totalTokens ?? 0, size: 200000, cost: { amount: turn.cost, currency: "USD" } });
+    if (turn.crash) {
+      process.stderr.write("fake agent crashed");
+      setTimeout(() => process.exit(1), 50);
+      return new Promise(() => {});
+    }
+    if (turn.fail) throw new RpcError(-32000, turn.fail);
     return { stopReason: turn.stopReason ?? "end_turn", ...(turn.usage ? { usage: turn.usage } : {}) };
   }
 }

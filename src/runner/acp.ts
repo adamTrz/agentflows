@@ -5,24 +5,29 @@ import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
-import { peer } from "./jsonrpc.ts";
+import { peer, RpcError } from "./jsonrpc.ts";
 
-const SUBMIT_MCP = new URL("./submit-mcp.ts", import.meta.url).pathname;
+const SUBMIT_MCP = fileURLToPath(new URL("./submit-mcp.ts", import.meta.url));
 const PROTOCOL_VERSION = 1;
 const KILL_GRACE_MS = 2000;
 const STDERR_KEEP = 4000;
+const DRAIN_MS = 500;
 
 export type AcpAgent = { id: string; command: string[]; env?: Record<string, string> };
 
 type Submitted = { output: unknown; misfit?: string };
 
-/** ACP reports token counts on the prompt response; anything else in it is ignored. */
+const num = (v: unknown) => (typeof v === "number" ? v : 0);
+
+/** A turn's usage from the prompt response's token counts and the latest running cost; either may be missing. */
 const usageOf = (u: any, cost: Usage["cost"] | undefined): Usage | undefined => {
-  if (!u || typeof u.totalTokens !== "number") return undefined;
-  const out: Usage = { inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0, totalTokens: u.totalTokens };
-  if (typeof u.cachedReadTokens === "number") out.cachedReadTokens = u.cachedReadTokens;
-  if (typeof u.cachedWriteTokens === "number") out.cachedWriteTokens = u.cachedWriteTokens;
+  if (!u && !cost) return undefined;
+  const out: Usage = { inputTokens: num(u?.inputTokens), outputTokens: num(u?.outputTokens), totalTokens: typeof u?.totalTokens === "number" ? u.totalTokens : num(u?.inputTokens) + num(u?.outputTokens) };
+  if (typeof u?.cachedReadTokens === "number") out.cachedReadTokens = u.cachedReadTokens;
+  if (typeof u?.cachedWriteTokens === "number") out.cachedWriteTokens = u.cachedWriteTokens;
   if (cost) out.cost = cost;
   return out;
 };
@@ -31,8 +36,9 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
   return {
     id: agent.id,
     open: async (o, signal) => {
+      // shortcut: a node with continueThreadOf fails on ACP agents, until #26 continues the session through resume or load.
       if (o.continueThread) throw new Error(`continuing another step's session is not built for ACP agents yet (#26)`);
-      // shortcut: the model, workspace and runtime mode options are not applied; the model mapping is #38, workspaces #26, permissions #35.
+      // shortcut: the model, workspace and runtime mode options are not applied, until #38 (models), #26 (workspaces) and #35 (permissions).
       const cwd = typeof o.options.project === "string" ? o.options.project : process.cwd();
       const dir = mkdtempSync(join(tmpdir(), "agentflows-acp-"));
       const results = join(dir, "results.jsonl");
@@ -59,14 +65,19 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           if (sessionUpdate === "agent_message_chunk" && rest.content?.type === "text" && turn) turn.reply += rest.content.text;
           if (sessionUpdate === "usage_update" && typeof rest.cost?.amount === "number") lastCost = { amount: rest.cost.amount, currency: String(rest.cost.currency ?? "USD") };
         },
-        // shortcut: every agent request is refused, including permission requests; the permission policy is #35.
+        // shortcut: every agent request is refused, permission requests included, until #35 adds the permission policy.
         request: (method) => {
           o.onUpdate({ kind: "agent_request_refused", method });
-          throw new Error(`agentflows does not support ${method} yet`);
+          throw new RpcError(-32601, `agentflows does not support ${method} yet`);
         },
       });
       child.on("error", (e) => rpc.fail(e));
-      child.on("exit", (code, sig) => rpc.fail(new Error(`the agent exited (${sig ?? `code ${code}`})${stderr.trim() ? `: ${stderr.trim().slice(-500)}` : ""}`)));
+      // `exit` can come before the last stdout lines are read, so pending requests fail once stdout ends. Not on `close`,
+      // which also waits for stderr, and a tool the agent left running can hold that open.
+      child.on("exit", async (code, sig) => {
+        await Promise.race([once(child.stdout, "end").catch(() => {}), sleep(DRAIN_MS)]);
+        rpc.fail(new Error(`the agent exited (${sig ?? `code ${code}`})${stderr.trim() ? `: ${stderr.trim().slice(-500)}` : ""}`));
+      });
       child.stdin.on("error", () => {});
       const close = async () => {
         child.stdin.end();
@@ -74,6 +85,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         const timer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS);
         await exited;
         clearTimeout(timer);
+        // The leader can exit on SIGTERM while a tool it started ignores it; the rest of the group goes now.
+        killGroup("SIGKILL");
         rmSync(dir, { recursive: true, force: true });
       };
       const onAbort = () => void close();
@@ -98,15 +111,20 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           id: sessionId,
           prompt: async (text, promptSignal) => {
             turn = { reply: "" };
-            // shortcut: an abort only stops waiting; the runner then closes the session, which kills the agent. session/cancel and late results are #35.
+            // shortcut: an abort only stops waiting and the runner's close kills the agent, so an aborted turn's tokens are lost, until #35 sends session/cancel and handles late results.
             let stop = () => {};
             const aborted = new Promise<never>((_, reject) => {
               stop = () => reject(new Error(`prompt aborted: ${promptSignal.reason}`));
               if (promptSignal.aborted) stop();
               else promptSignal.addEventListener("abort", stop, { once: true });
             });
+            const costBefore = lastCost;
             try {
-              const res = await Promise.race([rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }), aborted]);
+              const res = await Promise.race([rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }), aborted]).catch((e) => {
+                // A failed turn still reports the cost the agent told us about during it.
+                const usage = lastCost !== costBefore ? usageOf(undefined, lastCost) : undefined;
+                throw usage && e instanceof Error ? Object.assign(e, { usage }) : e;
+              });
               const lines = readFileSync(results, "utf8").split("\n").filter(Boolean).map((l): Submitted => JSON.parse(l));
               const fresh = lines.slice(seen);
               seen = lines.length;

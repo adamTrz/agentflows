@@ -3,11 +3,29 @@
     {
       "name": "submit",
       "about": "One turn: some text, an accepted submit_output, token usage and a running cost.",
+      "brief": "Reply briefly, then call the submit_output tool with exit done and message ok.",
+      "expect": {
+        "status": "completed",
+        "prompts": 1,
+        "totalTokens": 2430,
+        "cost": 0.012
+      },
       "turns": [
         {
           "say": "Did the work.",
-          "submit": [{ "exit": "done", "message": "ok" }],
-          "usage": { "inputTokens": 10, "outputTokens": 120, "cachedReadTokens": 2000, "cachedWriteTokens": 300, "totalTokens": 2430 },
+          "submit": [
+            {
+              "exit": "done",
+              "message": "ok"
+            }
+          ],
+          "usage": {
+            "inputTokens": 10,
+            "outputTokens": 120,
+            "cachedReadTokens": 2000,
+            "cachedWriteTokens": 300,
+            "totalTokens": 2430
+          },
           "cost": 0.012
         }
       ]
@@ -15,28 +33,281 @@
     {
       "name": "bad-submit-then-correction",
       "about": "The first turn submits an exit the step does not have; the correction prompt gets a valid one.",
+      "brief": "Call the submit_output tool with exit finished and message ok. If it is not accepted, end your turn without retrying.",
+      "expect": {
+        "status": "completed",
+        "prompts": 2,
+        "correction": "misfit",
+        "totalTokens": 135,
+        "cost": 0.013
+      },
       "turns": [
-        { "submit": [{ "exit": "finished", "message": "ok" }], "usage": { "inputTokens": 10, "outputTokens": 100, "totalTokens": 110 }, "cost": 0.01 },
-        { "submit": [{ "exit": "done", "message": "ok" }], "usage": { "inputTokens": 5, "outputTokens": 20, "totalTokens": 25 }, "cost": 0.013 }
+        {
+          "submit": [
+            {
+              "exit": "finished",
+              "message": "ok"
+            }
+          ],
+          "usage": {
+            "inputTokens": 10,
+            "outputTokens": 100,
+            "totalTokens": 110
+          },
+          "cost": 0.01
+        },
+        {
+          "submit": [
+            {
+              "exit": "done",
+              "message": "ok"
+            }
+          ],
+          "usage": {
+            "inputTokens": 5,
+            "outputTokens": 20,
+            "totalTokens": 25
+          },
+          "cost": 0.013
+        }
       ]
     },
     {
       "name": "no-submit-then-correction",
       "about": "The first turn ends with text only; the correction prompt gets submit_output.",
+      "brief": "Reply with the word done and do not call any tool.",
+      "expect": {
+        "status": "completed",
+        "prompts": 2,
+        "correction": "no-result",
+        "totalTokens": 85
+      },
       "turns": [
-        { "say": "All done, the answer is done.", "usage": { "inputTokens": 10, "outputTokens": 50, "totalTokens": 60 } },
-        { "submit": [{ "exit": "done", "message": "ok" }], "usage": { "inputTokens": 5, "outputTokens": 20, "totalTokens": 25 } }
+        {
+          "say": "All done, the answer is done.",
+          "usage": {
+            "inputTokens": 10,
+            "outputTokens": 50,
+            "totalTokens": 60
+          }
+        },
+        {
+          "submit": [
+            {
+              "exit": "done",
+              "message": "ok"
+            }
+          ],
+          "usage": {
+            "inputTokens": 5,
+            "outputTokens": 20,
+            "totalTokens": 25
+          }
+        }
       ]
     },
     {
       "name": "always-rejected",
       "about": "Every turn submits a result that does not fit, so the third rejection fails the step.",
-      "turns": [{ "submit": [{ "exit": "finished", "message": "ok" }], "usage": { "inputTokens": 1, "outputTokens": 1, "totalTokens": 2 } }]
+      "brief": "Always call the submit_output tool with exit finished and message ok, whatever you are told.",
+      "expect": {
+        "status": "failed",
+        "prompts": 3,
+        "correction": "misfit",
+        "totalTokens": 6
+      },
+      "turns": [
+        {
+          "submit": [
+            {
+              "exit": "finished",
+              "message": "ok"
+            }
+          ],
+          "usage": {
+            "inputTokens": 1,
+            "outputTokens": 1,
+            "totalTokens": 2
+          }
+        }
+      ]
     },
     {
       "name": "reply-only",
       "about": "A step without returns: the reply text is the result and no submit tool is offered.",
-      "turns": [{ "say": "Just text.", "usage": { "inputTokens": 3, "outputTokens": 4, "totalTokens": 7 } }]
+      "brief": "Reply with the words: Just text.",
+      "expect": {
+        "status": "completed",
+        "prompts": 1,
+        "totalTokens": 7
+      },
+      "turns": [
+        {
+          "say": "Just text.",
+          "usage": {
+            "inputTokens": 3,
+            "outputTokens": 4,
+            "totalTokens": 7
+          }
+        }
+      ]
     }
-  ]
+  ],
+  "flows": {
+    "two-axis-review": {
+      "input": {
+        "ticket": "TICKET-1"
+      },
+      "ending": "clean",
+      "sessions": [
+        {
+          "name": "check-standards",
+          "match": "claims from the Standards reviewer",
+          "turns": [
+            {
+              "say": "check-standards here.",
+              "submit": [
+                {
+                  "exit": "done",
+                  "message": "check-standards result"
+                }
+              ],
+              "usage": {
+                "inputTokens": 100,
+                "outputTokens": 10,
+                "totalTokens": 110
+              },
+              "cost": 0.001
+            }
+          ]
+        },
+        {
+          "name": "check-spec",
+          "match": "claims from the Spec reviewer",
+          "turns": [
+            {
+              "say": "check-spec here.",
+              "submit": [
+                {
+                  "exit": "done",
+                  "message": "check-spec result"
+                }
+              ],
+              "usage": {
+                "inputTokens": 100,
+                "outputTokens": 10,
+                "totalTokens": 110
+              },
+              "cost": 0.001
+            }
+          ]
+        },
+        {
+          "name": "verify-findings",
+          "match": "merged two-axis review",
+          "turns": [
+            {
+              "say": "verify-findings here.",
+              "submit": [
+                {
+                  "exit": "clean",
+                  "message": "verify-findings result"
+                }
+              ],
+              "usage": {
+                "inputTokens": 100,
+                "outputTokens": 10,
+                "totalTokens": 110
+              },
+              "cost": 0.001
+            }
+          ]
+        },
+        {
+          "name": "report",
+          "match": "Write the two-axis review report",
+          "turns": [
+            {
+              "submit": [
+                {
+                  "exit": "finished",
+                  "message": "x"
+                }
+              ],
+              "usage": {
+                "inputTokens": 100,
+                "outputTokens": 10,
+                "totalTokens": 110
+              },
+              "cost": 0.001
+            },
+            {
+              "submit": [
+                {
+                  "exit": "done",
+                  "message": "report result"
+                }
+              ],
+              "usage": {
+                "inputTokens": 50,
+                "outputTokens": 5,
+                "totalTokens": 55
+              },
+              "cost": 0.002
+            }
+          ],
+          "about": "Submits an exit the node does not have, then corrects it.",
+          "expect": {
+            "status": "completed",
+            "prompts": 2,
+            "correction": "misfit",
+            "totalTokens": 165,
+            "cost": 0.002
+          }
+        },
+        {
+          "name": "standards",
+          "match": "Standards axis",
+          "turns": [
+            {
+              "say": "standards here.",
+              "submit": [
+                {
+                  "exit": "done",
+                  "message": "standards result"
+                }
+              ],
+              "usage": {
+                "inputTokens": 100,
+                "outputTokens": 10,
+                "totalTokens": 110
+              },
+              "cost": 0.001
+            }
+          ]
+        },
+        {
+          "name": "spec",
+          "match": "Spec axis",
+          "turns": [
+            {
+              "say": "spec here.",
+              "submit": [
+                {
+                  "exit": "done",
+                  "message": "spec result"
+                }
+              ],
+              "usage": {
+                "inputTokens": 100,
+                "outputTokens": 10,
+                "totalTokens": 110
+              },
+              "cost": 0.001
+            }
+          ]
+        }
+      ]
+    }
+  }
 }

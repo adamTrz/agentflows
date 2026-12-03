@@ -17,7 +17,8 @@ export const toolSchema = (schema: JsonSchema): JsonSchema => ({
 const typeOf = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? "array" : Number.isInteger(v) ? "integer" : typeof v);
 
 /** Why `value` does not fit `schema`, or undefined. Checks type, enum, required and each property one level down. */
-// shortcut: no nested objects, patterns or unions; the runner's own decode catches those and asks for a correction.
+// shortcut: nested objects, patterns and unions (an optional number is an anyOf) pass here and the agent hears "Accepted."
+// before the runner's decode rejects them and sends a correction; check them here once a shipped flow's result has one.
 export function misfit(schema: JsonSchema, value: unknown, path = "input"): string | undefined {
   const type = typeOf(value);
   if (schema.type && schema.type !== type && !(schema.type === "number" && type === "integer")) return `${path} must be ${schema.type}, got ${type}`;

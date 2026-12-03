@@ -42,7 +42,7 @@ export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
 
 export type AgentSession = {
   id: string;
-  /** One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used. */
+  /** One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used. A turn that fails may reject with an error carrying `usage`. */
   prompt(text: string, signal: AbortSignal): Promise<{ stopReason: string; output?: unknown; reply?: string; usage?: Usage }>;
   close(): Promise<void>;
 };
@@ -119,7 +119,14 @@ export const runSession = (
         let usage: Usage | undefined;
         for (let correction = 0; ; correction++) {
           update({ kind: "prompt", text });
-          const turn = yield* withReason((signal) => session.prompt(text, signal));
+          const turn = yield* withReason((signal) => session.prompt(text, signal)).pipe(
+            Effect.tapError((e) =>
+              Effect.sync(() => {
+                const failed = (e as { usage?: Usage } | undefined)?.usage;
+                if (failed) on.usage?.((usage = addUsage(usage, failed)));
+              }),
+            ),
+          );
           if (turn.usage) {
             usage = addUsage(usage, turn.usage);
             on.usage?.(usage);
