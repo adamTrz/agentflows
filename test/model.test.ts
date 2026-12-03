@@ -29,3 +29,16 @@ test("an invoke's launch entry is not a visit of its subflow node", () => {
   const detail = { steps: [step("implement/start"), step("implement")] } as RunView;
   assert.deepEqual(nodeRuns(flow, detail).get("implement")?.steps.map((s) => s.name), ["implement"]);
 });
+
+test("a permission question shows on its agent step's node, as waiting while open, and is not a visit", () => {
+  assert.equal(isLaunchStep("fetch/permission-1"), false);
+  assert.equal(isLaunchStep("fetch@0/permission-12"), false);
+  assert.equal(isLaunchStep("fetch/start"), true);
+  const flow = { nodes: [{ id: "fetch", kind: "agent", name: "Fetch" }] } as Flow;
+  const step = (name: string, kind: RunStep["kind"], status: RunStep["status"]): RunStep => ({ name, kind, status, attempts: 1, detail: null, threadId: null, result: null, startedAt: "", endedAt: null });
+  const at = (steps: RunStep[]) => nodeRuns(flow, { steps } as RunView).get("fetch")!;
+  const open = at([step("fetch", "agent", "running"), step("fetch/permission-1", "ask", "running")]);
+  assert.deepEqual([open.status, open.visits, open.steps.map((s) => s.name)], ["waiting", 1, ["fetch", "fetch/permission-1"]]);
+  assert.equal(at([step("fetch", "agent", "running"), step("fetch/permission-1", "ask", "completed")]).status, "running", "answered: the agent runs on");
+  assert.equal(at([step("fetch", "agent", "completed"), step("fetch/permission-1", "ask", "completed")]).status, "completed");
+});

@@ -1,4 +1,4 @@
-import { exitsOf, joinSources, type Flow, type FlowNode } from "./flow.ts";
+import { exitsOf, isRuntimeMode, joinSources, RUNTIME_MODES, type Flow, type FlowNode } from "./flow.ts";
 
 export type Issue = { code: string; path: string; message: string };
 
@@ -89,6 +89,8 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       exitList(node.exits, "exits");
       if (node.interactionMode !== undefined && !["default", "plan"].includes(node.interactionMode))
         add("invalid_mode", `${at}.interactionMode`, 'interactionMode is "default" or "plan".');
+      if (node.runtimeMode !== undefined && !isRuntimeMode(node.runtimeMode))
+        add("invalid_runtime_mode", `${at}.runtimeMode`, `runtimeMode is one of ${RUNTIME_MODES.map((m) => `"${m}"`).join(", ")}.`);
       if (node.model !== undefined && !(isObj(node.model) && isStr(node.model.instanceId) && isStr(node.model.model)))
         add("invalid_model", `${at}.model`, "model is { instanceId, model, options? }.");
       duration(node.timeout, "timeout");

@@ -2,9 +2,9 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
 import { compileFlow, loadLibrary, workflowName } from "../src/compiler/compile.ts";
@@ -453,15 +453,60 @@ test("approval-required asks <step>/permission-<n> with the request text; the ru
   }
 });
 
-test("requests other than permission are refused, and a permission request with no matching option is cancelled", async () => {
-  const { step, log, transcript } = await runOneStep({
-    name: "unknown",
-    turns: [{ request: "fs/read_text_file", permission: [{ title: "Odd", options: [{ optionId: "no", name: "No", kind: "reject_once" }] }], submit: [{ exit: "done", message: "ok" }] }],
-  });
+test("requests other than permission are refused, and the step goes on", async () => {
+  const { step, log, transcript } = await runOneStep({ name: "unknown", turns: [{ request: "fs/read_text_file", submit: [{ exit: "done", message: "ok" }] }] });
   assert.equal(step.status, "completed", String(step.detail));
   assert.match(log.find((l) => l.request).error, /agentflows does not support fs\/read_text_file/);
   assert.equal(transcript.find((l) => l.kind === "agent_request_refused").method, "fs/read_text_file");
-  assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "cancelled" });
+});
+
+test("a deny the agent offers no reject option for, or an approval with no allow option, cancels the turn and the step's failure names the request", async () => {
+  const allowOnly = [{ optionId: "yes", name: "Yes", kind: "allow_once" }];
+  const rejectOnly = [{ optionId: "no", name: "No", kind: "reject_once" }];
+  const cases = [
+    { mode: "approval-required", options: allowOnly, detail: /the request "Run npm test" was denied and the agent offered no option to deny only that request/ },
+    { mode: "full-access", options: rejectOnly, detail: /the agent asked to approve "Run npm test" but offered no option to allow it/ },
+  ];
+  for (const c of cases) {
+    // A compliant agent ends its turn as cancelled once a permission answer is cancelled.
+    const { step, log } = await runOneStep({ name: "deny", turns: [{ permission: [{ ...ASKS[0], options: c.options }], stopReason: "cancelled" }] }, { runtimeMode: c.mode }, {
+      during: async (runsDir) => {
+        if (c.mode !== "approval-required") return;
+        answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "deny");
+      },
+    });
+    assert.equal(step.status, "failed");
+    assert.match(String(step.detail), c.detail);
+    assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "cancelled" });
+  }
+});
+
+test("a node runtimeMode that is not a mode fails the step before the agent starts, instead of approving everything", async () => {
+  const agent = fakeAgent([{ name: "typo", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }]);
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  const host = makeHost([]);
+  const def = { name: "one", options: { version: 1, payload: Schema.Unknown }, body: () => host.agent("a", { project: agent.dir, brief: "x", returns: RETURNS, runtimeMode: "approval_required" }) as Effect.Effect<unknown, unknown> };
+  const detail = await Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend: agent.backend }));
+  assert.equal(detail.run.status, "paused");
+  assert.match(String(detail.steps[0].detail), /runtimeMode "approval_required"; it takes one of full-access, auto, auto-accept-edits, approval-required/);
+  assert.deepEqual(agent.pids(), [], "no agent was started");
+});
+
+test("an answer file read halfway through is no answer yet, and answers are written whole", async () => {
+  const { step, detail } = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, { runtimeMode: "approval-required" }, {
+    during: async (runsDir) => {
+      await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question");
+      const file = join(runsDir, "r", "answers", "a", "permission-1.json");
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, '{"cho');
+      await wait(600);
+      assert.equal(live(runsDir)?.steps.find((s) => s.name === "a/permission-1")?.status, "running", "the runner kept polling");
+      answerQuestion(runsDir, "r", "a/permission-1", "approve");
+      assert.deepEqual(readdirSync(dirname(file)), ["permission-1.json"], "no temp file left behind");
+    },
+  });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(detail.steps.find((s) => s.name === "a/permission-1")?.result, { choice: "approve" });
 });
 
 test("a run cancel while a permission question is open answers the request cancelled and closes the question", async () => {
@@ -548,4 +593,53 @@ test("a node with no runtimeMode takes the default from the user config.json; a 
   assert.deepEqual(own.detail.steps.map((s) => s.name), ["a"]);
   writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "yolo" }));
   assert.throws(() => runtimeModeOf(home), /runtimeMode must be one of full-access, auto, auto-accept-edits, approval-required, not "yolo"/);
+});
+
+test("approval-required from start.json holds through runRunner after a runner dies with a question open, on a resumed or a redone attempt", async () => {
+  for (const continues of ["resume", undefined] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "t3f-acp-"));
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+    const log = join(dir, "prompts.jsonl");
+    const file = join(dir, "scenario.json");
+    writeFileSync(file, JSON.stringify({ log, state: join(dir, "state.json"), continues, sessions: [{ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }] } satisfies Scenario));
+    const pids = () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : []));
+    prepareRun(runsDir, "r", () => compileFlow("resume", new Map([["resume", oneAgentFlow(dir)]]), "runner"), workflowName("resume"), {}, "approval-required");
+    const runner = () => spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+    const events = () => readLines(join(runsDir, "r", "log.jsonl"));
+    const asked = (resumed: boolean) => (resumed ? events().some((e) => e.event === "run_resumed") : true) && live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running");
+    const runners: ReturnType<typeof spawn>[] = [];
+    try {
+      const first = runner();
+      runners.push(first);
+      await until(() => asked(false), "the first runner's question");
+      first.kill("SIGKILL");
+      await once(first, "exit");
+      // An answer meant for the dead runner's question is not taken for the new one.
+      answerQuestion(runsDir, "r", "a/permission-1", "deny");
+      const second = runner();
+      runners.push(second);
+      let out = "";
+      second.stdout!.on("data", (d) => (out += d));
+      second.stderr!.on("data", (d) => (out += d));
+      await until(() => asked(true), "the question asked again");
+      answerQuestion(runsDir, "r", "a/permission-1", "approve");
+      const [code] = await once(second, "exit");
+      assert.equal(code, 0, out);
+      const detail = readRun(join(runsDir, "r"))!;
+      assert.equal(detail.run.status, "completed", `${continues}: ${detail.run.detail}`);
+      assert.deepEqual(readLines(log).filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }], "only the new question's answer reached the agent");
+      const sessions = readLines(join(runsDir, "r", "steps", "a.jsonl")).filter((l) => l.kind === "session");
+      assert.deepEqual(sessions.map((l) => [l.runtimeMode, l.runtimeModeFrom]), sessions.map(() => ["approval-required", "user config"]));
+      assert.equal(!!sessions.at(-1).resumed, continues === "resume", "resumed or redone as the agent offers");
+      for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
+      assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
+    } finally {
+      for (const r of runners) r.kill("SIGKILL");
+      for (const pid of pids()) {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {}
+      }
+    }
+  }
 });

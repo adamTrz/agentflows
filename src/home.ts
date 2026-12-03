@@ -3,7 +3,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { RUNTIME_MODES, type RuntimeMode } from "./runner/agent.ts";
+import { isRuntimeMode, RUNTIME_MODES, type RuntimeMode } from "./model/flow.ts";
 import type { ProjectDefaults } from "./server/server.ts";
 
 const findPackage = (dir: string): string => {
@@ -53,7 +53,7 @@ export function readConfig(home: Home, user = homedir()): Config & { projectDirs
 /** The default runtime mode for runner runs, `full-access` unless config.json names another; a typo is an error, not a silent default. */
 export function runtimeModeOf(home: Home): RuntimeMode {
   const mode = stored(home).runtimeMode ?? "full-access";
-  if (!RUNTIME_MODES.includes(mode)) throw new Error(`${home.configFile}: runtimeMode must be one of ${RUNTIME_MODES.join(", ")}, not ${JSON.stringify(mode)}`);
+  if (!isRuntimeMode(mode)) throw new Error(`${home.configFile}: runtimeMode must be one of ${RUNTIME_MODES.join(", ")}, not ${JSON.stringify(mode)}`);
   return mode;
 }
 

@@ -1,6 +1,7 @@
 // The runner's agent seam (spec D-v2-4): a backend opens a session, prompts it, reports updates and closes it.
 // The correction loop and the step timeout live here once, for every backend.
 import { Duration, Effect } from "effect";
+import { APPROVING_MODES, type RuntimeMode } from "../model/flow.ts";
 import type { Usage } from "../model/run.ts";
 
 export type { Usage };
@@ -12,8 +13,7 @@ export type SessionUpdate = { kind: string } & Record<string, unknown>;
 export type AbortReason = "cancel" | "timeout";
 
 /** How a step answers its agent's permission requests (decision 5). */
-export type RuntimeMode = "full-access" | "auto" | "auto-accept-edits" | "approval-required";
-export const RUNTIME_MODES: RuntimeMode[] = ["full-access", "auto", "auto-accept-edits", "approval-required"];
+export { RUNTIME_MODES, type RuntimeMode } from "../model/flow.ts";
 
 /** A permission request in words a person can judge: the tool call's title and what it would do. */
 export type PermissionRequest = { title: string; text: string; toolKind?: string };
@@ -70,9 +70,9 @@ export type AgentSession = {
   /**
    * One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used.
    * A turn that fails may reject with an error carrying `usage`. When the signal aborts, the backend asks the agent to stop
-   * and still settles with whatever the turn ended with; the runner bounds that wait by `cancelGrace`.
+   * and still settles with whatever the turn ended with; the runner bounds that wait by `cancelGrace`. `cutShort` says why a turn did not end normally, when the backend knows.
    */
-  prompt(text: string, signal: AbortSignal): Promise<{ stopReason: string; output?: unknown; reply?: string; usage?: Usage }>;
+  prompt(text: string, signal: AbortSignal): Promise<{ stopReason: string; output?: unknown; reply?: string; usage?: Usage; cutShort?: string }>;
   close(): Promise<void>;
 };
 
@@ -195,7 +195,8 @@ async function drive(
   const stopError = () => (stop.signal.reason === "timeout" ? timedOut() : new Error("cancelled"));
 
   const permission = async (request: PermissionRequest, signal: AbortSignal) => {
-    if (open.runtimeMode !== "approval-required") {
+    // Fails closed: only a mode known to approve skips the person.
+    if (APPROVING_MODES.includes(open.runtimeMode)) {
       update({ kind: "permission_answered", ...request, allowed: true, by: open.runtimeMode });
       return true;
     }
@@ -264,7 +265,7 @@ async function drive(
         update({ kind: "late_result", stopReason: turn.stopReason, discarded: "no accepted result" });
         throw timedOut();
       }
-      if (turn.stopReason !== "end_turn") throw new Error(`the agent's turn was cut short: ${turn.stopReason}`);
+      if (turn.stopReason !== "end_turn") throw new Error(`the agent's turn was cut short: ${turn.cutShort ?? turn.stopReason}`);
       if (!decode) return { value: turn.reply ?? "", thread: session.id };
       let misfit: string | undefined;
       if (turn.output !== undefined) {

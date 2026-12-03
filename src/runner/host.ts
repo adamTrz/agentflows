@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
-import { nodeIdOfStep } from "../model/flow.ts";
+import { isRuntimeMode, nodeIdOfStep, RUNTIME_MODES } from "../model/flow.ts";
 import type { AskRequest, RunDetail, RunStep } from "../model/run.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
@@ -65,7 +65,14 @@ const checkOptions = (what: string, options: object, allowed: string[]) => {
 
 const decode = (schema: unknown, value: unknown) => Schema.decodeUnknownSync(schema as Schema.ConstraintDecoder<unknown>)(value);
 
-const readJson = (file: string) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined);
+/** A file's JSON, or undefined while it is missing or does not parse yet (a writer may be halfway through). */
+const readJson = (file: string) => {
+  try {
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** Folds one log event into the run; the same fold serves live runs and rebuilds. */
 function apply(detail: RunDetail | undefined, e: LogEvent): RunDetail | undefined {
@@ -285,7 +292,9 @@ export function makeHost(registry: Definition[]) {
             // shortcut: one synchronous append per update and no size cap; buffer and flush on a timer when chunk updates show up in cancel latency.
             const write = (line: object) => appendFileSync(transcript, JSON.stringify({ at: now(), ...line }) + "\n");
             // Each attempt runs in its own agent process; the step's usage is every attempt's added up.
-            const runtimeMode = (options.runtimeMode as RuntimeMode | undefined) ?? run.runtimeMode;
+            const runtimeMode = options.runtimeMode ?? run.runtimeMode;
+            if (!isRuntimeMode(runtimeMode))
+              throw new Error(`agent("${name}") has runtimeMode ${JSON.stringify(runtimeMode)}; it takes one of ${RUNTIME_MODES.join(", ")}.`);
             const attempt = (resume?: string) => {
               const before = usage;
               return runSession(
@@ -497,5 +506,8 @@ export function answerQuestion(runsDir: string, runId: string, step: string, cho
   // A permission question's name holds a slash, so its answer sits one folder down.
   const file = answerFile(join(runsDir, runId), step);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(reason ? { choice, reason } : { choice }));
+  // Through a temp file, so a runner polling for the answer never reads half of it.
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(reason ? { choice, reason } : { choice }));
+  renameSync(tmp, file);
 }

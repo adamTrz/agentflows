@@ -76,7 +76,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           process.kill(-child.pid!, sig);
         } catch {}
       };
-      let turn: { reply: string; signal: AbortSignal } | undefined;
+      let turn: { reply: string; signal: AbortSignal; cut?: string } | undefined;
       let lastCost: Usage["cost"] | undefined;
       const rpc = peer(child.stdout, child.stdin, {
         notification: (method, params) => {
@@ -105,7 +105,14 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           }
           const kinds = allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"];
           const pick = kinds.map((k) => options.find((op) => op.kind === k)).find(Boolean);
-          return { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } };
+          if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          // ACP has no way to answer one request other than its options; "cancelled" ends the whole turn, so the step's failure says why.
+          const { title } = describe(params?.toolCall);
+          turn.cut = allowed
+            ? `the agent asked to approve "${title}" but offered no option to allow it, so its turn was cancelled`
+            : `the request "${title}" was denied and the agent offered no option to deny only that request, so its turn was cancelled`;
+          o.onUpdate({ kind: "permission_unanswerable", title, allowed, options });
+          return { outcome: { outcome: "cancelled" } };
         },
       });
       child.on("error", (e) => rpc.fail(e));
@@ -175,7 +182,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
               // The last accepted result wins; with none accepted, the last rejected one lets the runner name the misfit.
               const pick = fresh.findLast((s) => !s.misfit) ?? fresh.at(-1);
               const usage = usageOf(res?.usage, lastCost);
-              return { stopReason: String(res?.stopReason), reply: turn.reply, ...(pick ? { output: pick.output } : {}), ...(usage ? { usage } : {}) };
+              return { stopReason: String(res?.stopReason), reply: turn.reply, ...(pick ? { output: pick.output } : {}), ...(usage ? { usage } : {}), ...(turn.cut ? { cutShort: turn.cut } : {}) };
             } finally {
               promptSignal.removeEventListener("abort", stop);
               turn = undefined;
