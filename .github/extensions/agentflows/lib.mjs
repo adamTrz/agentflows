@@ -3,7 +3,7 @@
 // createCanvas and joinSession; the tests drive them against a stand-in `agentflows`.
 
 import { spawn as spawnChild } from "node:child_process";
-import { existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,7 +30,16 @@ export function readConfig(dir, env = process.env) {
       throw new ActionError("bad_config", `${file} is not valid JSON: ${e.message}`);
     }
   }
-  const command = (v) => (Array.isArray(v) ? v.map(String) : typeof v === "string" && v.trim() ? (v.trim().startsWith("[") ? JSON.parse(v) : v.trim().split(/\s+/)) : null);
+  const command = (v) => {
+    if (Array.isArray(v)) return v.map(String);
+    if (typeof v !== "string" || !v.trim()) return null;
+    if (!v.trim().startsWith("[")) return v.trim().split(/\s+/);
+    try {
+      return JSON.parse(v).map(String);
+    } catch (e) {
+      throw new ActionError("bad_config", `AGENTFLOWS_CLI starts with [ but is not a JSON array: ${e.message}`);
+    }
+  };
   const port = Number(env.AGENTFLOWS_PORT ?? saved.port ?? 4747);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new ActionError("bad_config", `The agentflows port must be a number from 1 to 65535, not ${JSON.stringify(env.AGENTFLOWS_PORT ?? saved.port)}.`);
   return {
@@ -68,7 +77,12 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
   const log = join(tmpdir(), `agentflows-serve-${config.port}.log`);
   const out = openSync(log, "a");
   let failed = null;
-  const child = spawn(bin, args, { cwd: cwd && existsSync(cwd) ? cwd : undefined, detached: true, stdio: ["ignore", out, out] });
+  let child;
+  try {
+    child = spawn(bin, args, { cwd: cwd && existsSync(cwd) ? cwd : undefined, detached: true, stdio: ["ignore", out, out] });
+  } finally {
+    closeSync(out);
+  }
   child.on("error", (e) => (failed = e));
   child.on("exit", (code) => (failed ??= new Error(`it exited with code ${code}`)));
   child.unref();
@@ -77,6 +91,8 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
     if ((await isServe(url, fetchImpl)) === "serve") return { url, started: true, pid: child.pid, log };
     await new Promise((r) => setTimeout(r, 200));
   }
+  // Another window may have started serve at the same moment; ours then exits on the taken port.
+  if ((await isServe(url, fetchImpl)) === "serve") return { url, started: false };
   if (!failed) child.kill();
   throw new ActionError("serve_failed", `Could not start agentflows serve with \`${[bin, ...args].join(" ")}\`${failed ? `: ${failed.message}` : ` within ${waitMs / 1000}s`}. See ${log}. Set the command in config.json ("cli") or AGENTFLOWS_CLI.`);
 }
@@ -127,7 +143,7 @@ const openQuestions = (detail) =>
 
 const need = (input, key) => {
   const v = input?.[key];
-  if (typeof v !== "string" || !v.trim()) throw new ActionError("bad_input", `Give ${key}.`);
+  if (typeof v !== "string" || !v.trim()) throw new ActionError("bad_input", `The action needs ${key}, and it was missing or empty.`);
   return v.trim();
 };
 
@@ -277,6 +293,9 @@ export function makeActions(connect) {
   return actions;
 }
 
+// shortcut: one serve per port for every session, started in the folder of the session that needed it first; a
+// session in another repo reuses it, so edit_flow to "project" saves into that first repo. Pass the session's
+// project per call if people use the canvas across repos.
 /**
  * Finds serve, or starts it, on each use, so a serve that stopped is started again. Calls that overlap share
  * one start, so two first actions do not race two serves for the port.

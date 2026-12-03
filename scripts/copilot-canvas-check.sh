@@ -223,7 +223,7 @@ record() {
 }
 
 # run_status ID prints a run's status from the running serve, or nothing.
-run_status() { curl -fsS "$BASE/api/runs/$1" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).run.status)}catch{}})'; }
+run_status() { { curl -fsS "$BASE/api/runs/$1" 2>/dev/null || true; } | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).run.status)}catch{}})'; }
 serve_up() { curl -fsS "$BASE/api/settings" 2>/dev/null | grep -q workflowsDir; }
 
 run_wizard() {
@@ -258,7 +258,8 @@ write_env AGENTFLOWS_NODE "$AGENTFLOWS_NODE"
 if [[ -f "$EXT_DIR/config.json" ]] && ! confirm "Replace the existing $EXT_DIR/config.json?"; then
   note "kept $EXT_DIR/config.json"
 else
-  printf '{\n  "cli": ["%s", "%s"],\n  "port": %s,\n  "root": "%s"\n}\n' "$AGENTFLOWS_NODE" "$REPO/src/cli.ts" "$PORT" "$REPO/.sandbox/home" > "$EXT_DIR/config.json"
+  "$AGENTFLOWS_NODE" -e 'const [node, cli, port, root, file] = process.argv.slice(1); require("fs").writeFileSync(file, JSON.stringify({ cli: [node, cli], port: Number(port), root }, null, 2) + "\n")' \
+    "$AGENTFLOWS_NODE" "$REPO/src/cli.ts" "$PORT" "$REPO/.sandbox/home" "$EXT_DIR/config.json"
   printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$EXT_DIR/config.json"
 fi
 [[ -d "$REPO/web/dist" ]] || { say "Building the canvas pages (npm run build:web)…"; (cd "$REPO" && PATH="$(dirname "$AGENTFLOWS_NODE"):$PATH" npm run --silent build:web) || warn "build:web failed; the canvas will say so"; }
@@ -295,7 +296,7 @@ step "In the chat, ask: \"Use the agentflows canvas to launch the morning-digest
 step "Expect the agent to call launch_flow and the canvas to show the run's graph."
 ask RUN_ID "Run id the agent reported (starts sim-morning-digest-):"
 write_env RUN_ID "$RUN_ID"
-status=$(run_status "$RUN_ID")
+status=$(run_status "$RUN_ID" || true)
 if [[ -n "$status" ]]; then
   printf '  %s✓%s serve knows run %s, status %s\n' "$GREEN" "$RESET" "$RUN_ID" "$status"
   [[ -f "$REPO/.sandbox/home/runs/$RUN_ID/run.json" ]] && note "its journal is .sandbox/home/runs/$RUN_ID/run.json: it runs on the agentflows runner, not in the chat."
@@ -307,7 +308,7 @@ stage "Answer the Human step from the chat"
 step "In the chat, ask: \"What is run $RUN_ID waiting on? Answer it with 'nothing'.\""
 step "Expect get_run to show the question and answer_human to answer it; the canvas moves on."
 pause "Press Enter once the agent says it answered"
-status=$(run_status "$RUN_ID")
+status=$(run_status "$RUN_ID" || true)
 say "Run $RUN_ID is now: ${status:-unknown}"
 record "Agent answers the Human node through answer_human; run completes"
 

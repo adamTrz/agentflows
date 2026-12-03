@@ -8,8 +8,19 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ActionError, canvasUrl, makeActions, makeConnector, readConfig } from "./lib.mjs";
 
-const connect = makeConnector(readConfig(dirname(fileURLToPath(import.meta.url))));
+// Config is read on first use, so a broken config.json is reported to the agent instead of failing the load.
+let connector = null;
+const connect = (cwd) => (connector ??= makeConnector(readConfig(dirname(fileURLToPath(import.meta.url)))))(cwd);
 const asCanvasError = (e) => (e instanceof ActionError ? new CanvasError(e.code, e.message) : new CanvasError("failed", e?.message ?? String(e)));
+
+/** The panel title: the run's or flow's name, never its id. */
+async function titleOf(client, { runId, flowId }) {
+  try {
+    if (runId) return (await client.getRun(runId)).run.title;
+    if (flowId) return `Edit ${(await client.listFlows()).flows.find((f) => f.id === flowId)?.name ?? "flow"}`;
+  } catch {}
+  return "Agentflows";
+}
 
 const canvas = createCanvas({
   id: "agentflows",
@@ -22,9 +33,9 @@ const canvas = createCanvas({
   },
   open: async (ctx) => {
     try {
-      const { base, started } = await connect(ctx.session?.workingDirectory);
+      const { base, started, client } = await connect(ctx.session?.workingDirectory);
       const input = ctx.input && typeof ctx.input === "object" ? ctx.input : {};
-      return { url: canvasUrl(base, input), title: input.runId ? `Run ${input.runId}` : input.flowId ? `Flow ${input.flowId}` : "Agentflows", status: started ? "Started agentflows serve" : undefined };
+      return { url: canvasUrl(base, input), title: await titleOf(client, input), status: started ? "Started agentflows serve" : undefined };
     } catch (e) {
       throw asCanvasError(e);
     }

@@ -135,6 +135,7 @@ test("config: env wins over config.json, which wins over the defaults", () => {
   assert.deepEqual(readConfig(dir, { AGENTFLOWS_PORT: "4900", AGENTFLOWS_CLI: "node /x/cli.js", AGENTFLOWS_HOME: "/h" }), { port: 4900, cli: ["node", "/x/cli.js"], root: "/h", project: "/p" });
   assert.deepEqual(readConfig(dir, { AGENTFLOWS_CLI: '["/a b/node", "cli.ts"]' }).cli, ["/a b/node", "cli.ts"]);
   assert.throws(() => readConfig(dir, { AGENTFLOWS_PORT: "abc" }), /port must be a number/);
+  assert.throws(() => readConfig(dir, { AGENTFLOWS_CLI: "[nope" }), (e: ActionError) => e.code === "bad_config" && /not a JSON array/.test(e.message));
   writeFileSync(join(dir, "config.json"), "{ nope");
   assert.throws(() => readConfig(dir, {}), /config\.json is not valid JSON/);
 });

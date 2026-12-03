@@ -48,5 +48,8 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
 ## Limits
 
 - `launch_flow` starts runs the way the editor's Run button does: on the Flows runner, which today runs sim
-  agents only. Real-agent starts (#27) and a CLI cancel will replace one method of `httpClient` in `lib.mjs`.
+  agents only. When #27 adds real-agent starts, `startRun` (and `cancel`, if it gets its own endpoint) in
+  `httpClient` in `lib.mjs` change; the actions do not.
+- One serve per port serves every session. It starts in the folder of the first session that needs it, so a
+  session in another repo sees that repo's project flows, and `edit_flow` to `project` saves there.
 - No zero-setup fallback is needed: without the extension, open `http://127.0.0.1:4747` in the app's Browser canvas.
