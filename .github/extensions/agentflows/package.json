@@ -1,0 +1,9 @@
+{
+  "name": "agentflows-copilot-extension",
+  "private": true,
+  "type": "module",
+  "description": "agentflows canvas for the GitHub Copilot app. Not installed: the app resolves the SDK import to the copy it bundles.",
+  "peerDependencies": {
+    "@microsoft/copilot-sdk": "2.0.2-preview.6"
+  }
+}
