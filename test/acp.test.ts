@@ -15,7 +15,7 @@ import { alive, answerQuestion, makeHost, readRun, runDefinition } from "../src/
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
-import type { Scenario, SessionScript } from "./fixtures/fake-acp/agent.ts";
+import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const FAKE = join(root, "test/fixtures/fake-acp/agent.ts");
@@ -33,7 +33,7 @@ function fakeAgent(sessions: SessionScript[]) {
   const file = join(dir, "scenario.json");
   writeFileSync(file, JSON.stringify({ log, sessions } satisfies Scenario));
   return {
-    backend: acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, file], cancelGrace: 1500 }),
+    backend: acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, file], cancelGrace: 1500, modes: FAKE_MODES }),
     prompts: () => readLines(log).filter((l) => "text" in l),
     log: () => readLines(log),
     pids: () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : [])),
@@ -143,10 +143,10 @@ test("a step on the fake ACP agent journals usage and a transcript", async () =>
   assert.deepEqual(step.usage, { inputTokens: 10, outputTokens: 120, cachedReadTokens: 2000, cachedWriteTokens: 300, totalTokens: 2430, cost: { amount: 0.012, currency: "USD" } });
   assert.equal(detail.run.status, "completed");
   assert.ok(readLines(join(runsDir, "r", "log.jsonl")).some((e) => e.event === "step_usage" && e.step === "a"));
-  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "session", "prompt", "agent_message_chunk", "tool_call", "tool_call_update", "usage_update", "submitted"]);
+  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "mode", "session", "prompt", "agent_message_chunk", "tool_call", "tool_call_update", "usage_update", "submitted"]);
   assert.equal(transcript[0].info.name, "fake-acp");
-  assert.equal(transcript[3].content.text, "Did the work.");
-  assert.equal(transcript[4].toolKind, "other");
+  assert.equal(transcript[4].content.text, "Did the work.");
+  assert.equal(transcript[5].toolKind, "other");
 });
 
 test("a bad submit_output is rejected by the MCP server, and the correction loop accepts the next one", async () => {
@@ -162,7 +162,7 @@ test("the agent exiting mid prompt fails the step with its reason, and keeps the
   assert.equal(detail.run.status, "paused");
   assert.equal(step.status, "failed");
   assert.match(String(step.detail), /the agent exited \(code 1\): fake agent crashed/);
-  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "session", "prompt", "agent_message_chunk", "usage_update"]);
+  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "mode", "session", "prompt", "agent_message_chunk", "usage_update"]);
   assert.deepEqual(step.usage, { inputTokens: 0, outputTokens: 0, totalTokens: 0, cost: { amount: 0.02, currency: "USD" } });
 });
 
@@ -395,9 +395,14 @@ test("a run cancel sends session/cancel; a late result, after a cancelled or a l
   }
 });
 
+// The step's clock starts at its slot, so it also covers opening the session (spawning the fake and its MCP server, over
+// 300 ms on a CI runner). These turns wait for the cancel, so a limit well above the open time costs only itself.
+const TURN_TIMEOUT = "2 seconds";
+
 test("on a timeout, an accepted result inside the grace period completes the step, after a cancelled or a late end_turn", async () => {
   for (const stopReason of ["cancelled", "end_turn"]) {
-    const { detail, step, transcript, log } = await runOneStep({ name: "late", turns: [{ waitForCancel: true, submit: [DONE], usage: LATE_USAGE, stopReason }] }, { timeout: "300 millis" });
+    const { detail, step, transcript, log, prompts } = await runOneStep({ name: "late", turns: [{ waitForCancel: true, submit: [DONE], usage: LATE_USAGE, stopReason }] }, { timeout: TURN_TIMEOUT });
+    assert.equal(prompts.length, 1, "the limit ran out during the turn, not while the session opened");
     assert.equal(detail.run.status, "completed", `${stopReason}: ${step.detail}`);
     assert.deepEqual((step.result as { value: unknown }).value, DONE);
     assert.ok(log.some((l) => l.cancel === step.threadId));
@@ -409,10 +414,12 @@ test("on a timeout, an accepted result inside the grace period completes the ste
 test("on a timeout, a turn that stops without an accepted result, or does not stop within the grace period, fails as timed out", async () => {
   for (const turn of [{ waitForCancel: true as const }, { waitForCancel: true as const, submit: [{ exit: "nope", message: "x" }] }, { waitForCancel: "ignore-cancel" as const }]) {
     const started = Date.now();
-    const { step } = await runOneStep({ name: "slow", turns: [turn] }, { timeout: "300 millis" });
+    const { step, prompts } = await runOneStep({ name: "slow", turns: [turn] }, { timeout: TURN_TIMEOUT });
+    assert.equal(prompts.length, 1, "the limit ran out during the turn, not while the session opened");
     assert.equal(step.status, "failed");
-    assert.match(String(step.detail), /timed out after 300 millis/, JSON.stringify(turn));
-    if (turn.waitForCancel === "ignore-cancel") assert.ok(Date.now() - started >= 1800, "waited out the grace period");
+    assert.match(String(step.detail), /timed out after 2 seconds/, JSON.stringify(turn));
+    // The limit, then the fake backend's 1500 ms grace.
+    if (turn.waitForCancel === "ignore-cancel") assert.ok(Date.now() - started >= 3500, "waited out the grace period");
   }
 });
 

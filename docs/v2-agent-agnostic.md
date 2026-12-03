@@ -159,7 +159,7 @@ Flows server (127.0.0.1:4747): editor, run canvas, run list, usage, notification
 }
 ```
 
-`aliases` map T3 provider instance ids, so existing flow files keep working unchanged. `modelArg` (Copilot: `--model`) names the command flag that picks the model, for an agent whose sessions offer no model option; Claude's sessions offer one. An entry in the file replaces the default's fields for that id, so `{ "copilot": { "command": ["/path/to/copilot", "--acp"] } }` keeps the aliases. Flows detects which commands exist and whether a session opens (the readiness check below), and shows the result in Settings.
+`aliases` map T3 provider instance ids, so existing flow files keep working unchanged. `modelArg` (Copilot: `--model`) names the command flag that picks the model, for an agent whose sessions offer no model option; Claude's sessions offer one. An entry in the file replaces the default's fields for that id, so `{ "copilot": { "command": ["/path/to/copilot", "--acp"] } }` keeps the aliases. `modes` names the agent's own setting per runtime mode: for `approval-required`, the session config option that makes the agent ask before it acts (Claude `mode` = `default`, Copilot `allow_all` = `off`). Without one, or when the session does not offer it, an `approval-required` step fails before its first prompt. `env` is recorded in the run's `start.json` (owner-only), so a resumed run uses the env it started with. Flows detects which commands exist and whether a session opens (the readiness check below), and shows the result in Settings.
 
 ## 5. Model selection with one provider
 

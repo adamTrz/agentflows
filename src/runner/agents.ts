@@ -1,10 +1,11 @@
 // The agent config (decision 4): which ACP agents the runner can start, the T3 instance ids they stand for, and the
 // mapping a run resolves at start from each agent step's model to the agent and model it runs on.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
-import type { Flow, ModelSelection } from "../model/flow.ts";
-import { acpBackend, type AcpAgent } from "./acp.ts";
+import { RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
+import { acpBackend, type AcpAgent, type ModeSetting } from "./acp.ts";
 import type { AgentBackend, RuntimeMode } from "./agent.ts";
 import { prepareRun, readStart, runRunner, spawnRunner } from "./runner.ts";
 
@@ -18,13 +19,17 @@ export type AgentEntry = {
   /** A command flag that picks the model, for an agent whose sessions offer no model option. */
   modelArg?: string;
   cancelGrace?: number;
+  /** The agent's own setting per runtime mode; `approval-required` needs one that makes the agent ask before it acts. */
+  modes?: Record<string, ModeSetting>;
 };
 
 export type AgentConfig = Record<string, AgentEntry>;
 
 export const DEFAULT_AGENTS: AgentConfig = {
-  claude: { command: ["claude-agent-acp"], aliases: ["claudeAgent"] },
-  copilot: { command: ["copilot", "--acp"], aliases: ["acpRegistry_github_copilot"], modelArg: "--model" },
+  // Claude's `default` mode is "Manual: always ask"; it starts in `auto` or the user's own defaultMode, where it can approve requests itself.
+  claude: { command: ["claude-agent-acp"], aliases: ["claudeAgent"], modes: { "approval-required": { option: "mode", value: "default" } } },
+  // Copilot's allow_all `off` is "Manual: require approval for tool, path, and URL requests".
+  copilot: { command: ["copilot", "--acp"], aliases: ["acpRegistry_github_copilot"], modelArg: "--model", modes: { "approval-required": { option: "allow_all", value: "off" } } },
 };
 
 /** What a step's model selection runs on. A missing `model` leaves the agent's own default. */
@@ -54,7 +59,13 @@ export function loadAgents(file: string): AgentConfig {
     if (!isStrings(entry.command, 1)) throw bad(`needs a command, a list of strings such as ["claude-agent-acp"]`);
     if (entry.aliases !== undefined && !isStrings(entry.aliases)) throw bad("aliases must be a list of strings");
     if (entry.modelArg !== undefined && (typeof entry.modelArg !== "string" || !entry.modelArg)) throw bad("modelArg must be a flag such as --model");
-    if (entry.env !== undefined && (typeof entry.env !== "object" || !Object.values(entry.env).every((v) => typeof v === "string"))) throw bad("env must map names to strings");
+    const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+    if (entry.env !== undefined && !(isMap(entry.env) && Object.values(entry.env).every((v) => typeof v === "string"))) throw bad("env must map names to strings");
+    if (
+      entry.modes !== undefined &&
+      !(isMap(entry.modes) && Object.entries(entry.modes).every(([k, m]) => RUNTIME_MODES.includes(k as never) && isMap(m) && typeof m.option === "string" && typeof m.value === "string"))
+    )
+      throw bad(`modes must map runtime modes (${RUNTIME_MODES.join(", ")}) to { "option": <config option id>, "value": <value> }`);
     if (entry.cancelGrace !== undefined && !(typeof entry.cancelGrace === "number" && entry.cancelGrace >= 0)) throw bad("cancelGrace must be milliseconds, 0 or more");
     config[id] = entry;
   }
@@ -66,6 +77,7 @@ export const agentsFile = (dataDir: string) => join(dataDir, "agents.json");
 /** The config limited to `ids` (the `--agents` flag); an id it does not have is an error. */
 export function limitAgents(config: AgentConfig, ids: string[] | undefined): AgentConfig {
   if (!ids) return config;
+  if (!ids.length) throw new Error("--agents needs at least one agent id");
   const unknown = ids.filter((id) => !Object.hasOwn(config, id));
   if (unknown.length) throw new Error(`no agent ${unknown.join(", ")} in the agent config; it has ${Object.keys(config).join(", ")}`);
   return Object.fromEntries(ids.map((id) => [id, config[id]]));
@@ -75,13 +87,14 @@ export function limitAgents(config: AgentConfig, ids: string[] | undefined): Age
 export const agentOf = (config: AgentConfig, instanceId: string) =>
   Object.hasOwn(config, instanceId) ? instanceId : Object.keys(config).find((id) => config[id].aliases?.includes(instanceId));
 
-/** Every agent step's model selection in a flow and the subflows it runs. */
-function selections(flowId: string, library: Map<string, Flow>, seen = new Set<string>()): (ModelSelection | undefined)[] {
+/** Every agent node in a flow and the subflows it runs, with the model selection it runs with. */
+function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<string>()): { flowId: string; node: AgentNode; sel: ModelSelection | undefined }[] {
   const flow = library.get(flowId);
   if (!flow || seen.has(flowId)) return [];
   seen.add(flowId);
-  return flow.nodes.flatMap((n) => (n.kind === "agent" ? [n.model ?? flow.model] : n.kind === "subflow" ? selections(n.flow, library, seen) : []));
+  return flow.nodes.flatMap((n) => (n.kind === "agent" ? [{ flowId, node: n, sel: n.model ?? flow.model }] : n.kind === "subflow" ? agentNodes(n.flow, library, seen) : []));
 }
+const selections = (flowId: string, library: Map<string, Flow>) => agentNodes(flowId, library).filter((a) => !a.node.continueThreadOf).map((a) => a.sel);
 
 /**
  * Resolves each step's model selection once, at start. With `agent`, every step runs on it, with `model` or the
@@ -129,7 +142,7 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
 }
 
 /** Compiles `flowId` (once per run), records its agents and resolved models in start.json and starts a detached runner. */
-export function startAgents(
+export async function startAgents(
   flowId: string,
   library: Map<string, Flow>,
   payload: Record<string, string>,
@@ -140,11 +153,41 @@ export function startAgents(
   pick: { agent?: string; model?: string } = {},
 ) {
   if (existsSync(join(runsDir, runId, "start.json"))) throw new Error(`run ${runId} already exists; resume it with  agentflows run ${runId}`);
+  // shortcut: continuing another step's session is not built for ACP agents (#26), so such a flow is refused before any step spends tokens.
+  const continued = agentNodes(flowId, library).find((a) => a.node.continueThreadOf);
+  if (continued)
+    throw new Error(`${continued.flowId}: step "${continued.node.id}" continues the session of "${continued.node.continueThreadOf}", which runs on real agents only once #26 lands; the run was not started`);
   const models = resolveModels(flowId, library, config, pick);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
+  await checkModels(agents, models);
   prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, { ...(pick.agent ? { agent: pick.agent } : {}), agents, models });
   return spawnRunner(runsDir, runId);
+}
+
+/**
+ * Opens one session per resolved agent and model, sets the model and closes it, so a model the agent does not offer (or
+ * an agent that does not start) stops the run before any step spends tokens. No prompt is sent.
+ */
+// shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot reports no model and takes any value; #25 lists its models.
+async function checkModels(agents: AgentConfig, models: Record<string, Resolved>) {
+  const seen = new Set<string>();
+  for (const { agent: id, model } of Object.values(models)) {
+    if (!model || agents[id].modelArg || seen.has(`${id}/${model}`)) continue;
+    seen.add(`${id}/${model}`);
+    const cwd = mkdtempSync(join(tmpdir(), "agentflows-check-"));
+    try {
+      const session = await acpBackend({ id, ...agents[id], model }).open(
+        { runId: "check", step: "check", nodeId: "check", options: { project: cwd }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
+        new AbortController().signal,
+      );
+      await session.close();
+    } catch (e) {
+      throw new Error(`checking ${id} before the run: ${(e as Error).message}; the run was not started`);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
 }
 
 /** The body of `agentflows run`: the backend is the one start.json records, sim or real agents. */

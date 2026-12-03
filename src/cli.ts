@@ -8,6 +8,7 @@ import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { agentsFile, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
+import { cancelRun } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
@@ -66,6 +67,8 @@ const home = () => (opened ??= openHome(resolveHome(values.root)));
 const project = () => (values.project ? checkProject(resolve(values.project), home()) : findProject(process.cwd(), home()));
 const library = () => loadLibrary(flowLayers(home(), project()));
 const server = `http://127.0.0.1:${values.port ?? 4747}`;
+/** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
+const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
 try {
@@ -152,15 +155,34 @@ try {
       const { runsDir } = home();
       const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
       const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
-      const child = startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick);
+      const child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick);
       console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
+      console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
+      // The runner is detached, so a terminal Ctrl-C never reaches it; it is cancelled through cancel.json instead.
+      let stopping = false;
+      const stop = () => {
+        if (stopping) process.exit(130);
+        stopping = true;
+        try {
+          cancelRun(runsDir, runId, "cancelled from the terminal");
+          console.log(`cancelling ${runId}...`);
+        } catch (e) {
+          console.error((e as Error).message);
+        }
+      };
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
       child.ref();
       await once(child, "exit");
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
       const detail = readRun(join(runsDir, runId));
       if (!detail) throw new Error(`runner did not start ${runId}: ${readFileSync(join(runsDir, runId, "runner.log"), "utf8").slice(-2000)}`);
       console.log(JSON.stringify(detail.run, null, 2));
       if (detail.run.status !== "completed") process.exitCode = 1;
-      for (const s of detail.steps) if (s.kind === "agent") console.log(`${s.name}: ${s.status}, ${s.usage?.totalTokens ?? 0} tokens${s.usage?.cost ? `, ${s.usage.cost.amount} ${s.usage.cost.currency}` : ""}`);
+      for (const s of detail.steps)
+        if (s.kind === "agent")
+          console.log(`${s.name}: ${s.status}, ${s.usage?.totalTokens ?? 0} tokens${s.usage?.cost ? `, ${s.usage.cost.amount} ${s.usage.cost.currency}` : ""}${s.status === "failed" && s.detail ? `\n  ${stepError(s.detail)}` : ""}`);
       break;
     }
     case "answer":
