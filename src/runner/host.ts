@@ -1,13 +1,13 @@
 // T3's workflow primitives for the Flows runner, so a generated workflow file runs without a T3 server.
 // Every change is an event appended to .runs/<runId>/log.jsonl (the record) and folded into run.json
 // (a cache in the shape `t3 workflow show --json` uses, which keeps the canvas identical for T3 and runner runs).
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
 import { nodeIdOfStep } from "../model/flow.ts";
-import type { RunDetail, RunStep } from "../model/run.ts";
-import { runSession, type AgentBackend, type DecodeOutput } from "./agent.ts";
+import type { AskRequest, RunDetail, RunStep } from "../model/run.ts";
+import { runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
 type LogEvent =
   | { at: string; event: "run_started"; run: RunDetail["run"] }
@@ -38,7 +38,11 @@ type RunState = {
   dir: string;
   runsDir: string;
   backend: AgentBackend;
+  /** For agent nodes with no runtimeMode. */
+  runtimeMode: RuntimeMode;
   emit: (event: Record<string, unknown>) => void;
+  /** The run's open questions; it is `waiting` while there is one. */
+  questions: Set<string>;
 };
 
 const CurrentRun = Context.Service<RunState>("agentflows/Run");
@@ -117,6 +121,55 @@ export function openJournal(dir: string) {
     renameSync(tmp, join(dir, "run.json"));
   };
   return { state, emit };
+}
+
+const questionOpened = (run: RunState, name: string) => {
+  run.questions.add(name);
+  run.emit({ event: "run_waiting", set: { status: "waiting", detail: `question ${name}` } });
+};
+
+const questionClosed = (run: RunState, name: string) => {
+  if (!run.questions.delete(name)) return;
+  const left = [...run.questions].at(-1);
+  run.emit(left ? { event: "run_waiting", set: { status: "waiting", detail: `question ${left}` } } : { event: "run_running", set: { status: "running", detail: null } });
+};
+
+const answerFile = (dir: string, question: string) => join(dir, "answers", `${question}.json`);
+
+/**
+ * Asks a person about an agent's permission request, as the question `<step>/permission-<n>`, answered like a Human
+ * step. Resolves true on approve; rejects when the signal aborts first.
+ */
+function askPermission(run: RunState, step: string, request: PermissionRequest, signal: AbortSignal) {
+  const n = 1 + run.detail.steps.filter((s) => s.name.startsWith(`${step}/permission-`)).length;
+  const name = `${step}/permission-${n}`;
+  const file = answerFile(run.dir, name);
+  // A runner that died with this question open may have left an answer meant for an earlier attempt.
+  rmSync(file, { force: true });
+  const ask: AskRequest = { title: `${step} asks permission: ${request.title}`, choices: ["approve", "deny"], data: { message: request.text } };
+  run.emit({ event: "step_started", step: name, kind: "ask" });
+  run.emit({ event: "step_updated", step: name, set: { request: ask } });
+  questionOpened(run, name);
+  return new Promise<boolean>((resolve, reject) => {
+    const end = (set: Record<string, unknown>) => {
+      clearInterval(timer);
+      signal.removeEventListener("abort", abort);
+      run.emit({ event: set.status === "completed" ? "step_completed" : "step_failed", step: name, set: { ...set, endedAt: now() } });
+      questionClosed(run, name);
+    };
+    const abort = () => {
+      end({ status: "failed", detail: "cancelled" });
+      reject(new Error(`permission question ${name} was not answered: ${signal.reason}`));
+    };
+    const timer = setInterval(() => {
+      const answer = readJson(file) as { choice: string; reason?: string } | undefined;
+      if (!answer) return;
+      end({ status: "completed", result: answer });
+      resolve(answer.choice === "approve");
+    }, 250);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
 }
 
 /** Runs `work` once per run under `name`; a replay returns the journaled result. */
@@ -224,6 +277,7 @@ export function makeHost(registry: Definition[]) {
             mkdirSync(dirname(transcript), { recursive: true });
             // shortcut: one synchronous append per update and no size cap; buffer and flush on a timer when chunk updates show up in cancel latency.
             const write = (line: object) => appendFileSync(transcript, JSON.stringify({ at: now(), ...line }) + "\n");
+            const runtimeMode = (options.runtimeMode as RuntimeMode | undefined) ?? run.runtimeMode;
             return yield* runSession(
               run.backend,
               {
@@ -232,6 +286,7 @@ export function makeHost(registry: Definition[]) {
                 nodeId: nodeIdOfStep(name),
                 ...(typeof options.thread === "string" ? { continueThread: options.thread } : {}),
                 options,
+                runtimeMode,
                 ...(returns ? { outputSchema: Schema.toJsonSchemaDocument(returns as Schema.Top).schema } : {}),
               },
               String(options.brief),
@@ -240,11 +295,12 @@ export function makeHost(registry: Definition[]) {
               {
                 opened: (sessionId) => {
                   // A redone step appends to the same file, so each session starts with its id.
-                  write({ kind: "session", sessionId });
+                  write({ kind: "session", sessionId, runtimeMode, runtimeModeFrom: options.runtimeMode ? "node" : "user config" });
                   run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
                 },
                 update: write,
                 usage: (usage) => run.emit({ event: "step_usage", step: name, set: { usage } }),
+                ask: (request, signal) => askPermission(run, name, request, signal),
               },
             );
           }),
@@ -258,14 +314,15 @@ export function makeHost(registry: Definition[]) {
       return journaled(name, "ask", (run) =>
         Effect.gen(function* () {
           run.emit({ event: "step_updated", step: name, set: { request: options } });
-          run.emit({ event: "run_waiting", set: { status: "waiting", detail: `question ${name}` } });
-          const file = join(run.dir, "answers", `${name}.json`);
+          questionOpened(run, name);
+          const file = answerFile(run.dir, name);
           const poll = Effect.repeat(
             Effect.sync(() => readJson(file)),
             { until: (a) => a !== undefined, schedule: Schedule.spaced(Duration.millis(250)) },
           );
-          const answer = options.timeout ? yield* Effect.timeoutOption(poll, options.timeout) : Option.some(yield* poll);
-          run.emit({ event: "run_running", set: { status: "running", detail: null } });
+          const answer = yield* (options.timeout ? Effect.timeoutOption(poll, options.timeout) : Effect.map(poll, Option.some)).pipe(
+            Effect.ensuring(Effect.sync(() => questionClosed(run, name))),
+          );
           return Option.getOrNull(answer) as { choice: string; reason?: string } | null;
         }),
       ).pipe(Effect.map((a) => Option.fromNullishOr(a)));
@@ -276,7 +333,7 @@ export function makeHost(registry: Definition[]) {
       Effect.gen(function* () {
         const childId = `${run.detail.run.runId}.${name.replace(/[^a-z0-9-]/gi, "_")}`;
         run.emit({ event: "step_updated", step: name, set: { detail: `child ${childId}` } });
-        const child = yield* runDefinition(def, payload, { runId: childId, runsDir: run.runsDir, backend: run.backend, parentRunId: run.detail.run.runId, parentStep: name });
+        const child = yield* runDefinition(def, payload, { runId: childId, runsDir: run.runsDir, backend: run.backend, runtimeMode: run.runtimeMode, parentRunId: run.detail.run.runId, parentStep: name });
         const { status, result, detail } = child.run;
         return status === "completed" ? { outcome: "completed", value: result } : { outcome: status, reason: detail ?? "" };
       }),
@@ -348,7 +405,7 @@ const cancelRequest = (dir: string) =>
 export function runDefinition(
   def: Definition,
   payload: unknown,
-  opts: { runId: string; runsDir: string; backend: AgentBackend; parentRunId?: string; parentStep?: string },
+  opts: { runId: string; runsDir: string; backend: AgentBackend; runtimeMode?: RuntimeMode; parentRunId?: string; parentStep?: string },
 ): Effect.Effect<RunDetail> {
   return Effect.suspend(() => {
     const dir = join(opts.runsDir, opts.runId);
@@ -386,7 +443,9 @@ export function runDefinition(
       dir,
       runsDir: opts.runsDir,
       backend: opts.backend,
+      runtimeMode: opts.runtimeMode ?? "full-access",
       emit,
+      questions: new Set(),
     };
     const body = Effect.suspend(() => def.body(decode(def.options.payload, payload)));
     const cancellable = opts.parentRunId ? body : Effect.raceFirst(body, cancelRequest(dir));
@@ -410,7 +469,8 @@ export function runDefinition(
 }
 
 export function answerQuestion(runsDir: string, runId: string, step: string, choice: string, reason?: string) {
-  const dir = join(runsDir, runId, "answers");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${step}.json`), JSON.stringify(reason ? { choice, reason } : { choice }));
+  // A permission question's name holds a slash, so its answer sits one folder down.
+  const file = answerFile(join(runsDir, runId), step);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(reason ? { choice, reason } : { choice }));
 }

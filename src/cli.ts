@@ -7,6 +7,7 @@ import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
+import { readUserConfig } from "./runner/config.ts";
 import { runSim, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
@@ -86,7 +87,7 @@ try {
       break;
     }
     case "run": {
-      const detail = await runSim(values.runs ?? join(root, ".runs"), rest[0]);
+      const detail = await runSim(values.runs ?? join(root, ".runs"), rest[0], readUserConfig(join(root, "config.json")));
       console.log(`${detail.run.runId} ${detail.run.status}${detail.run.detail ? `: ${detail.run.detail}` : ""}`);
       break;
     }

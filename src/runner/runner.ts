@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { hashOf } from "../compiler/compile.ts";
 import { isActiveRun, type RunDetail } from "../model/run.ts";
 import type { AgentBackend } from "./agent.ts";
+import { DEFAULT_CONFIG, type UserConfig } from "./config.ts";
 import { alive, loadWorkflowFile, openJournal, readRun, runDefinition } from "./host.ts";
 
 const CLI = new URL("../cli.ts", import.meta.url).pathname;
@@ -64,7 +65,7 @@ export function spawnRunner(runsDir: string, runId: string) {
 }
 
 /** The body of `agentflows run`: runs or resumes one run to its end, pause or cancel. */
-export async function runRunner(runsDir: string, runId: string, backend: AgentBackend): Promise<RunDetail> {
+export async function runRunner(runsDir: string, runId: string, backend: AgentBackend, config: UserConfig = DEFAULT_CONFIG): Promise<RunDetail> {
   const dir = join(runsDir, runId);
   const release = takeLock(dir);
   try {
@@ -74,7 +75,7 @@ export async function runRunner(runsDir: string, runId: string, backend: AgentBa
     if (hashOf(source.slice(source.indexOf("\n") + 1)) !== start.hash) throw new Error(`workflow.ts does not match its hash ${start.hash}`);
     const root = (await loadWorkflowFile(file)).find((d) => d.name === start.workflow);
     if (!root) throw new Error(`workflow.ts did not register ${start.workflow}`);
-    return await Effect.runPromise(runDefinition(root, start.payload, { runId, runsDir, backend }));
+    return await Effect.runPromise(runDefinition(root, start.payload, { runId, runsDir, backend, runtimeMode: config.runtimeMode }));
   } catch (e) {
     // Paused, so the server does not restart a runner that cannot get going.
     const { state, emit } = openJournal(dir);

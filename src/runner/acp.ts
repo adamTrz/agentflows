@@ -16,7 +16,15 @@ const KILL_GRACE_MS = 2000;
 const STDERR_KEEP = 4000;
 const DRAIN_MS = 500;
 
-export type AcpAgent = { id: string; command: string[]; env?: Record<string, string> };
+export type AcpAgent = { id: string; command: string[]; env?: Record<string, string>; cancelGrace?: number };
+
+type PermissionOption = { optionId: string; name?: string; kind?: string };
+
+/** The request in words: the tool call's title and its input. */
+const describe = (toolCall: any) => {
+  const input = toolCall?.rawInput === undefined ? "" : JSON.stringify(toolCall.rawInput, null, 2);
+  return { title: String(toolCall?.title ?? "a tool call"), text: input.length > 2000 ? `${input.slice(0, 2000)}...` : input, ...(typeof toolCall?.kind === "string" ? { toolKind: toolCall.kind } : {}) };
+};
 
 type Submitted = { output: unknown; misfit?: string };
 
@@ -35,10 +43,12 @@ const usageOf = (u: any, cost: Usage["cost"] | undefined): Usage | undefined => 
 export function acpBackend(agent: AcpAgent): AgentBackend {
   return {
     id: agent.id,
+    ...(agent.cancelGrace !== undefined ? { cancelGrace: agent.cancelGrace } : {}),
     open: async (o, signal) => {
       // shortcut: a node with continueThreadOf fails on ACP agents, until #26 continues the session through resume or load.
       if (o.continueThread) throw new Error(`continuing another step's session is not built for ACP agents yet (#26)`);
-      // shortcut: the model, workspace and runtime mode options are not applied, until #38 (models), #26 (workspaces) and #35 (permissions).
+      // shortcut: the model and workspace options are not applied, until #38 (models) and #26 (workspaces).
+      // shortcut: the runtime mode only answers permission requests; the agent's own session mode is left as it starts, until #24 sees what the real agents offer.
       const cwd = typeof o.options.project === "string" ? o.options.project : process.cwd();
       const dir = mkdtempSync(join(tmpdir(), "agentflows-acp-"));
       const results = join(dir, "results.jsonl");
@@ -54,7 +64,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           process.kill(-child.pid!, sig);
         } catch {}
       };
-      let turn: { reply: string; cost?: Usage["cost"] } | undefined;
+      let turn: { reply: string; signal: AbortSignal } | undefined;
       let lastCost: Usage["cost"] | undefined;
       const rpc = peer(child.stdout, child.stdin, {
         notification: (method, params) => {
@@ -65,10 +75,25 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           if (sessionUpdate === "agent_message_chunk" && rest.content?.type === "text" && turn) turn.reply += rest.content.text;
           if (sessionUpdate === "usage_update" && typeof rest.cost?.amount === "number") lastCost = { amount: rest.cost.amount, currency: String(rest.cost.currency ?? "USD") };
         },
-        // shortcut: every agent request is refused, permission requests included, until #35 adds the permission policy.
-        request: (method) => {
-          o.onUpdate({ kind: "agent_request_refused", method });
-          throw new RpcError(-32601, `agentflows does not support ${method} yet`);
+        // Permission requests go to the step's policy; any other request (files, terminals) is refused.
+        request: async (method, params) => {
+          if (method !== "session/request_permission") {
+            o.onUpdate({ kind: "agent_request_refused", method });
+            throw new RpcError(-32601, `agentflows does not support ${method}`);
+          }
+          const options: PermissionOption[] = Array.isArray(params?.options) ? params.options : [];
+          o.onUpdate({ kind: "permission_requested", toolCall: params?.toolCall ?? null, options });
+          // Outside a turn, or once the turn is cancelled, the answer is cancelled, as ACP asks.
+          if (!turn || turn.signal.aborted) return { outcome: { outcome: "cancelled" } };
+          let allowed: boolean;
+          try {
+            allowed = await o.permission(describe(params?.toolCall), turn.signal);
+          } catch {
+            return { outcome: { outcome: "cancelled" } };
+          }
+          const kinds = allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"];
+          const pick = kinds.map((k) => options.find((op) => op.kind === k)).find(Boolean);
+          return { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } };
         },
       });
       child.on("error", (e) => rpc.fail(e));
@@ -110,17 +135,18 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         const session: AgentSession = {
           id: sessionId,
           prompt: async (text, promptSignal) => {
-            turn = { reply: "" };
-            // shortcut: an abort only stops waiting and the runner's close kills the agent, so an aborted turn's tokens are lost, until #35 sends session/cancel and handles late results.
-            let stop = () => {};
-            const aborted = new Promise<never>((_, reject) => {
-              stop = () => reject(new Error(`prompt aborted: ${promptSignal.reason}`));
-              if (promptSignal.aborted) stop();
-              else promptSignal.addEventListener("abort", stop, { once: true });
-            });
+            turn = { reply: "", signal: promptSignal };
+            // An abort asks the agent to stop; the turn still ends with a response, which may carry a late result.
+            const stop = () => {
+              o.onUpdate({ kind: "cancel_sent", reason: promptSignal.reason });
+              rpc.notify("session/cancel", { sessionId });
+            };
             const costBefore = lastCost;
             try {
-              const res = await Promise.race([rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }), aborted]).catch((e) => {
+              const pending = rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+              if (promptSignal.aborted) stop();
+              else promptSignal.addEventListener("abort", stop, { once: true });
+              const res = await pending.catch((e) => {
                 // A failed turn still reports the cost the agent told us about during it.
                 const usage = lastCost !== costBefore ? usageOf(undefined, lastCost) : undefined;
                 throw usage && e instanceof Error ? Object.assign(e, { usage }) : e;

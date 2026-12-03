@@ -1,6 +1,6 @@
 // The runner's agent seam (spec D-v2-4): a backend opens a session, prompts it, reports updates and closes it.
 // The correction loop and the step timeout live here once, for every backend.
-import { Duration, Effect, Option } from "effect";
+import { Duration, Effect } from "effect";
 import type { Usage } from "../model/run.ts";
 
 export type { Usage };
@@ -10,6 +10,13 @@ export type SessionUpdate = { kind: string } & Record<string, unknown>;
 
 /** Why a backend's signal aborted, as `signal.reason`: the run was cancelled, or the step ran out of time. */
 export type AbortReason = "cancel" | "timeout";
+
+/** How a step answers its agent's permission requests (decision 5). */
+export type RuntimeMode = "full-access" | "auto" | "auto-accept-edits" | "approval-required";
+export const RUNTIME_MODES: RuntimeMode[] = ["full-access", "auto", "auto-accept-edits", "approval-required"];
+
+/** A permission request in words a person can judge: the tool call's title and what it would do. */
+export type PermissionRequest = { title: string; text: string; toolKind?: string };
 
 export type OpenSession = {
   runId: string;
@@ -21,8 +28,12 @@ export type OpenSession = {
   options: Record<string, unknown>;
   /** JSON Schema of the result the step accepts, for the backend's submit tool. Absent when the step takes the reply text. */
   outputSchema?: object;
+  /** The node's runtime mode, or the per-user default. */
+  runtimeMode: RuntimeMode;
   /** Receives updates from the moment the session starts opening, so a replayed history is kept too. */
   onUpdate: (update: SessionUpdate) => void;
+  /** Answers one of the agent's permission requests: true allows it. Rejects when the signal aborts first. */
+  permission: (request: PermissionRequest, signal: AbortSignal) => Promise<boolean>;
 };
 
 /** Adds a turn's tokens to the step's; the cost is the latest one reported. */
@@ -42,13 +53,19 @@ export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
 
 export type AgentSession = {
   id: string;
-  /** One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used. A turn that fails may reject with an error carrying `usage`. */
+  /**
+   * One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used.
+   * A turn that fails may reject with an error carrying `usage`. When the signal aborts, the backend asks the agent to stop
+   * and still settles with whatever the turn ended with; the runner bounds that wait by `cancelGrace`.
+   */
   prompt(text: string, signal: AbortSignal): Promise<{ stopReason: string; output?: unknown; reply?: string; usage?: Usage }>;
   close(): Promise<void>;
 };
 
 export type AgentBackend = {
   id: string;
+  /** How long a turn may take to stop after its signal aborts, in milliseconds. */
+  cancelGrace?: number;
   /** The signal aborts with an `AbortReason`. A session that resolves after the abort is closed by the runner. */
   open(o: OpenSession, signal: AbortSignal): Promise<AgentSession>;
 };
@@ -57,7 +74,8 @@ export type AgentBackend = {
 export type DecodeOutput = (output: unknown) => { ok: true; value: unknown } | { ok: false; misfit: string };
 
 const CORRECTIONS = 2;
-const CLOSE_LIMIT = "5 seconds";
+const CLOSE_LIMIT_MS = 5000;
+const CANCEL_GRACE_MS = 10_000;
 
 // Worded as T3's correction prompts, with Flows' tool name.
 const correctionPrompt = (misfit: string | undefined) =>
@@ -65,89 +83,192 @@ const correctionPrompt = (misfit: string | undefined) =>
     ? "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did."
     : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`submit_output\` again with a corrected result.`;
 
+/** The step's clock: fires once after `ms` of running time; time while paused does not count. Pauses nest. */
+function stepClock(ms: number, fire: () => void) {
+  let left = ms;
+  let since = 0;
+  let paused = 0;
+  let done = false;
+  let timer: NodeJS.Timeout | undefined;
+  const arm = () => {
+    since = Date.now();
+    timer = setTimeout(() => ((done = true), fire()), left);
+  };
+  arm();
+  return {
+    pause: () => {
+      if (done || paused++ > 0) return;
+      clearTimeout(timer);
+      left -= Date.now() - since;
+    },
+    resume: () => {
+      if (done || --paused > 0) return;
+      arm();
+    },
+    stop: () => ((done = true), clearTimeout(timer)),
+  };
+}
+
+/** A signal that follows `parent` until `release` is called. */
+function follow(parent: AbortSignal) {
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort(parent.reason);
+  if (parent.aborted) abort();
+  else parent.addEventListener("abort", abort, { once: true });
+  return { signal: ctrl.signal, release: () => parent.removeEventListener("abort", abort) };
+}
+
+type Turn = Awaited<ReturnType<AgentSession["prompt"]>>;
+
 /**
  * Opens a session, prompts the brief, and asks again up to twice until a submitted result decodes.
  * Without `decode` the reply text is the result, as on T3. Only a turn that ended normally counts.
- * The limit covers opening and every prompt; the session is closed on every outcome, within CLOSE_LIMIT.
+ * The limit covers opening and every prompt, and pauses while a permission question is open. When it runs out, the
+ * turn is cancelled and an accepted result that lands within the grace period still completes the step (decision 7).
+ * On a run cancel the turn is cancelled too and waited for, so its result and usage reach the transcript, then discarded.
+ * The session is closed on every outcome, within CLOSE_LIMIT_MS.
  */
 export const runSession = (
   backend: AgentBackend,
-  open: Omit<OpenSession, "onUpdate">,
+  open: Omit<OpenSession, "onUpdate" | "permission">,
   brief: string,
   decode: DecodeOutput | undefined,
   limit: Duration.Input,
-  on: { opened: (sessionId: string) => void; update: (update: SessionUpdate) => void; usage?: (total: Usage) => void },
+  on: {
+    opened: (sessionId: string) => void;
+    update: (update: SessionUpdate) => void;
+    usage?: (total: Usage) => void;
+    /** Asks a person about a permission request; true approves. Rejects when the signal aborts. */
+    ask: (request: PermissionRequest, signal: AbortSignal) => Promise<boolean>;
+  },
 ) =>
-  Effect.suspend(() => {
-    let reason: AbortReason = "cancel";
-    const update = (u: SessionUpdate) => {
-      try {
-        on.update(u);
-      } catch {}
-    };
-    // Effect's own signal aborts on any interruption; this one says which.
-    const withReason = <A>(f: (signal: AbortSignal) => Promise<A>) =>
-      Effect.tryPromise({
-        try: (outer) => {
-          const ctrl = new AbortController();
-          outer.addEventListener("abort", () => ctrl.abort(reason), { once: true });
-          return f(ctrl.signal);
-        },
-        catch: (e) => e,
-      });
-    const close = (s: AgentSession) =>
-      Effect.interruptible(Effect.tryPromise(() => s.close())).pipe(
-        Effect.timeoutOption(CLOSE_LIMIT),
-        Effect.flatMap((closed) => (Option.isNone(closed) ? Effect.fail(new Error(`close took over ${CLOSE_LIMIT}`)) : Effect.void)),
-        Effect.catch((e) => Effect.sync(() => update({ kind: "close_failed", error: String(e) }))),
-      );
-    const work = Effect.scoped(
-      Effect.gen(function* () {
-        const session = yield* Effect.acquireRelease(
-          Effect.interruptible(
-            withReason((signal) =>
-              backend.open({ ...open, onUpdate: update }, signal).then((s) => {
-                if (signal.aborted) void s.close().catch(() => {});
-                return s;
-              }),
-            ),
-          ),
-          close,
-        );
-        on.opened(session.id);
-        let text = brief;
-        let usage: Usage | undefined;
-        for (let correction = 0; ; correction++) {
-          update({ kind: "prompt", text });
-          const turn = yield* withReason((signal) => session.prompt(text, signal)).pipe(
-            Effect.tapError((e) =>
-              Effect.sync(() => {
-                const failed = (e as { usage?: Usage } | undefined)?.usage;
-                if (failed) on.usage?.((usage = addUsage(usage, failed)));
-              }),
-            ),
-          );
-          if (turn.usage) {
-            usage = addUsage(usage, turn.usage);
-            on.usage?.(usage);
-          }
-          if (turn.stopReason !== "end_turn") return yield* Effect.fail(new Error(`the agent's turn was cut short: ${turn.stopReason}`));
-          if (!decode) return { value: turn.reply ?? "", thread: session.id };
-          let misfit: string | undefined;
-          if (turn.output !== undefined) {
-            const decoded = decode(turn.output);
-            if (decoded.ok) return { value: decoded.value, thread: session.id };
-            misfit = decoded.misfit;
-          }
-          if (correction >= CORRECTIONS)
-            return yield* Effect.fail(new Error(misfit === undefined ? "the agent did not return a result: its turn ended with none accepted" : `the agent's result did not fit: ${misfit}`));
-          text = correctionPrompt(misfit);
-        }
-      }),
+  Effect.callback<{ value: unknown; thread: string }, unknown>((resume, interrupted) => {
+    const done = drive(backend, open, brief, decode, limit, on, interrupted);
+    done.then(
+      (v) => resume(Effect.succeed(v)),
+      (e) => resume(Effect.fail(e)),
     );
-    const clock = Effect.sleep(limit).pipe(
-      Effect.andThen(Effect.sync(() => (reason = "timeout"))),
-      Effect.andThen(Effect.fail(new Error(`timed out after ${limit}`))),
-    );
-    return Effect.raceFirst(work, clock);
+    // An interrupted step waits for its cancelled turn and its close.
+    return Effect.promise(() => done.catch(() => {}));
   });
+
+async function drive(
+  backend: AgentBackend,
+  open: Omit<OpenSession, "onUpdate" | "permission">,
+  brief: string,
+  decode: DecodeOutput | undefined,
+  limit: Duration.Input,
+  on: Parameters<typeof runSession>[5],
+  interrupted: AbortSignal,
+) {
+  const update = (u: SessionUpdate) => {
+    try {
+      on.update(u);
+    } catch {}
+  };
+  const stop = new AbortController();
+  const clock = stepClock(Duration.toMillis(limit), () => stop.abort("timeout" satisfies AbortReason));
+  const cancel = () => stop.abort("cancel" satisfies AbortReason);
+  if (interrupted.aborted) cancel();
+  else interrupted.addEventListener("abort", cancel, { once: true });
+  const stopped = new Promise<void>((r) => stop.signal.addEventListener("abort", () => r(), { once: true }));
+  const grace = backend.cancelGrace ?? CANCEL_GRACE_MS;
+  const timedOut = () => new Error(`timed out after ${limit}`);
+  const stopError = () => (stop.signal.reason === "timeout" ? timedOut() : new Error("cancelled"));
+
+  const permission = async (request: PermissionRequest, signal: AbortSignal) => {
+    if (open.runtimeMode !== "approval-required") {
+      update({ kind: "permission_answered", ...request, allowed: true, by: open.runtimeMode });
+      return true;
+    }
+    clock.pause();
+    try {
+      const allowed = await on.ask(request, signal);
+      update({ kind: "permission_answered", ...request, allowed, by: "person" });
+      return allowed;
+    } finally {
+      clock.resume();
+    }
+  };
+
+  /** The turn's outcome; once the step stops, it gets `grace` more to settle. */
+  const settle = (turn: Promise<Turn>) => {
+    let timer: NodeJS.Timeout | undefined;
+    let over = false;
+    const cutoff = stopped.then(
+      () =>
+        new Promise<never>((_, reject) => {
+          if (!over) timer = setTimeout(() => reject(stopError()), grace);
+        }),
+    );
+    return Promise.race([turn, cutoff]).finally(() => ((over = true), clearTimeout(timer)));
+  };
+
+  let session: AgentSession | undefined;
+  try {
+    const opening = follow(stop.signal);
+    const pending = backend.open({ ...open, onUpdate: update, permission }, opening.signal);
+    let isOpen = false;
+    session = await Promise.race([
+      pending.then((s) => ((isOpen = true), s)),
+      stopped.then(() => {
+        if (isOpen) return new Promise<never>(() => {});
+        // A session that opens after the abort is closed when it does.
+        pending.then((s) => s.close()).catch(() => {});
+        throw stopError();
+      }),
+    ]).finally(opening.release);
+    on.opened(session.id);
+    let text = brief;
+    let usage: Usage | undefined;
+    const count = (u: Usage | undefined) => u && on.usage?.((usage = addUsage(usage, u)));
+    for (let correction = 0; ; correction++) {
+      if (stop.signal.aborted) throw stopError();
+      update({ kind: "prompt", text });
+      const prompting = follow(stop.signal);
+      const turn = await settle(session.prompt(text, prompting.signal))
+        .catch((e) => {
+          count((e as { usage?: Usage } | undefined)?.usage);
+          throw stop.signal.aborted ? stopError() : e;
+        })
+        .finally(prompting.release);
+      count(turn.usage);
+      if (stop.signal.reason === "cancel") {
+        update({ kind: "late_result", stopReason: turn.stopReason, discarded: "the run was cancelled" });
+        throw stopError();
+      }
+      if (stop.signal.reason === "timeout") {
+        const decoded = decode && turn.output !== undefined ? decode(turn.output) : undefined;
+        if (decoded?.ok) {
+          update({ kind: "late_result", stopReason: turn.stopReason, accepted: true });
+          return { value: decoded.value, thread: session.id };
+        }
+        update({ kind: "late_result", stopReason: turn.stopReason, discarded: "no accepted result" });
+        throw timedOut();
+      }
+      if (turn.stopReason !== "end_turn") throw new Error(`the agent's turn was cut short: ${turn.stopReason}`);
+      if (!decode) return { value: turn.reply ?? "", thread: session.id };
+      let misfit: string | undefined;
+      if (turn.output !== undefined) {
+        const decoded = decode(turn.output);
+        if (decoded.ok) return { value: decoded.value, thread: session.id };
+        misfit = decoded.misfit;
+      }
+      if (correction >= CORRECTIONS)
+        throw new Error(misfit === undefined ? "the agent did not return a result: its turn ended with none accepted" : `the agent's result did not fit: ${misfit}`);
+      text = correctionPrompt(misfit);
+    }
+  } finally {
+    clock.stop();
+    interrupted.removeEventListener("abort", cancel);
+    if (session) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        session.close(),
+        new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(`close took over ${CLOSE_LIMIT_MS / 1000} seconds`)), CLOSE_LIMIT_MS))),
+      ])
+        .catch((e) => update({ kind: "close_failed", error: String(e instanceof Error ? e.message : e) }))
+        .finally(() => clearTimeout(timer));
+    }
+  }
+}
