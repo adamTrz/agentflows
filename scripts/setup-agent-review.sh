@@ -234,25 +234,42 @@ done
 gh auth status >/dev/null 2>&1 || { warn "gh isn't logged in; run 'gh auth login' and re-run."; exit 1; }
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
-stage "Check which Claude plan the token will use"
-say "The CI token draws on whichever Claude account is logged in here."
-status=$(claude auth status 2>/dev/null || true)
-if [[ "$(jq -r '.loggedIn // false' <<<"$status" 2>/dev/null)" != "true" ]]; then
-  warn "Claude Code isn't logged in. Run 'claude auth login', then re-run this wizard."
-  exit 1
+stage "Choose how CI talks to Claude"
+say "1) Claude Team OAuth token (default): 'claude setup-token' on the account logged in here."
+say "2) API key + custom base URL, e.g. a gateway such as Callstack Apex."
+AUTH_CHOICE=""
+read -r -p "  ${BOLD}Choice [1]:${RESET} " AUTH_CHOICE || true
+if [[ "$AUTH_CHOICE" == 2 ]]; then AUTH=api; else AUTH=oauth; fi
+if [[ "$AUTH" == oauth ]]; then
+  status=$(claude auth status 2>/dev/null || true)
+  if [[ "$(jq -r '.loggedIn // false' <<<"$status" 2>/dev/null)" != "true" ]]; then
+    warn "Claude Code isn't logged in. Run 'claude auth login', then re-run this wizard."
+    exit 1
+  fi
+  say "The token draws on this account:"
+  say "  Account: $(jq -r '.email' <<<"$status")"
+  say "  Plan:    $(jq -r '.subscriptionType' <<<"$status") in $(jq -r '.orgName // "no organization"' <<<"$status")"
+  note "To use a different account, run 'claude auth login' with it first, then re-run."
+  pause "Press Enter to use this account"
+else
+  say "The review will send ANTHROPIC_API_KEY to the base URL you give."
+  pause "Press Enter to continue"
 fi
-say "Account: $(jq -r '.email' <<<"$status")"
-say "Plan:    $(jq -r '.subscriptionType' <<<"$status") in $(jq -r '.orgName // "no organization"' <<<"$status")"
-note "To use a different account, run 'claude auth login' with it first, then re-run."
-pause "Press Enter to use this account"
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
-stage "Generate a one-year Claude Code token"
+if [[ "$AUTH" == oauth ]]; then
+  stage "Generate a one-year Claude Code token"
+  SECRET="CLAUDE_CODE_OAUTH_TOKEN"
+else
+  stage "Enter the gateway's base URL and API key"
+  SECRET="ANTHROPIC_API_KEY"
+fi
 TOKEN=""
+BASE_URL=""
 existing=$(secret_updated "$SECRET")
 if [[ -n "$existing" ]] && ! confirm "$SECRET is already set (updated $existing). Replace it?"; then
   note "Keeping the existing secret."
-else
+elif [[ "$AUTH" == oauth ]]; then
   say "This runs 'claude setup-token'. It opens your browser to approve, then prints a token."
   step "Approve in the browser, then copy the token it prints (it starts with sk-ant-oat)."
   pause "Press Enter to run it"
@@ -262,6 +279,27 @@ else
     [[ "$TOKEN" == sk-ant-oat* ]] && break
     warn "That doesn't start with sk-ant-oat. Copy the whole token and try again."
   done
+else
+  step "Get the base URL and an API key from the gateway's docs or dashboard."
+  while :; do
+    ask BASE_URL "Base URL (https://…, no trailing /v1):"
+    BASE_URL="${BASE_URL%/}"
+    [[ "$BASE_URL" == https://* ]] && break
+    warn "Use the full https:// URL."
+  done
+  ask_secret TOKEN "Paste the API key:"
+  # One tiny request, sent the way Claude Code sends ANTHROPIC_API_KEY (x-api-key), with the
+  # workflow's model: it checks the URL, the key and the model at once.
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$BASE_URL/v1/messages" \
+    -H "x-api-key: $TOKEN" \
+    -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+    -d '{"model":"claude-sonnet-5-5","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}' || true)
+  if [[ "$code" == 200 ]]; then
+    say "${GREEN}✓${RESET} The gateway answered a claude-sonnet-5-5 request (HTTP 200)."
+  else
+    warn "The gateway answered HTTP ${code:-no response}. The review needs the URL, the key and claude-sonnet-5-5 to work."
+    confirm "Store them anyway?" || exit 1
+  fi
 fi
 
 # ── 3 ─────────────────────────────────────────────────────────────────────
@@ -276,7 +314,7 @@ note "without the app the review step fails at its token exchange."
 pause "Press Enter once the app is installed on agentflows"
 
 # ── 4 ─────────────────────────────────────────────────────────────────────
-stage "Store the token as the $SECRET secret"
+stage "Store the credentials as repo secrets"
 if [[ -n "$TOKEN" ]]; then
   before=$(secret_updated "$SECRET")
   set_secret "$SECRET" "$TOKEN"
@@ -290,12 +328,33 @@ if [[ -n "$TOKEN" ]]; then
 else
   say "${GREEN}✓${RESET} Keeping $SECRET (updated $(secret_updated "$SECRET"))."
 fi
-if [[ -n "$(secret_updated ANTHROPIC_API_KEY)" ]]; then
-  warn "ANTHROPIC_API_KEY is also set, and Claude Code prefers it over the token."
-  if confirm "Delete ANTHROPIC_API_KEY so the review runs on the subscription token?"; then
-    gh secret delete ANTHROPIC_API_KEY -R "$REPO" && say "${GREEN}✓${RESET} Deleted ANTHROPIC_API_KEY."
+current_url=$(gh variable get ANTHROPIC_BASE_URL -R "$REPO" 2>/dev/null || true)
+if [[ "$AUTH" == api ]]; then
+  if [[ -n "$BASE_URL" ]]; then
+    set_var ANTHROPIC_BASE_URL "$BASE_URL"
+    current_url=$(gh variable get ANTHROPIC_BASE_URL -R "$REPO" 2>/dev/null || true)
+  fi
+  if [[ -n "$current_url" ]]; then
+    say "${GREEN}✓${RESET} gh variable get shows ANTHROPIC_BASE_URL = $current_url."
   else
-    SKIPPED+=("ANTHROPIC_API_KEY still set: reviews bill the API key, not the subscription")
+    warn "ANTHROPIC_BASE_URL isn't set, so the key goes to api.anthropic.com."
+  fi
+else
+  if [[ -n "$(secret_updated ANTHROPIC_API_KEY)" ]]; then
+    warn "ANTHROPIC_API_KEY is also set, and Claude Code prefers it over the token."
+    if confirm "Delete ANTHROPIC_API_KEY so the review runs on the subscription token?"; then
+      gh secret delete ANTHROPIC_API_KEY -R "$REPO" && say "${GREEN}✓${RESET} Deleted ANTHROPIC_API_KEY."
+    else
+      SKIPPED+=("ANTHROPIC_API_KEY still set: reviews use the API key, not the subscription")
+    fi
+  fi
+  if [[ -n "$current_url" ]]; then
+    warn "The repo variable ANTHROPIC_BASE_URL ($current_url) would send the OAuth token to that gateway."
+    if confirm "Delete the ANTHROPIC_BASE_URL variable?"; then
+      gh variable delete ANTHROPIC_BASE_URL -R "$REPO" && say "${GREEN}✓${RESET} Deleted ANTHROPIC_BASE_URL."
+    else
+      SKIPPED+=("ANTHROPIC_BASE_URL variable still set: the OAuth token goes to $current_url")
+    fi
   fi
 fi
 
@@ -330,17 +389,22 @@ else
 fi
 
 # ── 6 ─────────────────────────────────────────────────────────────────────
-stage "Remind yourself to rotate the token"
-due=$(date -v+11m +%Y-%m-%d 2>/dev/null || date -d '+11 months' +%Y-%m-%d)
-say "The token from 'claude setup-token' lasts a year. Rotate it by $due: re-run this wizard."
-if [[ "$(uname)" == "Darwin" ]] && confirm "Add a Reminders item for $due?"; then
-  if add_reminder "$due" "Rotate $SECRET on $REPO: run scripts/setup-agent-review.sh"; then
-    say "${GREEN}✓${RESET} Reminder added for $due."
+stage "Remind yourself to rotate the credential"
+if [[ "$AUTH" == oauth ]]; then
+  due=$(date -v+11m +%Y-%m-%d 2>/dev/null || date -d '+11 months' +%Y-%m-%d)
+  say "The token from 'claude setup-token' lasts a year. Rotate it by $due: re-run this wizard."
+  if [[ "$(uname)" == "Darwin" ]] && confirm "Add a Reminders item for $due?"; then
+    if add_reminder "$due" "Rotate $SECRET on $REPO: run scripts/setup-agent-review.sh"; then
+      say "${GREEN}✓${RESET} Reminder added for $due."
+    else
+      SKIPPED+=("Rotation reminder: Reminders refused the item; add one for $due by hand")
+    fi
   else
-    SKIPPED+=("Rotation reminder: Reminders refused the item; add one for $due by hand")
+    SKIPPED+=("Rotation reminder: put 'rotate $SECRET' in your calendar for $due")
   fi
 else
-  SKIPPED+=("Rotation reminder: put 'rotate $SECRET' in your calendar for $due")
+  say "API keys follow the gateway's own expiry policy, so there's no fixed date to set."
+  note "When the key changes, re-run this wizard and choose option 2."
 fi
 
 # ── 7 ─────────────────────────────────────────────────────────────────────
