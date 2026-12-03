@@ -395,9 +395,14 @@ test("a run cancel sends session/cancel; a late result, after a cancelled or a l
   }
 });
 
+// The step's clock starts at its slot, so it also covers opening the session (spawning the fake and its MCP server, over
+// 300 ms on a CI runner). These turns wait for the cancel, so a limit well above the open time costs only itself.
+const TURN_TIMEOUT = "2 seconds";
+
 test("on a timeout, an accepted result inside the grace period completes the step, after a cancelled or a late end_turn", async () => {
   for (const stopReason of ["cancelled", "end_turn"]) {
-    const { detail, step, transcript, log } = await runOneStep({ name: "late", turns: [{ waitForCancel: true, submit: [DONE], usage: LATE_USAGE, stopReason }] }, { timeout: "300 millis" });
+    const { detail, step, transcript, log, prompts } = await runOneStep({ name: "late", turns: [{ waitForCancel: true, submit: [DONE], usage: LATE_USAGE, stopReason }] }, { timeout: TURN_TIMEOUT });
+    assert.equal(prompts.length, 1, "the limit ran out during the turn, not while the session opened");
     assert.equal(detail.run.status, "completed", `${stopReason}: ${step.detail}`);
     assert.deepEqual((step.result as { value: unknown }).value, DONE);
     assert.ok(log.some((l) => l.cancel === step.threadId));
@@ -409,10 +414,12 @@ test("on a timeout, an accepted result inside the grace period completes the ste
 test("on a timeout, a turn that stops without an accepted result, or does not stop within the grace period, fails as timed out", async () => {
   for (const turn of [{ waitForCancel: true as const }, { waitForCancel: true as const, submit: [{ exit: "nope", message: "x" }] }, { waitForCancel: "ignore-cancel" as const }]) {
     const started = Date.now();
-    const { step } = await runOneStep({ name: "slow", turns: [turn] }, { timeout: "300 millis" });
+    const { step, prompts } = await runOneStep({ name: "slow", turns: [turn] }, { timeout: TURN_TIMEOUT });
+    assert.equal(prompts.length, 1, "the limit ran out during the turn, not while the session opened");
     assert.equal(step.status, "failed");
-    assert.match(String(step.detail), /timed out after 300 millis/, JSON.stringify(turn));
-    if (turn.waitForCancel === "ignore-cancel") assert.ok(Date.now() - started >= 1800, "waited out the grace period");
+    assert.match(String(step.detail), /timed out after 2 seconds/, JSON.stringify(turn));
+    // The limit, then the fake backend's 1500 ms grace.
+    if (turn.waitForCancel === "ignore-cancel") assert.ok(Date.now() - started >= 3500, "waited out the grace period");
   }
 });
 
