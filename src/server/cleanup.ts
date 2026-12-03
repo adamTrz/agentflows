@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { defaultHome } from "../home.ts";
 import { dirname, join } from "node:path";
 
-export const worktreesRoot = () => process.env.AGENTFLOWS_WORKTREES ?? join(homedir(), ".agentflows", "worktrees");
+// shortcut: worktrees stay in ~/.agentflows/worktrees even with --root, because T3-run workflows only see T3's env; pass the folder into the compiled workflow if a custom root needs its own.
+export const worktreesRoot = () => process.env.AGENTFLOWS_WORKTREES ?? join(defaultHome(), "worktrees");
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const sh = (cmd: string, ...args: string[]) => {
@@ -37,8 +38,16 @@ export function stopServersIn(worktree: string): number[] {
 }
 
 const DAY = 86_400_000;
-const touchedWithin = (dir: string, days: number) =>
-  sh("find", dir, "(", "-name", "node_modules", "-o", "-name", ".git", ")", "-prune", "-o", "-type", "f", "-mtime", `-${days}`, "-print", "-quit").trim() !== "";
+// In Node, not find: GNU and BSD find round -mtime/-mmin differently, so the same worktree counted as used on one and idle on the other.
+function touchedSince(dir: string, cutoff: number): boolean {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === ".git") continue;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory() ? touchedSince(path, cutoff) : entry.isFile() && statSync(path).mtimeMs > cutoff) return true;
+  }
+  return false;
+}
+const touchedWithin = (dir: string, days: number) => touchedSince(dir, Date.now() - days * DAY);
 
 /**
  * Frees disk from flow worktrees. Idle 7 days and clean: worktree removed, its branch too when it holds no commit

@@ -1,18 +1,17 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { answerQuestion } from "./runner/host.ts";
-import { readUserConfig } from "./runner/config.ts";
 import { runSim, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
+import { openHome, packageDir, resolveHome, runtimeModeOf } from "./home.ts";
 
-const root = resolve(import.meta.dirname, "..");
 const USAGE = `agentflows <command>
 
   check [flow]                    structural validation, readiness and T3 models for one or all flows
@@ -26,15 +25,21 @@ const USAGE = `agentflows <command>
                                   a changed flow has open T3 runs, which installing would retire, unless --force
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
 
+--root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
+~/.agentflows). check, compile, sim, run and serve use it; install and wait talk to the running server,
+which uses the folder it was started with. A new data folder starts with the example flows.
+
 Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
-AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;
+AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
-const library = () => loadLibrary(join(root, "flows"));
+let opened: ReturnType<typeof openHome> | undefined;
+const home = () => (opened ??= openHome(resolveHome(values.root)));
+const library = () => loadLibrary(home().flowsDir);
 const server = `http://127.0.0.1:${values.port ?? 4747}`;
 
 try {
@@ -64,7 +69,7 @@ try {
         if (replacesChanged(installed, out.hash) && !values.force) {
           const t3Cli = process.env.AGENTFLOWS_T3_CLI?.split(" ") ?? null;
           const t3 = t3Command(t3Cli);
-          const adapter = t3Runs({ cli: t3, connected: () => true, runInputs: () => new Map(), logDir: join(root, ".runs", "t3") });
+          const adapter = t3Runs({ cli: t3, connected: () => true, runInputs: () => new Map(), logDir: join(home().runsDir, "t3") });
           const list = async () => (await adapter.list()).runs.map((r) => ({ ...r, source: "t3" as const }));
           const reachable = t3Cli ? () => t3(["workflow", "list", "--json"]).then(() => true, () => false) : undefined;
           await refuseOverOpenRuns(lib.get(rest[0])!, { reachable, list: t3Cli ? list : async () => [] }, "run again with --force");
@@ -76,28 +81,27 @@ try {
     }
     case "sim": {
       const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
-      const scriptFile = join(root, "sims", `${rest[0]}.sim.json`);
+      const scriptFile = join(packageDir, "sims", `${rest[0]}.sim.json`);
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
-      const runsDir = join(root, ".runs");
-      mkdirSync(runsDir, { recursive: true });
+      const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      const detail = await simulate(rest[0], library(), input, script, runsDir, runId);
+      const detail = await simulate(rest[0], library(), input, script, runsDir, runId, runtimeModeOf(home()));
       console.log(JSON.stringify(detail.run, null, 2));
       break;
     }
     case "run": {
-      const detail = await runSim(values.runs ?? join(root, ".runs"), rest[0], readUserConfig(join(root, "config.json")));
+      const detail = await runSim(values.runs ?? home().runsDir, rest[0]);
       console.log(`${detail.run.runId} ${detail.run.status}${detail.run.detail ? `: ${detail.run.detail}` : ""}`);
       break;
     }
     case "answer":
-      answerQuestion(join(root, ".runs"), rest[0], rest[1], rest[2], rest[3]);
+      answerQuestion(home().runsDir, rest[0], rest[1], rest[2], rest[3]);
       break;
     case "serve": {
       const port = Number(values.port ?? 4747);
       startServer({
-        root,
+        home: home(),
         port,
         workflowsDir: process.env.T3CODE_WORKFLOWS ?? null,
         t3Cli: process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null,

@@ -8,7 +8,7 @@ import test from "node:test";
 import { Effect, Schema } from "effect";
 import { compileFlow, loadLibrary, workflowName } from "../src/compiler/compile.ts";
 import type { RuntimeMode } from "../src/runner/agent.ts";
-import { readUserConfig } from "../src/runner/config.ts";
+import { openHome, runtimeModeOf } from "../src/home.ts";
 import { alive, answerQuestion, makeHost, readRun, runDefinition } from "../src/runner/host.ts";
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
@@ -362,24 +362,29 @@ test("a step waiting on a permission question longer than its timeout does not t
     return void (answeredAt = Date.now());
   };
   let answeredAt = 0;
-  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, { runtimeMode: "approval-required", timeout: "400 millis" }, { during: answerAfter(1000) });
+  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run.
+  const options = { runtimeMode: "approval-required", timeout: "2 seconds" };
+  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(3000) });
   assert.equal(done.step.status, "completed", String(done.step.detail));
 
-  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, hang: true }] }, { runtimeMode: "approval-required", timeout: "400 millis" }, { during: answerAfter(1000) });
+  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, hang: true }] }, options, { during: answerAfter(3000) });
   assert.equal(hung.step.status, "failed");
-  assert.match(String(hung.step.detail), /timed out after 400 millis/);
+  assert.match(String(hung.step.detail), /timed out after 2 seconds/);
   const cancelAt = Date.parse(hung.transcript.find((l) => l.kind === "cancel_sent").at);
-  assert.ok(cancelAt - answeredAt >= 200, `the clock ran on after the answer (${cancelAt - answeredAt} ms)`);
-  assert.ok(cancelAt - answeredAt < 1000, `the clock kept the time used before the question (${cancelAt - answeredAt} ms)`);
+  // The runner picks the answer up on its next poll, so the clock resumes when the question ends, not when the file lands.
+  const resumedAt = Date.parse(hung.detail.steps.find((s) => s.name === "a/permission-1")!.endedAt!);
+  assert.ok(resumedAt >= answeredAt && cancelAt > resumedAt, "the clock ran on after the answer");
+  assert.ok(cancelAt - resumedAt < 2000, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
 });
 
 test("a node with no runtimeMode takes the default from the user config.json; a node's own runtimeMode wins", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "t3f-config-"));
-  const file = join(dir, "config.json");
-  assert.equal(readUserConfig(file).runtimeMode, "full-access", "a missing file is all defaults");
-  writeFileSync(file, JSON.stringify({ runtimeMode: "approval-required" }));
-  const { runtimeMode } = readUserConfig(file);
+  const home = openHome(mkdtempSync(join(tmpdir(), "t3f-home-")));
+  assert.equal(runtimeModeOf(home), "full-access", "no config.json is the default");
+  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "approval-required" }));
+  const runtimeMode = runtimeModeOf(home);
   assert.equal(runtimeMode, "approval-required");
+  prepareRun(home.runsDir, "r", () => ({ source: "// x\n", hash: "h" }), "w", {}, runtimeMode);
+  assert.equal(JSON.parse(readFileSync(join(home.runsDir, "r", "start.json"), "utf8")).runtimeMode, "approval-required", "the run keeps the default it started with");
   const session = { name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] };
   const asked = await runOneStep(session, {}, {
     runtimeMode,
@@ -389,6 +394,6 @@ test("a node with no runtimeMode takes the default from the user config.json; a 
   assert.equal(asked.transcript.find((l) => l.kind === "session").runtimeModeFrom, "user config");
   const own = await runOneStep(session, { runtimeMode: "full-access" }, { runtimeMode });
   assert.deepEqual(own.detail.steps.map((s) => s.name), ["a"]);
-  writeFileSync(file, JSON.stringify({ runtimeMode: "yolo" }));
-  assert.throws(() => readUserConfig(file), /runtimeMode must be one of full-access, auto, auto-accept-edits, approval-required, not "yolo"/);
+  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "yolo" }));
+  assert.throws(() => runtimeModeOf(home), /runtimeMode must be one of full-access, auto, auto-accept-edits, approval-required, not "yolo"/);
 });

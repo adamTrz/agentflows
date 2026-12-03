@@ -7,11 +7,12 @@ import { join } from "node:path";
 import test from "node:test";
 
 const repo = new URL("..", import.meta.url).pathname;
+const home = mkdtempSync(join(tmpdir(), "flows-home-"));
 
 /** Runs `agentflows <args>` with the fake T3 CLI, which lists an open run of investigate-and-decide. */
 const cli = (args: string[], env: Record<string, string> = {}) =>
   new Promise<{ code: number; out: string }>((done) =>
-    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args], { env: { ...process.env, AGENTFLOWS_T3_CLI: `${process.execPath} ${join(repo, "test", "fake-t3.ts")}`, ...env } }, (err, stdout, stderr) =>
+    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args], { env: { ...process.env, AGENTFLOWS_HOME: home, AGENTFLOWS_T3_CLI: `${process.execPath} ${join(repo, "test", "fake-t3.ts")}`, ...env } }, (err, stdout, stderr) =>
       done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
     ),
   );

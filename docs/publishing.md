@@ -1,17 +1,17 @@
 # Publishing Flows
 
-Proposal, not implemented. Facts checked 2026-12-01.
+Proposal. Facts checked 2026-12-01. Sections 0 and 2 are implemented (`src/home.ts`, `tsconfig.build.json`); the rest is not.
 
-Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the name `agentflows`, and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions and the data folder location below.
+Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the name `agentflows`, and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions.
 
 ## 0. Blocker before any channel
 
-`src/cli.ts:11` sets `root` to the package folder, and the server writes `flows/`, `.runs/` and `.settings.json` under it (`src/server/server.ts:144-151`, `:375`). Installed globally, that is inside `node_modules`, possibly read-only and wiped on upgrade. Split it:
+Implemented in `src/home.ts`. Before, the CLI set `root` to the package folder and the server wrote `flows/`, `.runs/` and `.settings.json` under it. Installed globally, that is inside `node_modules`, possibly read-only and wiped on upgrade. The split:
 
-- **Package assets** (read-only): `web/dist`, `src/runtime/interpreter.ts` (read as text by `src/compiler/compile.ts:7`), example flows and sims.
-- **User data folder** (writable): one folder for everything the app writes: `config.json`, `agents.json`, flows, `runs/` and `worktrees/`. Default `~/.agentflows` (unconfirmed; the macOS-native `~/Library/Application Support/agentflows` is harder to find from a terminal). Override with `--root`, then `AGENTFLOWS_HOME`. This is the settable root from v2 decision 11. The current `~/.agentflows/worktrees` moves under it.
+- **Package assets** (read-only): `web/dist`, `src/runtime/interpreter.ts` and `src/runtime/runner-shell.js` (read as text by `src/compiler/compile.ts`, so `build:js` copies them into `dist`), example flows and sims.
+- **User data folder** (writable): `config.json`, `flows/` and `runs/`. Default `~/.agentflows` (confirmed by Adam 2026-12-01). Override with `--root`, then `AGENTFLOWS_HOME`; both expand a leading `~`. This is the settable root from v2 decision 11. The exception is worktrees: they stay at `~/.agentflows/worktrees` (or `AGENTFLOWS_WORKTREES`) whatever the root; see the `shortcut:` in `src/server/cleanup.ts`.
 
-`projectSuggestions` only scans `~/Documents/GitHub` (`server.ts:383`); read it from config instead.
+Project suggestions come from `projectDirs` in `config.json` (default `~/Documents/GitHub`).
 
 ## 1. Install channels
 
@@ -23,20 +23,20 @@ Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning 
 | Single binary (Node SEA) | low, no Node | high (per OS builds, signing) | Later |
 | `curl \| sh` | low | medium, trust cost | No |
 
-- **npm.** Node refuses to strip types from `.ts` files under `node_modules` ([Node TypeScript docs](https://nodejs.org/api/typescript.html)), so the package must ship compiled JS. `tsc` (already a devDependency) can emit it with `rewriteRelativeImportExtensions`; no new dependency. `web/dist` (1.9 MB) must be prebuilt and shipped. `engines` says `>=26`; Node 26 is now the latest LTS ([Node releases](https://nodejs.org/en/about/previous-releases)), so this is acceptable, but `node:sqlite` and type stripping also exist on 24, so test whether `>=24` works before narrowing the audience. Untested.
+- **npm.** Node refuses to strip types from `.ts` files under `node_modules` ([Node TypeScript docs](https://nodejs.org/api/typescript.html)), so the package must ship compiled JS. `tsc` (already a devDependency) can emit it with `rewriteRelativeImportExtensions`; no new dependency. `web/dist` (1.9 MB) must be prebuilt and shipped. `engines` says `>=26`; Node 26 is now the latest LTS ([Node releases](https://nodejs.org/en/about/previous-releases)), so this is acceptable, but `node:sqlite` and type stripping also exist on 24, so `>=24` could widen the audience: on Node 24.13 the tests passed and a served sim ran, with an experimental SQLite warning. Kept at `>=26` for now.
 - **Homebrew core** requires 75 stars (225 when self-submitted), a repo older than 30 days and stable tagged releases ([Acceptance Policy](https://docs.brew.sh/Package-Acceptance-Policy), [Acceptable Formulae](https://docs.brew.sh/Acceptable-Formulae)). A tap has no gate; its formula can `depends_on "node"` and install the npm tarball.
 - **SEA.** `node --build-sea` exists since 25.5, ESM entry supported, assets via `node:sea`, still "Active development"; macOS needs at least ad hoc `codesign` ([SEA docs](https://nodejs.org/api/single-executable-applications.html)). Asset reads would replace `readFileSync` of `web/dist`. **Bun compile** gained `node:sqlite` only in 1.4 ([Bun 1.4](https://bun.com/blog/bun-v1.4)). Skip both until Node-free installs are asked for.
 
 ## 2. Package contents
 
 ```json
-"bin": { "<name>": "dist/cli.js" },
-"files": ["dist", "web/dist", "flows", "sims"],
+"bin": { "agentflows": "dist/src/cli.js" },
+"files": ["dist", "web/dist", "flows", "sims", "scripts/notifier.applescript"],
 "engines": { "node": ">=26" },
 "repository": { "type": "git", "url": "git+https://github.com/<owner>/<repo>.git" }
 ```
 
-Drop `"private": true`. `files` is an allowlist, so `research/` (5.1 GB), `.runs/`, `.sandbox/`, `.settings.json`, `node_modules`, `test/`, `docs/` and `scripts/` stay out by construction. Ship `flows/` as examples that `init` copies into the user root, and `sims/` so the simulator works on first run with no agent installed. Check with `npm pack --dry-run`. `effect` is the only runtime dependency.
+The emit keeps the `src/` level because the server imports `web/src/outputs.ts`. Drop `"private": true`. `files` is an allowlist, so `research/` (5.1 GB), `.runs/`, `.sandbox/`, `.settings.json`, `node_modules`, `test/`, `docs/` and `scripts/` stay out by construction. Ship `flows/` as examples that `init` copies into the user root, and `sims/` so the simulator works on first run with no agent installed. Check with `npm pack --dry-run`. `effect` is the only runtime dependency.
 
 ## 3. Versioning and releases
 
@@ -75,10 +75,14 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 
 ## 6. Release plan
 
-1. Code (needs approval): split root (section 0), compile step, `files`/`bin`, `init`, rename. Owner decides name and minimum Node.
-2. **Owner**: create the public GitHub repo, add a LICENSE (owner's choice), set `repository.url`.
-3. **Owner**: create or log into an npm account; reserve the name with a first `0.1.0` publish (trusted publishing setup may need the package to exist first; not verified).
-4. **Owner**: on npmjs.com, add the trusted publisher (owner, repo, `release.yml`).
-5. Add release-please and `release.yml`; merge the first release PR to publish `0.2.0` from CI.
-6. Smoke test on a clean machine: `npx agentflows init`, `serve`, a sim run.
+1. Done: split root (section 0), compile step, `files`/`bin`, rename. `init` waits for the per-project config plan.
+2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
+3. **Owner**: create or log into an npm account with 2FA; reserve the name with a first `0.1.0` publish. The trusted publisher needs the package to exist first (`npm help trust`).
+4. **Owner**: add the trusted publisher (`npm trust github agentflows --repo adamTrz/agentflows --file release.yml --allow-publish`) and allow GitHub Actions to create pull requests.
+5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the first release PR to publish from CI. PRs are squash merged and the PR title is the commit subject, so titles are conventional commits; the `pr-title` CI job checks it.
+6. Smoke test on a clean machine: `npx agentflows serve` and a sim run (`init` once it exists).
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
+
+`scripts/release-setup.sh` walks the owner through steps 3 and 4 and opens the first release PR. It tags the `0.1.0` commit `v0.1.0`, since that version is published by hand. Delete the script after the first CI release.
+
+If the publish job fails after release-please has tagged (red verify, npm outage), running the workflow again gives `release_created=false` and publishes nothing. Use "Re-run failed jobs" on the original run instead.
