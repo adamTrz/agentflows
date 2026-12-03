@@ -43,6 +43,8 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
 | `root` | `AGENTFLOWS_HOME` | serve's default (`~/.agentflows`) |
 | `project` | | the session's repo |
 
+A relative `root` or `project` in `config.json` is relative to this folder.
+
 `scripts/copilot-canvas-check.sh` writes this file and walks through the in-app checks.
 
 ## Limits
@@ -51,5 +53,8 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
   agents only. When #27 adds real-agent starts, `startRun` (and `cancel`, if it gets its own endpoint) in
   `httpClient` in `lib.mjs` change; the actions do not.
 - One serve per port serves every session. It starts in the folder of the first session that needs it, so a
-  session in another repo sees that repo's project flows, and `edit_flow` to `project` saves there.
+  session in another repo still sees the first repo's project flows, and `edit_flow` to `project` saves into
+  that first repo.
+- `config.json` is read once, on the extension's first use. After editing it, reload extensions (ask the agent
+  to, or `/clear`).
 - No zero-setup fallback is needed: without the extension, open `http://127.0.0.1:4747` in the app's Browser canvas.

@@ -198,8 +198,9 @@ finish() {
 # the whole file before the first prompt, so an edit mid-run can't break it.
 # ──────────────────────────────────────────────────────────────────────────
 
-# Issue #46 manual checklist: the agentflows canvas in the GitHub Copilot app. Each check is recorded as
-# pass, fail or skip in .sandbox/copilot-canvas-check.md, with the prototype answers it gives.
+# Issue #46 manual checklist: the agentflows canvas in the GitHub Copilot app. Each check is appended as pass,
+# fail or skip to .sandbox/copilot-canvas-check.md the moment it is answered, under a heading per run, so an
+# early stop keeps what was recorded and a re-run adds to it.
 # Run from the repo root: scripts/copilot-canvas-check.sh
 
 REPO=$(git rev-parse --show-toplevel)
@@ -207,11 +208,19 @@ ENV_FILE="$REPO/.sandbox/copilot-canvas-check.env"
 RESULTS_FILE="$REPO/.sandbox/copilot-canvas-check.md"
 EXT_DIR="$REPO/.github/extensions/agentflows"
 APP="/Applications/GitHub Copilot.app"
-PORT=4747
+# Not 4747: an everyday serve there uses another data folder, and the Q3 check must see this run's journal.
+PORT=4787
 BASE="http://127.0.0.1:$PORT"
-RESULTS=()
+DATA="$REPO/.sandbox/home"
 
-# record "Check" asks pass/fail/skip plus an optional note, and keeps it for the results file.
+# start_results appends this run's heading and table header (and the file's title, the first time).
+start_results() {
+  [[ -s "$RESULTS_FILE" ]] || printf '# Copilot canvas check (#46)\n' > "$RESULTS_FILE"
+  printf '\n## %s, app %s\n\n| Check | Result | Note |\n| --- | --- | --- |\n' "$(date '+%Y-%m-%d %H:%M')" \
+    "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo 'not found')" >> "$RESULTS_FILE"
+}
+
+# record "Check" asks pass/fail/skip plus an optional note, and appends the row to the results file at once.
 record() {
   local check="$1" verdict="" why=""
   while [[ ! "$verdict" =~ ^(pass|fail|skip)$ ]]; do
@@ -219,7 +228,7 @@ record() {
     read -r verdict || verdict=skip
   done
   read -e -r -p "  Note (what you saw; Enter for none): " why || true
-  RESULTS+=("| $check | $verdict | ${why//|/\\|} |")
+  printf '| %s | %s | %s |\n' "$check" "$verdict" "${why//|/\\|}" >> "$RESULTS_FILE"
 }
 
 # run_status ID prints a run's status from the running serve, or nothing.
@@ -232,6 +241,7 @@ TOTAL_STAGES=8
 mkdir -p "$REPO/.sandbox"
 
 banner "agentflows canvas in the Copilot app (#46)"
+start_results
 
 stage "The Copilot app"
 if [[ -d "$APP" ]]; then
@@ -253,13 +263,21 @@ NODE26=$(bash -lc 'source ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 26 2>/dev/n
 note "Found: ${NODE26:-no node on PATH}"
 ask AGENTFLOWS_NODE "Path to a Node 26 binary (Enter uses the one found):" || true
 [[ -n "${AGENTFLOWS_NODE:-}" ]] || AGENTFLOWS_NODE="$NODE26"
-say "Using node: $AGENTFLOWS_NODE ($("$AGENTFLOWS_NODE" --version 2>/dev/null || echo 'not runnable'))"
+if ! "$AGENTFLOWS_NODE" --version >/dev/null 2>&1; then
+  warn "No runnable node at '${AGENTFLOWS_NODE}'. Install Node 26 (nvm install 26) and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 26 found; stopped" >> "$RESULTS_FILE"
+  exit 1
+fi
+say "Using node: $AGENTFLOWS_NODE ($("$AGENTFLOWS_NODE" --version))"
 write_env AGENTFLOWS_NODE "$AGENTFLOWS_NODE"
-if [[ -f "$EXT_DIR/config.json" ]] && ! confirm "Replace the existing $EXT_DIR/config.json?"; then
+if [[ -f "$EXT_DIR/config.json" ]] && ! confirm "Replace the existing $EXT_DIR/config.json (port $PORT, data $DATA)?"; then
   note "kept $EXT_DIR/config.json"
+  PORT=$("$AGENTFLOWS_NODE" -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).port ?? 4747) } catch { console.log(4747) }' "$EXT_DIR/config.json")
+  BASE="http://127.0.0.1:$PORT"
+  warn "Using its port, $PORT. If its root is not $DATA, the Q3 check in stage 5 will say the journal is elsewhere."
 else
   "$AGENTFLOWS_NODE" -e 'const [node, cli, port, root, file] = process.argv.slice(1); require("fs").writeFileSync(file, JSON.stringify({ cli: [node, cli], port: Number(port), root }, null, 2) + "\n")' \
-    "$AGENTFLOWS_NODE" "$REPO/src/cli.ts" "$PORT" "$REPO/.sandbox/home" "$EXT_DIR/config.json"
+    "$AGENTFLOWS_NODE" "$REPO/src/cli.ts" "$PORT" "$DATA" "$EXT_DIR/config.json"
   printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$EXT_DIR/config.json"
 fi
 [[ -d "$REPO/web/dist" ]] || { say "Building the canvas pages (npm run build:web)…"; (cd "$REPO" && PATH="$(dirname "$AGENTFLOWS_NODE"):$PATH" npm run --silent build:web) || warn "build:web failed; the canvas will say so"; }
@@ -278,10 +296,18 @@ step "Expect an extension named agentflows with a canvas Agentflows. If it faile
 record "Extension loads and declares the Agentflows canvas"
 
 stage "Open the canvas on a serve that is already running (Q1)"
-if serve_up; then say "agentflows serve is already up on $BASE."
-else
+if serve_up; then
+  warn "A serve is already up on $BASE, and this wizard did not start it. Its data folder may not be $DATA."
+  if confirm "Stop it (pkill -f 'serve --port $PORT') and start a fresh one on $DATA?"; then
+    pkill -f "serve --port $PORT" || true
+    for _ in $(seq 10); do serve_up || break; sleep 1; done
+  else
+    note "Kept it. Stage 5 checks where the run's journal lands."
+  fi
+fi
+if ! serve_up; then
   say "Starting agentflows serve on $BASE first, so open() has a running server to reuse."
-  (cd "$REPO" && nohup "$AGENTFLOWS_NODE" src/cli.ts serve --port "$PORT" --root "$REPO/.sandbox/home" > "$REPO/.sandbox/copilot-canvas-serve.log" 2>&1 &)
+  (cd "$REPO" && nohup "$AGENTFLOWS_NODE" src/cli.ts serve --port "$PORT" --root "$DATA" > "$REPO/.sandbox/copilot-canvas-serve.log" 2>&1 &)
   for _ in $(seq 30); do serve_up && break; sleep 1; done
   serve_up && say "serve is up." || warn "serve did not come up; see .sandbox/copilot-canvas-serve.log"
 fi
@@ -294,13 +320,18 @@ record "Canvas renders a 127.0.0.1 http URL"
 stage "Launch a sim flow from the chat (Q3)"
 step "In the chat, ask: \"Use the agentflows canvas to launch the morning-digest flow, then open its run.\""
 step "Expect the agent to call launch_flow and the canvas to show the run's graph."
-ask RUN_ID "Run id the agent reported (starts sim-morning-digest-):"
-write_env RUN_ID "$RUN_ID"
+# Asked fresh every run (not kept in the .env), so a previous run's id cannot pass this check.
+RUN_ID=""
+read -e -r -p "  Run id the agent reported (starts sim-morning-digest-): " RUN_ID || true
 status=$(run_status "$RUN_ID" || true)
-if [[ -n "$status" ]]; then
-  printf '  %s✓%s serve knows run %s, status %s\n' "$GREEN" "$RESET" "$RUN_ID" "$status"
-  [[ -f "$REPO/.sandbox/home/runs/$RUN_ID/run.json" ]] && note "its journal is .sandbox/home/runs/$RUN_ID/run.json: it runs on the agentflows runner, not in the chat."
-else warn "serve has no run $RUN_ID"; fi
+if [[ -z "$RUN_ID" || -z "$status" ]]; then
+  warn "serve on $BASE has no run '${RUN_ID}'. Record launch_flow as fail, and Q3 as fail or skip."
+elif [[ -f "$DATA/runs/$RUN_ID/run.json" ]]; then
+  printf '  %s✓%s run %s (status %s) journals to %s: it runs on the agentflows runner, not in the chat.\n' "$GREEN" "$RESET" "$RUN_ID" "$status" "$DATA/runs/$RUN_ID/run.json"
+else
+  warn "serve knows run $RUN_ID (status $status), but its journal is not under $DATA/runs."
+  warn "The serve on $BASE uses another data folder, so this cannot confirm Q3. Record Q3 as skip, or re-run the wizard and let it start a fresh serve."
+fi
 record "Agent launches a sim flow through launch_flow"
 record "Q3: the run is on the agentflows runner (journal in .sandbox/home/runs), not the Copilot session's agent"
 
@@ -318,13 +349,11 @@ step "In T3 Code, start a GitHub Copilot thread on $REPO and ask: \"List the can
 step "Expect none, or an error, unless the ACP client renders canvases. Skip if you don't use Copilot in T3."
 record "Q2: canvases show up for sessions started over ACP"
 
-stage "Save the results"
-{
-  printf '# Copilot canvas check (#46)\n\n%s, app %s\n\n| Check | Result | Note |\n| --- | --- | --- |\n' "$(date '+%Y-%m-%d %H:%M')" "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo 'not found')"
-  printf '%s\n' "${RESULTS[@]}"
-} > "$RESULTS_FILE"
-printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$RESULTS_FILE"
-say "Paste it into the PR (or a comment on #46). serve keeps running; stop it with: pkill -f 'cli.ts serve --port $PORT'"
+stage "Record the results on #46"
+say "Every answer is already in $RESULTS_FILE (this run is the last section)."
+say "Post it on the issue; #46 closes once the results are there:"
+note "  gh issue comment 46 --body-file $RESULTS_FILE"
+say "serve keeps running; stop it with: pkill -f 'serve --port $PORT'"
 pause
 
 finish

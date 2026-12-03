@@ -5,7 +5,7 @@
 import { spawn as spawnChild } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 /** An action failure the agent can act on; extension.mjs turns it into a CanvasError. */
 export class ActionError extends Error {
@@ -29,14 +29,23 @@ export function readConfig(dir, env = process.env) {
     } catch (e) {
       throw new ActionError("bad_config", `${file} is not valid JSON: ${e.message}`);
     }
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new ActionError("bad_config", `${file} must hold one JSON object, like {"cli": [...], "port": 4747}.`);
+    for (const key of ["root", "project"])
+      if (saved[key] != null && (typeof saved[key] !== "string" || !saved[key].trim())) throw new ActionError("bad_config", `${file}: "${key}" must be a folder path.`);
   }
-  const command = (v) => {
-    if (Array.isArray(v)) return v.map(String);
+  // A relative folder in config.json is relative to the extension, not to whichever session starts serve.
+  const folder = (v) => (v ? (isAbsolute(v) ? v : resolve(dir, v)) : null);
+  const command = (v, from) => {
+    if (Array.isArray(v)) {
+      if (!v.length || v.some((p) => typeof p !== "string" || !p)) throw new ActionError("bad_config", `${from} must list the command and its arguments as non-empty strings, like ["/path/node", "/path/cli.ts"].`);
+      return v;
+    }
     if (typeof v !== "string" || !v.trim()) return null;
     if (!v.trim().startsWith("[")) return v.trim().split(/\s+/);
     try {
-      return JSON.parse(v).map(String);
+      return command(JSON.parse(v), from);
     } catch (e) {
+      if (e instanceof ActionError) throw e;
       throw new ActionError("bad_config", `AGENTFLOWS_CLI starts with [ but is not a JSON array: ${e.message}`);
     }
   };
@@ -44,9 +53,9 @@ export function readConfig(dir, env = process.env) {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new ActionError("bad_config", `The agentflows port must be a number from 1 to 65535, not ${JSON.stringify(env.AGENTFLOWS_PORT ?? saved.port)}.`);
   return {
     port,
-    cli: command(env.AGENTFLOWS_CLI) ?? command(saved.cli) ?? ["agentflows"],
-    root: env.AGENTFLOWS_HOME ?? saved.root ?? null,
-    project: saved.project ?? null,
+    cli: command(env.AGENTFLOWS_CLI, "AGENTFLOWS_CLI") ?? command(saved.cli, `${file}: "cli"`) ?? ["agentflows"],
+    root: env.AGENTFLOWS_HOME || folder(saved.root),
+    project: folder(saved.project),
   };
 }
 
@@ -58,7 +67,9 @@ async function isServe(base, fetchImpl) {
     const body = await res.json();
     return body && typeof body === "object" && "workflowsDir" in body && "projects" in body ? "serve" : "other";
   } catch (e) {
-    // Nothing listening is a refused connection; a non-JSON answer is something else on the port.
+    // Nothing listening is a refused connection; a non-JSON answer is something else on the port; no answer in
+    // time is a hung or busy process, which a second serve could not bind past either.
+    if (e?.name === "TimeoutError" || e?.name === "AbortError") return "busy";
     return e instanceof SyntaxError ? "other" : "none";
   }
 }
@@ -71,6 +82,7 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
   const url = `http://127.0.0.1:${config.port}`;
   const found = await isServe(url, fetchImpl);
   if (found === "serve") return { url, started: false };
+  if (found === "busy") throw new ActionError("port_busy", `Something on port ${config.port} accepts connections but did not answer within 2s. If it is a stuck agentflows serve, stop it and try again; or set another port in config.json or AGENTFLOWS_PORT.`);
   if (found === "other") throw new ActionError("port_taken", `Port ${config.port} is in use by something that is not agentflows serve. Stop it, or set another port in config.json or AGENTFLOWS_PORT.`);
   const [bin, ...pre] = config.cli;
   const args = [...pre, "serve", "--port", String(config.port), ...(config.root ? ["--root", config.root] : []), ...(config.project ? ["--project", config.project] : [])];
@@ -93,7 +105,14 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
   }
   // Another window may have started serve at the same moment; ours then exits on the taken port.
   if ((await isServe(url, fetchImpl)) === "serve") return { url, started: false };
-  if (!failed) child.kill();
+  // Detached, the child leads its own process group: signal the group, so a wrapper's real serve goes too.
+  if (!failed) {
+    try {
+      process.kill(-child.pid);
+    } catch {
+      child.kill();
+    }
+  }
   throw new ActionError("serve_failed", `Could not start agentflows serve with \`${[bin, ...args].join(" ")}\`${failed ? `: ${failed.message}` : ` within ${waitMs / 1000}s`}. See ${log}. Set the command in config.json ("cli") or AGENTFLOWS_CLI.`);
 }
 
@@ -112,7 +131,7 @@ export function httpClient(base, fetchImpl = fetch) {
       throw new ActionError("bad_response", `agentflows answered ${method} ${path} with something that is not JSON (status ${res.status}).`);
     }
     if (!res.ok) {
-      const issues = Array.isArray(data.issues) && data.issues.length ? ` ${data.issues.map((i) => `${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`).join("; ")}` : "";
+      const issues = Array.isArray(data.issues) && data.issues.length ? ` ${data.issues.map((i) => i.message).join("; ")}` : "";
       throw new ActionError(res.status === 404 ? "not_found" : "rejected", `${data.error ?? `agentflows answered ${res.status}`}${issues}`);
     }
     return data;
@@ -155,6 +174,11 @@ const summarizeFlow = (flow, source) => ({
   description: flow.description ?? null,
   inputs: (flow.inputs ?? []).map((i) => ({ id: i.id, required: i.required === true, default: i.default ?? null, description: i.description ?? null })),
 });
+
+const FLOW_ID = /^[a-z0-9-]+$/;
+const checkFlowId = (id) => {
+  if (typeof id !== "string" || !FLOW_ID.test(id)) throw new ActionError("bad_input", `The flow id ${JSON.stringify(id ?? null)} is not allowed: flow ids use lowercase letters, digits and dashes.`);
+};
 
 const flowSchema = { type: "object", description: "A whole flow in the agentflows/v1 format, as list_flows returns it with flowId.", required: ["id"] };
 
@@ -272,7 +296,7 @@ export function makeActions(connect) {
           flow = (await client.listFlows()).flows.find((f) => f.id === id);
           if (!flow) throw new ActionError("not_found", `No flow "${id}".`);
         }
-        if (typeof flow.id !== "string") throw new ActionError("bad_input", "The flow needs an id.");
+        checkFlowId(flow.id);
         const { issues } = await client.readiness(flow);
         return { flowId: flow.id, ready: issues.length === 0, issues };
       },
@@ -284,6 +308,7 @@ export function makeActions(connect) {
       run: async (input, cwd) => {
         const { client, base } = await connect(cwd);
         if (!input?.flow || typeof input.flow.id !== "string") throw new ActionError("bad_input", "Give the whole flow, with its id.");
+        checkFlowId(input.flow.id);
         if (input.to !== "personal" && input.to !== "project") throw new ActionError("bad_input", 'Say where to save it: to "personal" or "project".');
         const out = await client.saveFlow(input.flow, input.to);
         return { flowId: input.flow.id, file: out.file, source: out.source, issues: out.issues ?? [], canvasUrl: canvasUrl(base, { flowId: input.flow.id }) };

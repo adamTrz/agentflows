@@ -13,7 +13,13 @@ const repo = new URL("..", import.meta.url).pathname;
 const extDir = join(repo, ".github", "extensions", "agentflows");
 const standIn = [process.execPath, join(repo, "test", "fake-agentflows.ts")];
 const started: number[] = [];
-after(() => started.forEach((pid) => process.kill(pid)));
+after(() =>
+  started.forEach((pid) => {
+    try {
+      process.kill(pid);
+    } catch {}
+  }),
+);
 
 const freePort = () =>
   new Promise<number>((done) => {
@@ -124,7 +130,41 @@ test("validate_flow checks a saved flow by id or a draft, and edit_flow saves wh
   assert.equal(put.path, "/api/flows/demo?to=personal");
   assert.equal(put.body.name, "Demo 2");
   await assert.rejects(action(actions, "edit_flow").run({ flow, to: "elsewhere" }), /Say where to save it/);
-  await assert.rejects(action(actions, "edit_flow").run({ flow: { id: "demo" }, to: "project" }), /The flow is malformed; not saved\. missing at nodes: nodes is required/);
+  // serve only routes lowercase ids; anything else would come back as a bare "not found".
+  await assert.rejects(action(actions, "edit_flow").run({ flow: { ...flow, id: "My-Flow" }, to: "personal" }), /flow ids use lowercase letters, digits and dashes/);
+  await assert.rejects(action(actions, "validate_flow").run({ flow: { id: "My Flow", nodes: [] } }), /flow ids use lowercase letters, digits and dashes/);
+  await assert.rejects(action(actions, "edit_flow").run({ flow: { id: "demo" }, to: "project" }), /The flow is malformed; not saved\. nodes is required$/);
+});
+
+test("overlapping first actions in one extension share one serve start", async () => {
+  const logFile = join(mkdtempSync(join(tmpdir(), "flows-copilot-")), "log.jsonl");
+  process.env.FAKE_AGENTFLOWS_LOG = logFile;
+  const connect = makeConnector({ port: await freePort(), cli: standIn, root: null, project: null });
+  const both = await Promise.all([connect(), connect()]);
+  both.forEach((s) => s.pid && started.push(s.pid));
+  assert.equal(both[0].url, both[1].url);
+  assert.equal(lines(logFile).filter((l) => l.started).length, 1);
+});
+
+test("two extension processes starting serve at once both end up on the one that got the port", async () => {
+  const config: Config = { port: await freePort(), cli: standIn, root: null, project: null };
+  const both = await Promise.all([makeConnector(config)(), makeConnector(config)()]);
+  both.forEach((s) => s.pid && started.push(s.pid));
+  assert.deepEqual(both.map((s) => s.url), [`http://127.0.0.1:${config.port}`, `http://127.0.0.1:${config.port}`]);
+  assert.ok(both.some((s) => s.started));
+});
+
+test("a port that accepts connections but never answers is reported as busy, not started over", async () => {
+  const hung: Server = createServer(() => {});
+  await new Promise<void>((r) => hung.listen(0, "127.0.0.1", r));
+  const port = (hung.address() as AddressInfo).port;
+  const spawn = (() => assert.fail("must not start serve on a busy port")) as any;
+  try {
+    await assert.rejects(ensureServe({ port, cli: standIn, root: null, project: null }, { spawn }), (e: ActionError) => e.code === "port_busy" && /did not answer within 2s/.test(e.message));
+  } finally {
+    hung.closeAllConnections();
+    hung.close();
+  }
 });
 
 test("config: env wins over config.json, which wins over the defaults", () => {
@@ -136,6 +176,19 @@ test("config: env wins over config.json, which wins over the defaults", () => {
   assert.deepEqual(readConfig(dir, { AGENTFLOWS_CLI: '["/a b/node", "cli.ts"]' }).cli, ["/a b/node", "cli.ts"]);
   assert.throws(() => readConfig(dir, { AGENTFLOWS_PORT: "abc" }), /port must be a number/);
   assert.throws(() => readConfig(dir, { AGENTFLOWS_CLI: "[nope" }), (e: ActionError) => e.code === "bad_config" && /not a JSON array/.test(e.message));
+  assert.throws(() => readConfig(dir, { AGENTFLOWS_CLI: "[]" }), /must list the command/);
+  for (const [bad, message] of [
+    ["null", /must hold one JSON object/],
+    ["[1]", /must hold one JSON object/],
+    ['{"cli": []}', /"cli" must list the command/],
+    ['{"cli": ["node", 3]}', /"cli" must list the command/],
+    ['{"root": 5}', /"root" must be a folder path/],
+  ] as const) {
+    writeFileSync(join(dir, "config.json"), bad);
+    assert.throws(() => readConfig(dir, {}), (e: ActionError) => e.code === "bad_config" && message.test(e.message), bad);
+  }
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ root: "data", project: "/abs" }));
+  assert.deepEqual(readConfig(dir, {}), { port: 4747, cli: ["agentflows"], root: join(dir, "data"), project: "/abs" });
   writeFileSync(join(dir, "config.json"), "{ nope");
   assert.throws(() => readConfig(dir, {}), /config\.json is not valid JSON/);
 });
