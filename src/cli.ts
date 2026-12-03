@@ -10,10 +10,16 @@ import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
+import { init, lineAsker } from "./init.ts";
 import { checkProject, findProject, flowLayers, openHome, resolveHome, simScriptFile } from "./home.ts";
 
 const USAGE = `agentflows <command>
 
+  init [--yes] [--tickets <kind>[=<url>]] [--code <url>]   set up the repo you run it in as a project: writes
+                                  .agentflows/project.json (ticket tracker kind none, azure or github, and
+                                  repo link) from the git remote and gh or az on PATH, asking only what it
+                                  cannot tell, and adds the repo to the known projects. Run again, it shows
+                                  the current values and a blank answer keeps each. --yes, or CI set, asks nothing
   check [flow]                    structural validation, readiness and T3 models for one or all flows, with
                                   where each comes from: built-in, personal or project
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
@@ -29,7 +35,7 @@ const USAGE = `agentflows <command>
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
-~/.agentflows). check, compile, sim, run and serve use it; install and wait talk to the running server,
+~/.agentflows). init, check, compile, sim, run and serve use it; install and wait talk to the running server,
 which uses the folder it was started with.
 
 --project <folder> is the repo to use. Without it, serve, check, compile, install and sim use the git
@@ -43,7 +49,7 @@ AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -55,6 +61,22 @@ const server = `http://127.0.0.1:${values.port ?? 4747}`;
 
 try {
   switch (command) {
+    case "init": {
+      const ci = !!process.env.CI && !["0", "false"].includes(process.env.CI);
+      let asker: ReturnType<typeof lineAsker> | undefined;
+      try {
+        await init({
+          cwd: values.project ? checkProject(resolve(values.project), home()) : process.cwd(),
+          home: home(),
+          flags: { yes: values.yes || ci, tickets: values.tickets, code: values.code },
+          ask: (question, current) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, current),
+          log: (line) => console.log(line),
+        });
+      } finally {
+        asker?.close();
+      }
+      break;
+    }
     case "check": {
       const lib = library();
       const caches = join(t3Home(), "caches");

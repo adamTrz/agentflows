@@ -1,5 +1,6 @@
 // Where agentflows reads its own files (the package, read-only) and writes the user's (one data folder),
 // and which repo is the active project. All config reads and writes go through here.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -118,6 +119,19 @@ export function withoutCredentials(url: string) {
   } catch {
     return url;
   }
+}
+
+// The folder's origin remote as an https page, or null.
+const remotes = new Map<string, string | null>();
+export function originOf(folder: string) {
+  if (!remotes.has(folder)) {
+    let origin: string | null = null;
+    try {
+      origin = execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {}
+    remotes.set(folder, origin && withoutCredentials(origin.replace(/^git@ssh\.dev\.azure\.com:v3\/([^/]+)\/([^/]+)\//, "https://dev.azure.com/$1/$2/_git/").replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, "")));
+  }
+  return remotes.get(folder) ?? null;
 }
 
 /** Writes `.agentflows/project.json`, creating the folder; returns the file written. Links lose any credentials. */

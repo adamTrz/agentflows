@@ -13,7 +13,7 @@ import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSou
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
-import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
+import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { simRuns } from "./sim-runs.ts";
@@ -130,19 +130,6 @@ export function ticketOf(input: Record<string, unknown>, tracker?: Tracker) {
 
 
 export const prNumber = (pr: string) => /\/pull\/(\d+)/.exec(pr)?.[1] ?? /^#?(\d+)$/.exec(pr.trim())?.[1] ?? null;
-
-// The folder's origin remote as an https page, or null.
-const remotes = new Map<string, string | null>();
-function originOf(folder: string) {
-  if (!remotes.has(folder)) {
-    let origin: string | null = null;
-    try {
-      origin = execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    } catch {}
-    remotes.set(folder, origin && withoutCredentials(origin.replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, "")));
-  }
-  return remotes.get(folder) ?? null;
-}
 
 // The PR's web page: the link given, or the number on the project's origin remote.
 export function prOf(input: Record<string, unknown>, folder: string | null) {
