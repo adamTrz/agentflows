@@ -54,7 +54,7 @@ const kindOf = (answer: string) => {
   const kind = answer.trim().toLowerCase();
   return (KINDS as readonly string[]).includes(kind) ? (kind as Tracker["kind"]) : fail(`Unknown ticket tracker "${answer}". Pick one of ${KINDS.join(", ")}.`);
 };
-const httpsLink = (url: string, what: string) => (!url || /^https:\/\/[^\s/]+/.test(url) ? url : fail(`The ${what} must be an https link: ${url}`));
+const httpsLink = (url: string, what: string) => (!url || /^https:\/\/[^\s/]+/.test(url) ? url : fail(`The ${what} must be an https link (https://...).`));
 const show = (p: Partial<ProjectDefaults>) => `  tickets: ${p.tickets ? `${p.tickets.kind}${p.tickets.url ? ` ${p.tickets.url}` : ""}` : "(none)"}\n  code:    ${p.code?.url || "(none)"}`;
 
 /** Writes the project file for the repo at or above `cwd` and registers the repo in the data folder `dataDir`, which is created only once every answer is valid. Flags win; with `yes`, nothing is asked. */

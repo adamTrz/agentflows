@@ -203,3 +203,15 @@ test("CI that says false, in any case, still asks; CI true says what it chose", 
   const chose = await cli([], fixture("https://gitlab.com/g/r.git"), data, { env: { CI: "1" } });
   assert.match(chose.out, /Cannot tell the ticket tracker from https:\/\/gitlab\.com\/g\/r; using none\./);
 });
+
+test("a link with no scheme and a token is refused, and the token is not printed", async () => {
+  const root = fixture();
+  const data = join(temp("home"), "data");
+  for (const args of [["--code", "user:tok@github.com/o/r"], ["--tickets", "github=user:tok@github.com/o/r"]]) {
+    const { code, out } = await cli(["--yes", ...args], root, data);
+    assert.equal(code, 1);
+    assert.match(out, /must be an https link/);
+    assert.doesNotMatch(out, /tok/);
+  }
+  assert.equal(existsSync(join(root, ".agentflows")), false);
+});
