@@ -314,9 +314,25 @@ open_url "https://github.com/apps/claude/installations/new"
 step "Pick the adamTrz account. If it's already installed, choose Configure instead."
 step "Repository access: Only select repositories → agentflows."
 step "Click Install (or Save)."
-note "gh can't list app installations, so stage 7's test review is what checks this:"
-note "without the app the review step fails at its token exchange."
 pause "Press Enter once the app is installed on agentflows"
+# /user/installations only answers tokens that belong to a GitHub App. gh's own login usually
+# isn't one, so on a 403 fall back to Adam reading the installed-apps page.
+if slugs=$(gh api /user/installations --jq '.installations[].app_slug' 2>/dev/null); then
+  if grep -qx claude <<<"$slugs"; then
+    say "${GREEN}✓${RESET} gh api /user/installations lists the claude app."
+  else
+    warn "gh api /user/installations doesn't list the claude app. Check the install, then re-run this stage."
+    SKIPPED+=("Claude GitHub App: not listed by gh api /user/installations")
+  fi
+else
+  note "gh's token can't list app installations (GitHub answers 403), so check by eye:"
+  open_url "https://github.com/settings/installations"
+  if confirm "Does 'Claude' appear there with access to agentflows?"; then
+    say "${GREEN}✓${RESET} Claude GitHub App confirmed on the installed-apps page."
+  else
+    SKIPPED+=("Claude GitHub App: not confirmed; install it from https://github.com/apps/claude")
+  fi
+fi
 
 # ── 4 ─────────────────────────────────────────────────────────────────────
 stage "Store the key and pick the reviewer"
@@ -344,7 +360,8 @@ fi
 stage "Optional: require resolved conversations before merging"
 say "Branch protection on main can block merging while any review thread is unresolved."
 note "Admins can still bypass it from the merge button."
-protection=$(gh api "repos/$REPO/branches/main/protection" 2>/dev/null || true)
+# On a 404 ("Branch not protected") gh still prints the error body, so go by the exit status.
+protection=$(gh api "repos/$REPO/branches/main/protection" 2>/dev/null) || protection=""
 if [[ -z "$protection" ]]; then
   if confirm "main has no branch protection. Add a rule that only requires resolved conversations?"; then
     gh api -X PUT "repos/$REPO/branches/main/protection" --input - >/dev/null <<'JSON'
@@ -363,7 +380,7 @@ elif [[ "$(jq -r '.required_conversation_resolution.enabled' <<<"$protection")" 
     SKIPPED+=("Branch protection: conversation resolution not required (optional)")
   fi
 fi
-enabled=$(gh api "repos/$REPO/branches/main/protection" --jq '.required_conversation_resolution.enabled' 2>/dev/null || true)
+enabled=$(gh api "repos/$REPO/branches/main/protection" --jq '.required_conversation_resolution.enabled' 2>/dev/null) || enabled=""
 if [[ "$enabled" == "true" ]]; then
   say "${GREEN}✓${RESET} main requires resolved conversations before merging."
 else
@@ -392,37 +409,54 @@ fi
 # ── 7 ─────────────────────────────────────────────────────────────────────
 stage "Test the review on a real PR"
 say "This adds agent-needs-review to a PR, waits for the run and checks the result."
-note "The workflow runs from the PR's own branch, so it works before the workflow is on main."
-pr=$(gh pr view --json number --jq .number 2>/dev/null || true)
-if confirm "Run a test review now?"; then
-  PR_NUMBER="$pr"
-  [[ -n "$pr" ]] && note "This branch's PR is #$pr. Press Enter to use it."
-  ask PR_NUMBER "PR number:"
-  [[ -z "${PR_NUMBER:-}" ]] && PR_NUMBER="$pr"
-  started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  # Remove first so re-adding fires a fresh labeled event.
-  gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/agent-needs-review" >/dev/null 2>&1 || true
-  gh api "repos/$REPO/issues/$PR_NUMBER/labels" -f "labels[]=agent-needs-review" >/dev/null
-  say "Labelled #$PR_NUMBER. Waiting for the run to start…"
-  run_id=""
-  for _ in $(seq 1 30); do
-    run_id=$(gh run list -R "$REPO" --workflow "$WORKFLOW" --event pull_request --created ">=$started" \
-      --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)
-    [[ -n "$run_id" ]] && break
-    sleep 4
-  done
-  if [[ -z "$run_id" ]]; then
-    SKIPPED+=("Test review: no run started within 2 minutes; check https://github.com/$REPO/actions")
+note "The review action only runs when .github/workflows/$WORKFLOW matches main's copy, so the"
+note "first live review works only after the workflow PR is merged, on a PR that doesn't edit it."
+# On a 404, gh still prints the error body, so go by the exit status.
+main_blob=$(gh api "repos/$REPO/contents/.github/workflows/$WORKFLOW?ref=main" --jq .sha 2>/dev/null) || main_blob=""
+local_blob=$(git hash-object ".github/workflows/$WORKFLOW" 2>/dev/null || true)
+if [[ -z "$main_blob" ]]; then
+  warn "$WORKFLOW isn't on main yet, so a test review would only be skipped."
+  SKIPPED+=("Test review: after merge, re-run this wizard, or label a PR that doesn't touch $WORKFLOW")
+elif [[ "$main_blob" != "$local_blob" ]]; then
+  warn "Your checkout's $WORKFLOW differs from main's. Pull main first, then re-run this stage."
+  SKIPPED+=("Test review: checkout's $WORKFLOW differs from main's")
+elif confirm "Run a test review now?"; then
+  ask PR_NUMBER "Number of an open PR that doesn't edit $WORKFLOW:"
+  if ! files=$(gh pr diff "$PR_NUMBER" -R "$REPO" --name-only 2>/dev/null); then
+    warn "gh can't read PR #$PR_NUMBER on $REPO."
+    SKIPPED+=("Test review: PR #$PR_NUMBER not found")
+  elif grep -qx ".github/workflows/$WORKFLOW" <<<"$files"; then
+    warn "#$PR_NUMBER edits $WORKFLOW, so the action would skip it. Pick another PR."
+    SKIPPED+=("Test review: chosen PR edits $WORKFLOW")
   else
-    gh run watch "$run_id" -R "$REPO" --interval 15 >/dev/null 2>&1 || true
-    labels=$(gh pr view "$PR_NUMBER" -R "$REPO" --json labels --jq '[.labels[].name] | join(", ")')
-    say "Run: https://github.com/$REPO/actions/runs/$run_id"
-    say "Labels on #$PR_NUMBER now: $labels"
-    if [[ "$labels" == *agent-changes-requested* || "$labels" == *agent-reviewed* ]]; then
-      say "${GREEN}✓${RESET} The review ran end to end, so the app and the secret work."
+    started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    # Remove first so re-adding fires a fresh labeled event.
+    gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/agent-needs-review" >/dev/null 2>&1 || true
+    gh api "repos/$REPO/issues/$PR_NUMBER/labels" -f "labels[]=agent-needs-review" >/dev/null
+    say "Labelled #$PR_NUMBER. Waiting for the run to start…"
+    run_id=""
+    for _ in $(seq 1 30); do
+      run_id=$(gh run list -R "$REPO" --workflow "$WORKFLOW" --event pull_request --created ">=$started" \
+        --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)
+      [[ -n "$run_id" ]] && break
+      sleep 4
+    done
+    if [[ -z "$run_id" ]]; then
+      SKIPPED+=("Test review: no run started within 2 minutes; check https://github.com/$REPO/actions")
     else
-      warn "The review didn't finish cleanly. The failure comment on #$PR_NUMBER links the log."
-      SKIPPED+=("Test review: failed; see https://github.com/$REPO/actions/runs/$run_id")
+      gh run watch "$run_id" -R "$REPO" --interval 15 >/dev/null 2>&1 || true
+      labels=$(gh pr view "$PR_NUMBER" -R "$REPO" --json labels --jq '[.labels[].name] | join(", ")')
+      say "Run: https://github.com/$REPO/actions/runs/$run_id"
+      say "Labels on #$PR_NUMBER now: $labels"
+      if [[ "$labels" == *agent-changes-requested* || "$labels" == *agent-reviewed* ]]; then
+        say "${GREEN}✓${RESET} The review ran end to end, so the app and the secret work."
+      elif [[ "$labels" == *agent-needs-review* ]]; then
+        warn "The review action skipped the run. The comment on #$PR_NUMBER says why."
+        SKIPPED+=("Test review: skipped; see https://github.com/$REPO/actions/runs/$run_id")
+      else
+        warn "The review didn't finish cleanly. The comment on #$PR_NUMBER links the log."
+        SKIPPED+=("Test review: failed; see https://github.com/$REPO/actions/runs/$run_id")
+      fi
     fi
   fi
 else

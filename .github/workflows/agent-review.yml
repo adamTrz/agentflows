@@ -3,7 +3,10 @@
 #
 # Labels: agent-needs-review -> agent-reviewing -> agent-changes-requested (findings)
 #                                                 or agent-reviewed (none)
-#         ready-for-human when the round cap is hit, auth is missing, or the run fails.
+#         ready-for-human when round 3 leaves findings, a request comes after the cap,
+#         auth is missing, or the run fails.
+#         A skipped run puts agent-needs-review back. claude-code-action skips when this file
+#         differs from main's copy, so a PR that edits it can't be agent-reviewed.
 #
 # Reviewer: the repo variable REVIEW_PROVIDER picks it.
 #   apex (default, also when unset): Callstack Apex through its Anthropic-compatible gateway,
@@ -36,6 +39,7 @@ jobs:
       pull-requests: write
       issues: write
       id-token: write
+      actions: read # the gate reads this run's creation time
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -44,7 +48,20 @@ jobs:
       MAX_ROUNDS: "3"
       MARKER_AUTHOR: github-actions[bot]
       PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
-      REVIEW_MODEL: ${{ vars.REVIEW_PROVIDER == 'claude' && 'claude-sonnet-5-5' || 'callstack/Apex' }}
+      APEX_URL: https://api.callstack.ai
+      APEX_MODEL: callstack/Apex
+      CLAUDE_MODEL: claude-sonnet-5-5
+      # Shared by the gate and finish steps (eval "$LABEL_LIB"). It lives here rather than in a
+      # repo script because a script would come from the PR head, which main's copy doesn't vouch for.
+      LABEL_LIB: |
+        # set_state LABEL makes LABEL the PR's only agent state label.
+        # It also clears ready-for-human, so a re-requested review starts from one clean state.
+        set_state() {
+          for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge ready-for-human; do
+            [ "$label" = "$1" ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" >/dev/null 2>&1 || true
+          done
+          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$1" >/dev/null
+        }
     steps:
       - name: Claim the PR, apply the round cap and the no-new-commits skip
         id: gate
@@ -53,19 +70,24 @@ jobs:
           HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: |
           set -euo pipefail
-          set_state() {
-            # Also clears ready-for-human, so a re-requested review starts from one clean state.
-            for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge ready-for-human; do
-              [ "$label" = "$1" ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" >/dev/null 2>&1 || true
-            done
-            gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$1" >/dev/null
-          }
+          eval "$LABEL_LIB"
           set_state agent-reviewing
 
+          # The one place the provider is decided. Non-secret settings for the review step go to
+          # GITHUB_ENV; the two secrets stay in that step's own env.
           case "$PROVIDER" in
-            apex) secret=APEX_API_KEY; has_auth=$HAS_APEX_KEY ;;
-            claude) secret=CLAUDE_CODE_OAUTH_TOKEN; has_auth=$HAS_CLAUDE_TOKEN ;;
-            *) secret=""; has_auth=false ;;
+            apex)
+              secret=APEX_API_KEY; has_auth=$HAS_APEX_KEY; model=$APEX_MODEL
+              {
+                echo "ANTHROPIC_BASE_URL=$APEX_URL"
+                echo "ANTHROPIC_MODEL=$APEX_MODEL"
+                # Subagents and background calls would otherwise ask the gateway for Claude model ids.
+                for tier in OPUS SONNET HAIKU; do echo "ANTHROPIC_DEFAULT_${tier}_MODEL=$APEX_MODEL"; done
+                echo "CLAUDE_CODE_SUBAGENT_MODEL=$APEX_MODEL"
+                echo "CLAUDE_CODE_ATTRIBUTION_HEADER=0"
+              } >> "$GITHUB_ENV" ;;
+            claude) secret=CLAUDE_CODE_OAUTH_TOKEN; has_auth=$HAS_CLAUDE_TOKEN; model=$CLAUDE_MODEL ;;
+            *) secret=""; has_auth=false; model="" ;;
           esac
           if [ "$has_auth" != "true" ]; then
             if [ -n "$secret" ]; then why="REVIEW_PROVIDER is \`$PROVIDER\`, but the repo has no \`$secret\` secret"
@@ -76,17 +98,24 @@ jobs:
             exit 0
           fi
 
-          # Each finished round leaves a summary comment carrying <!-- agent-review round=N sha=SHA -->.
+          # Each finished round leaves a summary comment carrying
+          # <!-- agent-review round=N sha=SHA label=LABEL -->, LABEL being the outcome it set.
           # Only comments by the workflow's own bot count, so nobody else can fake a round.
-          shas=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
-            --jq ".[] | select(.user.login == \"$MARKER_AUTHOR\") | .body
-                  | capture(\"<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40}) -->\") | .sha")
-          rounds=$(printf '%s' "$shas" | grep -c . || true)
-          last_sha=$(printf '%s\n' "$shas" | tail -n 1)
+          # One line per round: "<comment time> <sha> <label>".
+          # shellcheck disable=SC2016 # $m is a jq variable
+          markers=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '
+            .[] | select(.user.login == env.MARKER_AUTHOR)
+            | (.body | capture("<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})(?: label=(?<label>[a-z-]+))? -->")) as $m
+            | "\(.created_at) \($m.sha) \($m.label // "agent-changes-requested")"')
+          rounds=$(printf '%s' "$markers" | grep -c . || true)
+          read -r last_at last_sha last_label <<<"$(printf '%s\n' "$markers" | tail -n 1)" || true
+          requested_at=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
 
-          if [ -n "$last_sha" ] && [ "$last_sha" = "$HEAD_SHA" ]; then
-            gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: no commits since the last review of \`${HEAD_SHA:0:7}\`, so the replies stand as the answer. Marked \`agent-reviewed\`."
-            set_state agent-reviewed
+          if [ -n "${last_sha:-}" ] && [ "$last_sha" = "$HEAD_SHA" ] && [[ "$last_at" > "$requested_at" ]]; then
+            # This request queued behind the round that has since reviewed this commit: that
+            # round answered it, so keep its outcome rather than reading it as "only replied".
+            gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: round $rounds reviewed \`${HEAD_SHA:0:7}\` after this request was made, so its result stands. Kept \`$last_label\`."
+            set_state "$last_label"
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -98,15 +127,23 @@ jobs:
             exit 0
           fi
 
+          if [ -n "${last_sha:-}" ] && [ "$last_sha" = "$HEAD_SHA" ]; then
+            gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: no commits since the last review of \`${HEAD_SHA:0:7}\`, so the replies stand as the answer. Marked \`agent-reviewed\`."
+            set_state agent-reviewed
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           {
             echo "run=true"
             echo "round=$((rounds + 1))"
-            echo "last_sha=$last_sha"
+            echo "last_sha=${last_sha:-}"
+            echo "model=$model"
           } >> "$GITHUB_OUTPUT"
 
       - name: Check out the PR head
         if: steps.gate.outputs.run == 'true'
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
@@ -138,23 +175,16 @@ jobs:
         id: claude
         if: steps.gate.outputs.run == 'true'
         timeout-minutes: 30
-        uses: anthropics/claude-code-action@v1
-        # Apex path: Claude Code talks to the gateway with ANTHROPIC_AUTH_TOKEN (Authorization: Bearer).
-        # The action spawns Claude Code with this step's env, and every value below is empty on the claude path.
-        # ANTHROPIC_API_KEY is only there because the action refuses to start without an API key or an
-        # OAuth token. Claude Code then also sends it as x-api-key, the same key. It goes through env, never
-        # the anthropic_api_key input: the action sends that input to api.anthropic.com to classify comments.
+        uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
+        # Apex path: the gate put the gateway URL and model names in GITHUB_ENV, and Claude Code talks to
+        # the gateway with ANTHROPIC_AUTH_TOKEN (Authorization: Bearer). The action spawns Claude Code with
+        # this step's env. ANTHROPIC_API_KEY is only there because the action refuses to start without an
+        # API key or an OAuth token; Claude Code then also sends it as x-api-key, the same key. It goes
+        # through env, never the anthropic_api_key input: the action sends that input to api.anthropic.com
+        # to classify comments. Both are empty on the claude path.
         env:
-          ANTHROPIC_BASE_URL: ${{ env.PROVIDER == 'apex' && 'https://api.callstack.ai' || '' }}
           ANTHROPIC_AUTH_TOKEN: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
           ANTHROPIC_API_KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
-          ANTHROPIC_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
-          # Subagents and background calls would otherwise ask the gateway for Claude model ids.
-          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
-          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
-          CLAUDE_CODE_SUBAGENT_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
-          CLAUDE_CODE_ATTRIBUTION_HEADER: ${{ env.PROVIDER == 'apex' && '0' || '' }}
         with:
           claude_code_oauth_token: ${{ env.PROVIDER == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
@@ -176,7 +206,7 @@ jobs:
 
             Return structured output: `findings` is the number of findings you reported, inline or summary-only. `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then the one-line totals from the skill.
           claude_args: |
-            --model ${{ env.REVIEW_MODEL }}
+            --model ${{ steps.gate.outputs.model }}
             --max-turns 60
             --permission-mode default
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Agent,Task,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
@@ -187,30 +217,40 @@ jobs:
         if: always() && steps.gate.outputs.run != 'false'
         env:
           OUTCOME: ${{ steps.claude.outcome }}
+          # Empty when the action returned before running Claude, e.g. its workflow-validation skip.
+          CONCLUSION: ${{ steps.claude.outputs.conclusion }}
           RESULT: ${{ steps.claude.outputs.structured_output }}
           ROUND: ${{ steps.gate.outputs.round }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          set_state() {
-            # Also clears ready-for-human, so a re-requested review starts from one clean state.
-            for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge ready-for-human; do
-              [ "$label" = "$1" ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" >/dev/null 2>&1 || true
-            done
-            gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$1" >/dev/null
-          }
+          eval "$LABEL_LIB"
 
-          findings=$(jq -r '.findings // empty' <<<"${RESULT:-null}" 2>/dev/null || true)
-          if [ "$OUTCOME" != "success" ] || ! [[ "$findings" =~ ^[0-9]+$ ]]; then
-            gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed (review step: ${OUTCOME:-not run}). Over to Adam. Log: $RUN_URL"
-            set_state ready-for-human
+          if [ "$OUTCOME" = "success" ] && [ -z "$CONCLUSION" ]; then
+            gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: the review action exited before running. Most likely its workflow validation: \`.github/workflows/agent-review.yml\` must match \`main\`'s copy, so a PR that adds or edits it can't be agent-reviewed. No round counted, and \`agent-needs-review\` is back on. Log: $RUN_URL"
+            set_state agent-needs-review # GITHUB_TOKEN label edits don't retrigger, so no loop
+            echo "::warning::Review skipped before Claude ran; see the PR comment."
             exit 0
           fi
 
+          findings=$(jq -r '.findings // empty' <<<"${RESULT:-null}" 2>/dev/null || true)
+          if [ "$OUTCOME" != "success" ] || ! [[ "$findings" =~ ^[0-9]+$ ]]; then
+            case "$OUTCOME" in
+              success) why="the reviewer returned no structured output" ;;
+              skipped) why="the review step didn't run" ;;
+              *) why="the review step ended in ${OUTCOME:-an unknown state}" ;;
+            esac
+            gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: $why. No round counted. Over to Adam. Log: $RUN_URL"
+            set_state ready-for-human
+            exit 1
+          fi
+
           summary=$(jq -r '.summary' <<<"$RESULT")
-          if [ "$findings" -gt 0 ]; then next=agent-changes-requested; else next=agent-reviewed; fi
+          if [ "$findings" -eq 0 ]; then next=agent-reviewed; note=""
+          elif [ "$ROUND" -ge "$MAX_ROUNDS" ]; then next=ready-for-human; note=" That was the last round, so over to Adam."
+          else next=agent-changes-requested; note=""; fi
           # shellcheck disable=SC2016 # the backticks are markdown
-          body=$(printf '<!-- agent-review round=%s sha=%s -->\n## Agent review, round %s of %s\n\nReviewed `%s`: %s finding(s). Label: `%s`.\n\n%s\n\n[Run log](%s)\n' \
-            "$ROUND" "$HEAD_SHA" "$ROUND" "$MAX_ROUNDS" "${HEAD_SHA:0:7}" "$findings" "$next" "$summary" "$RUN_URL")
+          body=$(printf '<!-- agent-review round=%s sha=%s label=%s -->\n## Agent review, round %s of %s\n\nReviewed `%s`: %s finding(s). Label: `%s`.%s\n\n%s\n\n[Run log](%s)\n' \
+            "$ROUND" "$HEAD_SHA" "$next" "$ROUND" "$MAX_ROUNDS" "${HEAD_SHA:0:7}" "$findings" "$next" "$note" "$summary" "$RUN_URL")
           gh pr comment "$PR" -R "$REPO" --body "$body"
           set_state "$next"

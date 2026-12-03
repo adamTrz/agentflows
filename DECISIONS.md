@@ -58,3 +58,9 @@ Each entry: the decision, the reason, and whether Adam has confirmed it (all unc
 - Reason: the script reads `gh` JSON and is tested end to end in `npm test`, which is easier in TypeScript. Reset needs a tag per branch to go back to. Resetting to the remote tags keeps the playground stable when the template changes.
 - To roll the playground forward after the template or a seed PR changes: delete the `baseline*` tags on the remote, then run `--reset`.
 - Unconfirmed.
+
+## D12. CI agent review: Apex by default, label-gated, 3 rounds
+- Decision: `.github/workflows/agent-review.yml` runs one `mattpocock-skills:code-review` round when a PR gets `agent-needs-review`. The reviewer is Callstack Apex (`callstack/Apex` at `https://api.callstack.ai`, secret `APEX_API_KEY`) unless the repo variable `REVIEW_PROVIDER` is `claude`, which uses Claude Sonnet 5.5 on Adam's Callstack Team seat (`CLAUDE_CODE_OAUTH_TOKEN`). The cap is 3 rounds. Rounds are counted from summary-comment markers posted by `github-actions[bot]` only, and a round-3 finding goes to `ready-for-human`. Nothing in it approves or merges.
+- Reason: Adam wants CI reviews on Apex, with the Claude seat as a one-variable fallback. The marker comes from `GITHUB_TOKEN`, so the round count can't be faked.
+- Limit: claude-code-action's app-token exchange skips any run whose workflow file differs from the default branch's copy. So the first live review can only happen after merge, and a PR that edits `agent-review.yml` can't be agent-reviewed. A skipped run says so and puts `agent-needs-review` back.
+- Unconfirmed.
