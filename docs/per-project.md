@@ -7,7 +7,7 @@ Plan, not implemented. Decisions D-pp-1 to D-pp-8 are Adam's (confirmed 2026-12-
 A developer installs agentflows once, then uses it in any repo:
 
 ```sh
-npm i -g agentflows            # or npx agentflows
+npm i -g agentflows-studio     # or npx agentflows-studio
 cd ~/code/my-app
 agentflows init                # writes the project file, asks only what it cannot detect
 agentflows serve               # opens with my-app selected

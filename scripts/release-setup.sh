@@ -83,16 +83,18 @@ run_wizard() {
 
 TOTAL_STAGES=6
 REPO="adamTrz/agentflows"
-PKG="agentflows"
+PKG="agentflows-studio"
 FIRST="0.1.0"
 
 # published_state prints "missing", "ours", "theirs", or fails on any registry error.
 published_state() {
-  local out
-  if out=$(npm view "$PKG" maintainers --json 2>&1); then
+  local out err
+  err=$(mktemp)
+  if out=$(npm view "$PKG" maintainers --json 2>"$err"); then
+    rm -f "$err"
     if node -e 'const m=[].concat(JSON.parse(process.argv[1])).map(x=>typeof x==="string"?x.split(" ")[0]:x.name);process.exit(m.includes(process.argv[2])?0:1)' "$out" "$NPM_USER"; then echo ours; else echo theirs; fi
-  elif [[ "$out" == *E404* ]]; then echo missing
-  else printf '%s\n' "$out" >&2; return 1
+  elif grep -q E404 "$err"; then rm -f "$err"; echo missing
+  else cat "$err" >&2; rm -f "$err"; return 1
   fi
 }
 
@@ -108,6 +110,13 @@ npm_ok=$(node -e 'const [a,b]=process.argv[1].split(".").map(Number);console.log
 say "✓ gh is an admin of $REPO, release.yml is on main, Node $node_major, npm $(npm -v)"
 pause
 
+# npm profile get tfa prints nothing: tfa is an object, so read its mode from the JSON.
+tfa_mode() {
+  local json
+  json=$(npm profile get --json 2>/dev/null) || { echo "unknown (npm profile get failed)"; return 0; }
+  node -e 'try{console.log(JSON.parse(process.argv[1]).tfa?.mode??"")}catch{console.log("unknown (unreadable npm profile)")}' "$json"
+}
+
 stage "npm account, logged in, 2FA on"
 if npm whoami >/dev/null 2>&1; then
   say "✓ logged in to npm as $(npm whoami)"
@@ -116,13 +125,13 @@ else
   npm login
 fi
 NPM_USER=$(npm whoami)
-tfa=$(npm profile get tfa 2>/dev/null || true)
+tfa=$(tfa_mode)
 if [[ "$tfa" != auth* ]]; then
   say "npm trust needs two-factor auth on the account (npm reports: ${tfa:-nothing})."
   open_url "https://www.npmjs.com/settings/$NPM_USER/tfa"
   step "Enable 2FA (a security key or an authenticator app)."
   pause "Press Enter once 2FA shows as enabled"
-  tfa=$(npm profile get tfa 2>/dev/null || true)
+  tfa=$(tfa_mode)
 fi
 [[ "$tfa" == auth* ]] || fail "npm still reports 2FA as: ${tfa:-nothing}. Enable it, then re-run."
 say "✓ 2FA: $tfa"
@@ -140,6 +149,8 @@ case "$state" in
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     git clone -q --depth 1 "https://github.com/$REPO.git" "$work/agentflows"
+    name=$(node -p 'require(process.argv[1]).name' "$work/agentflows/package.json")
+    [[ "$name" == "$PKG" ]] || fail "main's package.json names the package $name, not $PKG; merge the change that renames it, then re-run."
     version=$(node -p 'require(process.argv[1]).version' "$work/agentflows/package.json")
     [[ "$version" == "$FIRST" ]] || fail "main's package.json says $version, not $FIRST; a release PR may have merged. Stopping before any publish."
     (cd "$work/agentflows" && npm ci && npm run verify && npm publish)
@@ -156,7 +167,7 @@ pause
 
 stage "Trust GitHub Actions to publish"
 say "Lets .github/workflows/release.yml in $REPO publish $PKG without a token."
-trusted=$(npm trust list "$PKG" 2>/dev/null || true)
+trusted=$(npm trust list "$PKG") || fail "npm trust list $PKG failed with the error above. If npm asked you to sign in, finish that, then re-run."
 if [[ "$trusted" == *"$REPO"* && "$trusted" == *release.yml* ]]; then
   say "✓ release.yml in $REPO is already a trusted publisher"
 else
