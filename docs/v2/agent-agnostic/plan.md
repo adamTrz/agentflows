@@ -66,10 +66,10 @@ T3 stays the default engine wherever it is configured.
 - A result that lands after a user cancel is discarded. The transcript keeps it.
 - The agent timeout moves behind the session seam (step 4b; until then `host.ts` interrupts the step as today). When it fires, the runner cancels the session and waits a bounded grace period for it to stop; an accepted `submit_output` that lands in that window completes the step, otherwise the step fails with `timed out after ...`.
 
-**Timeouts and concurrency (decision 8):** 45 minutes and 3 slots as built; the clock starts when the step gets its slot (not while queued); correction prompts count against it. Both values become readable from the user `config.json` (`shortcut:` no Settings screen). Open for Adam: whether the clock pauses while a permission question is open (`decisions.md`, still open).
+**Timeouts and concurrency (decision 8):** 45 minutes and 3 slots as built; the clock starts when the step gets its slot (not while queued); correction prompts count against it. Both values become readable from the user `config.json` (`shortcut:` no Settings screen). The clock pauses while a permission question is open (Adam, 2026-12-03).
 
 **Permissions (decision 5)**
-- A node with no `runtimeMode` uses the per-user default, starting at `full-access`, shown plainly. Where the default is edited (a Settings screen or `config.json`) is open for Adam (`decisions.md`, still open).
+- A node with no `runtimeMode` uses the per-user default, starting at `full-access`, shown plainly. The default is read from the user `config.json` (`shortcut:` no Settings screen in v2, Adam 2026-12-03).
 - `full-access`, `auto` and `auto-accept-edits` approve requests. `approval-required` turns each request into a canvas question with a notification. Unknown request kinds are refused.
 - A permission question is named `<step>/permission-<n>` and carries the request text. It is journaled and answered through the same answers mechanism as Human steps (`answers/`, `answerQuestion`); the run is `waiting` while any question is open, and parallel branches can have several open at once (step 4b).
 
@@ -83,7 +83,7 @@ T3 stays the default engine wherever it is configured.
 **Model selection (decision 6)**
 - The runner resolves `instanceId` through the aliases.
 - Readiness on the runner checks models against the detected agent's list (the runner counterpart of `checkModels`).
-- If the provider is missing or the model is not offered, readiness warns and the Start dialog asks what to run those steps on. The answer is saved per user, keyed by provider and model, and applies to every flow. How mappings are listed and cleared (a Settings screen or editing the file) is open for Adam.
+- If the provider is missing or the model is not offered, readiness warns and the Start dialog asks what to run those steps on. The answer is saved per user, keyed by provider and model, and applies to every flow. The mappings are a hand-editable file, and the run page shows the substitutions a run used (`shortcut:` no Settings screen in v2).
 - Options are mapped by meaning (`effort` to `reasoning_effort`); options the target lacks are dropped and listed in the step inspector. Each run records the model that actually ran.
 
 **Engine (decision 3):** T3 by default when `AGENTFLOWS_T3_CLI` is set, the runner otherwise. The Start dialog has a per-run switch; each run is tagged with its engine and agent. "Install in T3" is hidden when there is no T3 CLI.

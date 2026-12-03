@@ -41,16 +41,16 @@ Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #
 ## 5. Permission policy (spec 9.5, extended)
 
 - Question: (a) what does a node with no `runtimeMode` mean in the runner (T3 uses the user's T3 default, `research/t3code/apps/server/src/workflows/WorkflowAgentThreads.ts:217`)? (b) For `approval-required`, does a permission request become a canvas question or is it refused?
-- Answer: (a) a per-user default in Settings, starting at `full-access` and shown plainly. A flow that wants less sets `runtimeMode` on the node. (b) Approval-required requests become canvas questions (approve or deny, with the request text) plus a notification. Unknown request kinds are refused.
-- Who: Adam (2026-12-02).
+- Answer: (a) a per-user default in the user `config.json`, starting at `full-access` and shown plainly (`shortcut:` no Settings screen in v2). A flow that wants less sets `runtimeMode` on the node. (b) Approval-required requests become canvas questions (approve or deny, with the request text) plus a notification. Unknown request kinds are refused.
+- Who: Adam (2026-12-02). Update 2026-12-03 (Adam): no Settings screen in v2; the default lives in `config.json`, per user. While a permission question is open, the agent timeout pauses (see decision 8).
 - Why: none of the 8 files in `flows/` sets `runtimeMode`; they run on Adam's T3 default (`full-access`) today, and every agent step runs shell (tests, gh, az, git). A stricter default would turn each step into a string of approval questions. A refusal on approval-required would stall the agent with no way to recover.
 - Turned down: (a) `auto-accept-edits` as the default (the first draft's recommendation); guessing approval-required from exit names like review or verify (fragile). (b) refuse every approval-required request.
 
 ## 6. Remembering model substitutions (spec 9.4)
 
 - Question: when a flow names a provider or model this machine lacks, where is the Start dialog's answer remembered?
-- Answer: per user, in the user data folder (owned by the publish-npm thread), never in a project's committable `.agentflows/`, keyed by flow-file provider and model (for example `acpRegistry_github_copilot/gpt-6.1-terra` to `claude/opus`) and applied across all flows. Settings lists and clears the mappings. Each run records the model that actually ran.
-- Who: Adam (2026-12-02).
+- Answer: per user, in the user data folder (owned by the publish-npm thread), never in a project's committable `.agentflows/`, keyed by flow-file provider and model (for example `acpRegistry_github_copilot/gpt-6.1-terra` to `claude/opus`) and applied across all flows. The mappings are a hand-editable file in the user data folder, and the run page shows the substitutions it used (`shortcut:` no Settings screen in v2; a Settings screen is roadmap work). Each run records the model that actually ran.
+- Who: Adam (2026-12-02). Update 2026-12-03 (Adam): hand-editable file instead of a Settings list.
 - Why: flow files stay portable; one person's "I only have Claude" does not overwrite another's; one answer covers every flow.
 - Turned down: write the mapping into the flow file; key it per flow.
 
@@ -65,7 +65,7 @@ Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #
 ## 8. Agent timeout and concurrency (spec 9.3)
 
 - Question: default timeout for an agent step without one, and how many agent steps run at once?
-- Answer: 45 minutes and 3 agent steps across all runs (built in milestone 1). Editable in the user `config.json`, not a Settings screen, in v2 (`shortcut:` until someone asks for a screen). The clock starts when the step gets its agent slot, not while it is queued (wording aligned with the code on 2026-12-02; the intent, no clock while queued, is unchanged). Correction prompts count against the same clock (as T3 does, `workflowAgent.ts:370`).
+- Answer: 45 minutes and 3 agent steps across all runs (built in milestone 1). Editable in the user `config.json`, not a Settings screen, in v2 (`shortcut:` until someone asks for a screen). The clock starts when the step gets its agent slot, not while it is queued (wording aligned with the code on 2026-12-02; the intent, no clock while queued, is unchanged). Correction prompts count against the same clock (as T3 does, `workflowAgent.ts:370`). The clock pauses while a permission question from that step is open (Adam, 2026-12-03).
 - Who: Adam (2026-12-02).
 - Why: the slowest live agent step took 25 minutes under heavy load (`SPEC.md` section 11). Three covers the shipped fan-out of two reviews plus a claim check.
 - Turned down: no default timeout (keep the 30-minute "looks stuck" heuristic, `STUCK_MS` in `src/server/server.ts`); unlimited concurrency.
@@ -119,9 +119,10 @@ Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #
 
 ## Still open or unconfirmed
 
-Needs Adam (raised in the review of PR #29):
-- Settings screen or `config.json`. Decision 5 puts the default `runtimeMode` in Settings and decision 6 has Settings list and clear the substitutions, while decision 8 says v2 has no Settings screen (`config.json` only). Recommendation: no Settings screen in v2. The default `runtimeMode` goes in the user `config.json` next to the timeout and slot count, substitutions are a hand-editable file in the user data folder, and the run page shows both. Each is marked `shortcut:` until someone asks for a screen.
-- Whether the agent timeout pauses while a permission question is open (decisions 5 and 8). Recommendation: pause it, so a person who is away does not time out a step that is only waiting for them; the run still shows `waiting`.
+Resolved by Adam on 2026-12-03 (raised in the review of PR #29):
+- No Settings screen in v2. The default `runtimeMode` goes in the user `config.json`; substitutions are a hand-editable file shown on the run page; both `shortcut:`. A Settings screen is roadmap work (decisions 5, 6, 8).
+- The agent timeout pauses while a permission question is open (decisions 5, 8).
+- The config is per user, not per machine (decision 5).
 
 Other:
 
