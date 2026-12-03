@@ -77,12 +77,10 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 
 1. Done: split root (section 0), compile step, `files`/`bin`, rename. `init` waits for the per-project config plan.
 2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
-3. **Owner**: create or log into an npm account with 2FA; reserve the name with a first `0.1.0` publish. The trusted publisher needs the package to exist first (`npm help trust`).
-4. **Owner**: add the trusted publisher (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`) and allow GitHub Actions to create pull requests.
-5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the first release PR to publish from CI. PRs are squash merged and the PR title is the commit subject, so titles are conventional commits; the `pr-title` CI job checks it.
+3. Done (2026-12-03): `agentflows-studio@0.1.0` published by hand from `e4edd6d`, tagged `v0.1.0`. The trusted publisher needs the package to exist first (`npm help trust`).
+4. Done (2026-12-03): trusted publisher added (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`), and GitHub Actions may create pull requests. Run `npm trust` from an interactive terminal: with its output captured, npm cannot show the 2FA sign-in and fails with EOTP.
+5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the release PR to publish from CI. Only Adam merges it; agents merge feature PRs, which update it. PRs are squash merged and the PR title is the commit subject, so titles are conventional commits; the `pr-title` CI job checks it.
 6. Smoke test on a clean machine: `npx agentflows-studio serve` and a sim run (`init` once it exists).
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
-
-`scripts/release-setup.sh` walks the owner through steps 3 and 4 and opens the first release PR. It tags the `0.1.0` commit `v0.1.0`, since that version is published by hand. Delete the script after the first CI release.
 
 If the publish job fails after release-please has tagged (red verify, npm outage), running the workflow again gives `release_created=false` and publishes nothing. Use "Re-run failed jobs" on the original run instead.
