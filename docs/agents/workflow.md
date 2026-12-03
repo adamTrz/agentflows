@@ -22,7 +22,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 | `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | Orchestrator checks the threads |
 | `agent-ready-to-merge` | Every thread is answered and resolved | Adam merges |
-| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a run didn't finish twice in a row, or the repo has no auth secret | Stop and tell the parent agent or Adam |
+| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Stop and tell the parent agent or Adam |
 
 ### Author agent
 

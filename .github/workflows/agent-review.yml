@@ -36,7 +36,7 @@ jobs:
       github.event.label.name == 'agent-needs-review' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
@@ -104,12 +104,13 @@ jobs:
           # Each finished round leaves a summary comment carrying
           # <!-- agent-review round=N sha=SHA label=LABEL -->, LABEL being the outcome it set.
           # Only comments by the workflow's own bot count, so nobody else can fake a round.
-          # One line per round: "<comment time> <sha> <label>". An incomplete run's comment carries
+          # One line per round: "<comment time> <sha> <label>". The marker must open the comment, so a
+          # marker quoted in a model-written summary can't count. An incomplete run's comment opens with
           # <!-- agent-review incomplete ... --> instead, which this doesn't match, so it counts no round.
           # shellcheck disable=SC2016 # $m is a jq variable
           markers=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '
             .[] | select(.user.login == env.MARKER_AUTHOR)
-            | (.body | capture("<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})(?: label=(?<label>[a-z-]+))? -->")) as $m
+            | (.body | capture("^<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})(?: label=(?<label>[a-z-]+))? -->")) as $m
             | "\(.created_at) \($m.sha) \($m.label // "agent-changes-requested")"')
           rounds=$(printf '%s' "$markers" | grep -c . || true)
           read -r last_at last_sha last_label <<<"$(printf '%s\n' "$markers" | tail -n 1)" || true
@@ -179,7 +180,8 @@ jobs:
       - name: Review
         id: claude
         if: steps.gate.outputs.run == 'true'
-        timeout-minutes: 30
+        # A round that stalls (e.g. waiting on a background sub-agent) fails at 20 minutes, not 30.
+        timeout-minutes: 20
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Apex path: the gate put the gateway URL and model names in GITHUB_ENV, and Claude Code talks to
         # the gateway with ANTHROPIC_AUTH_TOKEN (Authorization: Bearer). The action spawns Claude Code with
@@ -187,6 +189,9 @@ jobs:
         # API key or an OAuth token; Claude Code then also sends it as x-api-key, the same key. It goes
         # through env, never the anthropic_api_key input: the action sends that input to api.anthropic.com
         # to classify comments. Both are empty on the claude path.
+        # show_full_output logs every message, so a timeout shows where the round stalled. The repo is
+        # public, so what the reviewer reads is already public; the API key and OAuth token come from
+        # the secrets context and the action masks its app token, so the runner masks all three.
         env:
           ANTHROPIC_AUTH_TOKEN: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
           ANTHROPIC_API_KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
@@ -194,6 +199,7 @@ jobs:
           claude_code_oauth_token: ${{ env.PROVIDER == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
+          show_full_output: true
           prompt: |
             /mattpocock-skills:code-review origin/${{ github.event.pull_request.base.ref }}
 
@@ -257,18 +263,19 @@ jobs:
           if [ "$(jq -r '.complete' <<<"$RESULT")" != "true" ]; then
             # No round marker, so this run counts no round and never sets agent-reviewed.
             # A repeat since the last counted round (or ever, before round 1) goes to Adam.
-            earlier=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '
+            prior_incomplete=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '
               .[] | select(.user.login == env.MARKER_AUTHOR and .created_at > env.LAST_AT)
               | select(.body | startswith("<!-- agent-review incomplete ")) | .id' | grep -c . || true)
-            if [ "$earlier" -gt 0 ]; then next=ready-for-human; note="It happened before too, so over to Adam."
-            else next=agent-needs-review; note="To run it again, remove and re-add the agent-needs-review label."; fi
+            if [ "$prior_incomplete" -gt 0 ]; then next=ready-for-human; note=" It happened before too, so over to Adam."
+            else next=agent-needs-review; note=" To run it again, remove and re-add \`agent-needs-review\`."; fi
             # shellcheck disable=SC2016 # the backticks are markdown
-            body=$(printf '<!-- agent-review incomplete round=%s sha=%s -->\n## Agent review, round %s did not finish\n\nThe reviewer returned before both review axes reported, so `%s` was not fully reviewed. No round counted. Any inline comments it posted still need answers. Label: `%s`. %s\n\n%s\n\n[Run log](%s)\n' \
+            body=$(printf '<!-- agent-review incomplete round=%s sha=%s -->\n## Agent review, round %s did not finish\n\nThe reviewer returned before both review axes reported, so `%s` was not fully reviewed. No round counted. Any inline comments it posted still need answers. Label: `%s`.%s\n\n%s\n\n[Run log](%s)\n' \
               "$ROUND" "$HEAD_SHA" "$ROUND" "${HEAD_SHA:0:7}" "$next" "$note" "$summary" "$RUN_URL")
             gh pr comment "$PR" -R "$REPO" --body "$body"
             set_state "$next"
-            echo "::error::The review returned before both axes reported; see the PR comment."
-            exit 1
+            echo "::warning::The review returned before both axes reported; see the PR comment."
+            if [ "$next" = ready-for-human ]; then exit 1; fi
+            exit 0
           fi
           if [ "$findings" -eq 0 ]; then next=agent-reviewed; note=""
           elif [ "$ROUND" -ge "$MAX_ROUNDS" ]; then next=ready-for-human; note=" That was the last round, so over to Adam."
