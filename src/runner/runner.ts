@@ -68,7 +68,8 @@ export function prepareRun(
   if (existsSync(join(dir, "start.json"))) return;
   const compiled = compile();
   writeFileSync(join(dir, "workflow.ts"), compiled.source);
-  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload, ...(runtimeMode ? { runtimeMode } : {}), engine: "runner", ...backend } satisfies Start, null, 2));
+  // Owner only: a real-agent run records its agents' env, which can hold keys.
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload, ...(runtimeMode ? { runtimeMode } : {}), engine: "runner", ...backend } satisfies Start, null, 2), { mode: 0o600 });
 }
 
 /** Starts `agentflows run` for the run as a detached process with its output in runner.log. */

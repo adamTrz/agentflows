@@ -24,6 +24,8 @@ Contract assertions that real agents can vary on:
 
 - "Every shared scenario ends as its expect says": the status and the kind of correction must match; a misfit scenario may take fewer prompts than the fake, since Copilot submits a fitting exit at once (the tool's schema lists the exits) and Claude sometimes fixes a rejected submit in the same turn. `always-rejected` is marked `fakeOnly`: a real agent follows the correction prompt rather than a brief that tells it not to.
 
+- "Approval-required asks": the agent is put in its asking mode, asks before it runs a shell command, and a deny from the question keeps the command from running. The step's outcome after the deny is not asserted.
+
 Running them (`test/contract/`): `npm run test:contract` with Node 26 first on PATH (`nvm use 26`). Each agent's tests skip, with the reason, when its command is not found or Node 26 is not first on PATH. `AGENTFLOWS_CONTRACT_AGENTS=<file>` names an `agents.json` to lay over the defaults, for example to give `copilot` an absolute command when it is installed under another Node. One agent only: `node --test --test-concurrency=1 --test-name-pattern=claude test/contract/*.test.ts`.
 
 "Only Claude" and "only Copilot" are simulated by limiting the agent config to one entry with the `--agents <id>` flag (step 5, #24), not by uninstalling anything.

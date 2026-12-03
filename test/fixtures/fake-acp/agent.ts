@@ -50,14 +50,17 @@ export type SessionScript = { name: string; about?: string; match?: string; brie
 /** A flow run on the fake: its input, the ending it should reach, and a session per agent step matched by prompt. */
 export type FlowScript = { input: Record<string, string>; ending: string; sessions: SessionScript[] };
 
+/** The setting that makes the fake "ask"; a backend for the fake names it so approval-required can be enforced. */
+export const FAKE_MODES = { "approval-required": { option: "mode", value: "ask" } };
+
 /**
- * `models` makes sessions offer a model option with these values; setting it, and any command arguments after the
- * scenario file, are logged as { model } and { args }.
+ * Sessions offer a `mode` option (`auto`, `ask`) unless `modes` is false. `models` makes them offer a model option with
+ * these values. Setting an option, and any command arguments after the scenario file, are logged as { <option>: value } and { args }.
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
  * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
  */
-export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[] };
+export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[]; modes?: false };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
 type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
@@ -75,7 +78,8 @@ if (import.meta.main) {
   const logPid = (pid: number | undefined) => scenario.log && pid && appendFileSync(scenario.log, JSON.stringify({ pid }) + "\n");
   logPid(process.pid);
   if (scenario.log && process.argv.length > 3) appendFileSync(scenario.log, JSON.stringify({ args: process.argv.slice(3) }) + "\n");
-  const configOptions = scenario.models && [{ id: "model", name: "Model", category: "model", type: "select", currentValue: scenario.models[0], options: scenario.models.map((value) => ({ value, name: value })) }];
+  const select = (id: string, category: string, values: string[]) => ({ id, name: id, category, type: "select", currentValue: values[0], options: values.map((value) => ({ value, name: value })) });
+  const configOptions = [...(scenario.modes === false ? [] : [select("mode", "mode", ["auto", "ask"])]), ...(scenario.models ? [select("model", "model", scenario.models)] : [])];
   const saved = (): Saved => (scenario.state && existsSync(scenario.state) ? JSON.parse(readFileSync(scenario.state, "utf8")) : { sessions: {}, once: [] });
   const save = (change: (s: Saved) => void) => {
     if (!scenario.state) return;
@@ -119,7 +123,7 @@ if (import.meta.main) {
         const s: Session = { id, cwd: params.cwd, tools: await tools(), turns: 0, prompts: [] };
         sessions.set(id, s);
         keep(s);
-        return { sessionId: id, ...(configOptions ? { configOptions } : {}) };
+        return { sessionId: id, configOptions };
       }
       if ((method === "session/resume" && scenario.continues === "resume") || (method === "session/load" && scenario.continues === "load")) {
         const old = saved().sessions[params.sessionId];
@@ -128,10 +132,13 @@ if (import.meta.main) {
         sessions.set(s.id, s);
         // session/load replays the conversation before it answers; session/resume does not.
         if (method === "session/load") for (const text of s.prompts) update(s.id, { sessionUpdate: "user_message_chunk", content: { type: "text", text } });
-        return configOptions ? { configOptions } : {};
+        return { configOptions };
       }
-      if (method === "session/set_config_option" && configOptions) {
-        if (scenario.log) appendFileSync(scenario.log, JSON.stringify({ model: params.value }) + "\n");
+      if (method === "session/set_config_option") {
+        const option = configOptions.find((c) => c.id === params.configId);
+        if (!option || !option.options.some((o) => o.value === params.value)) throw new RpcError(-32602, `no ${params.configId}=${params.value}`);
+        option.currentValue = params.value;
+        if (scenario.log) appendFileSync(scenario.log, JSON.stringify({ [params.configId]: params.value }) + "\n");
         return { configOptions };
       }
       if (method === "session/prompt") return prompt(params);

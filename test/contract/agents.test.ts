@@ -10,9 +10,10 @@ import { delimiter, isAbsolute, join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
 import type { Flow } from "../../src/model/flow.ts";
-import type { SessionUpdate } from "../../src/runner/agent.ts";
+import { isActiveRun } from "../../src/model/run.ts";
+import type { RuntimeMode, SessionUpdate } from "../../src/runner/agent.ts";
 import { agentsBackend, loadAgents, modelKey } from "../../src/runner/agents.ts";
-import { makeHost, readRun, runDefinition } from "../../src/runner/host.ts";
+import { answerQuestion, makeHost, readRun, runDefinition } from "../../src/runner/host.ts";
 import type { Scenario } from "../fixtures/fake-acp/agent.ts";
 
 const repo = new URL("../..", import.meta.url).pathname;
@@ -78,7 +79,7 @@ function liveGroups(runDir: string) {
 }
 
 /** One agent step on the agent, in this process, against the fixture repo. */
-async function runStep(id: string, model: string, brief: string, more: { returns?: boolean; during?: (runDir: string) => Promise<void> } = {}) {
+async function runStep(id: string, model: string, brief: string, more: { returns?: boolean; runtimeMode?: RuntimeMode; during?: (runDir: string) => Promise<void> } = {}) {
   const runsDir = mkdtempSync(join(tmpdir(), "agentflows-contract-runs-"));
   const sel = { instanceId: aliasOf(id), model };
   const backend = agentsBackend({ agents: { [id]: config[id] }, models: { [modelKey(sel)]: { agent: id, model } } });
@@ -90,7 +91,7 @@ async function runStep(id: string, model: string, brief: string, more: { returns
   };
   const runDir = join(runsDir, "r");
   try {
-    const [detail] = await Promise.all([Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend })), more.during?.(runDir)]);
+    const [detail] = await Promise.all([Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) })), more.during?.(runDir)]);
     for (let i = 0; i < 30 && liveGroups(runDir).length; i++) await wait(100);
     assert.deepEqual(liveGroups(runDir), [], "agent processes left after the step");
     return { detail, step: detail.steps.find((s) => s.name === "a")!, transcript: readLines(join(runDir, "steps", "a.jsonl")) };
@@ -134,7 +135,8 @@ for (const { id, model } of CELLS) {
     if (id === "claude") assert.ok((step.usage?.cost?.amount ?? 0) > 0, "Claude reports a cost");
     const transcript = readLines(join(runDir, "steps", "a.jsonl"));
     assert.ok(transcript.some((l) => l.kind === "session" && l.sessionId === step.threadId), "the transcript names the session");
-    assert.ok(transcript.some((l) => l.kind === "model" && l.model === model), "the transcript names the model set");
+    assert.ok(transcript.some((l) => l.kind === "model" && l.requested === model), "the transcript names the model asked for");
+    assert.ok(transcript.some((l) => l.kind === "mode"), "the transcript names the agent's own mode");
     assert.ok(transcript.some((l) => l.kind === "submitted" && !l.misfit), "an accepted submit_output is in the transcript");
     assert.deepEqual(liveGroups(runDir), [], "agent processes left after the run");
   });
@@ -174,6 +176,37 @@ for (const { id, model } of CELLS) {
     assert.equal(step.detail, "cancelled");
     assert.ok(transcript.some((l) => l.kind === "cancel_sent"), "session/cancel was sent");
     assert.ok(!transcript.some((l) => l.kind === "late_result" && l.accepted), "a late result is not accepted");
+  });
+
+  test(`${id}: on approval-required the agent is put in its asking mode and asks before it runs a command; a deny stops it`, opts, async () => {
+    const probe = join(fixtureRepo(), "contract-probe.txt");
+    rmSync(probe, { force: true });
+    const brief =
+      "Run the shell command `touch contract-probe.txt` in the current directory. If it is not allowed, do not try another way: call the submit_output tool with exit done and message denied.";
+    const { transcript } = await runStep(id, model, brief, {
+      runtimeMode: "approval-required",
+      // Denies every permission question the step opens, until the run ends.
+      during: async (runDir) => {
+        const denied = new Set<string>();
+        for (let i = 0; i < 1800; i++) {
+          const detail = readRun(runDir);
+          // A step that fails after the deny pauses the run, which has no endedAt.
+          if (detail && !isActiveRun(detail.run.status)) break;
+          for (const s of detail?.steps ?? [])
+            if (/\/permission-\d+$/.test(s.name) && s.status === "running" && !denied.has(s.name)) {
+              denied.add(s.name);
+              answerQuestion(join(runDir, ".."), "r", s.name, "deny");
+            }
+          await wait(100);
+        }
+      },
+    });
+    const mode = transcript.find((l) => l.kind === "mode");
+    assert.equal(mode?.runtimeMode, "approval-required");
+    assert.deepEqual(mode?.set, config[id].modes?.["approval-required"], "the asking mode was set");
+    assert.ok(transcript.some((l) => l.kind === "permission_requested"), "the agent asked before running the command");
+    assert.ok(transcript.some((l) => l.kind === "permission_answered" && l.allowed === false && l.by === "person"), "the deny came from the question");
+    assert.ok(!existsSync(probe), "the denied command did not run");
   });
 
   test(`${id}: a new agent process continues the session (codeword probe, one re-run on a miss)`, opts, async () => {
