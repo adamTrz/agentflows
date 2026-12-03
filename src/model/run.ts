@@ -33,6 +33,8 @@ export type RunStep = {
   request?: AskRequest;
   /** An agent step's tokens over all its prompts, on the runner. */
   usage?: Usage;
+  /** On the runner, the session of an agent step a dead runner left running, for the resumed runner to continue. */
+  resumeThread?: string;
 };
 
 export type RunDetail = {

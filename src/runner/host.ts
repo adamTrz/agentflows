@@ -1,13 +1,13 @@
 // T3's workflow primitives for the Flows runner, so a generated workflow file runs without a T3 server.
 // Every change is an event appended to runs/<runId>/log.jsonl (the record) and folded into run.json
 // (a cache in the shape `t3 workflow show --json` uses, which keeps the canvas identical for T3 and runner runs).
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
 import { nodeIdOfStep } from "../model/flow.ts";
 import type { RunDetail, RunStep } from "../model/run.ts";
-import { runSession, type AgentBackend, type DecodeOutput } from "./agent.ts";
+import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput } from "./agent.ts";
 
 type LogEvent =
   | { at: string; event: "run_started"; run: RunDetail["run"] }
@@ -45,6 +45,7 @@ const CurrentRun = Context.Service<RunState>("agentflows/Run");
 
 const now = () => new Date().toISOString();
 
+
 const AGENT_TIMEOUT = "45 minutes";
 const AGENT_SLOTS = 3;
 
@@ -68,10 +69,13 @@ function apply(detail: RunDetail | undefined, e: LogEvent): RunDetail | undefine
   if (!detail) return detail;
   detail.run.updatedAt = e.at;
   if (e.event === "run_resumed") {
-    // Completed steps replay; anything left running is redone. An agent step keeps its session id, so it can be continued (#36).
+    // Completed steps replay; anything left running is redone. An agent step stays, so a redo keeps its usage and one
+    // left running keeps its session id to be resumed.
     detail.steps = detail.steps
-      .filter((s) => s.status === "completed" || (s.kind === "agent" && s.threadId))
-      .map((s) => (s.status === "completed" ? s : { ...s, status: "failed", detail: "the runner stopped during this step", endedAt: e.at }));
+      .filter((s) => s.status === "completed" || (s.kind === "agent" && (s.threadId || s.usage)))
+      .map(({ resumeThread: _, ...s }) =>
+        s.status === "running" ? { ...s, status: "failed", detail: "the runner stopped during this step", endedAt: e.at, ...(s.threadId ? { resumeThread: s.threadId } : {}) } : s,
+      );
     Object.assign(detail.run, { status: "running", detail: null, endedAt: null });
   } else if (e.event === "step_started" && "kind" in e) {
     const step = detail.steps.find((s) => s.name === e.step);
@@ -207,6 +211,9 @@ export function makeHost(registry: Definition[]) {
       return journaled(name, "agent", (run) =>
         Effect.scoped(
           Effect.gen(function* () {
+            const left = run.detail.steps.find((s) => s.name === name);
+            const resumeId = left?.resumeThread;
+            let usage = left?.usage;
             yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: "Queued" } }));
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
             // The clock starts once the step has a slot; correction prompts count against it.
@@ -224,28 +231,45 @@ export function makeHost(registry: Definition[]) {
             mkdirSync(dirname(transcript), { recursive: true });
             // shortcut: one synchronous append per update and no size cap; buffer and flush on a timer when chunk updates show up in cancel latency.
             const write = (line: object) => appendFileSync(transcript, JSON.stringify({ at: now(), ...line }) + "\n");
-            return yield* runSession(
-              run.backend,
-              {
-                runId: run.detail.run.runId,
-                step: name,
-                nodeId: nodeIdOfStep(name),
-                ...(typeof options.thread === "string" ? { continueThread: options.thread } : {}),
-                options,
-                ...(returns ? { outputSchema: Schema.toJsonSchemaDocument(returns as Schema.Top).schema } : {}),
-              },
-              String(options.brief),
-              decodeOutput,
-              (options.timeout ?? AGENT_TIMEOUT) as Duration.Input,
-              {
-                opened: (sessionId) => {
-                  // A redone step appends to the same file, so each session starts with its id.
-                  write({ kind: "session", sessionId });
-                  run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
+            // Each attempt runs in its own agent process; the step's usage is every attempt's added up.
+            const attempt = (resume?: string) => {
+              const before = usage;
+              return runSession(
+                run.backend,
+                {
+                  runId: run.detail.run.runId,
+                  step: name,
+                  nodeId: nodeIdOfStep(name),
+                  ...(typeof options.thread === "string" ? { continueThread: options.thread } : {}),
+                  ...(resume ? { resume } : {}),
+                  options,
+                  ...(returns ? { outputSchema: Schema.toJsonSchemaDocument(returns as Schema.Top).schema } : {}),
+                  group: { started: RUNNER.groupStarted, ended: RUNNER.groupEnded },
                 },
-                update: write,
-                usage: (usage) => run.emit({ event: "step_usage", step: name, set: { usage } }),
-              },
+                resume ? resumePrompt(!!returns) : String(options.brief),
+                decodeOutput,
+                (options.timeout ?? AGENT_TIMEOUT) as Duration.Input,
+                {
+                  opened: (sessionId) => {
+                    // A redone step appends to the same file, so each session starts with its id.
+                    write({ kind: "session", sessionId, ...(resume ? { resumed: true } : {}) });
+                    run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
+                  },
+                  update: write,
+                  usage: (total) => run.emit({ event: "step_usage", step: name, set: { usage: (usage = addAttempt(before, total)) } }),
+                },
+              );
+            };
+            if (!resumeId) return yield* attempt();
+            // The old agent process group was killed when the run resumed; the session goes on in a new one, or the step is redone.
+            // shortcut: any failure of the resumed attempt, a timeout included, redoes the step with a fresh clock; skip the redo on timeout if a slow resume shows up.
+            return yield* attempt(resumeId).pipe(
+              Effect.catch((e) =>
+                Effect.suspend(() => {
+                  write({ kind: "resume_failed", sessionId: resumeId, error: e instanceof Error ? e.message : String(e) });
+                  return attempt();
+                }),
+              ),
             );
           }),
         ),
@@ -293,34 +317,35 @@ export function makeHost(registry: Definition[]) {
   return { workflow, step, agent, ask, invoke, title, stop };
 }
 
-// Command process groups, journaled in the top-level run's log (subflow runs share its runner process).
+// Command and agent process groups, journaled in the top-level run's log (subflow runs share its runner process).
 let groupLog: ((event: Record<string, unknown>) => void) | undefined;
 const liveGroups = new Set<number>();
 const RUNNER = {
-  groupStarted: (pgid: number) => {
+  groupStarted: (pgid: number, tmp?: string) => {
     liveGroups.add(pgid);
-    groupLog?.({ event: "group_started", pgid });
+    groupLog?.({ event: "group_started", pgid, ...(tmp ? { tmp } : {}) });
   },
   groupEnded: (pgid: number) => {
     if (liveGroups.delete(pgid)) groupLog?.({ event: "group_ended", pgid });
   },
 };
 
-/** Kills the command groups a dead runner of this run left behind, so a redone step never runs next to its old copy. */
-// shortcut: the pgid is killed without checking it still belongs to that command; a reused pid would hit an unrelated group. Compare the group's start time through `ps` when that bites.
+/** Kills the command and agent groups a dead runner of this run left behind, so a redone or resumed step never runs next to its old copy, and removes their temp folders. */
+// shortcut: the pgid is killed without checking it still belongs to that command or agent; a reused pid (likelier for a long agent step, and after a reboot) would hit an unrelated group. Compare the group's start time through `ps` when that bites.
 function killLeftGroups(dir: string, emit: (event: Record<string, unknown>) => void) {
-  const open = new Set<number>();
+  const open = new Map<number, string | undefined>();
   for (const line of readFileSync(join(dir, "log.jsonl"), "utf8").split("\n")) {
     try {
       const e = JSON.parse(line);
-      if (e.event === "group_started") open.add(e.pgid);
+      if (e.event === "group_started") open.set(e.pgid, e.tmp);
       if (e.event === "group_ended") open.delete(e.pgid);
     } catch {}
   }
-  for (const pgid of open) {
+  for (const [pgid, tmp] of open) {
     try {
       process.kill(-pgid, "SIGKILL");
     } catch {}
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
     emit({ event: "group_ended", pgid, killed: true });
   }
 }
