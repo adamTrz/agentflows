@@ -2,7 +2,7 @@
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
-import { gitRoot, isDataFolder, originOf, projectFile, readProject, rememberProject, writeProject, type Home } from "./home.ts";
+import { gitRoot, isDataFolder, openHome, originOf, projectFile, readProject, rememberProject, writeProject } from "./home.ts";
 import type { ProjectDefaults, Tracker } from "./server/server.ts";
 
 const KINDS = ["none", "azure", "github"] as const;
@@ -50,37 +50,47 @@ export type InitFlags = { tickets?: string; code?: string; yes?: boolean };
 const fail = (message: string): never => {
   throw new Error(message);
 };
-const kindOf = (answer: string) => (KINDS as readonly string[]).includes(answer) ? (answer as Tracker["kind"]) : fail(`Unknown ticket tracker "${answer}". Pick one of ${KINDS.join(", ")}.`);
+const kindOf = (answer: string) => {
+  const kind = answer.trim().toLowerCase();
+  return (KINDS as readonly string[]).includes(kind) ? (kind as Tracker["kind"]) : fail(`Unknown ticket tracker "${answer}". Pick one of ${KINDS.join(", ")}.`);
+};
 const httpsLink = (url: string, what: string) => (!url || /^https:\/\/[^\s/]+/.test(url) ? url : fail(`The ${what} must be an https link: ${url}`));
-const show = (p: ProjectDefaults) => `  tickets: ${p.tickets.kind}${p.tickets.url ? ` ${p.tickets.url}` : ""}\n  code:    ${p.code.url || "(none)"}`;
+const show = (p: Partial<ProjectDefaults>) => `  tickets: ${p.tickets ? `${p.tickets.kind}${p.tickets.url ? ` ${p.tickets.url}` : ""}` : "(none)"}\n  code:    ${p.code?.url || "(none)"}`;
 
-/** Writes the project file for the repo at or above `cwd` and registers the repo in `home`. Flags win; with `yes`, nothing is asked. */
-export async function init({ cwd, home, flags, ask, log, has }: { cwd: string; home: Home; flags: InitFlags; ask: Ask; log: (line: string) => void; has?: (cmd: string) => boolean }) {
+/** Writes the project file for the repo at or above `cwd` and registers the repo in the data folder `dataDir`, which is created only once every answer is valid. Flags win; with `yes`, nothing is asked. */
+export async function init({ cwd, dataDir, flags, ask, log, has }: { cwd: string; dataDir: string; flags: InitFlags; ask: Ask; log: (line: string) => void; has?: (cmd: string) => boolean }) {
   const root = gitRoot(cwd) ?? fail(`${cwd} is not in a git repo. Run agentflows init inside the repo to set up.`);
-  if (isDataFolder(root, home)) fail(`${root} holds the agentflows data folder (${home.dir}), so it cannot be a project.`);
+  if (isDataFolder(root, { dir: dataDir })) fail(`${root} holds the agentflows data folder (${dataDir}), so it cannot be a project.`);
   const current = readProject(root);
   const found = detect(root, has);
   const prompt: Ask = (question, fallback) => (flags.yes ? Promise.resolve(fallback) : ask(question, fallback));
 
-  if (current) log(`${projectFile(root)} has:\n${show(current)}\nA blank answer keeps each value.`);
-  else if (!found.certain && !flags.tickets)
-    log(found.tracker ? `The remote is on ${found.tracker.kind}, but ${CLI[found.tracker.kind]} is not installed.` : `Cannot tell the ticket tracker from ${found.code || "this repo (no https origin remote)"}.`);
-
-  const given = flags.tickets === undefined ? null : { kind: kindOf(flags.tickets.split("=")[0]), url: flags.tickets.includes("=") ? flags.tickets.slice(flags.tickets.indexOf("=") + 1) : undefined };
+  const given = flags.tickets === undefined ? null : { kind: kindOf(flags.tickets.split("=")[0]), url: flags.tickets.includes("=") ? flags.tickets.slice(flags.tickets.indexOf("=") + 1).trim() : undefined };
   const asked = !given && (!!current || !found.certain);
-  const kind = given?.kind ?? (asked ? kindOf(await prompt(`Ticket tracker (${KINDS.join(", ")})`, current?.tickets.kind ?? found.tracker?.kind ?? "none")) : found.tracker!.kind);
+  const suggested = current?.tickets?.kind ?? found.tracker?.kind ?? "none";
+  if (current) log(`${projectFile(root)} has:\n${show(current)}\n${flags.yes ? "Keeping these values, except what flags change." : "A blank answer keeps each value."}`);
+  else if (asked) {
+    const why = found.tracker ? `The remote is on ${found.tracker.kind}, but ${CLI[found.tracker.kind]} is not installed` : `Cannot tell the ticket tracker from ${found.code || "this repo (no https origin remote)"}`;
+    log(`${why}${flags.yes ? `; using ${suggested}.` : "."}`);
+  }
+  const kind = given?.kind ?? (asked ? kindOf(await prompt(`Ticket tracker (${KINDS.join(", ")})`, suggested)) : found.tracker!.kind);
 
   let url = "";
   if (kind !== "none") {
-    const fallback = current?.tickets.kind === kind ? current.tickets.url : found.tracker?.kind === kind ? found.tracker.url : "";
-    url = httpsLink(given?.url ?? (asked || !fallback ? await prompt(`${kind === "github" ? "GitHub repo" : "Azure DevOps project"} link for tickets`, fallback) : fallback), "ticket tracker link");
+    const fallback = current?.tickets?.kind === kind ? current.tickets.url : found.tracker?.kind === kind ? found.tracker.url : "";
+    const question = `${kind === "github" ? "GitHub repo" : "Azure DevOps project"} link for tickets`;
+    url = given?.url || (asked || !fallback ? await prompt(question, fallback) : fallback);
+    if (!url && !flags.yes) url = await ask(`${question} (needed for ${kind})`, "");
+    if (!url) fail(`The ticket tracker link is needed for ${kind}. Pass --tickets ${kind}=<url>.`);
+    httpsLink(url, "ticket tracker link");
   }
-  const codeFallback = current?.code.url || found.code;
-  const code = httpsLink(flags.code ?? (current || !codeFallback ? await prompt("Repo link", codeFallback) : codeFallback), "repo link");
+  const codeFallback = current?.code?.url || found.code;
+  const code = httpsLink((flags.code ?? (current || !codeFallback ? await prompt("Repo link", codeFallback) : codeFallback)).trim(), "repo link");
 
   const file = writeProject(root, { tickets: { kind, url }, code: { url: code } });
+  const home = openHome(dataDir);
   rememberProject(home, root);
-  const written = readProject(root)!;
+  const written = readProject(root) as ProjectDefaults;
   log(`wrote ${file}\n${show(written)}\n${root} is a known project in ${home.dir}`);
   return { root, file, project: written };
 }

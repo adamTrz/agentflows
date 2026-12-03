@@ -74,7 +74,7 @@ export const projectFolder = (root: string) => join(root, ".agentflows");
 export const projectFile = (root: string) => join(projectFolder(root), "project.json");
 
 /** The data folder can sit where a project folder would (a dotfiles repo at $HOME, or `--root <repo>/.agentflows`); then the repo is no project. */
-export const isDataFolder = (root: string, home: Home) => real(projectFolder(root)) === real(home.dir);
+export const isDataFolder = (root: string, home: Pick<Home, "dir">) => real(projectFolder(root)) === real(home.dir);
 
 /** The project above `from`: its git root, when that has an `.agentflows/` folder that is not the data folder. */
 export function findProject(from: string, home: Home): string | null {
@@ -83,7 +83,7 @@ export function findProject(from: string, home: Home): string | null {
 }
 
 /** A folder named as the project, by `--project` or the picker: refused when missing, relative or the data folder's repo. */
-export function checkProject(folder: string, home: Home) {
+export function checkProject(folder: string, home: Pick<Home, "dir">) {
   const fail = (message: string) => {
     throw Object.assign(new Error(message), { status: 400 });
   };
@@ -101,24 +101,45 @@ export function activeProject(home: Home, { flag, cwd }: { flag?: string; cwd?: 
   return picked && isDir(picked) && !isDataFolder(projectRoot(picked), home) ? picked : null;
 }
 
-/** The project's committed settings, or null when it has no `project.json`. */
-export function readProject(root: string): ProjectDefaults | null {
+/** The project's committed settings, or null when it has no `project.json`. A field that is missing or malformed is left out. */
+export function readProject(root: string): Partial<ProjectDefaults> | null {
   const file = projectFile(root);
   if (!existsSync(file)) return null;
-  const { tickets, code } = JSON.parse(readFileSync(file, "utf8"));
-  return { tickets, code };
+  let data: any;
+  try {
+    data = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new Error(`${file} is not valid JSON: ${(e as Error).message}`);
+  }
+  const tickets = ["none", "azure", "github"].includes(data?.tickets?.kind) ? { kind: data.tickets.kind, url: String(data.tickets.url ?? "") } : undefined;
+  const code = typeof data?.code?.url === "string" ? { url: data.code.url } : undefined;
+  return { ...(tickets && { tickets }), ...(code && { code }) };
 }
 
-/** A link without the user name and password a clone URL can carry, so a token never reaches a committed file. */
+/** A link without the user name and password a clone URL can carry, so a token never reaches a committed file. Fails closed: when the link does not parse, or still has an `@` after parsing, everything up to its last `@` goes. */
 export function withoutCredentials(url: string) {
+  let u: URL;
   try {
-    const u = new URL(url);
-    if (!u.username && !u.password) return url;
-    u.username = u.password = "";
-    return u.href.replace(/\/$/, url.endsWith("/") ? "/" : "");
+    u = new URL(url);
   } catch {
-    return url;
+    return url.replace(/^([a-z][a-z0-9+.-]*:\/\/).*@/i, "$1");
   }
+  let out = url;
+  if (u.username || u.password) {
+    u.username = u.password = "";
+    out = u.href.replace(/\/$/, url.endsWith("/") ? "/" : "");
+  }
+  // shortcut: an `@` in a link's path (`/@scope/pkg`) is taken as userinfo too and cut; tell userinfo from path if a real link needs it.
+  return out.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^?#]*@/i, "$1");
+}
+
+/** A clone URL as the repo's https page: scp-style and `ssh://` remotes become https, Azure DevOps ssh remotes their `_git` page; credentials go. */
+export function remoteLink(origin: string) {
+  const azure = /^git@(?:ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com):v3\/([^/]+)\/([^/]+)\/(.+)$/.exec(origin);
+  const https = azure
+    ? `https://dev.azure.com/${azure[1]}/${azure[2]}/_git/${azure[3]}`
+    : origin.replace(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\//, "https://$1/").replace(/^git@([^:]+):/, "https://$1/");
+  return withoutCredentials(https.replace(/\/+$/, "").replace(/\.git$/, ""));
 }
 
 // The folder's origin remote as an https page, or null.
@@ -129,7 +150,7 @@ export function originOf(folder: string) {
     try {
       origin = execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {}
-    remotes.set(folder, origin && withoutCredentials(origin.replace(/^git@ssh\.dev\.azure\.com:v3\/([^/]+)\/([^/]+)\//, "https://dev.azure.com/$1/$2/_git/").replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, "")));
+    remotes.set(folder, origin && remoteLink(origin));
   }
   return remotes.get(folder) ?? null;
 }

@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { openHome, readConfig } from "../src/home.ts";
+import { openHome, readConfig, remoteLink, withoutCredentials } from "../src/home.ts";
 import { detect, init, trackerOf } from "../src/init.ts";
 
 const repoDir = new URL("..", import.meta.url).pathname;
@@ -115,6 +115,7 @@ test("flags give every answer; a bad tracker or a non-https link is refused and 
   assert.equal(http.code, 1);
   assert.match(http.out, /The repo link must be an https link/);
   assert.equal(existsSync(join(root, ".agentflows")), false);
+  assert.equal(existsSync(data), false);
 
   const ok = await cli(["--yes", "--tickets", "none", "--code", "https://example.com/r"], root, data);
   assert.equal(ok.code, 0, ok.out);
@@ -123,14 +124,82 @@ test("flags give every answer; a bad tracker or a non-https link is refused and 
 
 test("init outside git, or in the repo that holds the data folder, is refused", async () => {
   const plain = temp("plain");
-  const out = await cli(["--yes"], plain, join(temp("home"), "data"));
+  const data = join(temp("home"), "data");
+  const out = await cli(["--yes"], plain, data);
   assert.equal(out.code, 1);
   assert.match(out.out, /is not in a git repo/);
+  assert.equal(existsSync(data), false);
 
   const root = fixture();
   mkdirSync(join(root, ".agentflows"));
   await assert.rejects(
-    init({ cwd: root, home: openHome(join(root, ".agentflows")), flags: { yes: true }, ask: async (_q, c) => c, log: () => {} }),
+    init({ cwd: root, dataDir: join(root, ".agentflows"), flags: { yes: true }, ask: async (_q, c) => c, log: () => {} }),
     /holds the agentflows data folder/,
   );
+});
+
+test("withoutCredentials fails closed: a link that does not parse, or parses with the token in its path, loses everything up to its last @", () => {
+  assert.equal(withoutCredentials("https://user:tok@github.com:abc/o/r"), "https://github.com:abc/o/r");
+  assert.equal(withoutCredentials("https://u:12/k@github.com/o/r"), "https://github.com/o/r");
+  assert.equal(withoutCredentials("https://u:a#b@github.com/o/r"), "https://github.com/o/r");
+  assert.equal(withoutCredentials("https://github.com/o/r"), "https://github.com/o/r");
+});
+
+test("remote links: vs-ssh Azure, ssh:// and trailing slashes map to the repo's https page", () => {
+  assert.equal(remoteLink("git@vs-ssh.visualstudio.com:v3/org/proj/repo"), "https://dev.azure.com/org/proj/_git/repo");
+  assert.equal(remoteLink("ssh://git@gitlab.example.com:2222/g/r.git"), "https://gitlab.example.com/g/r");
+  assert.equal(remoteLink("https://github.com/o/r/"), "https://github.com/o/r");
+  assert.deepEqual(trackerOf(remoteLink("https://github.com/o/r.git/")), { kind: "github", url: "https://github.com/o/r" });
+});
+
+test("init with a remote URL that does not parse keeps its token out of project.json and the output", async () => {
+  const root = fixture("https://user:tok@github.com:abc/o/r");
+  assert.doesNotMatch(detect(root, () => true).code, /tok/);
+  const data = join(temp("home"), "data");
+  const { code, out } = await cli(["--yes"], root, data);
+  assert.equal(code, 0, out);
+  assert.doesNotMatch(out, /tok/);
+  assert.doesNotMatch(readFileSync(join(root, ".agentflows", "project.json"), "utf8"), /tok/);
+});
+
+test("a rerun over a partial project.json treats missing fields as unset; one that does not parse is named", async () => {
+  const root = fixture("https://gitlab.com/g/r.git");
+  const data = join(temp("home"), "data");
+  mkdirSync(join(root, ".agentflows"));
+  for (const partial of ["{}", '{"code":{"url":"https://gitlab.com/g/x"}}', '{"tickets":{"kind":"none"}}']) {
+    writeFileSync(join(root, ".agentflows", "project.json"), partial);
+    const { code, out } = await cli(["--yes"], root, data);
+    assert.equal(code, 0, out);
+    assert.match(out, /Keeping these values, except what flags change\./);
+    assert.equal(project(root).tickets.kind, "none");
+  }
+  assert.equal(project(root).code.url, "https://gitlab.com/g/r");
+  writeFileSync(join(root, ".agentflows", "project.json"), "{ broken");
+  const bad = await cli(["--yes"], root, data);
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /project\.json is not valid JSON/);
+});
+
+test("azure or github needs a tracker link: refused under --yes, asked again interactively", async () => {
+  const root = fixture("https://github.com/o/r.git");
+  const data = join(temp("home"), "data");
+  const ci = await cli(["--yes", "--tickets", "azure"], root, data);
+  assert.equal(ci.code, 1);
+  assert.match(ci.out, /The ticket tracker link is needed for azure\. Pass --tickets azure=<url>\./);
+  assert.equal(existsSync(join(root, ".agentflows")), false);
+
+  const gitlab = fixture("https://gitlab.com/g/r.git");
+  const asked = await cli([], gitlab, data, { stdin: "Azure\n\nhttps://dev.azure.com/org/proj\n\n" });
+  assert.equal(asked.code, 0, asked.out);
+  assert.match(asked.out, /link for tickets \(needed for azure\): /);
+  assert.deepEqual(project(gitlab).tickets, { kind: "azure", url: "https://dev.azure.com/org/proj" });
+});
+
+test("CI that says false, in any case, still asks; CI true says what it chose", async () => {
+  const data = join(temp("home"), "data");
+  const asked = await cli([], fixture("https://gitlab.com/g/r.git"), data, { stdin: "github\nhttps://github.com/o/t\n", env: { CI: "FALSE" } });
+  assert.equal(asked.code, 0, asked.out);
+  assert.match(asked.out, /Ticket tracker \(none, azure, github\) \[none\]: /);
+  const chose = await cli([], fixture("https://gitlab.com/g/r.git"), data, { env: { CI: "1" } });
+  assert.match(chose.out, /Cannot tell the ticket tracker from https:\/\/gitlab\.com\/g\/r; using none\./);
 });

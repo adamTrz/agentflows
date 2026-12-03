@@ -62,12 +62,12 @@ const server = `http://127.0.0.1:${values.port ?? 4747}`;
 try {
   switch (command) {
     case "init": {
-      const ci = !!process.env.CI && !["0", "false"].includes(process.env.CI);
+      const ci = !["", "0", "false", "no"].includes((process.env.CI ?? "").trim().toLowerCase());
       let asker: ReturnType<typeof lineAsker> | undefined;
       try {
         await init({
-          cwd: values.project ? checkProject(resolve(values.project), home()) : process.cwd(),
-          home: home(),
+          cwd: values.project ? checkProject(resolve(values.project), { dir: resolveHome(values.root) }) : process.cwd(),
+          dataDir: resolveHome(values.root),
           flags: { yes: values.yes || ci, tickets: values.tickets, code: values.code },
           ask: (question, current) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, current),
           log: (line) => console.log(line),

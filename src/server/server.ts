@@ -129,7 +129,7 @@ export function ticketOf(input: Record<string, unknown>, tracker?: Tracker) {
 }
 
 
-export const prNumber = (pr: string) => /\/pull\/(\d+)/.exec(pr)?.[1] ?? /^#?(\d+)$/.exec(pr.trim())?.[1] ?? null;
+export const prNumber = (pr: string) => /\/pull(?:request)?\/(\d+)/.exec(pr)?.[1] ?? /^#?(\d+)$/.exec(pr.trim())?.[1] ?? null;
 
 // The PR's web page: the link given, or the number on the project's origin remote.
 export function prOf(input: Record<string, unknown>, folder: string | null) {
@@ -138,13 +138,13 @@ export function prOf(input: Record<string, unknown>, folder: string | null) {
   if (!number) return null;
   if (/^https?:\/\//.test(pr)) return { number, url: pr };
   const base = folder ? originOf(folder) : null;
-  return { number, url: base?.startsWith("https://") ? `${base}/pull/${number}` : null };
+  return { number, url: base?.startsWith("https://") ? `${base}/${/\/_git\//.test(base) ? "pullrequest" : "pull"}/${number}` : null };
 }
 
 // Refuses a PR link from another repo than the project's origin; a bare number or an unknown origin passes.
 export function prRepoMismatch(input: Record<string, unknown>, folder: string | undefined) {
   const pr = String(input.pr ?? "").trim();
-  const repo = /^(https?:\/\/.+?)\/pull\/\d+/.exec(pr)?.[1];
+  const repo = /^(https?:\/\/.+?)\/pull(?:request)?\/\d+/.exec(pr)?.[1];
   const origin = folder ? originOf(folder) : null;
   if (!repo || !origin?.startsWith("https://") || repo.toLowerCase() === origin.toLowerCase()) return null;
   return `PR ${prNumber(pr)} is in ${repo.split("/").pop()}, but the project is ${folder!.split("/").pop()}. Pick that repo's checkout as the project.`;
@@ -455,7 +455,7 @@ export function startServer(opts: ServerOptions) {
   const prefs = () => readConfig(opts.home);
   // A project not active since its defaults moved to project.json still has them in config.json until it is.
   const defaultsOf = (folder: string | null): ProjectDefaults => {
-    let saved: ProjectDefaults | undefined;
+    let saved: Partial<ProjectDefaults> | undefined;
     try {
       saved = (folder && existsSync(folder) ? readProject(projectRoot(folder)) : null) ?? (folder ? prefs().defaults?.[folder] : undefined);
     } catch (e) {

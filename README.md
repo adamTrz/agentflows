@@ -16,11 +16,11 @@ Everything it writes (`config.json`, `flows/`, `runs/`) goes to one data folder:
 
 ## Use it in your repo
 
-A repo with a committed `.agentflows/` folder at its git root is a project:
+A repo with a committed `.agentflows/` folder at its git root is a project. `agentflows init` in the repo sets one up: it writes `.agentflows/project.json` from the git remote, asks only what it cannot tell, and adds the repo to your known projects (`--yes`, or `CI` set, asks nothing):
 
 ```
 my-app/.agentflows/
-  project.json      # ticket tracker and code link, written by the editor's Defaults dialog
+  project.json      # ticket tracker and code link, written by `agentflows init` or the editor's Defaults dialog
   flows/            # project flows (optional), *.flow.json
   sims/             # sim answers for project flows (optional), <flow>.sim.json
 ```
