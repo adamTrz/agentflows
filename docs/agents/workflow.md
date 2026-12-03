@@ -7,8 +7,57 @@ Every change reaches `main` through this pipeline, in order:
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. After the `/pr` body, add `Closes #<n>` for each ticket the PR delivers, and `Stacked on #<n>` when it is stacked.
 5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`). PRs are squash merged, so the title becomes the commit subject on `main` that release-please reads; the `pr-title` CI job checks it.
+6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`. Adam merges.
 
 If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
+
+## Agent review
+
+The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. It posts each finding as an inline comment from `claude[bot]`, then a summary comment that sets the next label.
+
+| Label | Meaning | Next move |
+|---|---|---|
+| `agent-needs-review` | A review round is requested | Wait |
+| `agent-reviewing` | The round is running | Wait |
+| `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
+| `agent-reviewed` | Nothing new found, or no commits since the last round | Orchestrator checks the threads |
+| `agent-ready-to-merge` | Every thread is answered and resolved | Adam merges |
+| `ready-for-human` | 3 rounds are used up, or the run failed | Stop and tell the parent agent or Adam |
+
+### Author agent
+
+1. **Request the review** once the PR is open, `npm run verify` passes and the body closes its issue: `gh pr edit <n> --add-label agent-needs-review`.
+2. **Watch the PR** with `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the review lands.
+3. **Answer every thread** on `agent-changes-requested`. Either fix it, or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`.
+4. **Resolve the threads you handled**, after the reply is posted and any fix is pushed. Leave a thread open only when it needs Adam, and say so in the reply.
+5. **Re-request** by removing and re-adding the label: `gh pr edit <n> --remove-label agent-needs-review` (in case it's still there), then `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round.
+
+The cap is 3 rounds, counted from the workflow's summary comments.
+
+To list the threads, with each thread's `id` and each comment's `databaseId`:
+
+```sh
+gh api graphql -F owner=adamTrz -F name=agentflows -F pr=<n> -f query='
+  query($owner: String!, $name: String!, $pr: Int!) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+      reviewThreads(first: 100) { nodes {
+        id isResolved path line
+        comments(first: 50) { nodes { databaseId author { login } body } }
+      } }
+    } }
+  }' --jq '.data.repository.pullRequest.reviewThreads.nodes'
+```
+
+To reply to a thread, then resolve it:
+
+```sh
+gh api repos/adamTrz/agentflows/pulls/<n>/comments/<first comment databaseId>/replies -f body='Fixed in <sha>: ...'
+gh api graphql -F id=<thread id> -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }'
+```
+
+### Orchestrator
+
+On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Never merge.
 
 ## Scoping a PR
 
