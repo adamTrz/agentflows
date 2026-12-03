@@ -244,6 +244,7 @@ export function makeHost(registry: Definition[]) {
                   run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
                 },
                 update: write,
+                usage: (usage) => run.emit({ event: "step_usage", step: name, set: { usage } }),
               },
             );
           }),
