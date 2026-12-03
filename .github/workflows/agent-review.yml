@@ -4,6 +4,11 @@
 # Labels: agent-needs-review -> agent-reviewing -> agent-changes-requested (findings)
 #                                                 or agent-reviewed (none)
 #         ready-for-human when the round cap is hit, auth is missing, or the run fails.
+#
+# Reviewer: the repo variable REVIEW_PROVIDER picks it.
+#   apex (default, also when unset): Callstack Apex through its Anthropic-compatible gateway,
+#                                    secret APEX_API_KEY. Apex is Callstack's model, not Claude.
+#   claude:                          Claude Sonnet 5.5 on the subscription, secret CLAUDE_CODE_OAUTH_TOKEN.
 # Label edits made with GITHUB_TOKEN never trigger workflows, so this cannot loop on itself.
 name: Agent review
 
@@ -38,11 +43,14 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       MAX_ROUNDS: "3"
       MARKER_AUTHOR: github-actions[bot]
+      PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
+      REVIEW_MODEL: ${{ vars.REVIEW_PROVIDER == 'claude' && 'claude-sonnet-5-5' || 'callstack/Apex' }}
     steps:
       - name: Claim the PR, apply the round cap and the no-new-commits skip
         id: gate
         env:
-          HAS_AUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_APEX_KEY: ${{ secrets.APEX_API_KEY != '' }}
+          HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: |
           set -euo pipefail
           set_state() {
@@ -54,8 +62,15 @@ jobs:
           }
           set_state agent-reviewing
 
-          if [ "$HAS_AUTH" != "true" ]; then
-            gh pr comment "$PR" -R "$REPO" --body "Agent review couldn't start: the repo has neither a \`CLAUDE_CODE_OAUTH_TOKEN\` nor an \`ANTHROPIC_API_KEY\` secret. Run \`scripts/setup-agent-review.sh\` to add one."
+          case "$PROVIDER" in
+            apex) secret=APEX_API_KEY; has_auth=$HAS_APEX_KEY ;;
+            claude) secret=CLAUDE_CODE_OAUTH_TOKEN; has_auth=$HAS_CLAUDE_TOKEN ;;
+            *) secret=""; has_auth=false ;;
+          esac
+          if [ "$has_auth" != "true" ]; then
+            if [ -n "$secret" ]; then why="REVIEW_PROVIDER is \`$PROVIDER\`, but the repo has no \`$secret\` secret"
+            else why="REVIEW_PROVIDER is \`$PROVIDER\`; use \`apex\` or \`claude\`"; fi
+            gh pr comment "$PR" -R "$REPO" --body "Agent review couldn't start: $why. Run \`scripts/setup-agent-review.sh\` to fix it."
             set_state ready-for-human
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -124,14 +139,24 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         timeout-minutes: 30
         uses: anthropics/claude-code-action@v1
+        # Apex path: Claude Code talks to the gateway with ANTHROPIC_AUTH_TOKEN (Authorization: Bearer).
+        # The action spawns Claude Code with this step's env, and every value below is empty on the claude path.
+        # ANTHROPIC_API_KEY is only there because the action refuses to start without an API key or an
+        # OAuth token. Claude Code then also sends it as x-api-key, the same key. It goes through env, never
+        # the anthropic_api_key input: the action sends that input to api.anthropic.com to classify comments.
         env:
-          # Optional gateway for the API-key path (e.g. Callstack Apex): a repo variable or secret.
-          # The action forwards it to Claude Code; empty means api.anthropic.com.
-          ANTHROPIC_BASE_URL: ${{ vars.ANTHROPIC_BASE_URL || secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_BASE_URL: ${{ env.PROVIDER == 'apex' && 'https://api.callstack.ai' || '' }}
+          ANTHROPIC_AUTH_TOKEN: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
+          ANTHROPIC_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
+          # Subagents and background calls would otherwise ask the gateway for Claude model ids.
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ env.PROVIDER == 'apex' && 'callstack/Apex' || '' }}
+          CLAUDE_CODE_ATTRIBUTION_HEADER: ${{ env.PROVIDER == 'apex' && '0' || '' }}
         with:
-          # Set one of the two secrets. If both exist, Claude Code uses the API key.
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ env.PROVIDER == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
           prompt: |
@@ -151,7 +176,7 @@ jobs:
 
             Return structured output: `findings` is the number of findings you reported, inline or summary-only. `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then the one-line totals from the skill.
           claude_args: |
-            --model claude-sonnet-5-5
+            --model ${{ env.REVIEW_MODEL }}
             --max-turns 60
             --permission-mode default
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Agent,Task,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"

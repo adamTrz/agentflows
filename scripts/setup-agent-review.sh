@@ -200,7 +200,8 @@ finish() {
 
 REPO="adamTrz/agentflows"
 WORKFLOW="agent-review.yml"
-SECRET="CLAUDE_CODE_OAUTH_TOKEN"
+APEX_URL="https://api.callstack.ai"
+APEX_MODEL="callstack/Apex"
 
 # The library's set_secret lets gh infer the repo from the checkout, so run from the repo root.
 cd "$(git rev-parse --show-toplevel)"
@@ -208,6 +209,20 @@ cd "$(git rev-parse --show-toplevel)"
 # secret_updated NAME prints when the repo secret NAME was last set, or nothing if it doesn't exist.
 secret_updated() {
   gh secret list -R "$REPO" --json name,updatedAt --jq ".[] | select(.name == \"$1\") | .updatedAt" || true
+}
+
+# apex_status KEY [bearer-only] prints the HTTP status of one tiny request to the Apex gateway, never
+# the key. By default it sends what the workflow's Claude Code sends: the key as Bearer and as x-api-key.
+# The headers go through a 0600 temp file, so the key isn't in the process list either.
+apex_status() {
+  local headers code
+  headers=$(mktemp); chmod 600 "$headers"
+  printf 'authorization: Bearer %s\nanthropic-version: 2023-06-01\ncontent-type: application/json\n' "$1" > "$headers"
+  [[ "${2:-}" == bearer-only ]] || printf 'x-api-key: %s\n' "$1" >> "$headers"
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 60 -H "@$headers" "$APEX_URL/v1/messages" \
+    -d "{\"model\":\"$APEX_MODEL\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"ok\"}]}" 2>/dev/null || true)
+  rm -f "$headers"
+  printf '%s' "${code:-000}"
 }
 
 # add_reminder DATE TEXT adds a macOS Reminders item due at 09:00 on DATE (YYYY-MM-DD).
@@ -234,13 +249,13 @@ done
 gh auth status >/dev/null 2>&1 || { warn "gh isn't logged in; run 'gh auth login' and re-run."; exit 1; }
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
-stage "Choose how CI talks to Claude"
-say "1) Claude Team OAuth token (default): 'claude setup-token' on the account logged in here."
-say "2) API key + custom base URL, e.g. a gateway such as Callstack Apex."
+stage "Choose the reviewer"
+say "1) Callstack Apex (default): Callstack's own model, through its Anthropic-compatible gateway."
+say "2) Claude Team OAuth token: Claude Sonnet 5.5 on the account logged in here."
 AUTH_CHOICE=""
 read -r -p "  ${BOLD}Choice [1]:${RESET} " AUTH_CHOICE || true
-if [[ "$AUTH_CHOICE" == 2 ]]; then AUTH=api; else AUTH=oauth; fi
-if [[ "$AUTH" == oauth ]]; then
+if [[ "$AUTH_CHOICE" == 2 ]]; then PROVIDER=claude; SECRET="CLAUDE_CODE_OAUTH_TOKEN"; else PROVIDER=apex; SECRET="APEX_API_KEY"; fi
+if [[ "$PROVIDER" == claude ]]; then
   status=$(claude auth status 2>/dev/null || true)
   if [[ "$(jq -r '.loggedIn // false' <<<"$status" 2>/dev/null)" != "true" ]]; then
     warn "Claude Code isn't logged in. Run 'claude auth login', then re-run this wizard."
@@ -252,24 +267,21 @@ if [[ "$AUTH" == oauth ]]; then
   note "To use a different account, run 'claude auth login' with it first, then re-run."
   pause "Press Enter to use this account"
 else
-  say "The review will send ANTHROPIC_API_KEY to the base URL you give."
+  say "CI will send the review to $APEX_URL as $APEX_MODEL."
   pause "Press Enter to continue"
 fi
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
-if [[ "$AUTH" == oauth ]]; then
+if [[ "$PROVIDER" == claude ]]; then
   stage "Generate a one-year Claude Code token"
-  SECRET="CLAUDE_CODE_OAUTH_TOKEN"
 else
-  stage "Enter the gateway's base URL and API key"
-  SECRET="ANTHROPIC_API_KEY"
+  stage "Enter your Callstack Apex API key"
 fi
 TOKEN=""
-BASE_URL=""
 existing=$(secret_updated "$SECRET")
 if [[ -n "$existing" ]] && ! confirm "$SECRET is already set (updated $existing). Replace it?"; then
   note "Keeping the existing secret."
-elif [[ "$AUTH" == oauth ]]; then
+elif [[ "$PROVIDER" == claude ]]; then
   say "This runs 'claude setup-token'. It opens your browser to approve, then prints a token."
   step "Approve in the browser, then copy the token it prints (it starts with sk-ant-oat)."
   pause "Press Enter to run it"
@@ -280,25 +292,18 @@ elif [[ "$AUTH" == oauth ]]; then
     warn "That doesn't start with sk-ant-oat. Copy the whole token and try again."
   done
 else
-  step "Get the base URL and an API key from the gateway's docs or dashboard."
-  while :; do
-    ask BASE_URL "Base URL (https://…, no trailing /v1):"
-    BASE_URL="${BASE_URL%/}"
-    [[ "$BASE_URL" == https://* ]] && break
-    warn "Use the full https:// URL."
-  done
+  step "Copy your Apex API key (sk-…) from Callstack's Apex setup."
   ask_secret TOKEN "Paste the API key:"
-  # One tiny request, sent the way Claude Code sends ANTHROPIC_API_KEY (x-api-key), with the
-  # workflow's model: it checks the URL, the key and the model at once.
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$BASE_URL/v1/messages" \
-    -H "x-api-key: $TOKEN" \
-    -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
-    -d '{"model":"claude-sonnet-5-5","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}' || true)
+  say "Sending one 1-token request to $APEX_URL/v1/messages as $APEX_MODEL…"
+  code=$(apex_status "$TOKEN")
   if [[ "$code" == 200 ]]; then
-    say "${GREEN}✓${RESET} The gateway answered a claude-sonnet-5-5 request (HTTP 200)."
+    say "${GREEN}✓${RESET} Apex answered HTTP 200 to the same headers CI sends."
   else
-    warn "The gateway answered HTTP ${code:-no response}. The review needs the URL, the key and claude-sonnet-5-5 to work."
-    confirm "Store them anyway?" || exit 1
+    warn "Apex answered HTTP $code to the headers CI sends (Bearer plus x-api-key)."
+    bearer=$(apex_status "$TOKEN" bearer-only)
+    note "With Bearer alone it answered HTTP $bearer."
+    [[ "$bearer" == 200 ]] && warn "Apex rejects the extra x-api-key header, so CI can't use it yet. Tell the agent."
+    confirm "Store the key anyway?" || exit 1
   fi
 fi
 
@@ -314,7 +319,7 @@ note "without the app the review step fails at its token exchange."
 pause "Press Enter once the app is installed on agentflows"
 
 # ── 4 ─────────────────────────────────────────────────────────────────────
-stage "Store the credentials as repo secrets"
+stage "Store the key and pick the reviewer"
 if [[ -n "$TOKEN" ]]; then
   before=$(secret_updated "$SECRET")
   set_secret "$SECRET" "$TOKEN"
@@ -328,34 +333,11 @@ if [[ -n "$TOKEN" ]]; then
 else
   say "${GREEN}✓${RESET} Keeping $SECRET (updated $(secret_updated "$SECRET"))."
 fi
-current_url=$(gh variable get ANTHROPIC_BASE_URL -R "$REPO" 2>/dev/null || true)
-if [[ "$AUTH" == api ]]; then
-  if [[ -n "$BASE_URL" ]]; then
-    set_var ANTHROPIC_BASE_URL "$BASE_URL"
-    current_url=$(gh variable get ANTHROPIC_BASE_URL -R "$REPO" 2>/dev/null || true)
-  fi
-  if [[ -n "$current_url" ]]; then
-    say "${GREEN}✓${RESET} gh variable get shows ANTHROPIC_BASE_URL = $current_url."
-  else
-    warn "ANTHROPIC_BASE_URL isn't set, so the key goes to api.anthropic.com."
-  fi
+set_var REVIEW_PROVIDER "$PROVIDER"
+if [[ "$(gh variable get REVIEW_PROVIDER -R "$REPO" 2>/dev/null || true)" == "$PROVIDER" ]]; then
+  say "${GREEN}✓${RESET} gh variable get shows REVIEW_PROVIDER = $PROVIDER."
 else
-  if [[ -n "$(secret_updated ANTHROPIC_API_KEY)" ]]; then
-    warn "ANTHROPIC_API_KEY is also set, and Claude Code prefers it over the token."
-    if confirm "Delete ANTHROPIC_API_KEY so the review runs on the subscription token?"; then
-      gh secret delete ANTHROPIC_API_KEY -R "$REPO" && say "${GREEN}✓${RESET} Deleted ANTHROPIC_API_KEY."
-    else
-      SKIPPED+=("ANTHROPIC_API_KEY still set: reviews use the API key, not the subscription")
-    fi
-  fi
-  if [[ -n "$current_url" ]]; then
-    warn "The repo variable ANTHROPIC_BASE_URL ($current_url) would send the OAuth token to that gateway."
-    if confirm "Delete the ANTHROPIC_BASE_URL variable?"; then
-      gh variable delete ANTHROPIC_BASE_URL -R "$REPO" && say "${GREEN}✓${RESET} Deleted ANTHROPIC_BASE_URL."
-    else
-      SKIPPED+=("ANTHROPIC_BASE_URL variable still set: the OAuth token goes to $current_url")
-    fi
-  fi
+  warn "REVIEW_PROVIDER isn't $PROVIDER. Set it by hand: gh variable set REVIEW_PROVIDER -R $REPO --body $PROVIDER"
 fi
 
 # ── 5 ─────────────────────────────────────────────────────────────────────
@@ -390,7 +372,7 @@ fi
 
 # ── 6 ─────────────────────────────────────────────────────────────────────
 stage "Remind yourself to rotate the credential"
-if [[ "$AUTH" == oauth ]]; then
+if [[ "$PROVIDER" == claude ]]; then
   due=$(date -v+11m +%Y-%m-%d 2>/dev/null || date -d '+11 months' +%Y-%m-%d)
   say "The token from 'claude setup-token' lasts a year. Rotate it by $due: re-run this wizard."
   if [[ "$(uname)" == "Darwin" ]] && confirm "Add a Reminders item for $due?"; then
@@ -403,8 +385,8 @@ if [[ "$AUTH" == oauth ]]; then
     SKIPPED+=("Rotation reminder: put 'rotate $SECRET' in your calendar for $due")
   fi
 else
-  say "API keys follow the gateway's own expiry policy, so there's no fixed date to set."
-  note "When the key changes, re-run this wizard and choose option 2."
+  say "The Apex key follows Callstack's own expiry policy, so there's no fixed date to set."
+  note "When the key changes, re-run this wizard and keep option 1."
 fi
 
 # ── 7 ─────────────────────────────────────────────────────────────────────

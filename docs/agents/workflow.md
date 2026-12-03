@@ -13,7 +13,7 @@ If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
 
 ## Agent review
 
-The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. It posts each finding as an inline comment from `claude[bot]`, then the workflow posts a summary comment as `github-actions[bot]` and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round.
+The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. The reviewer is Callstack Apex by default. The repo variable `REVIEW_PROVIDER=claude` switches it to Claude Sonnet 5.5; `scripts/setup-agent-review.sh` sets it up. It posts each finding as an inline comment from `claude[bot]`, then the workflow posts a summary comment as `github-actions[bot]` and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round.
 
 | Label | Meaning | Next move |
 |---|---|---|
