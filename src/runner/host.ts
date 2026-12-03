@@ -1,7 +1,7 @@
 // T3's workflow primitives for the Flows runner, so a generated workflow file runs without a T3 server.
 // Every change is an event appended to runs/<runId>/log.jsonl (the record) and folded into run.json
 // (a cache in the shape `t3 workflow show --json` uses, which keeps the canvas identical for T3 and runner runs).
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
@@ -45,8 +45,6 @@ const CurrentRun = Context.Service<RunState>("agentflows/Run");
 
 const now = () => new Date().toISOString();
 
-/** The detail of a step a dead runner left running; an agent step with this detail and a session id is resumed. */
-export const RUNNER_STOPPED = "the runner stopped during this step";
 
 const AGENT_TIMEOUT = "45 minutes";
 const AGENT_SLOTS = 3;
@@ -75,7 +73,9 @@ function apply(detail: RunDetail | undefined, e: LogEvent): RunDetail | undefine
     // left running keeps its session id to be resumed.
     detail.steps = detail.steps
       .filter((s) => s.status === "completed" || (s.kind === "agent" && (s.threadId || s.usage)))
-      .map((s) => (s.status === "running" ? { ...s, status: "failed", detail: RUNNER_STOPPED, endedAt: e.at } : s));
+      .map(({ resumeThread: _, ...s }) =>
+        s.status === "running" ? { ...s, status: "failed", detail: "the runner stopped during this step", endedAt: e.at, ...(s.threadId ? { resumeThread: s.threadId } : {}) } : s,
+      );
     Object.assign(detail.run, { status: "running", detail: null, endedAt: null });
   } else if (e.event === "step_started" && "kind" in e) {
     const step = detail.steps.find((s) => s.name === e.step);
@@ -212,7 +212,7 @@ export function makeHost(registry: Definition[]) {
         Effect.scoped(
           Effect.gen(function* () {
             const left = run.detail.steps.find((s) => s.name === name);
-            const resumeId = left?.detail === RUNNER_STOPPED ? left.threadId : null;
+            const resumeId = left?.resumeThread;
             let usage = left?.usage;
             yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: "Queued" } }));
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
@@ -321,30 +321,31 @@ export function makeHost(registry: Definition[]) {
 let groupLog: ((event: Record<string, unknown>) => void) | undefined;
 const liveGroups = new Set<number>();
 const RUNNER = {
-  groupStarted: (pgid: number) => {
+  groupStarted: (pgid: number, tmp?: string) => {
     liveGroups.add(pgid);
-    groupLog?.({ event: "group_started", pgid });
+    groupLog?.({ event: "group_started", pgid, ...(tmp ? { tmp } : {}) });
   },
   groupEnded: (pgid: number) => {
     if (liveGroups.delete(pgid)) groupLog?.({ event: "group_ended", pgid });
   },
 };
 
-/** Kills the command and agent groups a dead runner of this run left behind, so a redone or resumed step never runs next to its old copy. */
-// shortcut: the pgid is killed without checking it still belongs to that command; a reused pid would hit an unrelated group. Compare the group's start time through `ps` when that bites.
+/** Kills the command and agent groups a dead runner of this run left behind, so a redone or resumed step never runs next to its old copy, and removes their temp folders. */
+// shortcut: the pgid is killed without checking it still belongs to that command or agent; a reused pid (likelier for a long agent step, and after a reboot) would hit an unrelated group. Compare the group's start time through `ps` when that bites.
 function killLeftGroups(dir: string, emit: (event: Record<string, unknown>) => void) {
-  const open = new Set<number>();
+  const open = new Map<number, string | undefined>();
   for (const line of readFileSync(join(dir, "log.jsonl"), "utf8").split("\n")) {
     try {
       const e = JSON.parse(line);
-      if (e.event === "group_started") open.add(e.pgid);
+      if (e.event === "group_started") open.set(e.pgid, e.tmp);
       if (e.event === "group_ended") open.delete(e.pgid);
     } catch {}
   }
-  for (const pgid of open) {
+  for (const [pgid, tmp] of open) {
     try {
       process.kill(-pgid, "SIGKILL");
     } catch {}
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
     emit({ event: "group_ended", pgid, killed: true });
   }
 }

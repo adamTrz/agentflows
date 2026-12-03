@@ -24,6 +24,8 @@ export type Turn = {
   stubborn?: boolean;
   /** Leave the prompt unanswered until the agent is killed, the first time any process of the scenario gets here; later visits play the turn. */
   hang?: boolean;
+  /** Like `fail`, only the first time any process of the scenario gets here; later visits play the turn. */
+  failOnce?: string;
 };
 
 /** What the runner should end with on a one-step run of the scenario; the contract tests (#24) check real agents against it. */
@@ -46,7 +48,7 @@ export type FlowScript = { input: Record<string, string>; ending: string; sessio
 export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript> };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; prompts: string[] };
-type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; hung: string[] };
+type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
 
 if (import.meta.main) {
   const scenario: Scenario = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -54,7 +56,7 @@ if (import.meta.main) {
   let n = 0;
   const logPid = (pid: number | undefined) => scenario.log && pid && appendFileSync(scenario.log, JSON.stringify({ pid }) + "\n");
   logPid(process.pid);
-  const saved = (): Saved => (scenario.state && existsSync(scenario.state) ? JSON.parse(readFileSync(scenario.state, "utf8")) : { sessions: {}, hung: [] });
+  const saved = (): Saved => (scenario.state && existsSync(scenario.state) ? JSON.parse(readFileSync(scenario.state, "utf8")) : { sessions: {}, once: [] });
   const save = (change: (s: Saved) => void) => {
     if (!scenario.state) return;
     const s = saved();
@@ -119,11 +121,10 @@ if (import.meta.main) {
     const turn = s.script.turns[at];
     s.prompts.push(text);
     keep(s);
-    const hangKey = `${s.script.name}#${at}`;
-    if (turn.hang && !saved().hung.includes(hangKey)) {
-      save((all) => all.hung.push(hangKey));
-      return new Promise(() => {});
-    }
+    const onceKey = `${s.script.name}#${at}`;
+    const first = (turn.hang || turn.failOnce) && !saved().once.includes(onceKey);
+    if (first) save((all) => all.once.push(onceKey));
+    if (first && turn.hang) return new Promise(() => {});
     if (turn.stubborn) {
       const child = spawn("sh", ["-c", 'trap "" TERM; echo ready; exec sleep 30'], { stdio: ["ignore", "pipe", "ignore"] });
       logPid(child.pid);
@@ -144,6 +145,7 @@ if (import.meta.main) {
       return new Promise(() => {});
     }
     if (turn.fail) throw new RpcError(-32000, turn.fail);
+    if (first && turn.failOnce) throw new RpcError(-32000, turn.failOnce);
     return { stopReason: turn.stopReason ?? "end_turn", ...(turn.usage ? { usage: turn.usage } : {}) };
   }
 }

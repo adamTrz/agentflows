@@ -19,8 +19,8 @@ export type OpenSession = {
   continueThread?: string;
   /** This step's own session, left open by a runner that died, to continue in a new agent process. */
   resume?: string;
-  /** Told of every process group the backend starts and ends, so a resumed runner can kill one a dead runner left. */
-  group?: { started: (pgid: number) => void; ended: (pgid: number) => void };
+  /** Told of every process group the backend starts (with a temp folder it owns) and ends, so a resumed runner can kill one a dead runner left and remove its folder. */
+  group?: { started: (pgid: number, tmp?: string) => void; ended: (pgid: number) => void };
   /** The step's agent options as the walker gave them: project, model, workspace, modes. */
   options: Record<string, unknown>;
   /** JSON Schema of the result the step accepts, for the backend's submit tool. Absent when the step takes the reply text. */
@@ -46,6 +46,7 @@ export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
 
 /** Adds the usage of a step's next attempt, in another agent process: tokens and costs both add up. */
 // shortcut: a resumed session's cost is taken to restart at zero in the new agent process; if the contract tests (#24) show it carries over, subtract the cost at open.
+// shortcut: a turn in flight when the runner dies is not counted (its tokens come with the prompt response, its cost is journaled at turn end), and an earlier cost in another currency is dropped; journal mid-turn cost if that gap shows on real runs.
 export function addAttempt(sum: Usage | undefined, attempt: Usage): Usage {
   if (!sum) return { ...attempt };
   const out = addUsage(sum, attempt);
@@ -78,9 +79,9 @@ const correctionPrompt = (misfit: string | undefined) =>
     ? "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did."
     : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`submit_output\` again with a corrected result.`;
 
-/** The first prompt to a resumed session: the turn that was running when the runner died never reported back. */
+/** The first prompt to a resumed session: the turn that was running when the runner died never reported back, and its tools were killed. */
 export const resumePrompt = (submit: boolean) =>
-  `Your session was interrupted before your result arrived. Do not redo work you already did: finish what is left, if anything, then ${submit ? "call `submit_output` with the result" : "reply with the result"}.`;
+  `Your session was interrupted and any tool call that was running was stopped, so it may not have finished. Check the state of the work, finish what is left without redoing what is done, then ${submit ? "call `submit_output` with the result" : "reply with the result"}.`;
 
 /**
  * Opens a session, prompts the brief, and asks again up to twice until a submitted result decodes.

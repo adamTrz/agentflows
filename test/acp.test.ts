@@ -2,7 +2,7 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -210,68 +210,97 @@ const oneAgentFlow = (project: string): Flow => ({
   edges: [{ from: "a", exit: "done", to: "end" }],
 });
 
-/** Runs a one-agent-step flow in a runner process, kills it mid step, runs it again and returns what the second runner saw. */
-async function killMidStep(continues: Scenario["continues"], afterKill: (state: string) => void = () => {}) {
+/**
+ * Runs a one-agent-step flow in a runner process, kills it mid step, runs it again and returns what the second runner saw.
+ * Whatever happens, both runners and every process the fake started are killed and the temp folders removed.
+ */
+async function killMidStep(continues: Scenario["continues"], afterKill: (state: string) => void = () => {}, turns = RESUME_TURNS) {
   const dir = mkdtempSync(join(tmpdir(), "t3f-acp-"));
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
   const log = join(dir, "prompts.jsonl");
   const state = join(dir, "state.json");
   const file = join(dir, "scenario.json");
-  writeFileSync(file, JSON.stringify({ log, state, continues, sessions: [{ name: "resume", turns: RESUME_TURNS }] } satisfies Scenario));
+  writeFileSync(file, JSON.stringify({ log, state, continues, sessions: [{ name: "resume", turns }] } satisfies Scenario));
   const prompts = () => readLines(log).filter((l) => "text" in l);
   const pids = () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : []));
-  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
   prepareRun(runsDir, "r", () => compileFlow("resume", new Map([["resume", oneAgentFlow(dir)]]), "runner"), workflowName("resume"), {});
-  const runner = () => spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
-
-  const first = runner();
-  for (let i = 0; i < 200 && prompts().length < 2; i++) await wait(50);
-  assert.equal(prompts().length, 2, "the first runner reached the hanging correction prompt");
-  const firstPids = pids();
-  first.kill("SIGKILL");
-  await once(first, "exit");
-  assert.ok(firstPids.some(alive), "a killed runner leaves its agent running");
-  afterKill(state);
-
-  const second = runner();
-  let out = "";
-  second.stdout.on("data", (d) => (out += d));
-  second.stderr.on("data", (d) => (out += d));
-  const [code] = await once(second, "exit");
-  assert.equal(code, 0, out);
-  for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
-  assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
-
-  const detail = readRun(join(runsDir, "r"))!;
-  const events = readLines(join(runsDir, "r", "log.jsonl"));
-  const restarted = events.findLastIndex((e) => e.event === "step_started" && e.step === "a");
-  const killed = events.findIndex((e) => e.event === "group_ended" && e.killed && e.pgid === firstPids[0]);
-  assert.ok(killed > 0 && killed < restarted, "the old agent group is killed before the step goes on");
-  const before = prompts().slice(0, 2);
-  return {
-    detail,
-    step: detail.steps.find((s) => s.name === "a")!,
-    firstSession: before[0].sessionId as string,
-    brief: before[0].text as string,
-    after: prompts().slice(2),
-    transcript: readLines(join(runsDir, "r", "steps", "a.jsonl")),
+  const runners: ReturnType<typeof spawn>[] = [];
+  const runner = () => {
+    const child = spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+    runners.push(child);
+    return child;
   };
+  try {
+    const first = runner();
+    for (let i = 0; i < 200 && prompts().length < 2; i++) await wait(50);
+    assert.equal(prompts().length, 2, "the first runner reached the hanging correction prompt");
+    const firstPids = pids();
+    first.kill("SIGKILL");
+    await once(first, "exit");
+    assert.ok(firstPids.some(alive), "a killed runner leaves its agent running");
+    const events0 = readLines(join(runsDir, "r", "log.jsonl"));
+    const tmp = events0.find((e) => e.event === "group_started" && e.pgid === firstPids[0])?.tmp;
+    assert.ok(tmp && existsSync(tmp), "the agent's temp folder is journaled with its group");
+    afterKill(state);
+
+    const second = runner();
+    let out = "";
+    second.stdout!.on("data", (d) => (out += d));
+    second.stderr!.on("data", (d) => (out += d));
+    const [code] = await once(second, "exit");
+    assert.equal(code, 0, out);
+    for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
+    assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
+    assert.ok(!existsSync(tmp), "the dead runner's agent temp folder is removed on resume");
+
+    const detail = readRun(join(runsDir, "r"))!;
+    const events = readLines(join(runsDir, "r", "log.jsonl"));
+    const restarted = events.findLastIndex((e) => e.event === "step_started" && e.step === "a");
+    const killed = events.findIndex((e) => e.event === "group_ended" && e.killed && e.pgid === firstPids[0]);
+    assert.ok(killed > 0 && killed < restarted, "the old agent group is killed before the step goes on");
+    const before = prompts().slice(0, 2);
+    return {
+      detail,
+      step: detail.steps.find((s) => s.name === "a")!,
+      firstSession: before[0].sessionId as string,
+      brief: before[0].text as string,
+      after: prompts().slice(2),
+      transcript: readLines(join(runsDir, "r", "steps", "a.jsonl")),
+    };
+  } finally {
+    for (const r of runners) r.kill("SIGKILL");
+    for (const pid of pids()) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {}
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(runsDir, { recursive: true, force: true });
+  }
 }
 
 const near = (a: number | undefined, b: number) => assert.ok(a !== undefined && Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 
 for (const continues of ["resume", "load"] as const) {
-  test(`a runner killed mid agent step continues the session with session/${continues} and asks only for submit_output`, async () => {
+  test(`a runner killed mid agent step continues the session with session/${continues} and asks once to finish and call submit_output`, async () => {
     const { detail, step, firstSession, brief, after, transcript } = await killMidStep(continues);
     assert.equal(detail.run.status, "completed", String(detail.run.detail));
     assert.equal(step.attempts, 2);
     assert.equal(after.length, 1, "one prompt after the resume");
     assert.equal(after[0].sessionId, firstSession);
-    assert.match(after[0].text, /^Your session was interrupted before your result arrived\. Do not redo work you already did: .*call `submit_output`/);
+    assert.match(after[0].text, /^Your session was interrupted and any tool call that was running was stopped, so it may not have finished\. Check the state of the work.*call `submit_output`/);
     assert.equal(step.threadId, firstSession);
     assert.deepEqual(step.result, { value: { exit: "done", message: "ok" }, thread: firstSession });
     assert.equal(step.usage?.totalTokens, 135);
     near(step.usage?.cost?.amount, 0.023);
     assert.ok(transcript.some((l) => l.kind === "session" && l.sessionId === firstSession && l.resumed));
+    // The replayed history sits after the marker of its resume.
+    const marker = transcript.findIndex((l) => l.kind === "resuming");
+    assert.equal(transcript[marker].method, `session/${continues}`);
+    assert.ok(transcript.every((l, i) => l.kind !== "user_message_chunk" || i > marker));
     const replayed = transcript.filter((l) => l.kind === "user_message_chunk").map((l) => l.content.text);
     // session/load replays the history into the transcript; session/resume does not.
     assert.equal(replayed.length, continues === "load" ? 2 : 0);
@@ -301,4 +330,19 @@ test("a session that cannot be continued leads to the step being redone, keeping
     assert.equal(failed?.sessionId, firstSession, why);
     assert.match(failed.error, continues ? /session not found/ : /neither resume nor load/, why);
   }
+});
+
+test("a resumed session whose prompt then fails leads to a redo, and the failed attempt's cost is kept", async () => {
+  const turns: SessionScript["turns"] = [...RESUME_TURNS, { cost: 0.002, failOnce: "model overloaded" }];
+  const { detail, step, firstSession, brief, after, transcript } = await killMidStep("resume", undefined, turns);
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  assert.equal(step.attempts, 2);
+  assert.equal(after.length, 3);
+  assert.equal(after[0].sessionId, firstSession);
+  assert.notEqual(after[1].sessionId, firstSession);
+  assert.equal(after[1].text, brief);
+  assert.match(transcript.find((l) => l.kind === "resume_failed").error, /model overloaded/);
+  // The redo session plays turn 0, then turn 1 (it hung once already), then would repeat the last turn.
+  assert.equal(step.usage?.totalTokens, 110 + 110 + 25);
+  near(step.usage?.cost?.amount, 0.01 + 0.002 + 0.013);
 });
