@@ -71,7 +71,7 @@ Non-interactive: `init --yes` accepts detected values; flags `--agent`, `--model
 
 ## 5. Naming
 
-Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflows`, `agentflows` and `flowrun` are free on npm today; `flows-cli`, `agent-flows`, `agentgraph`, `flowctl` are taken (registry lookups, 2026-12-01). Chosen: **`agentflows`**. npm then refused `agentflows` at the first publish (2026-12-03, E403 "Package name too similar to existing package agent-flows"), so the npm package is **`agentflows-studio`** (Adam, 2026-12-03). The command, the repo and the data folder stay `agentflows`.
+Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflows` and `flowrun` were free on npm then; `flows-cli`, `agent-flows`, `agentgraph`, `flowctl` are taken (registry lookups, 2026-12-01). Chosen: **`agentflows`**. npm then refused `agentflows` at the first publish (2026-12-03, E403 "Package name too similar to existing package agent-flows"), so the npm package is **`agentflows-studio`** (Adam, 2026-12-03). The command, the repo and the data folder stay `agentflows`.
 
 ## 6. Release plan
 

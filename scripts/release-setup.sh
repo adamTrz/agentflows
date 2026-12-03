@@ -149,6 +149,8 @@ case "$state" in
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     git clone -q --depth 1 "https://github.com/$REPO.git" "$work/agentflows"
+    name=$(node -p 'require(process.argv[1]).name' "$work/agentflows/package.json")
+    [[ "$name" == "$PKG" ]] || fail "main's package.json names the package $name, not $PKG; merge the change that renames it, then re-run."
     version=$(node -p 'require(process.argv[1]).version' "$work/agentflows/package.json")
     [[ "$version" == "$FIRST" ]] || fail "main's package.json says $version, not $FIRST; a release PR may have merged. Stopping before any publish."
     (cd "$work/agentflows" && npm ci && npm run verify && npm publish)
