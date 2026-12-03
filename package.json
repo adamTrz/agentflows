@@ -1,20 +1,38 @@
 {
   "name": "agentflows",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Visual Flows for T3 Code, compiled to T3's native Workflows engine",
-  "bin": {
-    "agentflows": "./src/cli.ts"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adamTrz/agentflows.git"
   },
+  "homepage": "https://github.com/adamTrz/agentflows#readme",
+  "bugs": {
+    "url": "https://github.com/adamTrz/agentflows/issues"
+  },
+  "bin": {
+    "agentflows": "dist/src/cli.js"
+  },
+  "files": [
+    "dist",
+    "web/dist",
+    "flows",
+    "sims",
+    "scripts/notifier.applescript"
+  ],
   "scripts": {
     "test": "node --test test/*.test.ts",
+    "build": "npm run build:web && npm run build:js",
     "build:web": "vite build web",
+    "build:js": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"for (const f of ['interpreter.ts','runner-shell.js']) require('fs').cpSync('src/runtime/'+f,'dist/src/runtime/'+f)\"",
+    "prepack": "npm run build",
     "dev:web": "vite web",
-    "serve": "node src/cli.ts serve",
+    "serve": "node src/cli.ts serve --root .sandbox/home",
     "typecheck": "tsc -p .",
     "verify": "npm run typecheck && npm test && npm run build:web",
-    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
+    "prepare": "[ -d .githooks ] && git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "effect": "4.1.5"

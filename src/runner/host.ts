@@ -1,5 +1,5 @@
 // T3's workflow primitives for the Flows runner, so a generated workflow file runs without a T3 server.
-// Every change is an event appended to .runs/<runId>/log.jsonl (the record) and folded into run.json
+// Every change is an event appended to runs/<runId>/log.jsonl (the record) and folded into run.json
 // (a cache in the shape `t3 workflow show --json` uses, which keeps the canvas identical for T3 and runner runs).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -151,7 +151,7 @@ export const alive = (pid: number) => {
   }
 };
 
-/** One of AGENT_SLOTS files under .runs/slots, shared by every runner process; a dead holder's slot is free. */
+/** One of AGENT_SLOTS files under runs/slots, shared by every runner process; a dead holder's slot is free. */
 // shortcut: two processes freeing the same dead slot at once can let a fourth step in; fine while runners are few.
 const agentSlot = (runsDir: string, onWait: () => void) => {
   const dir = join(runsDir, "slots");

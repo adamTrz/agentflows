@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Keeps tests and the smoke run out of the runner's ~/.agentflows. The runner context isn't available in job-level env.
+      - run: echo "AGENTFLOWS_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: npm run verify
+      - name: Install the packed tarball and run it
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          npm i -g "$RUNNER_TEMP"/agentflows-*.tgz
+          cd "$RUNNER_TEMP"
+          agentflows --help >/dev/null
+          agentflows check
+          # The simulated run stops at a question; answer it, then the run must complete.
+          agentflows sim morning-digest --run-id smoke > sim.out & sim=$!
+          for _ in $(seq 60); do grep -q '"status": "waiting"' "$AGENTFLOWS_HOME/runs/smoke/run.json" 2>/dev/null && break; sleep 1; done
+          agentflows answer smoke choose review
+          wait "$sim"
+          grep -q '"status": "completed"' sim.out || { cat sim.out; exit 1; }
+          agentflows serve --port 4747 & server=$!
+          for _ in $(seq 30); do curl -fsS localhost:4747/ >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS localhost:4747/ | grep -q '<div id="root">'
+          curl -fsS localhost:4747/api/flows | grep -q morning-digest
+          kill "$server"
+
+  # release-please reads the squash-merge subject, which is the PR title.
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          echo "$TITLE" | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: ' \
+            || { echo "::error::PR title must be a conventional commit, e.g. 'feat: ...' or 'fix(cli): ...'"; exit 1; }
