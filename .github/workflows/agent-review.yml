@@ -46,7 +46,8 @@ jobs:
         run: |
           set -euo pipefail
           set_state() {
-            for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge; do
+            # Also clears ready-for-human, so a re-requested review starts from one clean state.
+            for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge ready-for-human; do
               [ "$label" = "$1" ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" >/dev/null 2>&1 || true
             done
             gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$1" >/dev/null
@@ -162,7 +163,8 @@ jobs:
         run: |
           set -euo pipefail
           set_state() {
-            for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge; do
+            # Also clears ready-for-human, so a re-requested review starts from one clean state.
+            for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge ready-for-human; do
               [ "$label" = "$1" ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" >/dev/null 2>&1 || true
             done
             gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$1" >/dev/null

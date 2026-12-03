@@ -13,7 +13,7 @@ If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
 
 ## Agent review
 
-The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. It posts each finding as an inline comment from `claude[bot]`, then a summary comment that sets the next label.
+The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. It posts each finding as an inline comment from `claude[bot]`, then the workflow posts a summary comment as `github-actions[bot]` and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round.
 
 | Label | Meaning | Next move |
 |---|---|---|
@@ -22,15 +22,15 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 | `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | Nothing new found, or no commits since the last round | Orchestrator checks the threads |
 | `agent-ready-to-merge` | Every thread is answered and resolved | Adam merges |
-| `ready-for-human` | 3 rounds are used up, or the run failed | Stop and tell the parent agent or Adam |
+| `ready-for-human` | 3 rounds are used up, the run failed, or the repo has no auth secret | Stop and tell the parent agent or Adam |
 
 ### Author agent
 
-1. **Request the review** once the PR is open, `npm run verify` passes and the body closes its issue: `gh pr edit <n> --add-label agent-needs-review`.
-2. **Watch the PR** with `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the review lands.
-3. **Answer every thread** on `agent-changes-requested`. Either fix it, or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`.
-4. **Resolve the threads you handled**, after the reply is posted and any fix is pushed. Leave a thread open only when it needs Adam, and say so in the reply.
-5. **Re-request** by removing and re-adding the label: `gh pr edit <n> --remove-label agent-needs-review` (in case it's still there), then `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round.
+1. **Request the review**: `gh pr edit <n> --add-label agent-needs-review`, once the PR is open, `npm run verify` passes and the body closes its issue.
+2. **Watch the PR**: use `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the review lands.
+3. **Answer every thread**: on `agent-changes-requested`, either fix each finding or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`.
+4. **Resolve the threads you handled**: do it after the reply is posted and any fix is pushed. Leave a thread open only when it needs Adam, and say so in the reply.
+5. **Re-request**: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round.
 
 The cap is 3 rounds, counted from the workflow's summary comments.
 
