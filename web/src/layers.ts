@@ -5,8 +5,13 @@ export type SaveTarget = "project" | "personal";
 
 const folderName = (path: string) => path.split("/").pop();
 
-/** A save goes to the project when one is active, else to the personal flows. */
-export const defaultTarget = (project: string | null): SaveTarget => (project ? "project" : "personal");
+/**
+ * Where a save goes unless the author picks: a project flow or a new flow to the active project, a personal flow
+ * stays personal, and an edited built-in becomes your own copy (D-pp-4). A repo is only written when the flow is
+ * already there or the author picks it.
+ */
+export const defaultTarget = (project: string | null, source: FlowSource | undefined): SaveTarget =>
+  project && (source === "project" || source === undefined) ? "project" : "personal";
 
 /** The badge on a flow: which layer it comes from, in words. */
 export function sourceBadge(source: FlowSource | undefined, project: string | null): { label: string; title: string } | null {

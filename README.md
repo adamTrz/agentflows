@@ -27,7 +27,7 @@ my-app/.agentflows/
 
 Run `agentflows serve`, `check`, `compile`, `install` or `sim` anywhere inside the repo (a worktree uses its main checkout's `.agentflows/`), or pass `--project <folder>`. `serve` otherwise opens on the project last picked in the editor. Nothing private goes in `.agentflows/`; runs and the list of known projects stay in the data folder.
 
-Flows come from three layers: the built-in examples, your personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id the project wins over personal, personal over built-in. The editor shows each flow's source and saves to the project or to your flows; saving a built-in makes your own copy. A flow file that does not load is listed with its path and left out, and `check` exits non-zero.
+Flows come from three layers: the built-in examples, your personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id the project wins over personal, personal over built-in. The editor shows each flow's source; saving keeps a flow in its layer, saves a new flow to the project, and saves an edited built-in as your own copy. A flow file that does not load is listed with its path and hides its id in lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it. A file that does not parse is known by its file name.
 
 ## Run it from a checkout
 

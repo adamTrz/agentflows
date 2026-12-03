@@ -4,9 +4,13 @@ import type { Flow } from "../src/model/flow.ts";
 import { defaultTarget, saveNote, sourceBadge } from "../web/src/layers.ts";
 import { sharedProject } from "../web/src/prefill.ts";
 
-test("a save goes to the project when one is active, else to the personal flows", () => {
-  assert.equal(defaultTarget("/code/app"), "project");
-  assert.equal(defaultTarget(null), "personal");
+test("a new or project flow saves to the active project; a personal flow stays personal; a built-in becomes your own copy", () => {
+  assert.equal(defaultTarget("/code/app", undefined), "project");
+  assert.equal(defaultTarget("/code/app", "project"), "project");
+  assert.equal(defaultTarget("/code/app", "personal"), "personal");
+  assert.equal(defaultTarget("/code/app", "built-in"), "personal");
+  assert.equal(defaultTarget(null, undefined), "personal");
+  assert.equal(defaultTarget(null, "project"), "personal");
 });
 
 test("each source has its own badge", () => {

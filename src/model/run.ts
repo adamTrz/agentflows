@@ -1,6 +1,8 @@
 // Run shapes shared by the runner, the server and the canvas. A run's record (run.json) uses the shape
 // `t3 workflow show --json` uses, so the canvas reads runner runs and T3 runs the same way.
 
+import type { Flow } from "./flow.ts";
+
 /** Who runs it: the Flows runner (simulated agents) or T3's Workflows engine. */
 export type RunSource = "sim" | "t3";
 
@@ -62,6 +64,8 @@ export type Produced = { target: string; step: string; how: string };
 export type RunView = RunDetail & {
   source: RunSource;
   flowId: string;
+  /** The run's flow and its subflows, from the run's own project. */
+  flows?: Record<string, Flow>;
   children: { runId: string; step: string }[];
   produced?: Produced[];
   retry?: { childRunId: string; input: Record<string, string>; worktree: string | null } | null;

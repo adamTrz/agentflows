@@ -84,7 +84,8 @@ try {
       if (values.out) {
         if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
         const installed = existsSync(values.out) ? readFileSync(values.out, "utf8") : "";
-        refuseOtherProject(installed, rest[0], lib);
+        const replaced = refuseOtherProject(installed, rest[0], lib, values.force === true, "run again with --force");
+        if (replaced) console.log(replaced);
         if (replacesChanged(installed, out.hash) && !values.force) {
           const t3Cli = process.env.AGENTFLOWS_T3_CLI?.split(" ") ?? null;
           const t3 = t3Command(t3Cli);

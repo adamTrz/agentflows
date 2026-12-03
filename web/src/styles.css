@@ -247,4 +247,5 @@ a.pr-badge:hover { text-decoration: underline; }
 .produced { margin: 4px 0 8px; padding-left: 18px; }
 .tag.source-project { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--foreground); }
 .target-picker { width: auto; max-width: 220px; }
-.save-warning { padding: 6px 12px; color: var(--warning); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.save-note { padding: 6px 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); background: var(--muted); }
+.save-note.warning { color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }

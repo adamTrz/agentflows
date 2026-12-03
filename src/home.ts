@@ -55,7 +55,7 @@ export function mainRepo(path: string) {
   const git = join(path, ".git");
   if (!existsSync(git) || statSync(git).isDirectory()) return path;
   const dir = /^gitdir:\s*(.+?)\/\.git\/worktrees\//m.exec(readFileSync(git, "utf8"))?.[1];
-  return dir ?? path;
+  return dir ? resolve(path, dir) : path;
 }
 
 /** The git root at or above `from`, as its main checkout when it is a worktree; null outside git. */
@@ -108,11 +108,24 @@ export function readProject(root: string): ProjectDefaults | null {
   return { tickets, code };
 }
 
-/** Writes `.agentflows/project.json`, creating the folder; returns the file written. */
+/** A link without the user name and password a clone URL can carry, so a token never reaches a committed file. */
+export function withoutCredentials(url: string) {
+  try {
+    const u = new URL(url);
+    if (!u.username && !u.password) return url;
+    u.username = u.password = "";
+    return u.href.replace(/\/$/, url.endsWith("/") ? "/" : "");
+  } catch {
+    return url;
+  }
+}
+
+/** Writes `.agentflows/project.json`, creating the folder; returns the file written. Links lose any credentials. */
 export function writeProject(root: string, data: ProjectDefaults) {
   const file = projectFile(root);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ tickets: data.tickets, code: data.code }, null, 2) + "\n");
+  const tickets = { ...data.tickets, url: withoutCredentials(data.tickets.url) };
+  writeFileSync(file, JSON.stringify({ tickets, code: { url: withoutCredentials(data.code.url) } }, null, 2) + "\n");
   return file;
 }
 

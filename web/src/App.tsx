@@ -88,7 +88,7 @@ export function App() {
           onSaved={saved}
         />
       )}
-      {route.view === "run" && library.size > 0 && <RunView key={route.id} runId={route.id} library={library} settings={settings} go={go} />}
+      {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} settings={settings} go={go} />}
     </ReactFlowProvider>
   );
 }
@@ -329,7 +329,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
-  const target = newTarget ?? defaultTarget(project);
+  const target = newTarget ?? defaultTarget(project, undefined);
   const [hideSims, setHideSims] = useState(() => {
     try {
       return localStorage.getItem("hideSims") === "1";
@@ -589,7 +589,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   const [flow, setFlow] = useState<Flow>(initial);
   const project = settings?.project ?? null;
   const [picked, setPicked] = useState<SaveTarget | null>(null);
-  const target = picked ?? defaultTarget(project);
+  const target = picked ?? defaultTarget(project, source);
   const note = saveNote(source, target, project);
   const [selected, setSelected] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -733,7 +733,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           Auto-arrange
         </button>
         <TargetPicker target={target} onChange={setPicked} project={project} label="Save to" />
-        <button onClick={save} disabled={!dirty} title={note?.text}>
+        <button onClick={save} disabled={!dirty}>
           Save
         </button>
         <button onClick={install} disabled={!!issues.length || !settings?.workflowsDir} title={settings?.workflowsDir ? `Writes ${settings.workflowsDir}` : "Set T3CODE_WORKFLOWS to install"}>
@@ -743,7 +743,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           Run…
         </button>
       </header>
-      {note?.warning && <div className="save-warning small" role="note">{note.text}</div>}
+      {note && dirty && <div className={`save-note small${note.warning ? " warning" : ""}`} role="note">{note.text}</div>}
       {showIssues && issues.length > 0 && (
         <ul className="issues floating">
           {issues.map((i, k) => {
@@ -885,7 +885,7 @@ function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf
   );
 }
 
-function RunView({ runId, library, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
+function RunView({ runId, library: activeLibrary, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
   const [detail, setDetail] = useState<RunView>();
   const [implementing, setImplementing] = useState(false);
   const [rerunning, setRerunning] = useState(false);
@@ -893,6 +893,9 @@ function RunView({ runId, library, settings, go }: { runId: string; library: Map
   const [selected, setSelected] = useState<string | null>(null);
   const rf = useReactFlow();
   useEffect(() => watchRun(runId, setDetail), [runId]);
+  // The run's own flows, from its project, so a project switch does not lose its canvas.
+  const runFlows = JSON.stringify(detail?.flows ?? {});
+  const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
   const flow = detail ? library.get(detail.flowId) : undefined;
   const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected }) : { nodes: [], edges: [] }), [flow, detail, library, selected]);
   const [laidOut, setLaidOut] = useState<Flow>();

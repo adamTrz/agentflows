@@ -38,6 +38,15 @@ test("a worktree resolves to its main repo, so the main checkout's .agentflows/ 
   assert.equal(findProject(join(wt, "nested"), home()), root);
 });
 
+test("a worktree whose .git names its main repo by a relative path resolves from any folder inside it", () => {
+  const root = repo();
+  const wt = join(root, "..", `${root.split("/").pop()}-wt`);
+  git(root, "worktree", "add", "-q", "-b", "rel", wt);
+  writeFileSync(join(wt, ".git"), `gitdir: ../${root.split("/").pop()}/.git/worktrees/${wt.split("/").pop()}\n`);
+  mkdirSync(join(wt, "sub"));
+  assert.equal(findProject(join(wt, "sub"), home()), root);
+});
+
 test("no project outside git, nor in a repo without .agentflows/", () => {
   const plain = temp("plain");
   mkdirSync(join(plain, ".agentflows"));
