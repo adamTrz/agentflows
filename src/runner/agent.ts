@@ -15,8 +15,12 @@ export type OpenSession = {
   runId: string;
   step: string;
   nodeId: string;
-  /** Another step's session to continue, for a node with `continueThreadOf`. Resuming a crashed step's own session is #36. */
+  /** Another step's session to continue, for a node with `continueThreadOf`. */
   continueThread?: string;
+  /** This step's own session, left open by a runner that died, to continue in a new agent process. */
+  resume?: string;
+  /** Told of every process group the backend starts and ends, so a resumed runner can kill one a dead runner left. */
+  group?: { started: (pgid: number) => void; ended: (pgid: number) => void };
   /** The step's agent options as the walker gave them: project, model, workspace, modes. */
   options: Record<string, unknown>;
   /** JSON Schema of the result the step accepts, for the backend's submit tool. Absent when the step takes the reply text. */
@@ -37,6 +41,15 @@ export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
   if (write !== undefined) out.cachedWriteTokens = write;
   const cost = turn.cost ?? sum.cost;
   if (cost) out.cost = cost;
+  return out;
+}
+
+/** Adds the usage of a step's next attempt, in another agent process: tokens and costs both add up. */
+// shortcut: a resumed session's cost is taken to restart at zero in the new agent process; if the contract tests (#24) show it carries over, subtract the cost at open.
+export function addAttempt(sum: Usage | undefined, attempt: Usage): Usage {
+  if (!sum) return { ...attempt };
+  const out = addUsage(sum, attempt);
+  if (sum.cost && attempt.cost && sum.cost.currency === attempt.cost.currency) out.cost = { amount: sum.cost.amount + attempt.cost.amount, currency: sum.cost.currency };
   return out;
 }
 
@@ -64,6 +77,10 @@ const correctionPrompt = (misfit: string | undefined) =>
   misfit === undefined
     ? "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did."
     : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`submit_output\` again with a corrected result.`;
+
+/** The first prompt to a resumed session: the turn that was running when the runner died never reported back. */
+export const resumePrompt = (submit: boolean) =>
+  `Your session was interrupted before your result arrived. Do not redo work you already did: finish what is left, if anything, then ${submit ? "call `submit_output` with the result" : "reply with the result"}.`;
 
 /**
  * Opens a session, prompts the brief, and asks again up to twice until a submitted result decodes.
