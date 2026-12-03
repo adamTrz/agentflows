@@ -7,8 +7,62 @@ Every change reaches `main` through this pipeline, in order:
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. After the `/pr` body, add `Closes #<n>` for each ticket the PR delivers, and `Stacked on #<n>` when it is stacked.
 5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`). PRs are squash merged, so the title becomes the commit subject on `main` that release-please reads; the `pr-title` CI job checks it.
+6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`. Adam merges.
 
 If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
+
+## Agent review
+
+The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. The reviewer is Callstack Apex by default. The repo variable `REVIEW_PROVIDER=claude` switches it to Claude Sonnet 5.5; `scripts/setup-agent-review.sh` sets it up. It posts each finding as an inline comment from `claude[bot]`, then the workflow posts a summary comment as `github-actions[bot]` and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round.
+
+| Label | Meaning | Next move |
+|---|---|---|
+| `agent-needs-review` | A review round is requested, or the last run was skipped (its comment says why) | Wait, or see [Limits](#limits) |
+| `agent-reviewing` | The round is running | Wait |
+| `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
+| `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | Orchestrator checks the threads |
+| `agent-ready-to-merge` | Every thread is answered and resolved | Adam merges |
+| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, or the repo has no auth secret | Stop and tell the parent agent or Adam |
+
+### Author agent
+
+1. **Request the review**: `gh pr edit <n> --add-label agent-needs-review`, once the PR is open, `npm run verify` passes and the body closes its issue.
+2. **Watch the PR**: use `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the review lands.
+3. **Answer every thread**: on `agent-changes-requested`, either fix each finding or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`.
+4. **Resolve the threads you handled**: do it after the reply is posted and any fix is pushed. Leave a thread open only when it needs Adam, and say so in the reply.
+5. **Re-request**: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round.
+
+The cap is 3 rounds, counted from the workflow's summary comments. Failed and skipped runs post no summary, so they don't count. If round 3 leaves findings, the PR goes to `ready-for-human`, and so does any request after round 3.
+
+### Limits
+
+- **The workflow must be on `main`**: claude-code-action skips the run when `.github/workflows/agent-review.yml` differs from `main`'s copy. It posts "Agent review skipped" and puts `agent-needs-review` back.
+- **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Get it reviewed some other way, such as a separate agent running `/code-review`.
+
+To list the threads, with each thread's `id` and each comment's `databaseId`:
+
+```sh
+gh api graphql -F owner=adamTrz -F name=agentflows -F pr=<n> -f query='
+  query($owner: String!, $name: String!, $pr: Int!) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+      reviewThreads(first: 100) { nodes {
+        id isResolved path line
+        comments(first: 50) { nodes { databaseId author { login } body } }
+      } }
+    } }
+  }' --jq '.data.repository.pullRequest.reviewThreads.nodes'
+```
+
+To reply to a thread, then resolve it:
+
+```sh
+gh api repos/adamTrz/agentflows/pulls/<n>/comments/<first comment databaseId>/replies -f body='Fixed in <sha>: ...'
+gh api graphql -F id=<thread id> -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }'
+```
+
+### Orchestrator
+
+On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Never merge.
 
 ## Scoping a PR
 
