@@ -7,7 +7,7 @@ import type { Flow } from "../model/flow.ts";
 import type { RunDetail } from "../model/run.ts";
 import type { AgentBackend, RuntimeMode } from "../runner/agent.ts";
 import { readRun } from "../runner/host.ts";
-import { prepareRun, runRunner, spawnRunner } from "../runner/runner.ts";
+import { prepareRun, spawnRunner } from "../runner/runner.ts";
 
 export type SimScript = {
   /** Per agent node id: one entry per visit; the last entry repeats. */
@@ -47,9 +47,8 @@ export function simBackend(script: SimScript): AgentBackend {
   };
 }
 
-/** The body of `agentflows run` for a run whose agents answer from its sim.json. */
-export const runSim = (runsDir: string, runId: string) =>
-  runRunner(runsDir, runId, simBackend(JSON.parse(readFileSync(join(runsDir, runId, "sim.json"), "utf8"))));
+/** The backend of a run whose agents answer from its sim.json. */
+export const simOf = (runsDir: string, runId: string) => simBackend(JSON.parse(readFileSync(join(runsDir, runId, "sim.json"), "utf8")));
 
 /** Compiles `flowId` (once per run), saves the script and starts a detached runner on it. */
 export function startSim(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId: string, runtimeMode?: RuntimeMode) {

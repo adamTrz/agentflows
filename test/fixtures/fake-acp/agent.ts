@@ -43,18 +43,21 @@ export type Expect = { status: "completed" | "failed"; prompts: number; correcti
 /**
  * One session's behaviour, chosen by the first prompt that matches `match` (a regular expression); no `match` takes any.
  * `brief` is the step's prompt on a one-step run; `turns` drive the fake only, since a real agent cannot follow them.
+ * `fakeOnly` says why the contract tests leave a scenario out.
  */
-export type SessionScript = { name: string; about?: string; match?: string; brief?: string; expect?: Expect; turns: Turn[] };
+export type SessionScript = { name: string; about?: string; match?: string; brief?: string; expect?: Expect; turns: Turn[]; fakeOnly?: string };
 
 /** A flow run on the fake: its input, the ending it should reach, and a session per agent step matched by prompt. */
 export type FlowScript = { input: Record<string, string>; ending: string; sessions: SessionScript[] };
 
 /**
+ * `models` makes sessions offer a model option with these values; setting it, and any command arguments after the
+ * scenario file, are logged as { model } and { args }.
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
  * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
  */
-export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript> };
+export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[] };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
 type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
@@ -71,6 +74,8 @@ if (import.meta.main) {
   let n = 0;
   const logPid = (pid: number | undefined) => scenario.log && pid && appendFileSync(scenario.log, JSON.stringify({ pid }) + "\n");
   logPid(process.pid);
+  if (scenario.log && process.argv.length > 3) appendFileSync(scenario.log, JSON.stringify({ args: process.argv.slice(3) }) + "\n");
+  const configOptions = scenario.models && [{ id: "model", name: "Model", category: "model", type: "select", currentValue: scenario.models[0], options: scenario.models.map((value) => ({ value, name: value })) }];
   const saved = (): Saved => (scenario.state && existsSync(scenario.state) ? JSON.parse(readFileSync(scenario.state, "utf8")) : { sessions: {}, once: [] });
   const save = (change: (s: Saved) => void) => {
     if (!scenario.state) return;
@@ -114,7 +119,7 @@ if (import.meta.main) {
         const s: Session = { id, cwd: params.cwd, tools: await tools(), turns: 0, prompts: [] };
         sessions.set(id, s);
         keep(s);
-        return { sessionId: id };
+        return { sessionId: id, ...(configOptions ? { configOptions } : {}) };
       }
       if ((method === "session/resume" && scenario.continues === "resume") || (method === "session/load" && scenario.continues === "load")) {
         const old = saved().sessions[params.sessionId];
@@ -123,7 +128,11 @@ if (import.meta.main) {
         sessions.set(s.id, s);
         // session/load replays the conversation before it answers; session/resume does not.
         if (method === "session/load") for (const text of s.prompts) update(s.id, { sessionUpdate: "user_message_chunk", content: { type: "text", text } });
-        return {};
+        return configOptions ? { configOptions } : {};
+      }
+      if (method === "session/set_config_option" && configOptions) {
+        if (scenario.log) appendFileSync(scenario.log, JSON.stringify({ model: params.value }) + "\n");
+        return { configOptions };
       }
       if (method === "session/prompt") return prompt(params);
       throw new RpcError(-32601, `method not found: ${method}`);

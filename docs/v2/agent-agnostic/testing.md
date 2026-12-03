@@ -22,6 +22,10 @@ Contract assertions that real agents can vary on:
 - "Cancel stops a turn": the turn ends within 30 seconds of the cancel, the runner records `cancelled` and discards a late result. It does not assert `stopReason: cancelled`.
 - "A new process continues the session": prompt 1 sets a codeword, the agent process is stopped, a new process resumes or loads the session and prompt 2 asks for the codeword. A miss on the cheap model is re-run once, then reported as failed.
 
+- "Every shared scenario ends as its expect says": the status and the kind of correction must match; a misfit scenario may take fewer prompts than the fake, since Copilot submits a fitting exit at once (the tool's schema lists the exits) and Claude sometimes fixes a rejected submit in the same turn. `always-rejected` is marked `fakeOnly`: a real agent follows the correction prompt rather than a brief that tells it not to.
+
+Running them (`test/contract/`): `npm run test:contract` with Node 26 first on PATH (`nvm use 26`). Each agent's tests skip, with the reason, when its command is not found or Node 26 is not first on PATH. `AGENTFLOWS_CONTRACT_AGENTS=<file>` names an `agents.json` to lay over the defaults, for example to give `copilot` an absolute command when it is installed under another Node. One agent only: `node --test --test-concurrency=1 --test-name-pattern=claude test/contract/*.test.ts`.
+
 "Only Claude" and "only Copilot" are simulated by limiting the agent config to one entry with the `--agents <id>` flag (step 5, #24), not by uninstalling anything.
 
 ## 2. Fixture repo: one template, two homes

@@ -16,7 +16,8 @@ const KILL_GRACE_MS = 2000;
 const STDERR_KEEP = 4000;
 const DRAIN_MS = 500;
 
-export type AcpAgent = { id: string; command: string[]; env?: Record<string, string>; cancelGrace?: number };
+/** `model` is the step's resolved model: set through the command flag `modelArg` when the agent has one, else through the session's model option. */
+export type AcpAgent = { id: string; command: string[]; env?: Record<string, string>; cancelGrace?: number; model?: string; modelArg?: string };
 
 type PermissionOption = { optionId: string; name?: string; kind?: string };
 
@@ -46,8 +47,25 @@ async function resume(rpc: Peer, caps: any, params: { sessionId: string; cwd: st
   if (!method) throw new Error("the agent can neither resume nor load a session");
   // Before the request, so a replayed history follows its marker in the transcript.
   onUpdate({ kind: "resuming", sessionId: params.sessionId, method });
-  await rpc.request(method, params);
-  return params.sessionId;
+  return { sessionId: params.sessionId, ...(await rpc.request(method, params)) };
+}
+
+type ConfigOption = { id?: string; category?: string; options?: { value?: unknown; options?: { value?: unknown }[] }[] };
+
+/**
+ * Sets the session's model through its model config option; an agent that offers none, or not this model, fails the step.
+ * A resumed session that offers none keeps the model its first process set; returns false then.
+ */
+// shortcut: a flow's T3 model slug is sent as is, so one the agent does not offer fails the step (the shipped flows name claude-opus-5-5, Claude offers opus); #38 maps slugs, #25 checks them at readiness.
+async function setModel(rpc: Peer, agent: AcpAgent, sessionId: string, configOptions: unknown, resumed: boolean) {
+  const option = (Array.isArray(configOptions) ? (configOptions as ConfigOption[]) : []).find((c) => c.id === "model" || c.category === "model");
+  if (!option?.id && resumed) return false;
+  if (!option?.id) throw new Error(`${agent.id} offers no model option, so model ${agent.model} cannot be set; give the agent a modelArg in agents.json`);
+  // A select option's values can come in groups.
+  const values = (option.options ?? []).flatMap((o) => o.options ?? [o]).map((o) => String(o.value));
+  if (!values.includes(agent.model!)) throw new Error(`${agent.id} does not offer model ${agent.model}; it offers ${values.join(", ")}`);
+  await rpc.request("session/set_config_option", { sessionId, configId: option.id, value: agent.model });
+  return true;
 }
 
 export function acpBackend(agent: AcpAgent): AgentBackend {
@@ -57,14 +75,15 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
     open: async (o, signal) => {
       // shortcut: a node with continueThreadOf fails on ACP agents, until #26 continues the session through resume or load.
       if (o.continueThread) throw new Error(`continuing another step's session is not built for ACP agents yet (#26)`);
-      // shortcut: the model and workspace options are not applied, until #38 (models) and #26 (workspaces).
-      // shortcut: the runtime mode only answers permission requests; the agent's own session mode is left as it starts, until #24 sees what the real agents offer.
+      // shortcut: the workspace option is not applied, until #26; the model is the one the run resolved at start, without option mapping until #38.
+      // shortcut: the runtime mode only answers permission requests; the agent's own mode is left as it starts (Claude `auto`, Copilot with allow_all off, both seen asking); set it from the runtime mode if an agent decides a request itself that the policy would ask about.
       const cwd = typeof o.options.project === "string" ? o.options.project : process.cwd();
       // shortcut: a result the agent submitted before its runner died is not carried over, so a resumed session submits again; read the dead runner's results file on resume if agents balk.
       const dir = mkdtempSync(join(tmpdir(), "agentflows-acp-"));
       const results = join(dir, "results.jsonl");
       writeFileSync(results, "");
       const [command, ...args] = agent.command;
+      if (agent.model && agent.modelArg) args.push(agent.modelArg, agent.model);
       // Its own process group, so closing the session also ends the MCP server and any tool the agent started.
       const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...agent.env } });
       if (child.pid) o.group?.started(child.pid, dir);
@@ -150,9 +169,14 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
           mcpServers.push({ name: "agentflows", command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
         }
-        const sessionId: string = o.resume
+        const opened = o.resume
           ? await resume(rpc, init.agentCapabilities, { sessionId: o.resume, cwd, mcpServers }, o.onUpdate)
-          : (await rpc.request("session/new", { cwd, mcpServers })).sessionId;
+          : await rpc.request("session/new", { cwd, mcpServers });
+        const sessionId: string = opened.sessionId;
+        if (agent.model) {
+          const via = agent.modelArg ? `command flag ${agent.modelArg}` : (await setModel(rpc, agent, sessionId, opened.configOptions, !!o.resume)) ? "session model option" : "kept from the resumed session";
+          o.onUpdate({ kind: "model", agent: agent.id, model: agent.model, via });
+        }
         // A replayed usage_update belongs to the earlier process, not to the first resumed turn.
         lastCost = undefined;
         let seen = 0;

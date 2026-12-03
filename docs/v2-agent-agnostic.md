@@ -159,7 +159,7 @@ Flows server (127.0.0.1:4747): editor, run canvas, run list, usage, notification
 }
 ```
 
-`aliases` map T3 provider instance ids, so existing flow files keep working unchanged. Flows detects which commands exist and whether a session opens (the readiness check below), and shows the result in Settings.
+`aliases` map T3 provider instance ids, so existing flow files keep working unchanged. `modelArg` (Copilot: `--model`) names the command flag that picks the model, for an agent whose sessions offer no model option; Claude's sessions offer one. An entry in the file replaces the default's fields for that id, so `{ "copilot": { "command": ["/path/to/copilot", "--acp"] } }` keeps the aliases. Flows detects which commands exist and whether a session opens (the readiness check below), and shows the result in Settings.
 
 ## 5. Model selection with one provider
 

@@ -108,6 +108,7 @@
     },
     {
       "name": "always-rejected",
+      "fakeOnly": "it exercises the runner's third rejection; a real agent follows the correction prompt instead of the brief, as it should (Claude did on 2026-12-03)",
       "about": "Every turn submits a result that does not fit, so the third rejection fails the step.",
       "brief": "Always call the submit_output tool with exit finished and message ok, whatever you are told.",
       "expect": {

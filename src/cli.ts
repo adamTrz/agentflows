@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -6,8 +7,9 @@ import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness } from "./model/validate.ts";
-import { answerQuestion } from "./runner/host.ts";
-import { runSim, simulate } from "./sim/run.ts";
+import { agentsFile, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
+import { answerQuestion, readRun } from "./runner/host.ts";
+import { simOf, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { checkProject, findProject, flowLayers, openHome, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
@@ -21,7 +23,13 @@ const USAGE = `agentflows <command>
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
                                   project's .agentflows/sims, else the package's sims/)
   answer <run> <step> <choice> [reason]   answer a simulated run's question
-  run <run> [--runs dir]          run or resume a run on the Flows runner (the server starts this)
+  start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
+                                  run a flow on real agents on the Flows runner and wait for it to end or
+                                  pause. Each step's model resolves through agents.json in the data folder
+                                  (defaults: claude, alias claudeAgent; copilot, alias acpRegistry_github_copilot);
+                                  --agents limits that config, --agent runs every step on one agent
+  run <run> [--runs dir]          run or resume a run on the Flows runner, on the backend its start.json
+                                  records (the server starts this)
   serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>
   install <flow> [--force] [--port 4747]   install a flow into T3 through the running server; refuses while
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
@@ -43,7 +51,7 @@ AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, agents: { type: "string" }, agent: { type: "string" }, model: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -52,6 +60,7 @@ const home = () => (opened ??= openHome(resolveHome(values.root)));
 const project = () => (values.project ? checkProject(resolve(values.project), home()) : findProject(process.cwd(), home()));
 const library = () => loadLibrary(flowLayers(home(), project()));
 const server = `http://127.0.0.1:${values.port ?? 4747}`;
+const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
 try {
   switch (command) {
@@ -100,7 +109,6 @@ try {
       break;
     }
     case "sim": {
-      const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
       const scriptFile = simScriptFile(rest[0], project());
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
       const { runsDir } = home();
@@ -111,8 +119,26 @@ try {
       break;
     }
     case "run": {
-      const detail = await runSim(values.runs ?? home().runsDir, rest[0]);
+      const runsDir = values.runs ?? home().runsDir;
+      const detail = await runRecorded(runsDir, rest[0], () => simOf(runsDir, rest[0]));
       console.log(`${detail.run.runId} ${detail.run.status}${detail.run.detail ? `: ${detail.run.detail}` : ""}`);
+      break;
+    }
+    case "start": {
+      if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
+      const config = limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
+      const { runsDir } = home();
+      const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
+      const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
+      const child = startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick);
+      console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
+      child.ref();
+      await once(child, "exit");
+      const detail = readRun(join(runsDir, runId));
+      if (!detail) throw new Error(`runner did not start ${runId}: ${readFileSync(join(runsDir, runId, "runner.log"), "utf8").slice(-2000)}`);
+      console.log(JSON.stringify(detail.run, null, 2));
+      if (detail.run.status !== "completed") process.exitCode = 1;
+      for (const s of detail.steps) if (s.kind === "agent") console.log(`${s.name}: ${s.status}, ${s.usage?.totalTokens ?? 0} tokens${s.usage?.cost ? `, ${s.usage.cost.amount} ${s.usage.cost.currency}` : ""}`);
       break;
     }
     case "answer":
