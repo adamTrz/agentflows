@@ -1,5 +1,5 @@
 import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
-import { exitsOf, isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { exitsOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
 
 export const START_ID = "__start";
@@ -47,10 +47,11 @@ export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, N
     if (!flow.nodes.some((n) => n.id === id)) continue;
     const entry = runs.get(id) ?? { status: "completed", visits: 0, steps: [] };
     entry.steps.push(step);
-    entry.visits = entry.steps.length;
-    const latest = step.status === "running" && step.kind === "ask" ? "waiting" : step.status;
-    // Any live visit wins over finished ones, so a node running in a loop shows as running.
-    if (latest !== "completed" || entry.steps.every((s) => s.status === "completed")) entry.status = latest;
+    // A permission question shows on its agent step's node but is not a visit of its own.
+    entry.visits = entry.steps.filter((s) => !isPermissionStep(s.name)).length;
+    // A live visit wins over finished ones, so a node running in a loop shows as running; an open question makes it waiting.
+    const live = entry.steps.filter((s) => s.status === "running");
+    entry.status = live.some((s) => s.kind === "ask") ? "waiting" : live.length ? "running" : entry.steps.some((s) => s.status === "failed") ? "failed" : "completed";
     runs.set(id, entry);
   }
   return runs;

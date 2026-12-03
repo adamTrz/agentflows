@@ -10,7 +10,7 @@ import { answerQuestion } from "./runner/host.ts";
 import { runSim, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
-import { checkProject, findProject, flowLayers, openHome, resolveHome, simScriptFile } from "./home.ts";
+import { checkProject, findProject, flowLayers, openHome, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 
 const USAGE = `agentflows <command>
 
@@ -106,7 +106,7 @@ try {
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      const detail = await simulate(rest[0], library(), input, script, runsDir, runId);
+      const detail = await simulate(rest[0], library(), input, script, runsDir, runId, runtimeModeOf(home()));
       console.log(JSON.stringify(detail.run, null, 2));
       break;
     }

@@ -19,6 +19,7 @@ function fake(turns: ((signal: AbortSignal) => Promise<Turn>)[], extra: Partial<
   let n = 0;
   const backend: AgentBackend = {
     id: "fake",
+    cancelGrace: 100,
     open: async (o, signal) => {
       seen.opened.push(o);
       signal.addEventListener("abort", () => seen.reasons.push(signal.reason));
@@ -146,7 +147,7 @@ test("a session that never opens times out with no threadId, and one that opens 
 
 test("a close that never returns does not hold the step past the close limit", async () => {
   const { backend } = fake([never]);
-  const stuck: AgentBackend = { id: "stuck", open: async (o, s) => ({ ...(await backend.open(o, s)), close: never }) };
+  const stuck: AgentBackend = { id: "stuck", cancelGrace: 100, open: async (o, s) => ({ ...(await backend.open(o, s)), close: never }) };
   const started = Date.now();
   const { step, transcript } = await runAgent(stuck, { timeout: "200 millis" });
   assert.match(String(step.detail), /timed out after 200 millis/);

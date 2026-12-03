@@ -13,7 +13,7 @@ import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSou
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
-import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
+import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { simRuns } from "./sim-runs.ts";
@@ -598,7 +598,7 @@ export function startServer(opts: ServerOptions) {
         const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
         const runId = `sim-${flow.id}-${Date.now().toString(36)}`;
         noteRetry(runId);
-        startSim(flow.id, lib, input, script, runsDir, runId);
+        startSim(flow.id, lib, input, script, runsDir, runId, runtimeModeOf(opts.home));
         started.set(runId, Date.now());
         await new Promise((r) => setTimeout(r, 300));
         watchRun(runId, flow, "sim");

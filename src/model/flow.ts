@@ -18,7 +18,7 @@ export type AgentNode = NodeBase & {
   exits: Exit[];
   model?: ModelSelection;
   interactionMode?: "default" | "plan";
-  runtimeMode?: "full-access" | "auto" | "auto-accept-edits" | "approval-required";
+  runtimeMode?: RuntimeMode;
   workspace?: { type: "root" } | { type: "worktree"; baseRef: string; startFromOrigin?: boolean };
   /** Continue the thread an earlier agent node used, instead of opening a new one. */
   continueThreadOf?: string;
@@ -125,14 +125,26 @@ export function joinSources(flow: Flow, joinId: string): string[] {
   return [...new Set(flow.edges.filter((e) => e.to === joinId).map((e) => e.from))];
 }
 
+/** How an agent step answers its agent's permission requests (decision 5). */
+export const RUNTIME_MODES = ["full-access", "auto", "auto-accept-edits", "approval-required"] as const;
+export type RuntimeMode = (typeof RUNTIME_MODES)[number];
+/** The modes that approve every permission request; anything else asks a person. */
+export const APPROVING_MODES: readonly RuntimeMode[] = ["full-access", "auto", "auto-accept-edits"];
+export const isRuntimeMode = (v: unknown): v is RuntimeMode => RUNTIME_MODES.includes(v as RuntimeMode);
+
 /** The node a journaled step name belongs to: `review@1.0#2` -> `review`, and T3's invoke launch `implement/start` -> `implement`. */
 export function nodeIdOfStep(stepName: string): string {
   return stepName.split(/[@#/]/)[0];
 }
 
+/** The runner asks an agent step's permission questions as `<step>/permission-<n>`; they belong to that step's node. */
+export function isPermissionStep(stepName: string): boolean {
+  return /\/permission-\d+$/.test(stepName);
+}
+
 /** T3 journals an invoke's launch as `<step>/start` next to the step itself, which carries the status: not a visit of its own. */
 export function isLaunchStep(stepName: string): boolean {
-  return stepName.includes("/");
+  return stepName.includes("/") && !isPermissionStep(stepName);
 }
 
 /** Which layer of the flow library a flow comes from: the package's examples, the user's data folder, or the active project's `.agentflows/flows`. */
