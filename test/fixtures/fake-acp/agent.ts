@@ -2,7 +2,7 @@
 // Usage: node agent.ts <scenario.json>. It spends no tokens and calls no real agent.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { peer, RpcError, type Peer } from "../../../src/runner/jsonrpc.ts";
 
 /** What the fake does on one prompt. The last turn of a session repeats. */
@@ -22,6 +22,10 @@ export type Turn = {
   fail?: string;
   /** Start a child in the agent's group that ignores SIGTERM. */
   stubborn?: boolean;
+  /** Leave the prompt unanswered until the agent is killed, the first time any process of the scenario gets here; later visits play the turn. */
+  hang?: boolean;
+  /** Like `fail`, only the first time any process of the scenario gets here; later visits play the turn. */
+  failOnce?: string;
   /** Ask the client for permission, one request after the other, after `say`; each outcome is logged as { permission }. */
   permission?: { title: string; kind?: string; rawInput?: unknown; options?: { optionId: string; name: string; kind: string }[] }[];
   /** Send the client a request of this method (one it does not support); the answer is logged as { request, error }. */
@@ -30,7 +34,7 @@ export type Turn = {
    * Wait for session/cancel after the permissions, then do the rest of the turn (submit, usage, cost) as a late result
    * and end with `stopReason`, by default "cancelled". "ignore-cancel" never ends the turn.
    */
-  hang?: true | "ignore-cancel";
+  waitForCancel?: true | "ignore-cancel";
 };
 
 /** What the runner should end with on a one-step run of the scenario; the contract tests (#24) check real agents against it. */
@@ -47,11 +51,13 @@ export type FlowScript = { input: Record<string, string>; ending: string; sessio
 
 /**
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
- * check that none outlives its session.
+ * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
+ * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
  */
-export type Scenario = { log?: string; sessions: SessionScript[]; flows?: Record<string, FlowScript> };
+export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript> };
 
-type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean };
+type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
+type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
 
 const ALLOW_REJECT = [
   { optionId: "allow", name: "Allow", kind: "allow_once" },
@@ -65,6 +71,14 @@ if (import.meta.main) {
   let n = 0;
   const logPid = (pid: number | undefined) => scenario.log && pid && appendFileSync(scenario.log, JSON.stringify({ pid }) + "\n");
   logPid(process.pid);
+  const saved = (): Saved => (scenario.state && existsSync(scenario.state) ? JSON.parse(readFileSync(scenario.state, "utf8")) : { sessions: {}, once: [] });
+  const save = (change: (s: Saved) => void) => {
+    if (!scenario.state) return;
+    const s = saved();
+    change(s);
+    writeFileSync(scenario.state, JSON.stringify(s));
+  };
+  const keep = (s: Session) => save((all) => (all.sessions[s.id] = { cwd: s.cwd, script: s.script?.name, turns: s.turns, prompts: s.prompts }));
 
   const startMcp = async (server: { name: string; command: string; args: string[]; env?: { name: string; value: string }[] }, cwd: string) => {
     const env = { ...process.env, ...Object.fromEntries((server.env ?? []).map((e) => [e.name, e.value])) };
@@ -87,12 +101,29 @@ if (import.meta.main) {
       if (s) s.cancelled ? s.cancelled() : (s.cancelSeen = true);
     },
     request: async (method, params) => {
-      if (method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: false, mcpCapabilities: {} }, agentInfo: { name: "fake-acp", version: "0" }, authMethods: [] };
+      if (method === "initialize")
+        return {
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: scenario.continues === "load", mcpCapabilities: {}, sessionCapabilities: scenario.continues === "resume" ? { resume: {} } : {} },
+          agentInfo: { name: "fake-acp", version: "0" },
+          authMethods: [],
+        };
+      const tools = async () => new Map<string, Peer>((await Promise.all((params.mcpServers ?? []).map((s: never) => startMcp(s, params.cwd)))).flat());
       if (method === "session/new") {
         const id = `fake-${process.pid}-${++n}`;
-        const tools = new Map<string, Peer>((await Promise.all((params.mcpServers ?? []).map((s: never) => startMcp(s, params.cwd)))).flat());
-        sessions.set(id, { id, cwd: params.cwd, tools, turns: 0 });
+        const s: Session = { id, cwd: params.cwd, tools: await tools(), turns: 0, prompts: [] };
+        sessions.set(id, s);
+        keep(s);
         return { sessionId: id };
+      }
+      if ((method === "session/resume" && scenario.continues === "resume") || (method === "session/load" && scenario.continues === "load")) {
+        const old = saved().sessions[params.sessionId];
+        if (!old) throw new RpcError(-32002, `session not found: ${params.sessionId}`);
+        const s: Session = { id: params.sessionId, cwd: params.cwd, tools: await tools(), script: scenario.sessions.find((x) => x.name === old.script), turns: old.turns, prompts: old.prompts };
+        sessions.set(s.id, s);
+        // session/load replays the conversation before it answers; session/resume does not.
+        if (method === "session/load") for (const text of s.prompts) update(s.id, { sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+        return {};
       }
       if (method === "session/prompt") return prompt(params);
       throw new RpcError(-32601, `method not found: ${method}`);
@@ -108,7 +139,14 @@ if (import.meta.main) {
     if (scenario.log) appendFileSync(scenario.log, JSON.stringify({ sessionId: s.id, text }) + "\n");
     s.script ??= scenario.sessions.find((x) => !x.match || new RegExp(x.match).test(text));
     if (!s.script) throw new RpcError(-32603, `no scenario session matches the prompt: ${text.slice(0, 200)}`);
-    const turn = s.script.turns[Math.min(s.turns++, s.script.turns.length - 1)];
+    const at = Math.min(s.turns++, s.script.turns.length - 1);
+    const turn = s.script.turns[at];
+    s.prompts.push(text);
+    keep(s);
+    const onceKey = `${s.script.name}#${at}`;
+    const first = (turn.hang || turn.failOnce) && !saved().once.includes(onceKey);
+    if (first) save((all) => all.once.push(onceKey));
+    if (first && turn.hang) return new Promise(() => {});
     s.cancelSeen = false;
     if (turn.stubborn) {
       const child = spawn("sh", ["-c", 'trap "" TERM; echo ready; exec sleep 30'], { stdio: ["ignore", "pipe", "ignore"] });
@@ -122,8 +160,8 @@ if (import.meta.main) {
       logLine({ permission: res.outcome });
     }
     if (turn.request) logLine({ request: turn.request, error: await acp.request(turn.request, { sessionId: s.id }).then(() => null, (e: Error) => e.message) });
-    if (turn.hang === "ignore-cancel" || (turn.hang && !s.cancelSeen)) {
-      await new Promise<void>((resolve) => (s.cancelled = turn.hang === true ? resolve : () => {}));
+    if (turn.waitForCancel === "ignore-cancel" || (turn.waitForCancel && !s.cancelSeen)) {
+      await new Promise<void>((resolve) => (s.cancelled = turn.waitForCancel === true ? resolve : () => {}));
       s.cancelled = undefined;
     }
     for (const [i, args] of (turn.submit ?? []).entries()) {
@@ -140,6 +178,7 @@ if (import.meta.main) {
       return new Promise(() => {});
     }
     if (turn.fail) throw new RpcError(-32000, turn.fail);
-    return { stopReason: turn.stopReason ?? (turn.hang ? "cancelled" : "end_turn"), ...(turn.usage ? { usage: turn.usage } : {}) };
+    if (first && turn.failOnce) throw new RpcError(-32000, turn.failOnce);
+    return { stopReason: turn.stopReason ?? (turn.waitForCancel ? "cancelled" : "end_turn"), ...(turn.usage ? { usage: turn.usage } : {}) };
   }
 }

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
-import { peer, RpcError } from "./jsonrpc.ts";
+import { peer, RpcError, type Peer } from "./jsonrpc.ts";
 
 const SUBMIT_MCP = fileURLToPath(new URL("./submit-mcp.ts", import.meta.url));
 const PROTOCOL_VERSION = 1;
@@ -40,6 +40,16 @@ const usageOf = (u: any, cost: Usage["cost"] | undefined): Usage | undefined => 
   return out;
 };
 
+/** Continues a session in this new agent process, with `session/resume` where offered and `session/load` (which replays the history) otherwise. */
+async function resume(rpc: Peer, caps: any, params: { sessionId: string; cwd: string; mcpServers: unknown[] }, onUpdate: (u: { kind: string } & Record<string, unknown>) => void) {
+  const method = caps?.sessionCapabilities?.resume ? "session/resume" : caps?.loadSession ? "session/load" : undefined;
+  if (!method) throw new Error("the agent can neither resume nor load a session");
+  // Before the request, so a replayed history follows its marker in the transcript.
+  onUpdate({ kind: "resuming", sessionId: params.sessionId, method });
+  await rpc.request(method, params);
+  return params.sessionId;
+}
+
 export function acpBackend(agent: AcpAgent): AgentBackend {
   return {
     id: agent.id,
@@ -50,12 +60,14 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       // shortcut: the model and workspace options are not applied, until #38 (models) and #26 (workspaces).
       // shortcut: the runtime mode only answers permission requests; the agent's own session mode is left as it starts, until #24 sees what the real agents offer.
       const cwd = typeof o.options.project === "string" ? o.options.project : process.cwd();
+      // shortcut: a result the agent submitted before its runner died is not carried over, so a resumed session submits again; read the dead runner's results file on resume if agents balk.
       const dir = mkdtempSync(join(tmpdir(), "agentflows-acp-"));
       const results = join(dir, "results.jsonl");
       writeFileSync(results, "");
       const [command, ...args] = agent.command;
       // Its own process group, so closing the session also ends the MCP server and any tool the agent started.
       const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...agent.env } });
+      if (child.pid) o.group?.started(child.pid, dir);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-STDERR_KEEP)));
       const exited = once(child, "exit").catch(() => {});
@@ -112,6 +124,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         clearTimeout(timer);
         // The leader can exit on SIGTERM while a tool it started ignores it; the rest of the group goes now.
         killGroup("SIGKILL");
+        if (child.pid) o.group?.ended(child.pid);
         rmSync(dir, { recursive: true, force: true });
       };
       const onAbort = () => void close();
@@ -130,7 +143,11 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
           mcpServers.push({ name: "agentflows", command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
         }
-        const { sessionId } = await rpc.request("session/new", { cwd, mcpServers });
+        const sessionId: string = o.resume
+          ? await resume(rpc, init.agentCapabilities, { sessionId: o.resume, cwd, mcpServers }, o.onUpdate)
+          : (await rpc.request("session/new", { cwd, mcpServers })).sessionId;
+        // A replayed usage_update belongs to the earlier process, not to the first resumed turn.
+        lastCost = undefined;
         let seen = 0;
         const session: AgentSession = {
           id: sessionId,

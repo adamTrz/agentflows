@@ -22,8 +22,12 @@ export type OpenSession = {
   runId: string;
   step: string;
   nodeId: string;
-  /** Another step's session to continue, for a node with `continueThreadOf`. Resuming a crashed step's own session is #36. */
+  /** Another step's session to continue, for a node with `continueThreadOf`. */
   continueThread?: string;
+  /** This step's own session, left open by a runner that died, to continue in a new agent process. */
+  resume?: string;
+  /** Told of every process group the backend starts (with a temp folder it owns) and ends, so a resumed runner can kill one a dead runner left and remove its folder. */
+  group?: { started: (pgid: number, tmp?: string) => void; ended: (pgid: number) => void };
   /** The step's agent options as the walker gave them: project, model, workspace, modes. */
   options: Record<string, unknown>;
   /** JSON Schema of the result the step accepts, for the backend's submit tool. Absent when the step takes the reply text. */
@@ -48,6 +52,16 @@ export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
   if (write !== undefined) out.cachedWriteTokens = write;
   const cost = turn.cost ?? sum.cost;
   if (cost) out.cost = cost;
+  return out;
+}
+
+/** Adds the usage of a step's next attempt, in another agent process: tokens and costs both add up. */
+// shortcut: a resumed session's cost is taken to restart at zero in the new agent process; if the contract tests (#24) show it carries over, subtract the cost at open.
+// shortcut: a turn in flight when the runner dies is not counted (its tokens come with the prompt response, its cost is journaled at turn end), and an earlier cost in another currency is dropped; journal mid-turn cost if that gap shows on real runs.
+export function addAttempt(sum: Usage | undefined, attempt: Usage): Usage {
+  if (!sum) return { ...attempt };
+  const out = addUsage(sum, attempt);
+  if (sum.cost && attempt.cost && sum.cost.currency === attempt.cost.currency) out.cost = { amount: sum.cost.amount + attempt.cost.amount, currency: sum.cost.currency };
   return out;
 }
 
@@ -82,6 +96,10 @@ const correctionPrompt = (misfit: string | undefined) =>
   misfit === undefined
     ? "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did."
     : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`submit_output\` again with a corrected result.`;
+
+/** The first prompt to a resumed session: the turn that was running when the runner died never reported back, and its tools were killed. */
+export const resumePrompt = (submit: boolean) =>
+  `Your session was interrupted and any tool call that was running was stopped, so it may not have finished. Check the state of the work, finish what is left without redoing what is done, then ${submit ? "call `submit_output` with the result" : "reply with the result"}.`;
 
 /** The step's clock: fires once after `ms` of running time; time while paused does not count. Pauses nest. */
 function stepClock(ms: number, fire: () => void) {
