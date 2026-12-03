@@ -1,4 +1,6 @@
-import type { Flow } from "../../src/model/flow.ts";
+import type { InvalidFlow } from "../../src/compiler/compile.ts";
+import type { Flow, FlowSource } from "../../src/model/flow.ts";
+import type { SaveTarget } from "./layers.ts";
 import type { PullRequest, RunSummary, RunView, Ticket } from "../../src/model/run.ts";
 import type { Issue } from "../../src/model/validate.ts";
 
@@ -20,7 +22,8 @@ export type Usage = {
 };
 export type Tracker = { kind: "none" | "azure" | "github"; url: string };
 export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
-export type Settings = { workflowsDir: string | null; t3: boolean; t3Detail: string; project: string | null; projects: string[]; defaults: ProjectDefaults };
+export type Settings = { workflowsDir: string | null; t3: boolean; t3Detail: string; project: string | null; projectFile: string | null; projects: string[]; defaults: ProjectDefaults };
+export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; invalid: InvalidFlow[] };
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -31,10 +34,10 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 
 export const api = {
   settings: () => call<Settings>("GET", "/api/settings"),
-  setProject: (project: string) => call<{ project: string | null; defaults: ProjectDefaults }>("PUT", "/api/settings", { project }),
-  setDefaults: (defaults: ProjectDefaults) => call<ProjectDefaults>("PUT", "/api/settings/defaults", defaults),
-  flows: () => call<Flow[]>("GET", "/api/flows"),
-  save: (flow: Flow) => call<{ flow: Flow; issues: Issue[] }>("PUT", `/api/flows/${flow.id}`, flow),
+  setProject: (project: string) => call<Pick<Settings, "project" | "projectFile" | "defaults">>("PUT", "/api/settings", { project }),
+  setDefaults: (defaults: ProjectDefaults) => call<{ defaults: ProjectDefaults; file: string }>("PUT", "/api/settings/defaults", defaults),
+  flows: () => call<FlowLibrary>("GET", "/api/flows"),
+  save: (flow: Flow, to: SaveTarget) => call<{ flow: Flow; source: FlowSource; file: string; issues: Issue[] }>("PUT", `/api/flows/${flow.id}?to=${to}`, flow),
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),

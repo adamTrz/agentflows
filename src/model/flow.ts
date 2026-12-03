@@ -146,3 +146,6 @@ export function isPermissionStep(stepName: string): boolean {
 export function isLaunchStep(stepName: string): boolean {
   return stepName.includes("/") && !isPermissionStep(stepName);
 }
+
+/** Which layer of the flow library a flow comes from: the package's examples, the user's data folder, or the active project's `.agentflows/flows`. */
+export type FlowSource = "built-in" | "personal" | "project";

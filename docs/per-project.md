@@ -1,13 +1,13 @@
 # Using agentflows in your own project
 
-Plan, not implemented. Decisions D-pp-1 to D-pp-8 are Adam's (confirmed 2026-12-02); D-pp-6 was revised to fit PR #16 and reconfirmed the same day. Builds on `docs/publishing.md` (sections 0 and 4) and PR #16 (`publish-npm`), which splits the package from the user data folder. Tickets: #30, #31, #32, #33; all depend on #16 (#32 through #31). This plan describes the design as it stands on top of #16; once #16 merges, re-check the "Depends on PR #16" notes in #30 to #33, since `src/home.ts` may change in review.
+#30, #31 and #32 are implemented (one PR); #33 (`init`) is still a plan. Decisions D-pp-1 to D-pp-8 are Adam's (confirmed 2026-12-02); D-pp-6 was revised to fit PR #16 and reconfirmed the same day. Builds on `docs/publishing.md` (sections 0 and 4) and PR #16 (`publish-npm`), which splits the package from the user data folder. Tickets: #30, #31, #32, #33; all depend on #16 (#32 through #31). This plan describes the design as it stands on top of #16; once #16 merges, re-check the "Depends on PR #16" notes in #30 to #33, since `src/home.ts` may change in review.
 
 ## 1. Goal
 
 A developer installs agentflows once, then uses it in any repo:
 
 ```sh
-npm i -g agentflows            # or npx agentflows
+npm i -g agentflows-studio     # or npx agentflows-studio
 cd ~/code/my-app
 agentflows init                # writes the project file, asks only what it cannot detect
 agentflows serve               # opens with my-app selected

@@ -10,6 +10,7 @@ import type { RunSummary, RunView } from "../src/model/run.ts";
 import type { RunAdapter } from "../src/server/run-source.ts";
 import { openHome } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
+import type { FlowLibrary } from "../web/src/api.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
@@ -199,9 +200,11 @@ test("installing a changed flow fails once the T3 CLI stops answering, even when
   assert.match(refused.data.error!, /^T3 is not answering, so Flows cannot check Investigate and decide for open runs/);
 });
 
-test("a flow file that does not parse leaves the server up instead of crashing it on start", async (t) => {
-  const { call, notes } = await serve(t, [memoryRuns("t3", [structuredClone(asking)]).adapter], { flowFiles: { "half-edited.flow.json": "{ half-edited" } });
-  await new Promise((r) => setTimeout(r, 200));
+test("a flow file that does not parse is listed with its path and hides nothing else: the server stays up and watches runs", async (t) => {
+  const { call, notes, root } = await serve(t, [memoryRuns("t3", [structuredClone(asking)]).adapter], { flowFiles: { "half-edited.flow.json": "{ half-edited" } });
+  await until(() => notes.length === 1);
   assert.equal((await call("GET", "/api/settings")).status, 200);
-  assert.deepEqual(notes, []);
+  const { data } = await call<FlowLibrary>("GET", "/api/flows");
+  assert.deepEqual(data.invalid.map((f) => [f.id, f.file, f.source, f.issues[0].code]), [["half-edited", join(root, "flows", "half-edited.flow.json"), "personal", "unreadable"]]);
+  assert.ok(data.flows.some((f) => f.id === "investigate-and-decide"));
 });

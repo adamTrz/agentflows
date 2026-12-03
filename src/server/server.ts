@@ -6,14 +6,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compileFlow, FlowIssues, loadLibrary, workflowName } from "../compiler/compile.ts";
-import { nodeIdOfStep, type Flow } from "../model/flow.ts";
+import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
+import { nodeIdOfStep, type Flow, type FlowSource } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type Ticket } from "../model/run.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
-import { packageDir, readConfig, runtimeModeOf, writeConfig, type Home } from "../home.ts";
+import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { simRuns } from "./sim-runs.ts";
@@ -21,6 +21,10 @@ import { t3Command, t3Runs } from "./t3-runs.ts";
 
 export type ServerOptions = {
   home: Home;
+  /** `--project`: the project to start on. Else the project found from `cwd`, else the last pick. */
+  projectFlag?: string;
+  /** The folder `serve` runs from; left out, no project is looked for there. */
+  cwd?: string;
   port: number;
   /** Where Install writes generated files: T3CODE_WORKFLOWS of the T3 server that should run them. */
   workflowsDir: string | null;
@@ -92,12 +96,7 @@ export function liveT3Home(dir: string) {
 }
 
 // A worktree's runs belong to the repo it was made from.
-export function mainRepo(path: string) {
-  const git = join(path, ".git");
-  if (!existsSync(git) || statSync(git).isDirectory()) return path;
-  const dir = /^gitdir:\s*(.+?)\/\.git\/worktrees\//m.exec(readFileSync(git, "utf8"))?.[1];
-  return dir ?? path;
-}
+export { mainRepo };
 
 // What a run is about at a glance: "ticket 4242", or "local changes" when it names no PR or ticket. The PR shows as its own badge.
 export function aboutRun(flow: Flow | undefined, input: Record<string, unknown>) {
@@ -140,7 +139,7 @@ function originOf(folder: string) {
     try {
       origin = execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {}
-    remotes.set(folder, origin && origin.replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, ""));
+    remotes.set(folder, origin && withoutCredentials(origin.replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, "")));
   }
   return remotes.get(folder) ?? null;
 }
@@ -191,6 +190,24 @@ export function producedIn(steps: { name: string; result: unknown }[], startedAt
 /** Whether writing a compiled flow over this installed file changes what it does. */
 export const replacesChanged = (installed: string, hash: string) => !!installed && !installed.includes(`(hash ${hash})`);
 
+/**
+ * Refuses to replace an installed flow compiled from another project's `.agentflows/flows`, since the ids clash.
+ * A project folder that is gone (moved, renamed, deleted) does not block, and `force` replaces it; both return a note saying so.
+ */
+export function refuseOtherProject(installed: string, flowId: string, library: Library, force: boolean, how: string): string {
+  const from = installedProject(installed);
+  if (!from) return "";
+  const file = library.fileOf(flowId);
+  const ours = library.sourceOf(flowId) === "project" && file ? file.slice(0, file.indexOf("/.agentflows/flows/")) : null;
+  if (from === ours) return "";
+  if (!existsSync(from)) return `Replaced ${workflowName(flowId)} installed from ${from}, which no longer exists.`;
+  if (!force) {
+    const what = ours ? `project ${ours}` : library.sourceOf(flowId) === "personal" ? "your personal flows" : "the built-in examples";
+    throw Object.assign(new Error(`${workflowName(flowId)} is installed from project ${from}, and this "${flowId}" comes from ${what}. Installing would replace the other project's flow; rename one of them, or ${how}.`), { status: 409 });
+  }
+  return `Replaced ${workflowName(flowId)} installed from project ${from}.`;
+}
+
 /** Where to look for a flow's open runs. `reachable` asks the T3 CLI; it is left out when none is configured. */
 export type OpenRunsCheck = {
   reachable?: () => Promise<boolean>;
@@ -214,14 +231,38 @@ export async function refuseOverOpenRuns(flow: Flow, check: OpenRunsCheck, force
 }
 
 export function startServer(opts: ServerOptions) {
-  const { flowsDir, runsDir } = opts.home;
-  const simsDir = join(packageDir, "sims");
+  const { runsDir } = opts.home;
   const webDist = join(packageDir, "web", "dist");
   // When a runner was last started per run, so a slow starter is not started twice.
   const started = new Map<string, number>();
 
-  const library = () => loadLibrary(flowsDir);
-  const writeFlow = (flow: Flow) => writeFileSync(join(flowsDir, `${flow.id}.flow.json`), JSON.stringify(flow, null, 2) + "\n");
+  // The active project: the one the server started on, then whatever the picker switches to.
+  let active: string | null = null;
+  const activate = (folder: string | null) => {
+    active = folder;
+    if (!folder) return;
+    rememberProject(opts.home, folder);
+    migrateDefaults(opts.home, folder);
+  };
+  activate(activeProject(opts.home, { flag: opts.projectFlag, cwd: opts.cwd }));
+
+  const libraryFor = (project: string | null) => loadLibrary(flowLayers(opts.home, project));
+  const library = () => libraryFor(active);
+  /** Where a save to a layer goes. Built-in flows live in the package, which is never written to. */
+  const layerDir = (target: FlowSource, project: string | null) => {
+    if (target === "project") {
+      if (!project) throw Object.assign(new Error("Choose a project first; there is no project to save the flow in."), { status: 400 });
+      return join(projectFolder(projectRoot(project)), "flows");
+    }
+    return opts.home.flowsDir;
+  };
+  const writeFlow = (flow: Flow, target: FlowSource, project: string | null) => {
+    const dir = layerDir(target, project);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${flow.id}.flow.json`);
+    writeFileSync(file, JSON.stringify(flow, null, 2) + "\n");
+    return file;
+  };
 
   const t3 = t3Command(opts.t3Cli);
 
@@ -238,10 +279,22 @@ export function startServer(opts: ServerOptions) {
     const detail = await runs.detail(runId);
     const retries = readRetries();
     const view = { ...detail, flowId: flowIdOf(detail.run.workflow) };
+    // The run's flow comes from its own project, which may not be the active one any more.
+    const folder = (detail.run.input as Record<string, unknown> | null)?.project;
+    const lib = libraryFor(typeof folder === "string" && folder.startsWith("/") && existsSync(folder) ? folder : active);
+    const flows: Record<string, Flow> = {};
+    const add = (id: string) => {
+      const f = lib.get(id);
+      if (!f || flows[id]) return;
+      flows[id] = f;
+      for (const n of f.nodes) if (n.kind === "subflow") add(n.flow);
+    };
+    add(view.flowId);
     return {
       ...view,
+      flows,
       produced: producedIn(detail.steps, detail.run.startedAt, linkedPrs(detail.steps)),
-      retry: await retryOf(view),
+      retry: await retryOf(view, lib),
       retryOf: retries[runId] ?? null,
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
     };
@@ -251,9 +304,9 @@ export function startServer(opts: ServerOptions) {
   const readRetries = (): Record<string, string> => (existsSync(retriesFile) ? JSON.parse(readFileSync(retriesFile, "utf8")) : {});
 
   // A finished parent whose Implement chain did not reach "Approved to ship" can restart that chain alone, with the approved plan.
-  const retryOf = async (detail: { run: { status: string; parentRunId: string | null }; children?: { runId: string; step: string }[]; flowId: string }) => {
+  const retryOf = async (detail: { run: { status: string; parentRunId: string | null }; children?: { runId: string; step: string }[]; flowId: string }, lib: Map<string, Flow>) => {
     if (detail.run.parentRunId || isOpenRun(detail.run.status)) return null;
-    const parent = library().get(detail.flowId);
+    const parent = lib.get(detail.flowId);
     const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === nodeIdOfStep(c.step)));
     if (!child) return null;
     const kid = await runs.detail(child.runId).catch(() => null);
@@ -413,58 +466,79 @@ export function startServer(opts: ServerOptions) {
   };
 
   const prefs = () => readConfig(opts.home);
+  // A project not active since its defaults moved to project.json still has them in config.json until it is.
   const defaultsOf = (folder: string | null): ProjectDefaults => {
-    const saved = folder ? prefs().defaults?.[folder] : undefined;
+    let saved: ProjectDefaults | undefined;
+    try {
+      saved = (folder && existsSync(folder) ? readProject(projectRoot(folder)) : null) ?? (folder ? prefs().defaults?.[folder] : undefined);
+    } catch (e) {
+      console.error(`reading ${projectFile(projectRoot(folder!))}:`, (e as Error).message);
+    }
     const origin = folder ? originOf(folder) : null;
     return { tickets: saved?.tickets ?? { kind: "none", url: "" }, code: saved?.code ?? { url: origin?.startsWith("https://") ? origin : "" } };
   };
+  /** Known projects whose folder still exists, then the `projectDirs` scan. */
   const projectSuggestions = () => {
+    const known = (prefs().knownProjects ?? []).filter((p) => existsSync(p));
     const dirs = [...prefs().projectDirs, ...(existsSync(join(packageDir, ".git")) ? [join(packageDir, ".sandbox")] : [])];
-    return dirs.flatMap((d) => (existsSync(d) ? readdirSync(d).map((n) => join(d, n)).filter((p) => existsSync(join(p, ".git")) && statSync(join(p, ".git")).isDirectory()) : []));
+    const scanned = dirs.flatMap((d) => (existsSync(d) ? readdirSync(d).map((n) => join(d, n)).filter((p) => existsSync(join(p, ".git")) && statSync(join(p, ".git")).isDirectory()) : []));
+    return [...new Set([...known, ...scanned])];
   };
+  const settingsOf = (project: string | null) => ({ project, projectFile: project ? projectFile(projectRoot(project)) : null, defaults: defaultsOf(project) });
 
   const routes: [string, RegExp, (m: RegExpMatchArray, body: any, req: IncomingMessage, res: ServerResponse) => Promise<unknown> | unknown][] = [
-    ["GET", /^\/api\/settings$/, () => ({ workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Detail: t3Status.detail, project: prefs().project ?? null, projects: projectSuggestions(), defaults: defaultsOf(prefs().project ?? null) })],
+    ["GET", /^\/api\/settings$/, () => ({ workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Detail: t3Status.detail, projects: projectSuggestions(), ...settingsOf(active) })],
     [
       "PUT",
       /^\/api\/settings$/,
       (_m, body) => {
         const project = String(body.project ?? "").trim();
-        if (project && !(project.startsWith("/") && existsSync(project) && statSync(project).isDirectory()))
-          throw Object.assign(new Error("The project must be an existing folder, given as an absolute path."), { status: 400 });
+        if (project) checkProject(project, opts.home);
         writeConfig(opts.home, { project: project || undefined });
-        return { project: project || null, defaults: defaultsOf(project || null) };
+        activate(project || null);
+        return settingsOf(active);
       },
     ],
     [
       "PUT",
       /^\/api\/settings\/defaults$/,
       (_m, body) => {
-        const project = prefs().project;
+        const project = active;
         if (!project) throw Object.assign(new Error("Choose a project first; defaults are saved per project."), { status: 400 });
         const link = (v: unknown, what: string) => {
           const url = String(v ?? "").trim();
           if (url && !/^https:\/\/[^\s/]+/.test(url)) throw Object.assign(new Error(`The ${what} must be an https link.`), { status: 400 });
+          if (url && withoutCredentials(url) !== url)
+            throw Object.assign(new Error(`The ${what} has a user name or token in it. Remove it: project.json is committed.`), { status: 400 });
           return url;
         };
         const kind = body.tickets?.kind;
         if (!["none", "azure", "github"].includes(kind)) throw Object.assign(new Error("Pick a ticket tracker."), { status: 400 });
         const defaults: ProjectDefaults = { tickets: { kind, url: kind === "none" ? "" : link(body.tickets.url, "ticket tracker link") }, code: { url: link(body.code?.url, "repo link") } };
-        writeConfig(opts.home, { defaults: { ...prefs().defaults, [project]: defaults } });
-        return defaults;
+        const file = writeProject(projectRoot(project), defaults);
+        return { defaults, file };
       },
     ],
-    ["GET", /^\/api\/flows$/, () => [...library().values()]],
+    [
+      "GET",
+      /^\/api\/flows$/,
+      () => {
+        const lib = library();
+        return { flows: [...lib.values()], sources: Object.fromEntries([...lib.keys()].map((id) => [id, lib.sourceOf(id)])), invalid: lib.invalid };
+      },
+    ],
     [
       "PUT",
       /^\/api\/flows\/([a-z0-9-]+)$/,
-      (m, body) => {
+      (m, body, req) => {
         const issues = validateFlow(body);
         if (issues.length) throw Object.assign(new Error("The flow is malformed; not saved."), { status: 400, issues });
         if (body.id !== m[1]) throw Object.assign(new Error("Flow id does not match the URL."), { status: 400 });
-        writeFlow(body);
+        const to = new URL(req.url ?? "", "http://localhost").searchParams.get("to");
+        if (to !== "project" && to !== "personal") throw Object.assign(new Error("Say where to save the flow: ?to=project or ?to=personal."), { status: 400 });
+        const file = writeFlow(body, to, active);
         const lib = library();
-        return { flow: body, issues: checkReadiness(body, lib) };
+        return { flow: body, source: lib.sourceOf(body.id), file, issues: checkReadiness(body, lib) };
       },
     ],
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],
@@ -476,7 +550,8 @@ export function startServer(opts: ServerOptions) {
         if (!opts.workflowsDir) throw Object.assign(new Error("No workflows folder configured (T3CODE_WORKFLOWS)."), { status: 400 });
         if (liveT3Home(opts.workflowsDir) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1")
           throw Object.assign(new Error("Refusing to write into ~/.t3. Set AGENTFLOWS_ALLOW_LIVE_T3=1 to install into the live T3 home."), { status: 403 });
-        return install(m[1], body.force === true);
+        const project = "project" in body ? (body.project === null ? null : checkProject(String(body.project), opts.home)) : active;
+        return install(m[1], body.force === true, project);
       },
     ],
     [
@@ -492,7 +567,7 @@ export function startServer(opts: ServerOptions) {
         const noteRetry = (runId: string) => {
           if (typeof body.retryOf === "string") writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: body.retryOf }, null, 2));
         };
-        if (!input.project && prefs().project && flow.inputs.some((i) => i.id === "project")) input.project = prefs().project!;
+        if (!input.project && active && flow.inputs.some((i) => i.id === "project")) input.project = active;
         if (!input.out && flow.inputs.some((i) => i.id === "out")) input.out = join(runsDir, "plans");
         const missing = flow.inputs.filter((i) => i.required && !input[i.id]);
         if (missing.length) throw Object.assign(new Error(`Missing input: ${missing.map((i) => i.id).join(", ")}`), { status: 400 });
@@ -519,7 +594,7 @@ export function startServer(opts: ServerOptions) {
           watchRun(runId, flow, "t3");
           return { runId };
         }
-        const scriptFile = join(simsDir, `${flow.id}.sim.json`);
+        const scriptFile = simScriptFile(flow.id, active);
         const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
         const runId = `sim-${flow.id}-${Date.now().toString(36)}`;
         noteRetry(runId);
@@ -629,22 +704,26 @@ export function startServer(opts: ServerOptions) {
     list: () => runs.list(),
   };
 
-  async function install(flowId: string, force = false) {
-    const lib = library();
+  async function install(flowId: string, force = false, project = active) {
+    const lib = libraryFor(project);
     let compiled = compileFlow(flowId, lib);
     const target = join(opts.workflowsDir!, compiled.fileName);
     const installed = existsSync(target) ? readFileSync(target, "utf8") : "";
+    const replaced = refuseOtherProject(installed, flowId, lib, force, `force the install from the CLI (agentflows install ${flowId} --force)`);
     const flow = lib.get(flowId)!;
     const changed = replacesChanged(installed, compiled.hash);
     if (changed && !force) await refuseOverOpenRuns(flow, openRuns, `force the install from the CLI (agentflows install ${flowId} --force)`);
-    let note = "";
+    let note = replaced;
     const sameVersion = installed.includes(`"version": ${flow.version},`) && installed.includes(`const PREFIX = "${workflowName(flowId)}"`);
     if (changed && sameVersion) {
       // T3 replays runs by step name; changing a body under the same version would corrupt open runs.
+      // shortcut: a built-in flow is never rewritten in the package, so its raised version becomes a personal copy that
+      // freezes it and hides later built-in updates; give built-ins a version that outpaces such copies if that bites.
+      const builtIn = lib.sourceOf(flowId) === "built-in";
       flow.version += 1;
-      writeFlow(flow);
-      compiled = compileFlow(flowId, library());
-      note = "Raised the version because the flow changed; runs of the old version will show as retired.";
+      const file = writeFlow(flow, lib.sourceOf(flowId) === "project" ? "project" : "personal", project);
+      compiled = compileFlow(flowId, libraryFor(project));
+      note = [note, "Raised the version because the flow changed; runs of the old version will show as retired.", builtIn ? `Saved your own copy at ${file}, so the built-in ${flowId} no longer applies; delete that file to go back to it.` : ""].filter(Boolean).join(" ");
     }
     mkdirSync(opts.workflowsDir!, { recursive: true });
     writeFileSync(target, compiled.source);
@@ -697,7 +776,7 @@ export function startServer(opts: ServerOptions) {
     const roots = await withProjects((known) => [
       ...Object.values(known),
       ...[...runInputs().values()].map((i) => String(i.project ?? "")),
-      prefs().project ?? "",
+      active ?? "",
       join(runsDir, "plans"),
       join(process.env.T3CODE_HOME ?? join(homedir(), ".t3"), "userdata"),
       tmpdir(),

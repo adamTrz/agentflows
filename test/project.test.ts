@@ -1,0 +1,173 @@
+import "./git-isolation.ts";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { compileFlow, loadLibrary } from "../src/compiler/compile.ts";
+import { activeProject, findProject, flowLayers, migrateDefaults, openHome, packageDir, projectFile, readConfig, simScriptFile, writeConfig, writeProject } from "../src/home.ts";
+import type { Flow } from "../src/model/flow.ts";
+
+const temp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `flows-${name}-`)));
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
+
+/** A git repo with one commit, and an `.agentflows/` folder unless `bare`. */
+function repo(opts: { project?: boolean } = {}) {
+  const dir = temp("repo");
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "start");
+  if (opts.project !== false) mkdirSync(join(dir, ".agentflows"));
+  return dir;
+}
+const home = () => openHome(join(temp("home"), "data"));
+const defaults = { tickets: { kind: "github" as const, url: "https://github.com/o/r" }, code: { url: "https://github.com/o/r" } };
+
+test("a repo with .agentflows/ is found from its root and from a nested folder", () => {
+  const root = repo();
+  mkdirSync(join(root, "src", "deep"), { recursive: true });
+  assert.equal(findProject(root, home()), root);
+  assert.equal(findProject(join(root, "src", "deep"), home()), root);
+});
+
+test("a worktree resolves to its main repo, so the main checkout's .agentflows/ applies", () => {
+  const root = repo();
+  const wt = join(temp("wt"), "feature");
+  git(root, "worktree", "add", "-q", "-b", "feature", wt);
+  mkdirSync(join(wt, "nested"));
+  assert.equal(findProject(join(wt, "nested"), home()), root);
+});
+
+test("a worktree whose .git names its main repo by a relative path resolves from any folder inside it", () => {
+  const root = repo();
+  const wt = join(root, "..", `${root.split("/").pop()}-wt`);
+  git(root, "worktree", "add", "-q", "-b", "rel", wt);
+  writeFileSync(join(wt, ".git"), `gitdir: ../${root.split("/").pop()}/.git/worktrees/${wt.split("/").pop()}\n`);
+  mkdirSync(join(wt, "sub"));
+  assert.equal(findProject(join(wt, "sub"), home()), root);
+});
+
+test("no project outside git, nor in a repo without .agentflows/", () => {
+  const plain = temp("plain");
+  mkdirSync(join(plain, ".agentflows"));
+  assert.equal(findProject(plain, home()), null);
+  assert.equal(findProject(repo({ project: false }), home()), null);
+});
+
+test("an .agentflows/ folder that is the data folder is never a project, found or named", () => {
+  const root = repo({ project: false });
+  const data = openHome(join(root, ".agentflows"));
+  assert.equal(findProject(root, data), null);
+  assert.throws(() => activeProject(data, { flag: root }), /holds the agentflows data folder/);
+  writeConfig(data, { project: root });
+  assert.equal(activeProject(data, {}), null);
+});
+
+test("the active project is --project, then the folder you run from, then the last pick, then none", () => {
+  const [flagged, found, picked] = [repo({ project: false }), repo(), repo({ project: false })];
+  const h = home();
+  assert.equal(activeProject(h, {}), null);
+  writeConfig(h, { project: picked });
+  assert.equal(activeProject(h, {}), picked);
+  assert.equal(activeProject(h, { cwd: temp("elsewhere") }), picked);
+  assert.equal(activeProject(h, { cwd: found }), found);
+  assert.equal(activeProject(h, { flag: flagged, cwd: found }), flagged);
+  assert.throws(() => activeProject(h, { flag: join(flagged, "missing") }), /must be an existing folder/);
+});
+
+test("old defaults move from config.json to project.json once, never over an existing file, and a missing folder is skipped", () => {
+  const h = home();
+  const [fresh, kept] = [repo({ project: false }), repo()];
+  const gone = join(temp("gone"), "repo");
+  writeProject(kept, { ...defaults, code: { url: "https://github.com/o/kept" } });
+  writeConfig(h, { defaults: { [fresh]: defaults, [kept]: defaults, [gone]: defaults } });
+
+  migrateDefaults(h, fresh);
+  assert.deepEqual(JSON.parse(readFileSync(projectFile(fresh), "utf8")), defaults);
+  assert.deepEqual(Object.keys(readConfig(h).defaults!), [kept, gone]);
+  const after = readFileSync(h.configFile, "utf8");
+  migrateDefaults(h, fresh);
+  assert.equal(readFileSync(h.configFile, "utf8"), after);
+
+  migrateDefaults(h, kept);
+  assert.equal(JSON.parse(readFileSync(projectFile(kept), "utf8")).code.url, "https://github.com/o/kept");
+  migrateDefaults(h, gone);
+  assert.equal(readFileSync(h.configFile, "utf8"), after);
+});
+
+const flow = (id: string, extra: Partial<Flow> = {}): Flow => ({
+  format: "agentflows/v1",
+  id,
+  name: id,
+  version: 1,
+  inputs: [],
+  start: ["go"],
+  nodes: [{ id: "go", kind: "command", name: "Go", command: "true" }, { id: "done", kind: "end", name: "Done" }],
+  edges: [{ from: "go", exit: "pass", to: "done" }, { from: "go", exit: "fail", to: "done" }],
+  ...extra,
+});
+const put = (dir: string, f: Flow | string, name = typeof f === "string" ? "" : `${f.id}.flow.json`) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), typeof f === "string" ? f : JSON.stringify(f));
+};
+
+test("on an id clash the project wins over personal flows, and personal over built-in", () => {
+  const h = home();
+  const root = repo();
+  const projectFlows = join(root, ".agentflows", "flows");
+  put(h.flowsDir, flow("pr-review", { name: "Mine" }));
+  put(h.flowsDir, flow("shared", { name: "Mine" }));
+  put(projectFlows, flow("shared", { name: "Project" }));
+  const lib = loadLibrary(flowLayers(h, root));
+  assert.deepEqual([lib.get("pr-review")!.name, lib.sourceOf("pr-review")], ["Mine", "personal"]);
+  assert.deepEqual([lib.get("shared")!.name, lib.sourceOf("shared"), lib.fileOf("shared")], ["Project", "project", join(projectFlows, "shared.flow.json")]);
+  assert.equal(lib.sourceOf("implement-chain"), "built-in");
+  assert.equal(loadLibrary(flowLayers(h, null)).get("shared")!.name, "Mine");
+});
+
+test("a subflow resolves across layers with the same precedence", () => {
+  const h = home();
+  const root = repo();
+  const child = (name: string) => flow("child", { name, nodes: [{ id: "go", kind: "command", name: "Go", command: "true" }, { id: "ok", kind: "end", name }], edges: [{ from: "go", exit: "pass", to: "ok" }, { from: "go", exit: "fail", to: "ok" }] });
+  put(h.flowsDir, child("Personal end"));
+  put(join(root, ".agentflows", "flows"), flow("parent", { start: ["call"], nodes: [{ id: "call", kind: "subflow", name: "Call", flow: "child" }, { id: "done", kind: "end", name: "Done" }], edges: [{ from: "call", exit: "ok", to: "done" }] }));
+  assert.match(compileFlow("parent", loadLibrary(flowLayers(h, root))).source, /"name": "Personal end"/);
+  put(join(root, ".agentflows", "flows"), child("Project end"));
+  assert.match(compileFlow("parent", loadLibrary(flowLayers(h, root))).source, /"name": "Project end"/);
+});
+
+test("an invalid flow is reported with its path and skipped, the others still load, and a flow using it does not compile", () => {
+  const h = home();
+  const root = repo();
+  const projectFlows = join(root, ".agentflows", "flows");
+  put(projectFlows, "{ half", "broken.flow.json");
+  put(projectFlows, JSON.stringify({ ...flow("pr-review"), nodes: "nope" }), "pr-review.flow.json");
+  put(projectFlows, flow("parent", { start: ["call"], nodes: [{ id: "call", kind: "subflow", name: "Call", flow: "pr-review" }, { id: "done", kind: "end", name: "Done" }], edges: [] }));
+  const lib = loadLibrary(flowLayers(h, root));
+  assert.deepEqual(lib.invalid.map((f) => [f.id, f.file, f.source]), [
+    ["broken", join(projectFlows, "broken.flow.json"), "project"],
+    ["pr-review", join(projectFlows, "pr-review.flow.json"), "project"],
+  ]);
+  assert.ok(lib.has("implement-chain") && lib.has("parent"));
+  assert.equal(lib.has("pr-review"), false, "the broken project copy hides the built-in one instead of running it in its place");
+  assert.throws(() => compileFlow("parent", lib), (e: any) => e.flowId === join(projectFlows, "pr-review.flow.json"));
+  assert.throws(() => compileFlow("broken", lib), (e: any) => e.flowId === join(projectFlows, "broken.flow.json"));
+});
+
+test("a project flow's compiled file names its project; others keep the package path", () => {
+  const h = home();
+  const root = repo();
+  put(join(root, ".agentflows", "flows"), flow("mine"));
+  const lib = loadLibrary(flowLayers(h, root));
+  assert.match(compileFlow("mine", lib).source, new RegExp(`^// Generated by agentflows from ${root}/\\.agentflows/flows/mine\\.flow\\.json \\(hash `));
+  assert.match(compileFlow("pr-review", lib).source, /^\/\/ Generated by agentflows from flows\/pr-review\.flow\.json \(hash /);
+});
+
+test("a sim script comes from the project's .agentflows/sims first, then the package", () => {
+  const root = repo();
+  assert.equal(simScriptFile("pr-review", root), join(packageDir, "sims", "pr-review.sim.json"));
+  mkdirSync(join(root, ".agentflows", "sims"));
+  writeFileSync(join(root, ".agentflows", "sims", "pr-review.sim.json"), "{}");
+  assert.equal(simScriptFile("pr-review", root), join(root, ".agentflows", "sims", "pr-review.sim.json"));
+  rmSync(join(root, ".agentflows", "sims"), { recursive: true });
+});
