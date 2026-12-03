@@ -108,6 +108,9 @@ npm_ok=$(node -e 'const [a,b]=process.argv[1].split(".").map(Number);console.log
 say "✓ gh is an admin of $REPO, release.yml is on main, Node $node_major, npm $(npm -v)"
 pause
 
+# npm profile get tfa prints nothing: tfa is an object, so read its mode from the JSON.
+tfa_mode() { npm profile get --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).tfa?.mode??"")}catch{console.log("")}})' || true; }
+
 stage "npm account, logged in, 2FA on"
 if npm whoami >/dev/null 2>&1; then
   say "✓ logged in to npm as $(npm whoami)"
@@ -116,13 +119,13 @@ else
   npm login
 fi
 NPM_USER=$(npm whoami)
-tfa=$(npm profile get tfa 2>/dev/null || true)
+tfa=$(tfa_mode)
 if [[ "$tfa" != auth* ]]; then
   say "npm trust needs two-factor auth on the account (npm reports: ${tfa:-nothing})."
   open_url "https://www.npmjs.com/settings/$NPM_USER/tfa"
   step "Enable 2FA (a security key or an authenticator app)."
   pause "Press Enter once 2FA shows as enabled"
-  tfa=$(npm profile get tfa 2>/dev/null || true)
+  tfa=$(tfa_mode)
 fi
 [[ "$tfa" == auth* ]] || fail "npm still reports 2FA as: ${tfa:-nothing}. Enable it, then re-run."
 say "✓ 2FA: $tfa"
