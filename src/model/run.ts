@@ -10,6 +10,16 @@ export type StepStatus = "running" | "completed" | "failed";
 /** What a Human step asks; T3 sends choices as plain values, the server folds in their descriptions. */
 export type AskRequest = { title?: string; choices?: ({ value: string; description?: string; requireReason?: boolean } | string)[]; data?: { message?: string } };
 
+/** Tokens of one turn or a whole step. `cost` is the session's running total, only where the agent reports it. */
+export type Usage = {
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens?: number;
+  cachedWriteTokens?: number;
+  totalTokens: number;
+  cost?: { amount: number; currency: string };
+};
+
 export type RunStep = {
   name: string;
   kind: "step" | "agent" | "ask" | "wait";
@@ -21,6 +31,8 @@ export type RunStep = {
   startedAt: string;
   endedAt: string | null;
   request?: AskRequest;
+  /** An agent step's tokens over all its prompts, on the runner. */
+  usage?: Usage;
 };
 
 export type RunDetail = {

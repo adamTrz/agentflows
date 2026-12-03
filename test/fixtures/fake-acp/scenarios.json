@@ -1,0 +1,42 @@
+{
+  "sessions": [
+    {
+      "name": "submit",
+      "about": "One turn: some text, an accepted submit_output, token usage and a running cost.",
+      "turns": [
+        {
+          "say": "Did the work.",
+          "submit": [{ "exit": "done", "message": "ok" }],
+          "usage": { "inputTokens": 10, "outputTokens": 120, "cachedReadTokens": 2000, "cachedWriteTokens": 300, "totalTokens": 2430 },
+          "cost": 0.012
+        }
+      ]
+    },
+    {
+      "name": "bad-submit-then-correction",
+      "about": "The first turn submits an exit the step does not have; the correction prompt gets a valid one.",
+      "turns": [
+        { "submit": [{ "exit": "finished", "message": "ok" }], "usage": { "inputTokens": 10, "outputTokens": 100, "totalTokens": 110 }, "cost": 0.01 },
+        { "submit": [{ "exit": "done", "message": "ok" }], "usage": { "inputTokens": 5, "outputTokens": 20, "totalTokens": 25 }, "cost": 0.013 }
+      ]
+    },
+    {
+      "name": "no-submit-then-correction",
+      "about": "The first turn ends with text only; the correction prompt gets submit_output.",
+      "turns": [
+        { "say": "All done, the answer is done.", "usage": { "inputTokens": 10, "outputTokens": 50, "totalTokens": 60 } },
+        { "submit": [{ "exit": "done", "message": "ok" }], "usage": { "inputTokens": 5, "outputTokens": 20, "totalTokens": 25 } }
+      ]
+    },
+    {
+      "name": "always-rejected",
+      "about": "Every turn submits a result that does not fit, so the third rejection fails the step.",
+      "turns": [{ "submit": [{ "exit": "finished", "message": "ok" }], "usage": { "inputTokens": 1, "outputTokens": 1, "totalTokens": 2 } }]
+    },
+    {
+      "name": "reply-only",
+      "about": "A step without returns: the reply text is the result and no submit tool is offered.",
+      "turns": [{ "say": "Just text.", "usage": { "inputTokens": 3, "outputTokens": 4, "totalTokens": 7 } }]
+    }
+  ]
+}

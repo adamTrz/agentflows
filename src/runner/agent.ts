@@ -1,6 +1,9 @@
 // The runner's agent seam (spec D-v2-4): a backend opens a session, prompts it, reports updates and closes it.
 // The correction loop and the step timeout live here once, for every backend.
 import { Duration, Effect, Option } from "effect";
+import type { Usage } from "../model/run.ts";
+
+export type { Usage };
 
 /** Something the session reports while it works: transcript text, tool calls, usage, permission requests. */
 export type SessionUpdate = { kind: string } & Record<string, unknown>;
@@ -22,10 +25,25 @@ export type OpenSession = {
   onUpdate: (update: SessionUpdate) => void;
 };
 
+/** Adds a turn's tokens to the step's; the cost is the latest one reported. */
+// shortcut: a continued thread (#26) carries the earlier steps' cost in its running total; subtract the cost at open when that lands.
+export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
+  if (!sum) return { ...turn };
+  const add = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
+  const out: Usage = { inputTokens: sum.inputTokens + turn.inputTokens, outputTokens: sum.outputTokens + turn.outputTokens, totalTokens: sum.totalTokens + turn.totalTokens };
+  const read = add(sum.cachedReadTokens, turn.cachedReadTokens);
+  const write = add(sum.cachedWriteTokens, turn.cachedWriteTokens);
+  if (read !== undefined) out.cachedReadTokens = read;
+  if (write !== undefined) out.cachedWriteTokens = write;
+  const cost = turn.cost ?? sum.cost;
+  if (cost) out.cost = cost;
+  return out;
+}
+
 export type AgentSession = {
   id: string;
-  /** One turn. `output` is the last result the agent submitted during it, `reply` its final text. */
-  prompt(text: string, signal: AbortSignal): Promise<{ stopReason: string; output?: unknown; reply?: string }>;
+  /** One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used. */
+  prompt(text: string, signal: AbortSignal): Promise<{ stopReason: string; output?: unknown; reply?: string; usage?: Usage }>;
   close(): Promise<void>;
 };
 
@@ -58,7 +76,7 @@ export const runSession = (
   brief: string,
   decode: DecodeOutput | undefined,
   limit: Duration.Input,
-  on: { opened: (sessionId: string) => void; update: (update: SessionUpdate) => void },
+  on: { opened: (sessionId: string) => void; update: (update: SessionUpdate) => void; usage?: (total: Usage) => void },
 ) =>
   Effect.suspend(() => {
     let reason: AbortReason = "cancel";
@@ -98,9 +116,14 @@ export const runSession = (
         );
         on.opened(session.id);
         let text = brief;
+        let usage: Usage | undefined;
         for (let correction = 0; ; correction++) {
           update({ kind: "prompt", text });
           const turn = yield* withReason((signal) => session.prompt(text, signal));
+          if (turn.usage) {
+            usage = addUsage(usage, turn.usage);
+            on.usage?.(usage);
+          }
           if (turn.stopReason !== "end_turn") return yield* Effect.fail(new Error(`the agent's turn was cut short: ${turn.stopReason}`));
           if (!decode) return { value: turn.reply ?? "", thread: session.id };
           let misfit: string | undefined;
