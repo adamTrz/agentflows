@@ -1,29 +1,29 @@
 # Flows v2: agent agnostic
 
-Status: plan, not approved. Decisions 1 to 9 in `decisions.md` are unconfirmed (accepted by Claude on Adam's behalf). Source spec: `docs/v2-agent-agnostic.md`.
+Status: plan approved by Adam on 2026-12-02 (decisions in `decisions.md`; items still open are listed there). Step 1 is done and on main. Steps 2, 3 and 7a are in progress (#20, #21, #22); the rest are not started. Source spec: `docs/v2-agent-agnostic.md`. Testing: `testing.md`.
 
 ## Problem statement
 
-Flows runs only on T3 Code today: the compiler writes a T3 workflow file and T3's engine runs it. Someone with a single coding agent (only Claude Code, or only Copilot CLI) and no T3 cannot run a flow. Even with T3, a flow written for one provider fails or needs editing on a machine that has only the other one.
+Flows runs real agents only on T3 Code today: the compiler writes a T3 workflow file and T3's engine runs it. The Flows runner exists, but only with simulated agents. Someone with a single coding agent (only Claude Code, or only Copilot CLI) and no T3 cannot run a flow. Even with T3, a flow written for one provider fails or needs editing on a machine that has only the other one.
 
 ## Solution
 
-Add a Flows runner that runs the same compiled flow without T3, and drive coding agents through one interface, ACP:
+Let the Flows runner drive real coding agents through one interface, ACP:
 - Claude Code through `claude-agent-acp`, which the user installs.
 - Copilot through `copilot --acp`.
-- Any other ACP agent through the same code, once it is listed in `agents.json`.
+- Any other ACP agent through the same code, once it is listed in the agent config.
 
 Three things stay as they are:
 - **The walker:** `src/runtime/interpreter.ts` remains the only implementation of flow semantics.
-- **The runner's origin:** it is grown from `src/sim/fakeT3.ts`.
-- **The simulator:** it becomes the runner with a sim backend, so tests exercise the real runner.
+- **The runner:** `src/runner/` (milestone 1) is the engine without T3. Its host provides T3's primitives, so the same compiled file runs on both.
+- **The simulator:** it is the runner with the sim backend, so tests exercise the real runner.
 
 T3 stays the default engine wherever it is configured.
 
 ## User stories
 
 1. As a user with only Claude Code, I open the editor, build a flow and see readiness, so I know it can run here.
-2. As a user with only Copilot, I run a flow written for Claude. The Start dialog asks once what to run Claude's steps on and remembers my answer on this machine.
+2. As a user with only Copilot, I run a flow written for Claude. The Start dialog asks once what to run Claude's steps on and remembers my answer.
 3. As a user without T3, I watch a run live on the canvas and answer Human steps there.
 4. As a user, I cancel a run. Agent turns stop and command processes die. The run shows `cancelled` with my reason.
 5. As a user, I restart the Flows server mid-run and the run keeps going.
@@ -31,160 +31,140 @@ T3 stays the default engine wherever it is configured.
 7. As a user with T3, my flows keep running on T3 as today. I can switch a single run to the runner.
 8. As a flow author, I set `runtimeMode: approval-required` on a node, and the agent's permission requests appear as questions on the canvas.
 9. As a user, readiness warns me when a prompt names a skill the chosen agent lacks.
-10. As a user without this repo, I start Flows against my own folder of flows.
+10. As a user without this repo, I install agentflows and use it in my own project (packaging: publish-npm thread; per-project: `docs/per-project.md`).
+
+## What main has today (checked 2026-12-02, origin/main 63f6132)
+
+- **Runner core (step 1):** `src/runner/runner.ts` (one detached process per run, lock, snapshot `workflow.ts` plus `start.json` with its hash, spawn, cancel through `cancel.json`, orphans) and `src/runner/host.ts` (T3 primitives, append-only `log.jsonl`, `run.json` through temp file and rename, agent timeout 45 minutes, 3 agent slots under `.runs/slots`). Tests in `test/runner.test.ts`. Known limits are marked `shortcut:`.
+- **Agent seam:** one call per agent step, `agent(call) -> { exit, message, thread }`. Only the sim backend (`src/sim/run.ts`) implements it, and `node src/cli.ts run <run>` always uses it.
+- **Command steps:** `exec` with a fixed 30 minutes. A cancel ends the run, but the shell command keeps running.
+- **Worktrees:** the walker already creates the flow-level worktree as an ordinary step (`flow.worktree`, used by the implement chain) and passes `workspace: existing_worktree` to agents, on both engines. `src/server/cleanup.ts` sweeps old worktrees.
+- **Run-source seam:** `src/server/run-source.ts` serves list, detail, answer and cancel through adapters: `sim-runs.ts` (runner runs, source `"sim"`) and `t3-runs.ts`. A runner adapter for real agents plugs in here.
+- **Model check:** `src/model/models.ts` (`checkModels`) checks model slugs against T3's provider caches. Without T3 there are no caches, so runner readiness needs the agent's own model list.
 
 ## Implementation decisions
 
-**Runner process**
-- One detached process per run. It owns `.runs/<runId>/lock`, which holds the pid and start time.
-- A second runner refuses a run whose lock is held. A runner takes over a stale lock, meaning one whose pid is dead.
-- The server starts runners and watches `.runs`. It never runs a flow itself.
+**Runner process, journal, snapshot, resume:** as built in step 1 (decision 1). Additions:
+- Engine, agent and resolved model mapping are written into the run folder at start (`start.json`). `agentflows run <run>` and the server's orphan restart read them, so a resumed run uses the same backend and agent (step 5).
+- For an agent step left running, the session id and the agent process id are journaled when the session opens, before the first prompt. A resumed runner kills the old agent process group if it is still alive, then continues the session (`session/resume`, or `session/load` for Copilot) and asks only for `submit_output`; it redoes the step only if that fails (step 4c).
 
-**Journal**
-- `log.jsonl` is the record and is append-only.
-- `run.json` is a cache, written through a temp file and a rename, and rebuilt from the log when torn.
-- `run.json` keeps the `t3 workflow show --json` shape. On top of it the run gets `engine` and each step gets `usage`, `sessionId` and the model that actually ran.
-
-**Flow snapshot**
-- The compiled flow and its hash are saved in the run folder at start.
-- Resume uses that snapshot, never the current flow file.
-
-**Resume after a crash**
-- A run with no `endedAt` and no live lock is resumed from its journal.
-- Completed steps replay. A step left running is redone.
-- For an agent step, the runner first resumes the agent session (`session/resume`, or `session/load` for Copilot) and asks only for `submit_output`. It starts the step again only if that fails.
-
-**Command seam**
-- The generated header defines `runShell`, and the walker calls it.
-- T3 output keeps the current exec version.
-- Runner output gets a version that starts the command in its own process group, kills the group on cancel and applies the node timeout.
-
-**Workflow loading**
-- Loading stays serialized, because `loadWorkflowFile` sets a global `T3` before it awaits the import (`fakeT3.ts:198-202`).
-- The sim backend keeps answer counts per script (`fakeT3.ts:131-134`).
+**Command seam (decision 2)**
+- The compiler swaps in a runner `runShell` for runner output: own process group, group killed on cancel, node `timeout` applied. T3 output keeps the `exec` version, byte for byte.
+- Command nodes get an optional `timeout` in the flow model and editor, marked runner-only. A timed-out command ends with code 1 and a `[timed out after ...]` line, so it takes the `fail` exit.
+- The T3 text of `src/runtime/interpreter.ts` stays untouched: any edit there changes every T3 compile hash, and `install` then treats every installed flow as changed. A golden test of the T3 compile output of every shipped flow comes first.
+- Every `compileFlow` caller that starts a runner run (`startSim` / `prepareRun`, later the real-agent start) requests the runner variant. The flow-level `worktree` step goes through `runShell` too.
+- The command's process group id is journaled; a resumed runner kills that group before it redoes the step.
+- Prior art: the compile-time swap on `origin/flows-v2` (do not merge that branch; it predates main's runner and removes `flow.worktree`).
 
 **Agent seam**
-- `AgentBackend` and `AgentSession`, as in spec D-v2-4, with two backends: `AcpBackend` and `SimBackend`.
-- The correction loop lives once in the runner: up to two prompts, worded as T3's.
-- Each agent step gets its own stdio MCP server exposing `submit_output`, with the node's exits as an enum. It is hand-written JSON-RPC, as in `research/v2-spike/submit-mcp.mjs`, so it adds no dependency.
+- `AgentBackend` and `AgentSession` as in spec D-v2-4 (open, prompt, updates, close), with two backends: `AcpBackend` and the sim backend.
+- The correction loop lives once in the runner: the first prompt plus up to two correction prompts, worded as T3's (three rejected results fail the step).
+- Each agent step gets its own stdio MCP server exposing `submit_output`, with the node's exits as an enum. Hand-written JSON-RPC, as in the spike's `submit-mcp.mjs`, so no dependency.
 
-**Cancel**
-- Cancel interrupts the run, sends `session/cancel` to every open session and kills the command process groups.
-- A result that lands after a user cancel is discarded.
-- A result accepted after a timeout cancel completes the step.
-- The transcript keeps a late result either way.
+**Cancel and late results (decision 7)**
+- Cancel sends `session/cancel` to every open session and kills command process groups.
+- A result that lands after a user cancel is discarded. The transcript keeps it.
+- The agent timeout moves behind the session seam (step 4b; until then `host.ts` interrupts the step as today). When it fires, the runner cancels the session and waits a bounded grace period for it to stop; an accepted `submit_output` that lands in that window completes the step, otherwise the step fails with `timed out after ...`.
 
-**Timeouts and concurrency**
-- A step's node `timeout` applies. An agent step without one defaults to 45 minutes.
-- At most 3 agent steps run at once across all runs. Both defaults are editable in Settings.
-- The clock starts when the step's session opens, and correction prompts count against it.
-- On timeout, the session is cancelled, the step fails and the run pauses.
-- Steps waiting for a slot show "Queued" on the canvas.
+**Timeouts and concurrency (decision 8):** 45 minutes and 3 slots as built; the clock starts when the step gets its slot (not while queued); correction prompts count against it. Both values become readable from the user `config.json` (`shortcut:` no Settings screen). The clock pauses while a permission question is open (Adam, 2026-12-03).
 
-**Permissions**
-- A node with no `runtimeMode` uses the per-machine Settings default, which starts at `full-access`.
-- `full-access`, `auto` and `auto-accept-edits` approve requests.
-- `approval-required` turns each request into a canvas question with a notification.
-- Unknown request kinds are refused.
+**Permissions (decision 5)**
+- A node with no `runtimeMode` uses the per-user default, starting at `full-access`, shown plainly. The default is read from the user `config.json` (`shortcut:` no Settings screen in v2, Adam 2026-12-03).
+- `full-access`, `auto` and `auto-accept-edits` approve requests. `approval-required` turns each request into a canvas question with a notification. Unknown request kinds are refused.
+- A permission question is named `<step>/permission-<n>` and carries the request text. It is journaled and answered through the same answers mechanism as Human steps (`answers/`, `answerQuestion`); the run is `waiting` while any question is open, and parallel branches can have several open at once (step 4b).
 
-**Agent config**
-- `agents.json` lives under the Flows root, per machine and gitignored. Its default entries:
-  - `claude`: `["claude-agent-acp"]`, alias `claudeAgent`.
-  - `copilot`: `["copilot", "--acp"]`, alias `acpRegistry_github_copilot`.
-- The aliases map the T3 instance ids used in flow files, so existing flows run unchanged.
-- Detection checks that the command exists and that a session opens. The result shows in Settings.
+**Agent config (decision 4)**
+- `agents.json` defaults: `claude` runs `["claude-agent-acp"]` (alias `claudeAgent`); `copilot` runs `["copilot", "--acp"]` (alias `acpRegistry_github_copilot`). Aliases map the T3 instance ids in flow files, so flows run unchanged. Loaded in step 5; detection in step 8a.
+- `--agents <id,...>` limits the agent config for one run, so "only Claude" and "only Copilot" are tested without uninstalling anything (step 5).
+- Users install `claude-agent-acp` themselves; readiness names the tested version (0.113.0) and the install command when it is missing.
+- Detection checks that the command exists and that a session opens, and records the models and modes the session offers.
+- Location: the user data folder from the publish-npm thread; until that lands, the current root (`shortcut:`). It fits the per-project plan: a project's `.agentflows/project.json` may later suggest a default agent and model, but per-user config and substitutions never go into a repo.
 
-**Model selection**
+**Model selection (decision 6)**
 - The runner resolves `instanceId` through the aliases.
-- If the provider is missing or the model is not offered, readiness warns and the Start dialog asks what to run those steps on.
-- The answer is saved per machine, in a gitignored substitutions file keyed by provider and model.
-- Options are mapped by meaning (`effort` to `reasoning_effort`). Options the target lacks are dropped and listed in the step inspector.
+- Readiness on the runner checks models against the detected agent's list (the runner counterpart of `checkModels`).
+- If the provider is missing or the model is not offered, readiness warns and the Start dialog asks what to run those steps on. The answer is saved per user, keyed by provider and model, and applies to every flow. The mappings are a hand-editable file, and the run page shows the substitutions a run used (`shortcut:` no Settings screen in v2).
+- Options are mapped by meaning (`effort` to `reasoning_effort`); options the target lacks are dropped and listed in the step inspector. Each run records the model that actually ran.
 
-**Engine**
-- T3 runs flows by default when `AGENTFLOWS_T3_CLI` is set. Otherwise the runner runs them.
-- The Start dialog has a per-run switch. The run list tags each run with its engine.
-- "Install in T3" is hidden when there is no T3 CLI.
+**Engine (decision 3):** T3 by default when `AGENTFLOWS_T3_CLI` is set, the runner otherwise. The Start dialog has a per-run switch; each run is tagged with its engine and agent. "Install in T3" is hidden when there is no T3 CLI.
 
-**Without T3**
-- Usage comes from the journal: tokens for every agent, cost only where the agent reports it (USD for Claude, "n/a" for Copilot).
-- PRs come from "Produced:" lines.
-- The transcript comes from `steps/<name>.jsonl`, with a copyable resume command.
+**Without T3:** usage from the journal (tokens for every agent; USD for Claude, "n/a" for Copilot, decision 10); PRs from "Produced:" lines; the transcript from `steps/<name>.jsonl` with a copyable resume command.
 
-**Skill readiness**
-- A non-blocking warning, computed from each agent's skill folders.
-- It fires only when a prompt names a skill that exists for some agent on this machine but not for the step's agent.
+**Skill readiness (decision 9):** a non-blocking warning, computed from each agent's skill folders, only when a prompt names a skill that exists for some agent on this machine but not for the step's agent.
 
-**Flows root**
-- `flows/`, `sims/`, `.runs/`, `agents.json` and the substitutions file live under a root that can be set at startup.
-- The default stays the repo folder (`src/cli.ts:11`).
+**Root and packaging:** owned by the publish-npm thread (branch `publish-npm`, `docs/publishing.md` section 0). v2 does not add its own root setting.
 
-**Dependencies**
-- None added. `claude-agent-acp` is installed by the user, and the README names version 0.113.0.
+**Dependencies:** none added to agentflows.
 
 ## Testing decisions
 
-- Test behaviour through the runner's public entry points: start a run, read `run.json` and `log.jsonl`, write answers, cancel. Do not test internals.
-- The existing `test/sim.test.ts` and `test/runs.test.ts` move onto the runner with `SimBackend` and must pass unchanged in what they assert.
-- New runner tests:
-  - A torn `run.json` is rebuilt from the log.
-  - A held lock refuses a second runner, and a stale lock is taken over.
-  - A resumed run uses the snapshot after the flow file is edited.
-  - A kill and restart mid-run resumes.
-  - Cancel kills a long command process group.
-  - A node timeout fails the step and pauses the run.
-  - A concurrency of 3 queues a fourth agent step.
-  - A late result after a user cancel is discarded, and one after a timeout completes the step.
-- `AcpBackend` gets one contract test per agent (Claude and Copilot) that opens a session in a scratch git repo, gets an accepted `submit_output`, and records usage. It is opt-in because it needs a signed-in agent, and it runs on each adapter upgrade.
-- Permission policy is tested with a fake ACP agent that sends `session/request_permission` (approve, ask, refuse unknown).
-- The walker test suite runs against both the runner and the T3 compile output (spec risk 6).
-- Prior art: `test/sim.test.ts` for running flows through the fake host; `research/v2-spike/acp-run.mjs` for the ACP exchange.
+See `testing.md` for layers, fixture repos, the playground and the matrix. In short:
+- Test through the runner's public entry points: start a run, read `run.json` and `log.jsonl`, write answers, cancel.
+- Every change: runner on the sim backend for all flows, runner on a fake ACP agent (no tokens), T3 compile output unchanged (golden), the runner adapter read against a fake-agent run folder.
+- Opt-in contract tests per agent (`npm run test:contract`) on each adapter or CLI upgrade.
+- End to end runs of real flows against the local fixture repo and the GitHub playground, from a checklist, before a release and to close step 10, recorded in `e2e-log.md`.
 
 ## Out of scope
 
-- Moving flows to a per-project folder or `~/.flows/`.
+- The settable root, user data folder and `init` (publish-npm thread).
+- Per-project `.agentflows/` (its own plan).
 - Bundling `claude-agent-acp`.
+- Codex (decision 14).
 - Copilot premium-request cost.
 - Answering from T3's Workflows page or phone when the runner is used.
 - Isolating agents from the user's own instruction files (spec risk 2).
 - Windows.
 - Changing flow semantics in the walker beyond the `runShell` seam.
 
-## Further notes
-
-- Spec text to update when this is approved:
-  - D-v2-2: allow the `runShell` seam.
-  - Section 2: add the runner process model.
-  - D-v2-3 #8 and risk 3: the full-access Settings default.
-  - D-v2-3 #5: the late-cancel rule.
-  - Milestones 4 and 5: the `.gitignore` entries and the settable root.
-- The uncommitted change to `flows/implement-chain.flow.json` (PR draft on Copilot) will trigger the skill warning; that is expected.
-- A redone agent step may repeat file edits, the same as on T3.
-
 ## Steps
 
-Each step is done only when `npm test` passes.
+Each step is done only when `npm run verify` passes. Steps 4, 7, 8 and 9 were split into lettered parts after the review on PR #29; issue numbers were not changed.
 
-1. **Runner core with the sim backend.**
-   - Touches: new `src/runner/` (from `src/sim/fakeT3.ts`), `src/sim/run.ts`, `src/server/server.ts` (start runners as detached processes; watch `.runs`), `src/cli.ts` (a `run` subcommand the server spawns), `test/sim.test.ts`, `test/runs.test.ts`, new `test/runner.test.ts`.
-   - Covers: atomic journal, lock, snapshot, resume, cancel, timeouts, concurrency, serialized loading.
-   - Done when: all current tests pass on the runner, and the new runner tests above pass, including kill and restart mid-run.
-2. **Command seam.**
-   - Touches: `src/compiler/compile.ts` (header defines `runShell` per engine), `src/runtime/interpreter.ts` (call the header's `runShell`), `test/runner.test.ts`.
-   - Done when: T3 compile output still uses exec with the 30-minute limit; on the runner, cancel kills a running command group and the node timeout fails the step.
-3. **AcpBackend.**
-   - Touches: new `src/runner/acp.ts` (JSON-RPC client, session open, resume and load, cancel, usage and transcript capture), new `src/runner/submitMcp.ts`, the correction loop in `src/runner/`, the permission policy, new opt-in `test/acp.contract.test.ts`, and a fake ACP agent under `test/`.
-   - Done when: one agent step runs on Claude and on Copilot in a scratch repo and is journaled with usage and transcript; the permission tests pass; the late-cancel rule is tested.
-4. **Workspaces and threads.**
-   - Touches: `src/runner/` (git worktree creation and cleanup; `continueThreadOf` through resume or load).
-   - Done when: the implement chain's build loop keeps its context on both agents, and a clean worktree is removed when the run ends.
-5. **Agent config and model selection.**
-   - Touches: new `src/runner/agents.ts` (`agents.json`, aliases, detection, the substitutions file), `src/model/validate.ts` (readiness warnings for a missing provider or model, and the skill note), `web/src/App.tsx` (Start dialog substitution and engine switch), `web/src/Inspector.tsx` (dropped options, model that ran), `.gitignore` (`agents.json`, the substitutions file), `test/validate.test.ts`.
-   - Done when: `two-axis-review` runs with only Claude and shows the substitution on the run; the skill warning fires on the Copilot PR draft step.
-6. **Server, canvas and root.**
-   - Touches: `src/server/server.ts` (engine choice, run list from `.runs` with an engine tag, usage and PRs from the journal when there is no T3, runner cancel, Install in T3 hidden without a T3 CLI), `src/cli.ts` (settable root), `web/src/App.tsx`, `web/src/Inspector.tsx`, `web/src/api.ts` (transcript panel, Queued state, cost "n/a"), `README.md` (install `claude-agent-acp` 0.113.0, root setting).
-   - Done when: every row of spec section 6 shows its without-T3 behaviour in a browser, and Flows starts against a folder outside this repo.
-7. **Hardening and live proof.**
-   - Touches: no new files; fixes only where these runs fail.
-   - Done when: a `kill -9` of the runner mid-step resumes; the implement chain runs live with only Claude and with only Copilot and ends at "Approved to ship" with nothing committed.
+- **1. Runner core with the sim backend.** Done (on main).
+- **2. Command seam** (#20). Blocked by nothing. In progress.
+  - Golden of T3 compile output first; runner `runShell` in its own process group, killed on cancel, node `timeout` on command nodes (model and editor, runner-only); pgid journaled and killed on resume.
+  - Done when: the golden is unchanged; a runner test cancels a run during a long command and no process of its group survives; a command timeout takes the `fail` exit with the timeout line; a killed runner kills the old group before redoing the step.
+- **3. Session-level agent seam** (#21). Blocked by nothing. In progress.
+  - Reshape `AgentBackend` into sessions; move the correction loop into the runner; the sim backend speaks the new seam and can script a rejected result. The timeout keeps today's behaviour (step 4b moves it).
+  - Done when: all existing sim and runner tests pass unchanged in what they assert, and sim tests show one rejected result followed by an accepted correction, and a third rejected result failing the step and pausing the run.
+- **4a. ACP backend on a fake agent** (#23). Blocked by 3.
+  - JSON-RPC client, per-step `submit_output` MCP server, usage and transcript capture, the fake agent and its scenario format.
+  - Done when: `npm test` runs a flow on the fake ACP agent and journals usage and transcript; a bad submit followed by a correction is accepted.
+- **4b. Cancel, timeouts, late results, permissions** (#35). Blocked by 4a.
+  - Cancel with the late-result rule, the timeout behind the session seam with a grace period, the permission policy and permission questions.
+  - Done when: fake-agent tests cover both late-result cases (including a late `end_turn`), approve, ask and refuse-unknown permissions, and two permission questions open at once.
+- **4c. Crash resume of an agent session** (#36). Blocked by 4a.
+  - Session id and agent pid journaled at open; old agent group killed on resume; session resumed or loaded; the fake keeps session state in a file and logs prompts.
+  - Done when: a killed runner resumes the session and the fake's prompt log shows only `submit_output` after the resume; an unresumable session leads to a redo.
+- **5. Real agents from the CLI, with contract tests** (#24). Blocked by 4a, 4b, 4c and 7a.
+  - `agents.json` with defaults and aliases, `--agents`, engine and agent in `start.json`, a CLI command that starts a runner run on a named agent, and opt-in `npm run test:contract` for Claude and Copilot against the local fixture.
+  - Done when: the contract tests pass on both agents (session opens, `submit_output` accepted, usage recorded, cancel stops a turn, a new process continues the session), a one-agent-step run is journaled on each, and a resumed run picks the recorded agent; `npm test` does not run the contract tests.
+- **6. Workspaces and continued threads** (#26). Blocked by 5.
+  - The runner honours `workspace` (root, worktree with base ref, existing worktree) and continues `continueThreadOf` through resume or load.
+  - Done when: a fake-agent test shows a continued step reusing the earlier session, and the implement chain's build loop keeps its context on both agents against the local fixture, with no new commits on any ref.
+- **7a. Fixture template and local repo** (#22). Blocked by nothing. In progress.
+  - One template folder; `make-sample-repo.sh` builds the local repo from it.
+  - Done when: the local repo builds, its `npm test` passes, and each seeded bug's repro (kept outside `npm test`) fails.
+- **7b. Playground seed and reset script** (#37). Blocked by 7a.
+  - `seed-playground.sh` with `--dry-run` and `--reset`, refusing any repo but the configured one.
+  - Done when: the dry run lists exactly the items in `testing.md` 2.1, in order, and writes nothing; a wrong repo exits non-zero before any `gh` call. Running it against the playground needs Adam's OK.
+- **8a. Agent detection and model readiness** (#25). Blocked by 5.
+  - Detection (command, session, models, modes), runner model readiness, install hint for `claude-agent-acp`.
+  - Done when: readiness flags a model the detected agent lacks, and missing `claude-agent-acp` shows the install command and tested version.
+- **8b. Substitution, option mapping, model that ran** (#38). Blocked by 8a.
+  - Per-user substitution store, alias and substitution resolution, option mapping, dropped options and the model that ran in the journal.
+  - Done when: `two-axis-review` runs on the fake ACP agent with the config limited to `claude`, and the journal shows the substitution and the model that ran. The live proof is in step 10.
+- **8c. Start dialog question and skill note** (#39). Blocked by 8b and 9a.
+  - The Start dialog asks for missing models and saves the answer; the skill readiness note.
+  - Done when: a server test shows the question and the saved answer reused by another flow; the skill warning fires on the implement chain's Copilot PR draft step.
+- **9a. Runner adapter in the server** (#27). Blocked by 5.
+  - Start, list, detail, answer and cancel runner runs on real agents behind the run-source seam; engine and agent tags; usage, PRs and transcript data from the journal.
+  - Done when: adapter tests read a fake-agent run folder correctly, and T3 runs behave as before.
+- **9b. Canvas for runner runs** (#40). Blocked by 9a.
+  - Engine switch, transcript panel with resume command, Queued state, cost "n/a", Install in T3 hidden without T3.
+  - Done when: every row of spec section 6 is checked in a browser from the checklist in `testing.md` and recorded.
+- **10. Hardening and live proof** (#28). Blocked by 2, 6, 7b (seeded playground), 8c and 9b.
+  - Runs the release cells; each failed cell gets its own ticket that blocks #28.
+  - Done when: a `kill -9` of the runner mid agent step on a real agent resumes with no orphaned agent process; the release cells in `testing.md` section 3 are recorded in `e2e-log.md` as passed, failed or skipped; the implement chain ends at "Approved to ship" with only Claude and with only Copilot, no new commits outside the playground.
 
-Implement it?
+Not a v2 step: the "use it in your own project" check (`testing.md` 2.3) runs once the publish-npm root split and the per-project plan land.
