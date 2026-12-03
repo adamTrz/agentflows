@@ -588,11 +588,11 @@ export function startServer(opts: ServerOptions) {
           const bad = (message: string): never => {
             throw Object.assign(new Error(message), { status: 400 });
           };
-          const name = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : typeof v === "string" ? v : bad(`${JSON.stringify(v)} is not a name`));
+          const name = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : typeof v === "string" ? v : bad("An agent or model is named by text, such as claude."));
           const agent = name(body.agent);
           const model = name(body.model);
           const limit: string[] | undefined =
-            body.agents === undefined ? undefined : Array.isArray(body.agents) ? body.agents.map((a: unknown) => name(a) ?? bad("agents lists agent ids")) : bad("agents lists agent ids");
+            body.agents === undefined ? undefined : Array.isArray(body.agents) ? body.agents.map((a: unknown) => name(a) ?? bad("agents is a list of agent names, such as [\"claude\"].")) : bad("agents is a list of agent names, such as [\"claude\"].");
           const runId = `run-${flow.id}-${Date.now().toString(36)}`;
           try {
             const config = limitAgents(loadAgents(agentsFile(opts.home.dir)), limit);

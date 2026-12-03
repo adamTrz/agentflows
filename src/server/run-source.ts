@@ -83,7 +83,7 @@ export function createRunSource(adapters: RunAdapter[]) {
     /** An agent step's transcript; 404 for a run whose adapter keeps none. */
     transcript: async (runId: string, step: string) => {
       const adapter = adapterOf(runId);
-      if (!adapter.transcript) throw httpError(404, `Runs on ${adapter.source} keep no transcript here.`);
+      if (!adapter.transcript) throw httpError(404, "Flows keeps no transcript for this run; its engine keeps its own.");
       return adapter.transcript(runId, step);
     },
     /** Every adapter's usage that it reads from its own records. */

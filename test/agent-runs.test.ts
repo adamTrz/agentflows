@@ -82,9 +82,9 @@ test("the runner adapter reads a run folder made on the fake ACP agent: tags, us
   assert.deepEqual([transcript.agent, transcript.model, transcript.sessionIds], ["fake", "m2", [step.threadId]]);
   assert.ok(transcript.lines.some((l) => l.kind === "prompt" && String(l.text).includes("Do it.")));
   assert.ok(transcript.lines.some((l) => l.kind === "submitted"));
-  await assert.rejects(source.transcript("r", "../../start"), /No step/);
-  await assert.rejects(source.transcript("r", "missing"), /has no transcript/);
-  await assert.rejects(source.transcript("t-1", "a"), /keep no transcript/);
+  await assert.rejects(source.transcript("r", "../../start"), /has no step/);
+  await assert.rejects(source.transcript("r", "missing"), /no transcript yet/);
+  await assert.rejects(source.transcript("t-1", "a"), /keeps no transcript/);
 
   const [usage, ...more] = await source.usage();
   assert.equal(more.length, 0);

@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { readRun } from "../runner/host.ts";
 import type { RunAdapter, Transcript, UsageAgent, UsageRun } from "./run-source.ts";
-import { runnerFolders, startOf, topRunOf } from "./sim-runs.ts";
+import { runnerFolders, startOf, topRunOf } from "./runner-folders.ts";
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
@@ -17,8 +17,8 @@ export function agentRuns(runsDir: string): RunAdapter {
   const transcript = (runId: string, step: string): Transcript => {
     const steps = join(runsDir, runId, "steps");
     const file = resolve(steps, `${step}.jsonl`);
-    if (relative(steps, file).startsWith("..")) throw httpError(400, `No step "${step}".`);
-    if (!existsSync(file)) throw httpError(404, `Step "${step}" of ${runId} has no transcript.`);
+    if (relative(steps, file).startsWith("..")) throw httpError(400, `The run has no step "${step}".`);
+    if (!existsSync(file)) throw httpError(404, `"${step}" has no transcript yet: only agent steps keep one, once their session opens.`);
     // shortcut: the whole file, unpaged; page it when long agent turns make the response slow.
     const lines = readFileSync(file, "utf8")
       .split("\n")
@@ -66,8 +66,9 @@ export function agentRuns(runsDir: string): RunAdapter {
       return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })) };
     },
     detail: async (runId) => ({ ...(await folders.detail(runId)), agents: agentsOf(runId) }),
-    transcript: async (runId, step) => transcript(runId, step),
+    transcript: async (...args) => transcript(...args),
     // Subflow runs count in the run that started them, as on T3.
+    // shortcut: rereads every runner run's journal and transcripts per request; cache ended runs when the Usage page gets slow.
     usage: async () => {
       const now = Date.now();
       const all = readdirSync(runsDir).filter((d) => folders.has(d));
