@@ -29,6 +29,12 @@ test("structural validation rejects malformed documents", () => {
   assert.deepEqual(validateFlow(bad).map((i) => i.code).sort(), ["duplicate_node_id", "unknown_edge_target"]);
 });
 
+test("a command node takes an optional timeout duration", () => {
+  const command = (timeout?: string) => base({ start: ["c"], nodes: [{ id: "c", kind: "command", name: "c", command: "true", ...(timeout ? { timeout } : {}) }] });
+  assert.deepEqual(validateFlow(command("10 minutes")), []);
+  assert.deepEqual(validateFlow(command("soon")).map((i) => [i.code, i.path]), [["invalid_duration", "nodes[0].timeout"]]);
+});
+
 test("readiness catches unbounded loops, lonely joins, unknown exits and unreachable nodes", () => {
   const flow = base({
     nodes: [agent("a"), agent("b"), { id: "j", kind: "join", name: "j" }, { id: "e", kind: "end", name: "e" }, agent("orphan")],

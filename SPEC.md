@@ -53,18 +53,20 @@ type Flow = {
 | --- | --- | --- | --- |
 | `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?` | its `exits` | `agent(step, { brief, project or thread, returns: {exit, message}, ... })` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | `ask(step, { title, choices, data: {flow, node, message}, timeout })` |
-| `command` | `command`, `cwd?` | `pass`, `fail` | `step(step, ..., exec(command))`, exit code 0 is `pass` |
+| `command` | `command`, `cwd?`, `timeout?` (Flows runner only) | `pass`, `fail` | `step(step, ..., runShell(command))`, exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | `step(step, ..., succeed(chosenExit))` |
 | `join` | none | `output` | `step(step, ..., succeed(combinedMessage))` once all sources delivered |
 | `subflow` | `flow` (another flow id) | the child flow's `end` node ids | `invoke(step, childDefinition, { ...inputs, message })` |
 | `end` | `description?` | none | `step(step, ..., succeed(message))`; the run returns `{ ending, message }` |
+
+Command steps: in T3 output `runShell` is `exec` with a fixed 30 minutes. For the Flows runner the compiler swaps in a `runShell` that starts the command in its own process group, kills the group when the step is interrupted (a run cancel, for one), and applies the node `timeout` (30 minutes without one). The group id is journaled, so a runner that resumes a run, or records a cancel, after its predecessor died kills the old group before any step is redone. A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`.
 
 Mapping to the brief: Agent steps (agent); Human approval and decision (human, any number of choices; Easel only had two fixed exits); parallel branches (one exit wired to several nodes, or several `start` nodes); joins (join); conditions (condition, by visit count or message regex); correction loops (a wire back to an earlier node, bounded by a condition or passing through a human node); subflows (subflow); named endings (end nodes).
 
 ### 3.2 Messages and templates
 
 - Every node outputs `{ exit, message }`. The message flows along the chosen exit's edges.
-- Agent briefs are `prompt` (rendered) + "Incoming message" + "How to finish" (lists exits; asks for `{exit, message}`). T3 enforces the shape through `returns` (up to two correction prompts by the engine).
+- Agent briefs are `prompt` (rendered) + "Incoming message" + "How to finish" (lists exits; asks for `{exit, message}`). T3 enforces the shape through `returns` (up to two correction prompts by the engine). The Flows runner does the same once for every agent backend (`src/runner/agent.ts`, same wording, tool `submit_output`).
 - Templates in `prompt`, `title`, `command`, `cwd`, `project`: `{{input.<id>}}`, `{{message}}` (incoming), `{{nodes.<id>.message}}` / `{{nodes.<id>.exit}}` (latest output of that node).
 - A human answer passes on `reason + "---" + incoming message` (or just the incoming message without a reason).
 - A join's output is one Markdown section per source node, in source order (`## From <name>`).

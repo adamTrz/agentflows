@@ -1,35 +1,49 @@
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Duration, Effect } from "effect";
+import { setTimeout as sleep } from "node:timers/promises";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import type { Flow } from "../model/flow.ts";
 import type { RunDetail } from "../model/run.ts";
-import { readRun, type AgentBackend } from "../runner/host.ts";
+import type { AgentBackend } from "../runner/agent.ts";
+import { readRun } from "../runner/host.ts";
 import { prepareRun, runRunner, spawnRunner } from "../runner/runner.ts";
 
 export type SimScript = {
   /** Per agent node id: one entry per visit; the last entry repeats. */
-  agents: Record<string, { exit: string; message: string; delayMs?: number }[]>;
+  agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: unknown[] }[]>;
   /** Per command node id: canned results instead of running the command. */
   commands?: Record<string, { code: number; output: string }[]>;
 };
 
-/** Agents answer from the script after their delay. */
+/**
+ * Agents answer from the script after their delay, which applies to every prompt. `rejected` lists what the first
+ * prompts submit instead of the answer (null submits nothing), so a script can exercise the runner's correction loop.
+ */
 export function simBackend(script: SimScript): AgentBackend {
   // Counted per script, not per run, so a subflow's second run gets the next answer.
   const visits = new Map<string, number>();
   return {
-    agent: ({ runId, name, nodeId, options }) =>
-      Effect.gen(function* () {
-        const visit = (visits.get(nodeId) ?? 0) + 1;
-        visits.set(nodeId, visit);
-        const answers = script.agents[nodeId];
-        if (!answers?.length) return yield* Effect.fail(new Error(`sim script has no answer for agent "${nodeId}"`));
-        const answer = answers[Math.min(visit, answers.length) - 1];
-        yield* Effect.sleep(Duration.millis(answer.delayMs ?? 1200));
-        return { exit: answer.exit, message: answer.message, thread: typeof options.thread === "string" ? options.thread : `sim-thread-${runId}-${name}` };
-      }),
+    id: "sim",
+    open: async ({ runId, step, nodeId, continueThread, onUpdate }) => {
+      const visit = (visits.get(nodeId) ?? 0) + 1;
+      visits.set(nodeId, visit);
+      const answers = script.agents[nodeId];
+      if (!answers?.length) throw new Error(`sim script has no answer for agent "${nodeId}"`);
+      const answer = answers[Math.min(visit, answers.length) - 1];
+      const submits = [...(answer.rejected ?? []), { exit: answer.exit, message: answer.message }];
+      let turn = 0;
+      return {
+        id: continueThread ?? `sim-thread-${runId}-${step}`,
+        prompt: async (_text, signal) => {
+          await sleep(answer.delayMs ?? 1200, undefined, { signal });
+          const output = submits[Math.min(turn++, submits.length - 1)];
+          onUpdate({ kind: "submitted", output });
+          return { stopReason: "end_turn", output: output ?? undefined, reply: answer.message };
+        },
+        close: async () => {},
+      };
+    },
   };
 }
 
@@ -39,7 +53,7 @@ export const runSim = (runsDir: string, runId: string) =>
 
 /** Compiles `flowId` (once per run), saves the script and starts a detached runner on it. */
 export function startSim(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId: string) {
-  prepareRun(runsDir, runId, () => compileFlow(flowId, library), workflowName(flowId), payload);
+  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload);
   writeFileSync(join(runsDir, runId, "sim.json"), JSON.stringify(script));
   return spawnRunner(runsDir, runId);
 }

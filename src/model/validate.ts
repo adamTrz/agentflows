@@ -100,6 +100,7 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       break;
     case "command":
       if (!isStr(node.command)) add("invalid_command", `${at}.command`, "command is text.");
+      duration(node.timeout, "timeout");
       break;
     case "condition":
       if (!Array.isArray(node.rules)) add("rules_required", `${at}.rules`, "rules is a list.");
