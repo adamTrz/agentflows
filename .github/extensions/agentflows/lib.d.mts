@@ -1,0 +1,31 @@
+// Types for lib.mjs, for the tests in test/copilot-extension.test.ts. Keep in step with lib.mjs.
+
+export class ActionError extends Error {
+  code: string;
+  constructor(code: string, message: string);
+}
+
+export type Config = { port: number; cli: string[]; root: string | null; project: string | null };
+export function readConfig(dir: string, env?: Record<string, string | undefined>): Config;
+
+type Spawn = typeof import("node:child_process").spawn;
+export type Serve = { url: string; started: boolean; pid?: number; log?: string };
+export function ensureServe(config: Config, opts?: { cwd?: string; fetchImpl?: typeof fetch; spawn?: Spawn; waitMs?: number }): Promise<Serve>;
+
+export type Client = {
+  listFlows(): Promise<any>;
+  startRun(flowId: string, input: Record<string, string>): Promise<{ runId: string }>;
+  getRun(runId: string): Promise<any>;
+  answer(runId: string, step: string, choice: string, reason?: string): Promise<unknown>;
+  cancel(runId: string, reason: string): Promise<unknown>;
+  readiness(flow: { id: string }): Promise<{ issues: unknown[] }>;
+  saveFlow(flow: { id: string }, to: "personal" | "project"): Promise<any>;
+};
+export function httpClient(base: string, fetchImpl?: typeof fetch): Client;
+
+export function canvasUrl(base: string, at?: { runId?: string; flowId?: string }): string;
+
+export type Action = { name: string; description: string; inputSchema: object; run: (input: any, cwd?: string) => Promise<any> };
+export type Connect = (cwd?: string) => Promise<Serve & { base: string; client: Client }>;
+export function makeActions(connect: (cwd?: string) => Promise<{ client: Client; base: string }>): Action[];
+export function makeConnector(config: Config, opts?: { fetchImpl?: typeof fetch; spawn?: Spawn }): Connect;
