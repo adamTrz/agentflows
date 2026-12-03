@@ -49,7 +49,7 @@ Every command takes `--root <folder>`.
 
 ## Releases
 
-Commits on `main` follow conventional commits. release-please keeps a release PR open; merging it publishes to npm from `.github/workflows/release.yml`.
+PRs are squash merged with a conventional-commit title (`feat: ...`, `fix: ...`), which becomes the commit on `main`; CI checks the title. release-please turns `feat:` and `fix:` commits into a release PR; merging it publishes to npm from `.github/workflows/release.yml`.
 
 ## License
 

@@ -25,8 +25,9 @@ const USAGE = `agentflows <command>
                                   a changed flow has open T3 runs, which installing would retire, unless --force
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
 
-Every command takes --root <folder>, the data folder for config.json, flows/ and runs/
-(default AGENTFLOWS_HOME, else ~/.agentflows). A new data folder starts with the example flows.
+--root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
+~/.agentflows). check, compile, sim, run and serve use it; install and wait talk to the running server,
+which uses the folder it was started with. A new data folder starts with the example flows.
 
 Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3.`;

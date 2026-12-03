@@ -26,13 +26,13 @@
     "test": "node --test test/*.test.ts",
     "build": "npm run build:web && npm run build:js",
     "build:web": "vite build web",
-    "build:js": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"require('fs').cpSync('src/runtime/interpreter.ts','dist/src/runtime/interpreter.ts')\"",
+    "build:js": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"for (const f of ['interpreter.ts','runner-shell.js']) require('fs').cpSync('src/runtime/'+f,'dist/src/runtime/'+f)\"",
     "prepack": "npm run build",
     "dev:web": "vite web",
     "serve": "node src/cli.ts serve --root .sandbox/home",
     "typecheck": "tsc -p .",
     "verify": "npm run typecheck && npm test && npm run build:web",
-    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
+    "prepare": "[ -d .githooks ] && git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "effect": "4.1.5"

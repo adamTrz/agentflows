@@ -10,6 +10,8 @@ test("the data folder comes from --root, then AGENTFLOWS_HOME, then ~/.agentflow
   assert.equal(resolveHome(undefined, { AGENTFLOWS_HOME: "/x/env" }, "/home/me"), "/x/env");
   assert.equal(resolveHome(undefined, {}, "/home/me"), "/home/me/.agentflows");
   assert.equal(resolveHome("", { AGENTFLOWS_HOME: "" }, "/home/me"), "/home/me/.agentflows");
+  assert.equal(resolveHome("~/x", {}, "/home/me"), "/home/me/x");
+  assert.equal(resolveHome(undefined, { AGENTFLOWS_HOME: "~/y" }, "/home/me"), "/home/me/y");
 });
 
 test("a new data folder gets the example flows; an existing flows folder is left alone", () => {

@@ -19,11 +19,14 @@ export type Config = { project?: string; defaults?: Record<string, ProjectDefaul
 
 export const defaultHome = (user = homedir()) => join(user, ".agentflows");
 
+const expandTilde = (path: string, user: string) => (path === "~" ? user : path.startsWith("~/") ? join(user, path.slice(2)) : path);
+
 export function resolveHome(flag: string | undefined, env: NodeJS.ProcessEnv = process.env, user = homedir()) {
-  return resolve(flag || env.AGENTFLOWS_HOME || defaultHome(user));
+  return resolve(expandTilde(flag || env.AGENTFLOWS_HOME || defaultHome(user), user));
 }
 
 /** Creates the data folder; a missing flows folder starts with the example flows. */
+// shortcut: examples are copied once, so upgrades never refresh them and a copy that fails halfway is never redone; layer the package examples under the user's flows when the per-project library lands.
 export function openHome(dir: string): Home {
   const home = { dir, flowsDir: join(dir, "flows"), runsDir: join(dir, "runs"), configFile: join(dir, "config.json") };
   const examples = join(packageDir, "flows");
@@ -37,9 +40,10 @@ const stored = (home: Home): Config => (existsSync(home.configFile) ? JSON.parse
 export function readConfig(home: Home, user = homedir()): Config & { projectDirs: string[] } {
   const config = stored(home);
   const dirs = config.projectDirs ?? [join(user, "Documents", "GitHub")];
-  return { ...config, projectDirs: dirs.map((d) => (d.startsWith("~/") ? join(user, d.slice(2)) : d)) };
+  return { ...config, projectDirs: dirs.map((d) => expandTilde(d, user)) };
 }
 
+// shortcut: writes the live file in place and reads it with a bare JSON.parse, so a crash mid-write or a hand-edit typo breaks every route that reads config; write to a temp file and rename if that ever happens.
 export function writeConfig(home: Home, patch: Partial<Config>) {
   writeFileSync(home.configFile, JSON.stringify({ ...stored(home), ...patch }, null, 2) + "\n");
 }
