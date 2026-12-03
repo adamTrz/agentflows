@@ -3,8 +3,15 @@
 
 import type { Flow } from "./flow.ts";
 
-/** Who runs it: the Flows runner (simulated agents) or T3's Workflows engine. */
-export type RunSource = "sim" | "t3";
+/** Who runs it: the Flows runner on simulated agents (`sim`) or real ones (`runner`), or T3's Workflows engine. */
+export type RunSource = "sim" | "runner" | "t3";
+
+/** The engine a run is on (decision 3). */
+export type RunEngine = "runner" | "t3";
+export const engineOf = (source: RunSource): RunEngine => (source === "t3" ? "t3" : "runner");
+
+/** What a run is tagged with: its engine, and the agents its steps run on ("sim" for simulated ones; empty where unknown, as on T3). */
+export type RunTags = { engine: RunEngine; agents: string[] };
 
 export type RunStatus = "running" | "waiting" | "paused" | "completed" | "stopped" | "cancelled";
 export type StepStatus = "running" | "completed" | "failed";
@@ -63,7 +70,7 @@ export type RunDetail = {
 export type Produced = { target: string; step: string; how: string };
 
 /** A run as `GET /api/runs/<id>` serves it to the canvas: the record plus where it came from and what it led to. */
-export type RunView = RunDetail & {
+export type RunView = RunDetail & RunTags & {
   source: RunSource;
   flowId: string;
   /** The run's flow and its subflows, from the run's own project. */
@@ -93,7 +100,7 @@ export type ListedRun = {
 };
 
 /** A run as `GET /api/runs` lists it. `needsYou` is true while a Human step waits for an answer. */
-export type RunSummary = {
+export type RunSummary = RunTags & {
   runId: string;
   flowId: string;
   flowName: string;

@@ -956,15 +956,16 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
           Edit flow
         </button>
       </header>
+      {/* shortcut: a run on real agents reruns as a simulation until the Start dialog's engine switch (#40). */}
       {rerunning && rerun && (
-        <RunDialog flow={flow} settings={settings} prefill={rerun} initialMode={detail.source} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={flow} settings={settings} prefill={rerun} initialMode={detail.source === "t3" ? "t3" : "sim"} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       {retrying && detail.retry && chain && (
         <RunDialog
           flow={chain}
           settings={settings}
           prefill={detail.retry.input}
-          initialMode={detail.source}
+          initialMode={detail.source === "t3" ? "t3" : "sim"}
           note={`Starts at Build with the plan you approved, ${detail.retry.worktree ? `in the earlier worktree ${detail.retry.worktree}` : "in a fresh worktree (the earlier one is gone)"}.`}
           retryOf={runId}
           onClose={() => setRetrying(false)}
