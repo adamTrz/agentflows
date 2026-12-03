@@ -294,7 +294,7 @@ elif [[ "$PROVIDER" == claude ]]; then
 else
   step "Copy your Apex API key (sk-…) from Callstack's Apex setup."
   ask_secret TOKEN "Paste the API key:"
-  say "Sending one 1-token request to $APEX_URL/v1/messages as $APEX_MODEL…"
+  say "Sending one 1-token request to $APEX_URL/v1/messages as ${APEX_MODEL}…"
   code=$(apex_status "$TOKEN")
   if [[ "$code" == 200 ]]; then
     say "${GREEN}✓${RESET} Apex answered HTTP 200 to the same headers CI sends."
