@@ -203,7 +203,7 @@ try {
     }
     case "install": {
       if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
-      const res = await fetch(`${server}/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", body: JSON.stringify({ force: values.force === true, project: project() }) });
+      const res = await fetch(`${server}/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error);
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);

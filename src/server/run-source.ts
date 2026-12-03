@@ -11,8 +11,12 @@ export type AdapterDetail = RunDetail & Pick<RunView, "children"> & { agents?: s
 /** One agent step's session as its transcript tells it: the agent and model that ran, and every line the session journaled. */
 export type Transcript = { step: string; agent: string | null; model: string | null; sessionIds: string[]; lines: ({ at: string; kind: string } & Record<string, unknown>)[] };
 
-/** One agent step's usage, for the Usage page; `turns` counts prompts, `counted` those whose tokens were reported. */
-export type UsageAgent = { step: string; agent: string | null; model: string | null; ms: number; turns: number; counted: number; inputTokens: number; outputTokens: number; cost: Usage["cost"] | null };
+/**
+ * One agent step's usage, for the Usage page, in run `runId` (the run itself or one of its subflow runs). `turns` counts
+ * prompts; `counted` is all of them once the step reported any tokens, since the journal keeps one running total per
+ * step, not usage per prompt. `ms` runs from the step's start, so it includes time Queued for a slot.
+ */
+export type UsageAgent = { runId: string; step: string; agent: string | null; model: string | null; ms: number; turns: number; counted: number; inputTokens: number; outputTokens: number; cost: Usage["cost"] | null };
 
 /** A top-level run's agent steps, its subflow runs' included. */
 export type UsageRun = { runId: string; workflow: string; status: string; startedAt: string; endedAt: string | null; input: Record<string, unknown>; agents: UsageAgent[] };

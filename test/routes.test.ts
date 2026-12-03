@@ -30,7 +30,7 @@ async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined,
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = async <T>(method: string, path: string, body?: unknown) => {
-    const res = await fetch(base + path, { method, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(base + path, { method, headers: method === "GET" ? {} : { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, data: (await res.json()) as T };
   };
   return { call, root, notes };

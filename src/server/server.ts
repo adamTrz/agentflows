@@ -176,6 +176,33 @@ export function producedIn(steps: { name: string; result: unknown }[], startedAt
   return [...out.values()];
 }
 
+/** An agent or model name from a request: it ends up in an agent's argv, so never a flag, a space or a control character. */
+const NAME = /^[^\s\p{Cc}-][^\s\p{Cc}]*$/u;
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const hostname = (host: string) => {
+  try {
+    return new URL(`http://${host}`).hostname;
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * Why an API request is refused, or null. Any web page the user has open can send requests here, so a request must name
+ * this machine as its host (no DNS rebinding), and one that changes anything must come from this server's own page (or
+ * from no page, as the CLI) and be JSON, which a page elsewhere cannot send without a CORS preflight this server never allows.
+ */
+export function refuseForeign(req: Pick<IncomingMessage, "method" | "headers">): string | null {
+  const host = req.headers.host ?? "";
+  if (!LOOPBACK.has(hostname(host))) return "Flows answers only requests to 127.0.0.1 or localhost.";
+  if (req.method === "GET" || req.method === "HEAD") return null;
+  const origin = req.headers.origin;
+  if (origin !== undefined && origin !== `http://${host}`) return "Flows takes changes only from its own page.";
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return "Send changes as JSON (content-type: application/json).";
+  return null;
+}
+
 /** Whether writing a compiled flow over this installed file changes what it does. */
 export const replacesChanged = (installed: string, hash: string) => !!installed && !installed.includes(`(hash ${hash})`);
 
@@ -588,20 +615,25 @@ export function startServer(opts: ServerOptions) {
           const bad = (message: string): never => {
             throw Object.assign(new Error(message), { status: 400 });
           };
-          const name = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : typeof v === "string" ? v : bad("An agent or model is named by text, such as claude."));
-          const agent = name(body.agent);
-          const model = name(body.model);
+          const name = (v: unknown, what: string) =>
+            v === undefined || v === null || v === "" ? undefined : typeof v === "string" && NAME.test(v) ? v : bad(`${what} is a name such as claude, with no spaces, that does not start with "-".`);
+          const agent = name(body.agent, "agent");
+          const model = name(body.model, "model");
           const limit: string[] | undefined =
-            body.agents === undefined ? undefined : Array.isArray(body.agents) ? body.agents.map((a: unknown) => name(a) ?? bad("agents is a list of agent names, such as [\"claude\"].")) : bad("agents is a list of agent names, such as [\"claude\"].");
+            body.agents === undefined ? undefined : Array.isArray(body.agents) ? body.agents.map((a: unknown) => name(a, "Each of agents") ?? bad("agents lists agent names, such as [\"claude\"].")) : bad("agents lists agent names, such as [\"claude\"].");
           const runId = `run-${flow.id}-${Date.now().toString(36)}`;
+          // The same start as `agentflows start`: models checked up front, a flow that continues a session refused.
+          // A config, agent or model problem is the caller's (400); a failure writing the run folder is the server's.
           try {
-            const config = limitAgents(loadAgents(agentsFile(opts.home.dir)), limit);
-            startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), config, { ...(agent ? { agent } : {}), ...(model ? { model } : {}) });
+            await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), limitAgents(loadAgents(agentsFile(opts.home.dir)), limit), { ...(agent ? { agent } : {}), ...(model ? { model } : {}) });
           } catch (e) {
+            if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || existsSync(join(runsDir, runId, "start.json"))) throw e;
             bad((e as Error).message);
           }
           noteRetry(runId);
           started.set(runId, Date.now());
+          // The canvas opens the run at once; until the runner writes run.json no adapter has it.
+          for (const until = Date.now() + 5000; !existsSync(join(runsDir, runId, "run.json")) && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
           watchRun(runId, flow, "runner");
           return { runId };
         }
@@ -759,6 +791,8 @@ export function startServer(opts: ServerOptions) {
     };
     try {
       if (url.pathname.startsWith("/api/")) {
+        const refused = refuseForeign(req);
+        if (refused) return send(403, { error: refused });
         const events = /^\/api\/runs\/([^/]+)\/events$/.exec(url.pathname);
         if (events && req.method === "GET") return streamRun(decodeURIComponent(events[1]), req, res);
         if (url.pathname === "/api/file" && req.method === "GET") return sendOutput(url.searchParams.get("path") ?? "", res);

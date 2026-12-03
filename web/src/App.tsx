@@ -965,6 +965,7 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
           flow={chain}
           settings={settings}
           prefill={detail.retry.input}
+          // shortcut: retrying a run on real agents starts a simulation (real commands, in that run's worktree) until the engine switch (#40).
           initialMode={detail.source === "t3" ? "t3" : "sim"}
           note={`Starts at Build with the plan you approved, ${detail.retry.worktree ? `in the earlier worktree ${detail.retry.worktree}` : "in a fresh worktree (the earlier one is gone)"}.`}
           retryOf={runId}

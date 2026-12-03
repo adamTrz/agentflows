@@ -9,6 +9,13 @@ import { runnerFolders, startOf, topRunOf } from "./runner-folders.ts";
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
+/** The model a step's "model" line says ran: what the agent reported, else what was asked for (Copilot reports none). */
+// shortcut: a step left on the agent's default model journals no model line, so its model is null; journal the session's current model in acp.ts to fill it.
+const modelThatRan = (line: Record<string, unknown> | undefined) => {
+  const known = (v: unknown) => (typeof v === "string" && v !== "not reported by the agent" ? v : undefined);
+  return known(line?.reported) ?? known(line?.requested) ?? known(line?.model) ?? null;
+};
+
 export function agentRuns(runsDir: string): RunAdapter {
   const folders = runnerFolders(runsDir, "runner");
   /** The agents a run's steps resolved to at start, in the order the flow first uses them. */
@@ -34,7 +41,7 @@ export function agentRuns(runsDir: string): RunAdapter {
     return {
       step,
       agent: typeof ran?.agent === "string" ? ran.agent : agents.length === 1 ? agents[0] : null,
-      model: typeof ran?.model === "string" ? ran.model : null,
+      model: modelThatRan(ran),
       sessionIds: [...new Set(lines.filter((l) => l.kind === "session" && typeof l.sessionId === "string").map((l) => l.sessionId as string))],
       lines,
     };
@@ -47,6 +54,7 @@ export function agentRuns(runsDir: string): RunAdapter {
         const t = existsSync(join(runsDir, runId, "steps", `${s.name}.jsonl`)) ? transcript(runId, s.name) : null;
         const turns = t?.lines.filter((l) => l.kind === "prompt").length ?? 0;
         return {
+          runId,
           step: s.name,
           agent: t?.agent ?? null,
           model: t?.model ?? null,

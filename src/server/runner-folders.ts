@@ -18,6 +18,9 @@ export function startOf(runsDir: string, runId: string): Start | null {
   }
 }
 
+/** Whether a run is on real agents: the test `runRecorded` (src/runner/agents.ts) uses to pick the backend. */
+export const isAgentsStart = (start: Start) => !!(start.agents && start.models);
+
 /** The runner runs of one kind, sim or real agents. */
 export function runnerFolders(runsDir: string, source: "sim" | "runner"): RunAdapter {
   // A run's kind never changes once its start.json is written.
@@ -27,7 +30,7 @@ export function runnerFolders(runsDir: string, source: "sim" | "runner"): RunAda
     const known = kinds.get(top);
     if (known) return known;
     const start = startOf(runsDir, top);
-    const kind = start?.models ? "runner" : "sim";
+    const kind = start && isAgentsStart(start) ? "runner" : "sim";
     if (start) kinds.set(top, kind);
     return kind;
   };
