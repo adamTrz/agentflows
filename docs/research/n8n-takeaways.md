@@ -93,7 +93,7 @@ Packages in the n8n repo under other licenses, according to each package's `pack
 | n8n | Flows (SPEC term) | Notes |
 | --- | --- | --- |
 | Workflow (JSON in a database, published versions) | Flow (`*.flow.json`, `agentflows/v1`), in three layers: built-in, personal, project `.agentflows/flows` | **Different on purpose.** Flows files are git-native and reviewed like code. n8n needs a paid plan for Git. |
-| Node `type` + `parameters` (400+ integrations) | Node kinds `agent`, `human`, `command`, `condition`, `join`, `subflow`, `end` (D5) | **Different on purpose.** Flows integrates through agents and their tools (gh, az, MCP), not per-app nodes. |
+| Node `type` + `parameters` (hundreds of app integrations) | Node kinds `agent`, `human`, `command`, `condition`, `join`, `subflow`, `end` (D5) | **Different on purpose.** Flows integrates through agents and their tools (gh, az, MCP), not per-app nodes. |
 | Connection from an output index, keyed by node name | Edge `{from, exit, to}` with a **named exit** | Flows is clearer: an exit means something (`approved`, `fail`). n8n's IF and Switch nodes use numbered outputs. |
 | Items `[{json, binary}]`, run per item | One `{exit, message}` per node; templates `{{input.x}}`, `{{nodes.<id>.message}}` | Flows passes text for agents, while n8n passes records for APIs. Neither model fits the other. |
 | Expressions (JavaScript) | `{{...}}` templates and a condition `matches` regex | Flows deliberately has no code in templates. |
