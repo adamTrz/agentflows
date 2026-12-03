@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { RunSummary, RunView } from "../src/model/run.ts";
 import type { RunAdapter } from "../src/server/run-source.ts";
+import { openHome } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
@@ -23,7 +24,7 @@ async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined,
   for (const [name, text] of Object.entries(flowFiles)) writeFileSync(join(root, "flows", name), text);
   const notes: { title: string; text: string; runId: string }[] = [];
   const notify = (title: string, text: string, runId: string) => void notes.push({ title, text, runId });
-  const server = startServer({ root, port: 0, workflowsDir, t3Cli, runAdapters, notify });
+  const server = startServer({ home: openHome(root), port: 0, workflowsDir, t3Cli, runAdapters, notify });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

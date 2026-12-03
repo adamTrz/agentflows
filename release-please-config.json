@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "0dab36d9e2d2bf628f8337789575d4208d73e76d",
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "package-name": "agentflows",
+      "include-component-in-tag": false,
+      "bump-minor-pre-major": true
+    }
+  }
+}
