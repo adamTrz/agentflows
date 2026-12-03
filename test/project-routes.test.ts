@@ -202,6 +202,10 @@ test("a credential in the git remote never reaches project.json: the prefill dro
   assert.equal((await call("PUT", "/api/settings/defaults", data.defaults)).status, 200);
   const refused = await call<{ error: string }>("PUT", "/api/settings/defaults", { ...defaults, code: { url: "https://user:ghp_SECRET123@github.com/o/r" } });
   assert.deepEqual(refused, { status: 400, data: { error: "The repo link has a user name or token in it. Remove it: project.json is committed." } });
+  const unparsable = await call<{ error: string }>("PUT", "/api/settings/defaults", { ...defaults, code: { url: "https://user:ghp_SECRET123@github.com:abc/o/r" } });
+  assert.equal(unparsable.status, 400);
+  const schemeless = await call<{ error: string }>("PUT", "/api/settings/defaults", { ...defaults, code: { url: "user:ghp_SECRET123@github.com/o/r" } });
+  assert.deepEqual(schemeless, { status: 400, data: { error: "The repo link must be an https link." } });
   assert.doesNotMatch(readFileSync(join(root, ".agentflows", "project.json"), "utf8"), /SECRET|user/);
 });
 

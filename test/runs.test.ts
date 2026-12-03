@@ -26,6 +26,7 @@ test("a run says which PR or ticket it is about", () => {
   assert.equal(aboutRun(review, { pr: "#12" }), "");
   assert.deepEqual(prOf({ pr: "https://ghe.example.com/o/r/pull/123" }, null), { number: "123", url: "https://ghe.example.com/o/r/pull/123" });
   assert.deepEqual(prOf({ pr: "12" }, null), { number: "12", url: null });
+  assert.deepEqual(prOf({ pr: "https://dev.azure.com/org/p/_git/r/pullrequest/7" }, null), { number: "7", url: "https://dev.azure.com/org/p/_git/r/pullrequest/7" });
   assert.equal(prOf({}, null), null);
   assert.equal(aboutRun(review, { ticket: "Fix the login button\nIt is grey." }), "Fix the login button");
   assert.equal(aboutRun(review, { project: "/repo" }), "local changes");

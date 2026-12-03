@@ -13,7 +13,7 @@ import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSou
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
-import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
+import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { simRuns } from "./sim-runs.ts";
@@ -129,20 +129,7 @@ export function ticketOf(input: Record<string, unknown>, tracker?: Tracker) {
 }
 
 
-export const prNumber = (pr: string) => /\/pull\/(\d+)/.exec(pr)?.[1] ?? /^#?(\d+)$/.exec(pr.trim())?.[1] ?? null;
-
-// The folder's origin remote as an https page, or null.
-const remotes = new Map<string, string | null>();
-function originOf(folder: string) {
-  if (!remotes.has(folder)) {
-    let origin: string | null = null;
-    try {
-      origin = execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    } catch {}
-    remotes.set(folder, origin && withoutCredentials(origin.replace(/^git@([^:]+):/, "https://$1/").replace(/\.git$/, "")));
-  }
-  return remotes.get(folder) ?? null;
-}
+export const prNumber = (pr: string) => /\/pull(?:request)?\/(\d+)/.exec(pr)?.[1] ?? /^#?(\d+)$/.exec(pr.trim())?.[1] ?? null;
 
 // The PR's web page: the link given, or the number on the project's origin remote.
 export function prOf(input: Record<string, unknown>, folder: string | null) {
@@ -151,13 +138,13 @@ export function prOf(input: Record<string, unknown>, folder: string | null) {
   if (!number) return null;
   if (/^https?:\/\//.test(pr)) return { number, url: pr };
   const base = folder ? originOf(folder) : null;
-  return { number, url: base?.startsWith("https://") ? `${base}/pull/${number}` : null };
+  return { number, url: base?.startsWith("https://") ? `${base}/${/\/_git\//.test(base) ? "pullrequest" : "pull"}/${number}` : null };
 }
 
 // Refuses a PR link from another repo than the project's origin; a bare number or an unknown origin passes.
 export function prRepoMismatch(input: Record<string, unknown>, folder: string | undefined) {
   const pr = String(input.pr ?? "").trim();
-  const repo = /^(https?:\/\/.+?)\/pull\/\d+/.exec(pr)?.[1];
+  const repo = /^(https?:\/\/.+?)\/pull(?:request)?\/\d+/.exec(pr)?.[1];
   const origin = folder ? originOf(folder) : null;
   if (!repo || !origin?.startsWith("https://") || repo.toLowerCase() === origin.toLowerCase()) return null;
   return `PR ${prNumber(pr)} is in ${repo.split("/").pop()}, but the project is ${folder!.split("/").pop()}. Pick that repo's checkout as the project.`;
@@ -468,7 +455,7 @@ export function startServer(opts: ServerOptions) {
   const prefs = () => readConfig(opts.home);
   // A project not active since its defaults moved to project.json still has them in config.json until it is.
   const defaultsOf = (folder: string | null): ProjectDefaults => {
-    let saved: ProjectDefaults | undefined;
+    let saved: Partial<ProjectDefaults> | undefined;
     try {
       saved = (folder && existsSync(folder) ? readProject(projectRoot(folder)) : null) ?? (folder ? prefs().defaults?.[folder] : undefined);
     } catch (e) {
