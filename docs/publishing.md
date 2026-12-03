@@ -2,7 +2,7 @@
 
 Proposal. Facts checked 2026-12-01. Sections 0 and 2 are implemented (`src/home.ts`, `tsconfig.build.json`); the rest is not.
 
-Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the name `agentflows`, and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions.
+Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the command name `agentflows` (npm package `agentflows-studio`, see 5), and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions.
 
 ## 0. Blocker before any channel
 
@@ -71,16 +71,16 @@ Non-interactive: `init --yes` accepts detected values; flags `--agent`, `--model
 
 ## 5. Naming
 
-Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflows`, `agentflows` and `flowrun` are free on npm today; `flows-cli`, `agent-flows`, `agentgraph`, `flowctl` are taken (registry lookups, 2026-12-01). Chosen: **`agentflows`**.
+Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflows`, `agentflows` and `flowrun` are free on npm today; `flows-cli`, `agent-flows`, `agentgraph`, `flowctl` are taken (registry lookups, 2026-12-01). Chosen: **`agentflows`**. npm then refused `agentflows` at the first publish (2026-12-03, E403 "Package name too similar to existing package agent-flows"), so the npm package is **`agentflows-studio`** (Adam, 2026-12-03). The command, the repo and the data folder stay `agentflows`.
 
 ## 6. Release plan
 
 1. Done: split root (section 0), compile step, `files`/`bin`, rename. `init` waits for the per-project config plan.
 2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
 3. **Owner**: create or log into an npm account with 2FA; reserve the name with a first `0.1.0` publish. The trusted publisher needs the package to exist first (`npm help trust`).
-4. **Owner**: add the trusted publisher (`npm trust github agentflows --repo adamTrz/agentflows --file release.yml --allow-publish`) and allow GitHub Actions to create pull requests.
+4. **Owner**: add the trusted publisher (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`) and allow GitHub Actions to create pull requests.
 5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the first release PR to publish from CI. PRs are squash merged and the PR title is the commit subject, so titles are conventional commits; the `pr-title` CI job checks it.
-6. Smoke test on a clean machine: `npx agentflows serve` and a sim run (`init` once it exists).
+6. Smoke test on a clean machine: `npx agentflows-studio serve` and a sim run (`init` once it exists).
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
 
 `scripts/release-setup.sh` walks the owner through steps 3 and 4 and opens the first release PR. It tags the `0.1.0` commit `v0.1.0`, since that version is published by hand. Delete the script after the first CI release.

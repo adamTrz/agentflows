@@ -8,7 +8,7 @@ Visual Flows for T3 Code. You draw a graph of Agent, Human, Command, Condition, 
 ## Install
 
 ```sh
-npm i -g agentflows                           # or: npx agentflows serve
+npm i -g agentflows-studio                    # or: npx agentflows-studio serve
 agentflows serve                              # http://127.0.0.1:4747
 ```
 

@@ -83,7 +83,7 @@ run_wizard() {
 
 TOTAL_STAGES=6
 REPO="adamTrz/agentflows"
-PKG="agentflows"
+PKG="agentflows-studio"
 FIRST="0.1.0"
 
 # published_state prints "missing", "ours", "theirs", or fails on any registry error.

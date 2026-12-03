@@ -1,5 +1,5 @@
 {
-  "name": "agentflows",
+  "name": "agentflows-studio",
   "version": "0.1.0",
   "type": "module",
   "description": "Visual Flows for T3 Code, compiled to T3's native Workflows engine",

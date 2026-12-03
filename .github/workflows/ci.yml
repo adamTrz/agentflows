@@ -26,7 +26,7 @@ jobs:
       - name: Install the packed tarball and run it
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"
-          npm i -g "$RUNNER_TEMP"/agentflows-*.tgz
+          npm i -g "$RUNNER_TEMP"/agentflows-studio-*.tgz
           cd "$RUNNER_TEMP"
           agentflows --help >/dev/null
           agentflows check
