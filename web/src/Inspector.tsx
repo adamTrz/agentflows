@@ -3,7 +3,7 @@ import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
-import { isOpenRun, type RunStep, type RunView } from "../../src/model/run.ts";
+import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api } from "./api.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
@@ -525,8 +525,6 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
   );
 }
 
-const isQueued = (s: RunStep) => s.status === "running" && s.detail === "Queued";
-
 function sourceLabel(detail: RunView) {
   if (detail.source === "t3") return "T3 workflow run";
   if (detail.source === "sim") return "simulated run";
@@ -534,7 +532,7 @@ function sourceLabel(detail: RunView) {
 }
 
 /** What each of the flow's models ran on, as resolved at start. */
-// shortcut: lists the resolution only; marking which entries were substitutions waits for the substitution store (#38).
+// shortcut: lists the resolution only, mark which entries were substitutions once the substitution store lands (#38).
 function ModelsUsed({ models }: { models: NonNullable<RunView["models"]> }) {
   return (
     <>
@@ -551,16 +549,18 @@ function ModelsUsed({ models }: { models: NonNullable<RunView["models"]> }) {
   );
 }
 
-const count = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+export const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
 function StepUsage({ step }: { step: RunStep }) {
   if (!step.usage) return <div className="muted small">No usage reported yet.</div>;
   return (
     <div className="muted small">
-      tokens {count(step.usage.inputTokens)} in / {count(step.usage.outputTokens)} out · cost {costLabel(step.usage.cost)}
+      tokens {tokens(step.usage.inputTokens)} in / {tokens(step.usage.outputTokens)} out · cost {costLabel(step.usage.cost)}
     </div>
   );
 }
+
+const WHO = { prompt: "prompt", agent: "agent", thought: "thinking", tool: "tool", note: "" } as const;
 
 /** "Transcript (Flows)": the step's session as the runner journaled it, with a command to resume it in the agent's CLI. */
 function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
@@ -606,7 +606,7 @@ function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
           <ol className="transcript-lines">
             {entries.map((e, i) => (
               <li key={i} className={`t-${e.who}`}>
-                <span className="muted small">{clock(e.at)} {e.who === "prompt" ? "prompt" : e.who === "agent" ? "agent" : e.who === "thought" ? "thinking" : e.who === "tool" ? "tool" : ""}</span>
+                <span className="muted small">{clock(e.at)} {WHO[e.who]}</span>
                 <pre>{e.text}</pre>
               </li>
             ))}

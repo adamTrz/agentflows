@@ -122,6 +122,10 @@ export type RunSummary = RunTags & {
   endedAt: string | null;
 };
 
+/** An agent step's detail while it waits for an agent slot on the runner. */
+export const QUEUED = "Queued";
+export const isQueued = (s: Pick<RunStep, "status" | "detail">) => s.status === "running" && s.detail === QUEUED;
+
 /** Running or waiting on a person: the run is still being worked on. */
 export const isActiveRun = (status: string) => status === "running" || status === "waiting";
 

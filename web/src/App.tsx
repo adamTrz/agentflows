@@ -17,7 +17,7 @@ import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, t
 import { defaultTarget, saveNote, sourceBadge, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
-import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
+import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costLabel } from "./transcript.ts";
 import { autoLayout } from "./layout.ts";
 import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
@@ -474,7 +474,6 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   );
 }
 
-const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 const hours = (ms: number) => duration(new Date(0).toISOString(), new Date(ms).toISOString());
 
 function totals(runs: Usage["runs"]) {
@@ -490,11 +489,11 @@ function totals(runs: Usage["runs"]) {
     turns: sum((a) => a.turns),
     peak,
     models: [...new Set(agents.map((a) => a.model).filter(Boolean))].join(", "),
-    cost: costOf(agents),
+    cost: costOf(runs.filter((r) => r.engine === "runner").flatMap((r) => r.agents)),
   };
 }
 
-/** Cost per currency where agents report it, never added across currencies (decision 10); "n/a" where none does. */
+/** Runner agents' cost per currency, never added across currencies (decision 10); "n/a" where none reports one, blank for T3 runs. */
 function costOf(agents: Usage["runs"][number]["agents"]) {
   const by = new Map<string, number>();
   for (const a of agents) if (a.cost) by.set(a.cost.currency, (by.get(a.cost.currency) ?? 0) + a.cost.amount);
@@ -552,7 +551,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
         {usage && !usage.available && <p className="muted">No usage yet: it comes from T3's own records and from runs on the Flows runner with real agents.</p>}
         <p className="muted small">
           T3 runs and runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. On T3, Claude reports tokens but not context size and Copilot
-          reports context size but not tokens. On the runner, every agent reports tokens and only Claude reports cost; the others show n/a. Tokens in counts every request of a turn, cached ones included.
+          reports context size but not tokens. On the runner, every agent reports tokens and only Claude reports cost (the others show n/a); context size is not read yet. Tokens in counts every request of a turn, cached ones included.
         </p>
         <table className="runs usage">
           <thead>
@@ -860,7 +859,8 @@ const defaultMode = (settings: Settings | null): RunSource => (settings?.t3Cli &
 function RunDialog({ flow, settings, prefill, initialMode, initialAgent = "", note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; initialMode?: RunSource; initialAgent?: string; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
-  const [mode, setMode] = useState<RunSource>(() => initialMode ?? defaultMode(settings));
+  // A T3 run reruns on the default engine once the server has no T3 CLI.
+  const [mode, setMode] = useState<RunSource>(() => (initialMode && (initialMode !== "t3" || settings?.t3Cli) ? initialMode : defaultMode(settings)));
   const [agent, setAgent] = useState(initialAgent);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
