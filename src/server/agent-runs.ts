@@ -59,6 +59,8 @@ export function agentRuns(runsDir: string): RunAdapter {
       .map((s) => {
         const t = existsSync(join(runsDir, runId, "steps", `${s.name}.jsonl`)) ? transcript(runId, s.name) : null;
         const turns = t?.lines.filter((l) => l.kind === "prompt").length ?? 0;
+        // The agent's last report of its context: tokens in use and the window's size.
+        const fill = t?.lines.findLast((l) => l.kind === "usage_update" && typeof l.used === "number");
         return {
           runId,
           step: s.name,
@@ -70,6 +72,8 @@ export function agentRuns(runsDir: string): RunAdapter {
           inputTokens: s.usage?.inputTokens ?? 0,
           outputTokens: s.usage?.outputTokens ?? 0,
           cost: s.usage?.cost ?? null,
+          context: (fill?.used as number | undefined) ?? null,
+          window: typeof fill?.size === "number" ? fill.size : null,
         };
       });
 

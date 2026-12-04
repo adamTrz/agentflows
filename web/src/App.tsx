@@ -18,7 +18,7 @@ import { defaultTarget, saveNote, sourceBadge, type SaveTarget } from "./layers.
 import { sharedProject } from "./prefill.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
-import { costLabel } from "./transcript.ts";
+import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { autoLayout } from "./layout.ts";
 import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
 
@@ -489,18 +489,10 @@ function totals(runs: Usage["runs"]) {
     turns: sum((a) => a.turns),
     peak,
     models: [...new Set(agents.map((a) => a.model).filter(Boolean))].join(", "),
-    cost: costOf(runs.filter((r) => r.engine === "runner").flatMap((r) => r.agents)),
+    cost: costOf(runs),
   };
 }
 
-/** Runner agents' cost per currency, never added across currencies (decision 10); "n/a" where none reports one, blank for T3 runs. */
-function costOf(agents: Usage["runs"][number]["agents"]) {
-  const by = new Map<string, number>();
-  for (const a of agents) if (a.cost) by.set(a.cost.currency, (by.get(a.cost.currency) ?? 0) + a.cost.amount);
-  const reported = [...by].map(([currency, amount]) => costLabel({ currency, amount }));
-  const missing = agents.some((a) => !a.cost);
-  return !agents.length ? "" : reported.length ? `${reported.join(" + ")}${missing ? " (some n/a)" : ""}` : "n/a";
-}
 
 function UsageCells({ runs }: { runs: Usage["runs"] }) {
   const t = totals(runs);
@@ -853,15 +845,13 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   );
 }
 
-/** The engine a new run starts on (decision 3): T3 when its CLI is configured and connected, the Flows runner otherwise. */
-const defaultMode = (settings: Settings | null): RunSource => (settings?.t3Cli && settings.t3 ? "t3" : "runner");
-
-function RunDialog({ flow, settings, prefill, initialMode, initialAgent = "", note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; initialMode?: RunSource; initialAgent?: string; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
+function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
-  // A T3 run reruns on the default engine once the server has no T3 CLI.
-  const [mode, setMode] = useState<RunSource>(() => (initialMode && (initialMode !== "t3" || settings?.t3Cli) ? initialMode : defaultMode(settings)));
-  const [agent, setAgent] = useState(initialAgent);
+  const [pick] = useState(() => (rerunOf ? rerunPick(settings, rerunOf) : { mode: defaultMode(settings), agent: "", model: "" }));
+  const [mode, setMode] = useState<RunSource>(pick.mode);
+  const [agent, setAgent] = useState(pick.agent);
+  const model = agent && agent === pick.agent ? pick.model : "";
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   return (
@@ -906,6 +896,7 @@ function RunDialog({ flow, settings, prefill, initialMode, initialAgent = "", no
               </select>
             </label>
           )}
+          {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
           {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
           <label>
             <input type="radio" checked={mode === "sim"} onChange={() => setMode("sim")} /> Simulate (scripted agents, real commands)
@@ -923,7 +914,7 @@ function RunDialog({ flow, settings, prefill, initialMode, initialAgent = "", no
               setStarting(true);
               try {
                 if (dirty) await save();
-                const { runId } = await api.start(flow.id, mode, shared ? { ...input, project: shared } : input, retryOf, mode === "runner" ? agent : undefined);
+                const { runId } = await api.start(flow.id, { mode, input: shared ? { ...input, project: shared } : input, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}) });
                 onStarted(runId);
               } catch (e) {
                 setError((e as Error).message);
@@ -1011,15 +1002,14 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         </button>
       </header>
       {rerunning && rerun && (
-        <RunDialog flow={flow} settings={settings} prefill={rerun} initialMode={detail.source} initialAgent={detail.agent} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={flow} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       {retrying && detail.retry && chain && (
         <RunDialog
           flow={chain}
           settings={settings}
           prefill={detail.retry.input}
-          initialMode={detail.source}
-          initialAgent={detail.agent}
+          rerunOf={detail}
           note={`Starts at Build with the plan you approved, ${detail.retry.worktree ? `in the earlier worktree ${detail.retry.worktree}` : "in a fresh worktree (the earlier one is gone)"}.`}
           retryOf={runId}
           onClose={() => setRetrying(false)}
@@ -1029,7 +1019,7 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         />
       )}
       {implementing && plan && chain && (
-        <RunDialog flow={chain} settings={settings} prefill={{ ticket: plan }} initialMode={detail.source} initialAgent={detail.agent} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={chain} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       <div className="body run">
         <div className="canvas">

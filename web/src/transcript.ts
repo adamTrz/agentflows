@@ -4,6 +4,9 @@ import type { Transcript } from "../../src/server/run-source.ts";
 
 export type Entry = { who: "prompt" | "agent" | "thought" | "tool" | "note"; text: string; at: string };
 
+/** The session updates a session/load replay sends again. */
+const REPLAYED = new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "usage_update"]);
+
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 
 /** Folds the journal's lines into what a person reads: streamed chunks joined, each tool call once with its last status. */
@@ -11,7 +14,16 @@ export function transcriptEntries(lines: Transcript["lines"]): Entry[] {
   const out: Entry[] = [];
   const tools = new Map<string, Entry & { title: string }>();
   const add = (e: Entry) => (out.push(e), e);
+  // session/load replays the whole earlier session; it is already shown above, so it is skipped up to the next prompt.
+  let replaying = false;
   for (const l of lines) {
+    if (l.kind === "resuming") {
+      replaying = l.method === "session/load";
+      add({ who: "note", text: `Resuming session ${text(l.sessionId)}${replaying ? " (its history replayed, not shown again)" : ""}`, at: l.at });
+      continue;
+    }
+    if (replaying && REPLAYED.has(l.kind)) continue;
+    if (l.kind === "prompt") replaying = false;
     const chunk = (l.content as { type?: string; text?: string } | undefined)?.type === "text" ? text((l.content as { text: string }).text) : "";
     switch (l.kind) {
       case "prompt":
@@ -56,6 +68,9 @@ export function transcriptEntries(lines: Transcript["lines"]): Entry[] {
         add({ who: "note", text: `Could not resume session ${text(l.sessionId)}: ${text(l.error)}`, at: l.at });
         break;
       case "usage_update":
+      case "user_message_chunk":
+      case "plan":
+      case "current_mode_update":
       case "available_commands_update":
       case "agent":
       case "mode":
@@ -68,14 +83,15 @@ export function transcriptEntries(lines: Transcript["lines"]): Entry[] {
 }
 
 /**
- * The command that opens a step's last session in the agent's own CLI, or null for an agent without a known one.
- * shortcut: resuming an ACP adapter's session in the agent's CLI is not verified live (decisions.md, still open); check it in #28.
+ * The command that opens a step's last session in the agent's own CLI, or null for an agent without a known one or an
+ * id that is not a plain token: the agent picks the id, so it must never read as an option or need quoting.
+ * shortcut: resuming an ACP adapter's session in the agent's CLI is not verified live, and the journal does not record the
+ * folder it must run in (a worktree step's differs from the project); check both in #28.
  */
 export function resumeCommand(agent: string | null, sessionId: string | undefined): string | null {
-  if (!sessionId) return null;
-  const quoted = /^[\w.-]+$/.test(sessionId) ? sessionId : `'${sessionId.replace(/'/g, `'\\''`)}'`;
-  if (agent === "claude") return `claude --resume ${quoted}`;
-  if (agent === "copilot") return `copilot --resume ${quoted}`;
+  if (!sessionId || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(sessionId)) return null;
+  if (agent === "claude") return `claude --resume ${sessionId}`;
+  if (agent === "copilot") return `copilot --resume ${sessionId}`;
   return null;
 }
 

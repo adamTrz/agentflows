@@ -135,6 +135,17 @@ function editFlow(root: string) {
   writeFileSync(file, JSON.stringify(flow, null, 2));
 }
 
+test("with a T3 CLI, settings say so once it answers, and a T3 run's detail has no runner models or agent", async (t) => {
+  const { call, notes } = await serve(t, undefined, { t3Cli: [process.execPath, join(repo, "test", "fake-t3.ts")] });
+  // The server watches the open T3 run once the CLI answers; closing it before then leaves that watcher behind.
+  await until(() => notes.length === 1, 8000);
+  let settings: { t3: boolean; t3Cli: boolean } = { t3: false, t3Cli: false };
+  for (const end = Date.now() + 8000; !settings.t3 && Date.now() < end; await new Promise((r) => setTimeout(r, 100))) settings = (await call<typeof settings>("GET", "/api/settings")).data;
+  assert.deepEqual([settings.t3Cli, settings.t3], [true, true]);
+  const { data } = await call<RunView>("GET", "/api/runs/t3-ask-1");
+  assert.deepEqual([data.source, data.engine, data.agents, "models" in data, "agent" in data], ["t3", "t3", [], false, false]);
+});
+
 test("installing a changed flow while it has open T3 runs fails and leaves the installed file alone", async (t) => {
   const t3Runs: ReturnType<typeof memoryRun>[] = [];
   const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));

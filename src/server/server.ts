@@ -384,7 +384,8 @@ export function startServer(opts: ServerOptions) {
           notify(`${flow.name} needs you`, (s as any).request?.title ?? s.name, runId);
         }
       for (const s of detail.steps)
-        if (s.kind === "agent" && s.status === "running" && Date.now() - Date.parse(s.startedAt) > STUCK_MS && !stuck.has(s.name)) {
+        // The runner has real timeouts (decision 8), so the "looks stuck" guess is for T3 runs only.
+        if (source === "t3" && s.kind === "agent" && s.status === "running" && Date.now() - Date.parse(s.startedAt) > STUCK_MS && !stuck.has(s.name)) {
           stuck.add(s.name);
           notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name}" has not finished in 30 minutes.`, runId);
         }
@@ -514,6 +515,7 @@ export function startServer(opts: ServerOptions) {
           agents = Object.keys(loadAgents(agentsFile(opts.home.dir)));
         } catch (e) {
           agentsError = (e as Error).message;
+          console.error(e);
         }
         return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, projects: projectSuggestions(), ...settingsOf(active) };
       },
@@ -748,7 +750,7 @@ export function startServer(opts: ServerOptions) {
               status: r.status,
               startedAt: r.startedAt,
               endedAt: r.endedAt,
-              agents: r.agents.map((a) => ({ ...a, context: null, window: null })),
+              agents: r.agents,
             });
           for (const row of rows ?? []) {
             const run = byRun.get(row.runId) ?? {

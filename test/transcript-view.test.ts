@@ -31,7 +31,9 @@ test("a transcript reads as prompts, joined agent replies and each tool call onc
 
 test("the resume command is the agent's own CLI, quoted, and none for an agent without a known one", () => {
   assert.equal(resumeCommand("claude", "abc-123"), "claude --resume abc-123");
-  assert.equal(resumeCommand("copilot", "a b"), "copilot --resume 'a b'");
+  assert.equal(resumeCommand("copilot", "4f1c2d3e-0a1b-4c5d-9e8f-123456789abc"), "copilot --resume 4f1c2d3e-0a1b-4c5d-9e8f-123456789abc");
+  assert.equal(resumeCommand("claude", "--dangerously-skip-permissions"), null);
+  assert.equal(resumeCommand("claude", "a b"), null);
   assert.equal(resumeCommand("fake", "abc"), null);
   assert.equal(resumeCommand("claude", undefined), null);
 });
@@ -40,4 +42,28 @@ test("cost shows where the agent reports it, and n/a where it does not", () => {
   assert.equal(costLabel({ amount: 0.012, currency: "USD" }), "$0.012");
   assert.equal(costLabel({ amount: 2.5, currency: "EUR" }), "EUR 2.50");
   assert.equal(costLabel(undefined), "n/a");
+});
+
+test("a loaded session's replayed history is shown once, and user message chunks are left out", () => {
+  const entries = transcriptEntries([
+    { at, kind: "prompt", text: "First." },
+    { at, kind: "agent_message_chunk", content: { type: "text", text: "Earlier reply." } },
+    { at, kind: "resuming", sessionId: "s1", method: "session/load" },
+    { at, kind: "user_message_chunk", content: { type: "text", text: "First." } },
+    { at, kind: "agent_message_chunk", content: { type: "text", text: "Earlier reply." } },
+    { at, kind: "model", reported: "m2" },
+    { at, kind: "prompt", text: "Submit." },
+    { at, kind: "agent_message_chunk", content: { type: "text", text: "Submitted." } },
+  ]);
+  assert.deepEqual(
+    entries.map((e) => [e.who, e.text]),
+    [
+      ["prompt", "First."],
+      ["agent", "Earlier reply."],
+      ["note", "Resuming session s1 (its history replayed, not shown again)"],
+      ["note", "Model: m2"],
+      ["prompt", "Submit."],
+      ["agent", "Submitted."],
+    ],
+  );
 });

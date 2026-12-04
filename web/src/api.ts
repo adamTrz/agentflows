@@ -46,8 +46,7 @@ export const api = {
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
-  start: (id: string, mode: RunSource, input: Record<string, string>, retryOf?: string, agent?: string) =>
-    call<{ runId: string }>("POST", `/api/flows/${id}/runs`, { mode, input, retryOf, ...(agent ? { agent } : {}) }),
+  start: (id: string, body: { mode: RunSource; input: Record<string, string>; retryOf?: string; agent?: string; model?: string }) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, body),
   runs: () => call<RunSummary[]>("GET", "/api/runs"),
   usage: () => call<Usage>("GET", "/api/usage"),
   run: (id: string) => call<RunView>("GET", `/api/runs/${encodeURIComponent(id)}`),

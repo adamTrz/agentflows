@@ -46,10 +46,12 @@ export function loadAgents(file: string): AgentConfig {
   const config: AgentConfig = structuredClone(DEFAULT_AGENTS);
   if (!existsSync(file)) return config;
   let user: unknown;
+  const text = readFileSync(file, "utf8");
   try {
-    user = JSON.parse(readFileSync(file, "utf8"));
+    user = JSON.parse(text);
   } catch (e) {
-    throw new Error(`${file}: ${(e as Error).message}`);
+    // The parser's message quotes the text around the error, which may be an env secret, so it stays in `cause`.
+    throw new Error(`${file} is not valid JSON`, { cause: e });
   }
   if (!user || typeof user !== "object" || Array.isArray(user)) throw new Error(`${file}: expected an object of agents by id`);
   for (const [id, raw] of Object.entries(user as Record<string, unknown>)) {

@@ -321,6 +321,9 @@ function stopNote(s: RunStep, run: RunView["run"]): string {
   const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ?? "no error was given"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
   const why = run.status === "cancelled" ? `\n\nThe run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
+  // The runner's own timeout (decision 8) names its limit; T3 has none.
+  const limit = /\btimed out after ([^)\]]+)/.exec(s.detail ?? "")?.[1];
+  if (limit) return `Timed out after ${limit}.${answer}${why}`;
   return `This step ${what} after running ${duration(s.startedAt, s.endedAt)}.${answer}${why}`;
 }
 
@@ -531,12 +534,12 @@ function sourceLabel(detail: RunView) {
   return `Flows runner run${detail.agents.length ? ` on ${detail.agents.join(", ")}` : ""}`;
 }
 
-/** What each of the flow's models ran on, as resolved at start. */
+/** What each of the flow's models was put on at start; the model that answered is in each step's transcript. */
 // shortcut: lists the resolution only, mark which entries were substitutions once the substitution store lands (#38).
 function ModelsUsed({ models }: { models: NonNullable<RunView["models"]> }) {
   return (
     <>
-      <h3>Models this run used</h3>
+      <h3>Models this run asked for</h3>
       <ul className="small">
         {Object.entries(models).map(([key, r]) => (
           <li key={key}>

@@ -16,7 +16,7 @@ export type Transcript = { step: string; agent: string | null; model: string | n
  * prompts; `counted` is all of them once the step reported any tokens, since the journal keeps one running total per
  * step, not usage per prompt. `ms` runs from the step's start, so it includes time Queued for a slot.
  */
-export type UsageAgent = { runId: string; step: string; agent: string | null; model: string | null; ms: number; turns: number; counted: number; inputTokens: number; outputTokens: number; cost: Usage["cost"] | null };
+export type UsageAgent = { runId: string; step: string; agent: string | null; model: string | null; ms: number; turns: number; counted: number; inputTokens: number; outputTokens: number; cost: Usage["cost"] | null; context: number | null; window: number | null };
 
 /** A top-level run's agent steps, its subflow runs' included. */
 export type UsageRun = { runId: string; workflow: string; status: string; startedAt: string; endedAt: string | null; input: Record<string, unknown>; agents: UsageAgent[] };

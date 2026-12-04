@@ -122,7 +122,7 @@ test("the runner adapter reads a run folder made on the fake ACP agent: tags, us
   assert.equal(more.length, 0);
   assert.deepEqual({ ...usage, agents: usage.agents.map(({ ms, ...a }) => (assert.ok(ms >= 0), a)) }, {
     runId: "r", workflow: "flow-one", status: "completed", startedAt: detail.run.startedAt, endedAt: detail.run.endedAt, input: {},
-    agents: [{ runId: "r", step: "a", agent: "fake", model: "m2", turns: 1, counted: 1, inputTokens: 10, outputTokens: 120, cost: { amount: 0.012, currency: "USD" } }],
+    agents: [{ runId: "r", step: "a", agent: "fake", model: "m2", turns: 1, counted: 1, inputTokens: 10, outputTokens: 120, cost: { amount: 0.012, currency: "USD" }, context: 2430, window: 200000 }],
   });
 });
 
@@ -180,7 +180,7 @@ test("the server starts a run on a named agent, lists it tagged, answers its que
   assert.equal(usage.available, true);
   assert.deepEqual(
     usage.runs.map((r) => [r.runId, r.engine, r.agents.map((a: any) => [a.agent, a.model, a.inputTokens, a.outputTokens, a.cost?.amount, a.context])]),
-    [[started.runId, "runner", [["fake", "m2", 10, 120, 0.012, null]]]],
+    [[started.runId, "runner", [["fake", "m2", 10, 120, 0.012, 2430]]]],
   );
 });
 
@@ -237,6 +237,19 @@ test("a caller that goes away during the check before the run closes the agent i
   for (let i = 0; i < 100 && alive(pid()); i++) await wait(100);
   assert.equal(alive(pid()), false, "the agent was left running");
   assert.deepEqual(readdirRuns(s.runsDir), [], "no run was made");
+});
+
+test("a broken agents.json shows on the page as its path only: the parser's quote of the file, an env secret in it, does not", async (t) => {
+  const s = setup(t);
+  const secret = "sk-ant-api03-ABCDEFGHIJKLMN";
+  writeFileSync(join(s.data, "agents.json"), `{"fake":{"command":["x"],"env":{"K":${secret}}}}`);
+  const errors: unknown[] = [];
+  t.mock.method(console, "error", (e: unknown) => void errors.push(e));
+  const { call } = await serve(t, s);
+  const { data } = await call<{ agents: string[]; agentsError: string | null }>("GET", "/api/settings");
+  assert.deepEqual([data.agents, data.agentsError], [[], `${join(s.data, "agents.json")} is not valid JSON`]);
+  assert.ok(!JSON.stringify(data).includes("sk-ant"));
+  assert.match(String((errors[0] as Error).cause), /sk-ant/);
 });
 
 test("the start route refuses a malformed agent, model or agent list, and a model that would be a flag", async (t) => {
