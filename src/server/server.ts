@@ -573,7 +573,7 @@ export function startServer(opts: ServerOptions) {
     [
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/runs$/,
-      async (m, body) => {
+      async (m, body, _req, res) => {
         const lib = library();
         const flow = lib.get(m[1]);
         if (!flow) throw Object.assign(new Error("No such flow."), { status: 404 });
@@ -623,9 +623,13 @@ export function startServer(opts: ServerOptions) {
             body.agents === undefined ? undefined : Array.isArray(body.agents) ? body.agents.map((a: unknown) => name(a, "Each of agents") ?? bad("agents lists agent names, such as [\"claude\"].")) : bad("agents lists agent names, such as [\"claude\"].");
           const runId = `run-${flow.id}-${Date.now().toString(36)}`;
           // The same start as `agentflows start`: models checked up front, a flow that continues a session refused.
-          // A config, agent or model problem is the caller's (400); a failure writing the run folder is the server's.
+          // A config, agent or model problem is the caller's (400), as is an agent that opens no session within the
+          // check's own timeout; a failure writing the run folder is the server's. A caller that goes away during the
+          // check cancels it, which closes the agent it opened.
+          const gone = new AbortController();
+          res.on("close", () => res.writableEnded || gone.abort());
           try {
-            await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), limitAgents(loadAgents(agentsFile(opts.home.dir)), limit), { ...(agent ? { agent } : {}), ...(model ? { model } : {}) });
+            await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), limitAgents(loadAgents(agentsFile(opts.home.dir)), limit), { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal);
           } catch (e) {
             if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || existsSync(join(runsDir, runId, "start.json"))) throw e;
             bad((e as Error).message);

@@ -212,6 +212,30 @@ test("a subflow's agent steps count in the usage of the run that started it, eac
   assert.equal(transcript.agent, "fake");
 });
 
+test("a caller that goes away during the check before the run closes the agent it started, and no run is made", async (t) => {
+  const s = setup(t);
+  const pidFile = join(s.dir, "silent.pid");
+  const pid = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0);
+  // An agent that never answers, so the check waits on it until the caller leaves.
+  const silent = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 60000)`];
+  writeFileSync(join(s.data, "agents.json"), JSON.stringify({ fake: { command: silent, aliases: ["fakeInstance"] } }));
+  t.after(() => {
+    try {
+      if (pid()) process.kill(-pid(), "SIGKILL");
+    } catch {}
+  });
+  const { base } = await serve(t, s);
+  const leave = new AbortController();
+  const request = fetch(`${base}/api/flows/one/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "runner" }), signal: leave.signal });
+  for (let i = 0; i < 200 && !pid(); i++) await wait(50);
+  assert.ok(pid() > 0, "the check started the agent");
+  leave.abort();
+  await assert.rejects(request);
+  for (let i = 0; i < 100 && alive(pid()); i++) await wait(100);
+  assert.equal(alive(pid()), false, "the agent was left running");
+  assert.deepEqual(readdirRuns(s.runsDir), [], "no run was made");
+});
+
 test("the start route refuses a malformed agent, model or agent list, and a model that would be a flag", async (t) => {
   const s = setup(t);
   const { call } = await serve(t, s);
