@@ -81,13 +81,13 @@ export const modelMisfit = (agent: string, model: string, offered: string[]) =>
  * approval-required fails closed: with no asking mode configured, or none the session offers, the step fails before its first prompt.
  */
 // shortcut: a flow's T3 model slug is sent as is, so one the agent does not offer fails (the shipped flows name claude-opus-5-5, Claude offers opus); `start` checks it before the run, #38 maps slugs.
-async function configure(rpc: Peer, agent: AcpAgent, o: { resume?: string; runtimeMode: string; onUpdate: (u: { kind: string } & Record<string, unknown>) => void }, sessionId: string, configOptions: unknown) {
+async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runtimeMode: string; onUpdate: (u: { kind: string } & Record<string, unknown>) => void }, sessionId: string, configOptions: unknown) {
   let options = optionsOf(configOptions);
   if (agent.model) {
     const option = modelOption(options);
     let via: string;
     if (agent.modelArg) via = `command flag ${agent.modelArg}`;
-    else if (!option?.id && o.resume) via = "kept from the resumed session";
+    else if (!option?.id && o.earlier) via = "kept from the resumed session";
     else if (!option?.id) throw new Error(`${agent.id} offers no model option, so model ${agent.model} cannot be set; give the agent a modelArg in agents.json`);
     else if (!valuesOf(option).includes(agent.model)) throw new Error(modelMisfit(agent.id, agent.model, valuesOf(option)));
     else {
@@ -104,7 +104,7 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { resume?: string; runti
     if (!asking) throw new Error(`${agent.id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced; the step did not start`);
     const option = options.find((c) => c.id === asking.option);
     if (!option || !valuesOf(option).includes(asking.value))
-      throw new Error(`${agent.id} does not offer ${asking.option}=${asking.value}${o.resume ? " on the resumed session" : ""}, so approval-required cannot be enforced; the step did not start`);
+      throw new Error(`${agent.id} does not offer ${asking.option}=${asking.value}${o.earlier ? " on the resumed session" : ""}, so approval-required cannot be enforced; the step did not start`);
     // Fails closed unless the agent reports the asking value back: one that ignores the request would still decide itself.
     const after = await setOption(rpc, sessionId, option, asking.value);
     const now = after?.find((c) => c.id === asking.option)?.currentValue;
@@ -122,12 +122,13 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { resume?: string; runti
 export function acpBackend(agent: AcpAgent): AgentBackend {
   return {
     id: agent.id,
+    folders: true,
     ...(agent.cancelGrace !== undefined ? { cancelGrace: agent.cancelGrace } : {}),
     open: async (o, signal) => {
-      // shortcut: a node with continueThreadOf fails on ACP agents, until #26 continues the session through resume or load.
-      if (o.continueThread) throw new Error(`continuing another step's session is not built for ACP agents yet (#26)`);
-      // shortcut: the workspace option is not applied, until #26; the model is the one the run resolved at start, without option mapping until #38.
-      const cwd = typeof o.options.project === "string" ? o.options.project : process.cwd();
+      // shortcut: the model is the one the run resolved at start, without option mapping until #38.
+      const { cwd } = o;
+      // A crash resume or a continued step.
+      const earlier = o.resume ?? o.continueThread;
       // shortcut: a result the agent submitted before its runner died is not carried over, so a resumed session submits again; read the dead runner's results file on resume if agents balk.
       const dir = mkdtempSync(join(tmpdir(), "agentflows-acp-"));
       const results = join(dir, "results.jsonl");
@@ -219,11 +220,11 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
           mcpServers.push({ name: "agentflows", command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
         }
-        const opened = o.resume
-          ? await resume(rpc, init.agentCapabilities, { sessionId: o.resume, cwd, mcpServers }, o.onUpdate)
+        const opened = earlier
+          ? await resume(rpc, init.agentCapabilities, { sessionId: earlier, cwd, mcpServers }, o.onUpdate)
           : await rpc.request("session/new", { cwd, mcpServers });
         const sessionId: string = opened.sessionId;
-        const options = await configure(rpc, agent, o, sessionId, opened.configOptions);
+        const options = await configure(rpc, agent, { ...o, ...(earlier ? { earlier } : {}) }, sessionId, opened.configOptions);
         // A replayed usage_update belongs to the earlier process, not to the first resumed turn.
         lastCost = undefined;
         let seen = 0;

@@ -1,6 +1,6 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,10 +11,11 @@ import { compileFlow, loadLibrary, workflowName } from "../src/compiler/compile.
 import type { Flow } from "../src/model/flow.ts";
 import type { RuntimeMode } from "../src/runner/agent.ts";
 import { openHome, runtimeModeOf } from "../src/home.ts";
-import { alive, answerQuestion, makeHost, readRun, runDefinition } from "../src/runner/host.ts";
+import { alive, answerQuestion, makeHost, newWorktree, readRun, runDefinition } from "../src/runner/host.ts";
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
+import { simBackend } from "../src/sim/run.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -27,11 +28,11 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const readLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 /** A fake ACP backend following `sessions`, logging prompts and the pids it starts in a temp folder. */
-function fakeAgent(sessions: SessionScript[]) {
+function fakeAgent(sessions: SessionScript[], more: Partial<Scenario> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "t3f-acp-"));
   const log = join(dir, "prompts.jsonl");
   const file = join(dir, "scenario.json");
-  writeFileSync(file, JSON.stringify({ log, sessions } satisfies Scenario));
+  writeFileSync(file, JSON.stringify({ log, sessions, ...(more.continues ? { state: join(dir, "state.json") } : {}), ...more } satisfies Scenario));
   return {
     backend: acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, file], cancelGrace: 1500, modes: FAKE_MODES }),
     prompts: () => readLines(log).filter((l) => "text" in l),
@@ -71,7 +72,7 @@ const live = (runsDir: string) => readRun(join(runsDir, "r"));
 async function runOneStep(
   session: SessionScript,
   options: Record<string, unknown> = {},
-  more: { runtimeMode?: RuntimeMode; during?: (runsDir: string, agent: ReturnType<typeof fakeAgent>) => Promise<void> } = {},
+  more: { runtimeMode?: RuntimeMode; during?: (runsDir: string, agent: ReturnType<typeof fakeAgent>) => Promise<void>; noAgent?: boolean } = {},
 ) {
   const agent = fakeAgent([session]);
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
@@ -84,7 +85,8 @@ async function runOneStep(
   const running = Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend: agent.backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) }));
   const [detail] = await Promise.all([running, more.during?.(runsDir, agent)]);
   const step = detail.steps.find((s) => s.name === "a")!;
-  await assertNoLeaks(agent);
+  if (more.noAgent) assert.deepEqual(agent.pids(), [], "no agent started");
+  else await assertNoLeaks(agent);
   return { detail, step, transcript: readLines(join(runsDir, "r", "steps", "a.jsonl")), prompts: agent.prompts(), log: agent.log(), runsDir };
 }
 
@@ -613,7 +615,11 @@ test("approval-required from start.json holds through runRunner after a runner d
     prepareRun(runsDir, "r", () => compileFlow("resume", new Map([["resume", oneAgentFlow(dir)]]), "runner"), workflowName("resume"), {}, "approval-required");
     const runner = () => spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
     const events = () => readLines(join(runsDir, "r", "log.jsonl"));
-    const asked = (resumed: boolean) => (resumed ? events().some((e) => e.event === "run_resumed") : true) && live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running");
+    // run.json lags the log by one write, so the new runner's question is the one opened after run_resumed, not the dead runner's.
+    const asked = (resumed: boolean) => {
+      const since = resumed ? events().find((e) => e.event === "run_resumed")?.at : "";
+      return since !== undefined && live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running" && s.startedAt >= since);
+    };
     const runners: ReturnType<typeof spawn>[] = [];
     try {
       const first = runner();
@@ -647,6 +653,367 @@ test("approval-required from start.json holds through runRunner after a runner d
           process.kill(-pid, "SIGKILL");
         } catch {}
       }
+    }
+  }
+});
+
+const BUILD_BRIEF = "Build it, then call the submit_output tool with exit built and message ok.";
+/**
+ * The implement chain's build loop in small: build continues its own session after verify fails once. A workspace or
+ * runtime mode goes on a plan step before it, whose session build continues, since a continuing node takes neither.
+ */
+const buildLoop = (project: string, more: { worktree?: boolean; workspace?: object; runtimeMode?: RuntimeMode } = {}): Flow => {
+  const plan = !!(more.workspace || more.runtimeMode);
+  const exits = [{ id: "built", name: "Built" }];
+  return {
+    format: "agentflows/v1", id: "loop", name: "loop", version: 1, inputs: [{ id: "project" }], project: "{{input.project}}", start: [plan ? "plan" : "build"],
+    ...(more.worktree ? { worktree: true } : {}),
+    nodes: [
+      ...(plan ? [{ id: "plan", kind: "agent", name: "plan", prompt: BUILD_BRIEF, exits, ...(more.workspace ? { workspace: more.workspace } : {}), ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) } as Flow["nodes"][number]] : []),
+      { id: "build", kind: "agent", name: "build", prompt: BUILD_BRIEF, continueThreadOf: plan ? "plan" : "build", exits },
+      { id: "verify", kind: "command", name: "verify", command: 'm="$(git rev-parse --path-format=absolute --git-common-dir)/verified-once"; [ -f "$m" ] && exit 0; touch "$m"; echo "FAIL: case 3"; exit 1' },
+      { id: "guard", kind: "condition", name: "guard", rules: [{ exit: "give-up", name: "3rd failure", fromVisit: 3 }] },
+      { id: "end", kind: "end", name: "end" },
+    ],
+    edges: [
+      ...(plan ? [{ from: "plan", exit: "built", to: "build" }] : []),
+      { from: "build", exit: "built", to: "verify" }, { from: "verify", exit: "pass", to: "end" }, { from: "verify", exit: "fail", to: "guard" },
+      { from: "guard", exit: "give-up", to: "end" }, { from: "guard", exit: "otherwise", to: "build" },
+    ],
+  };
+};
+
+/** A git repo with one commit, in a temp folder of its own. */
+function gitRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-ws-"));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "a\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "base");
+  return { dir, repo, git };
+}
+
+async function runLoop(flow: Flow, project: string, scenario: Partial<Scenario>, runtimeMode?: RuntimeMode) {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-acp-"));
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  const log = join(dir, "prompts.jsonl");
+  const state = join(dir, "state.json");
+  const file = join(dir, "scenario.json");
+  const sessions: SessionScript[] = [{ name: "build", turns: [{ say: "Built.", submit: [{ exit: "built", message: "ok" }], usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } }] }];
+  writeFileSync(file, JSON.stringify({ log, state, sessions, ...scenario } satisfies Scenario));
+  const agent = { pids: () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : [])) } as ReturnType<typeof fakeAgent>;
+  prepareRun(runsDir, "r", () => compileFlow("loop", new Map([["loop", flow]]), "runner"), workflowName("loop"), { project }, runtimeMode);
+  try {
+    const detail = await runRunner(runsDir, "r", acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, file], modes: FAKE_MODES }));
+    if (agent.pids().length) await assertNoLeaks(agent);
+    const transcripts = new Map(detail.steps.map((s) => [s.name, readLines(join(runsDir, "r", "steps", `${s.name}.jsonl`))]));
+    const transcript = (step: string) => transcripts.get(step) ?? [];
+    return { detail, log: readLines(log), prompts: readLines(log).filter((l) => "text" in l), saved: existsSync(state) ? JSON.parse(readFileSync(state, "utf8")) : { sessions: {} }, transcript };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(runsDir, { recursive: true, force: true });
+  }
+}
+
+for (const continues of ["resume", "load"] as const) {
+  test(`a build loop's second visit continues the first visit's session with session/${continues}, in the same folder`, async () => {
+    const { dir, repo } = gitRepo();
+    try {
+      const { detail, prompts, saved, transcript } = await runLoop(buildLoop(repo), repo, { continues });
+      assert.equal(detail.run.status, "completed", String(detail.run.detail));
+      const builds = detail.steps.filter((s) => s.kind === "agent");
+      assert.deepEqual(builds.map((s) => s.name), ["build", "build#2"]);
+      assert.equal(builds[1].threadId, builds[0].threadId, "the second visit reuses the first visit's session");
+      assert.deepEqual(Object.keys(saved.sessions), [builds[0].threadId], "the fake opened one session only");
+      assert.deepEqual(prompts.map((p) => p.sessionId), [builds[0].threadId, builds[0].threadId]);
+      assert.match(prompts[1].text, /FAIL: case 3/, "the second prompt carries the failing output");
+      assert.equal(saved.sessions[builds[0].threadId!].cwd, repo);
+      assert.deepEqual(builds.map((s) => s.session?.cwd), [repo, repo]);
+      const second = transcript("build#2");
+      assert.equal(second.find((l) => l.kind === "resuming")?.method, `session/${continues}`);
+      assert.equal(second.find((l) => l.kind === "session")?.runtimeModeFrom, "continued session");
+      assert.deepEqual(builds.map((s) => s.usage?.totalTokens), [3, 3], "a continued step's usage is its own turn, not the session's total");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const continues of ["resume", "load"] as const)
+test(`a continued step keeps approval-required and sets the agent's asking mode again in its new process after session/${continues}; it fails closed when the agent does not confirm it`, async () => {
+  const { dir, repo } = gitRepo();
+  try {
+    const { detail, log, transcript } = await runLoop(buildLoop(repo, { runtimeMode: "approval-required" }), repo, { continues }, "full-access");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.deepEqual(detail.steps.filter((s) => s.kind === "agent").map((s) => s.name), ["plan", "build", "build#2"]);
+    assert.deepEqual(log.filter((l) => "mode" in l), [{ mode: "ask" }, { mode: "ask" }, { mode: "ask" }], "each process set the asking mode");
+    const session = transcript("build#2").find((l) => l.kind === "session");
+    assert.deepEqual([session.runtimeMode, session.runtimeModeFrom], ["approval-required", "continued session"]);
+    assert.deepEqual(transcript("build#2").find((l) => l.kind === "mode")?.agentMode, { mode: "ask" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const other = gitRepo();
+  try {
+    // An agent that ignores the setting leaves the mode unconfirmed, so no step starts.
+    const { detail, prompts } = await runLoop(buildLoop(other.repo, { runtimeMode: "approval-required" }), other.repo, { continues, setConfig: "ignore" });
+    assert.equal(detail.run.status, "paused");
+    assert.match(String(detail.steps.find((s) => s.name === "plan")?.detail), /did not confirm mode=ask/);
+    assert.equal(prompts.length, 0);
+  } finally {
+    rmSync(other.dir, { recursive: true, force: true });
+  }
+});
+
+/** Points new worktrees at a temp folder for the test, never at ~/.agentflows. */
+function tempWorktrees(t: { after: (f: () => void) => void }) {
+  const worktrees = mkdtempSync(join(tmpdir(), "t3f-wt-"));
+  const before = process.env.AGENTFLOWS_WORKTREES;
+  process.env.AGENTFLOWS_WORKTREES = worktrees;
+  t.after(() => {
+    if (before === undefined) delete process.env.AGENTFLOWS_WORKTREES;
+    else process.env.AGENTFLOWS_WORKTREES = before;
+    rmSync(worktrees, { recursive: true, force: true });
+  });
+  return worktrees;
+}
+
+test("agent steps work in the walker's flow worktree, in a new worktree from a base ref, or in the project root", async (t) => {
+  const worktrees = tempWorktrees(t);
+  const cases: [string, Parameters<typeof buildLoop>[1], (repo: string, cwd: string, git: (...a: string[]) => string) => void][] = [
+    ["existing worktree", { worktree: true }, (repo, cwd, git) => {
+      assert.ok(cwd.startsWith(worktrees + "/"), cwd);
+      assert.match(git("worktree", "list"), new RegExp(cwd));
+    }],
+    ["new worktree", { workspace: { type: "worktree", baseRef: "main" } }, (repo, cwd, git) => {
+      assert.ok(cwd.startsWith(worktrees + "/") && cwd.includes("-plan-"), cwd);
+      assert.equal(git("-C", cwd, "rev-parse", "HEAD"), git("rev-parse", "main"));
+      assert.match(git("-C", cwd, "branch", "--show-current"), /^flows\//);
+    }],
+    ["new worktree from origin", { workspace: { type: "worktree", baseRef: "main", startFromOrigin: true } }, (repo, cwd, git) => {
+      assert.equal(git("-C", cwd, "log", "-1", "--format=%s"), "ahead on origin", "it starts from the fetched remote branch, not the stale local one");
+    }],
+    ["root", { workspace: { type: "root" } }, (repo, cwd) => assert.equal(cwd, repo)],
+  ];
+  for (const [what, more, check] of cases) {
+    const { dir, repo, git } = gitRepo();
+    // An origin one commit ahead of the local main.
+    const origin = join(dir, "origin.git");
+    execFileSync("git", ["clone", "-q", "--bare", repo, origin]);
+    const ahead = join(dir, "ahead");
+    execFileSync("git", ["clone", "-q", origin, ahead]);
+    execFileSync("git", ["-C", ahead, "commit", "-q", "--allow-empty", "-m", "ahead on origin"]);
+    execFileSync("git", ["-C", ahead, "push", "-q", "origin", "main"]);
+    git("remote", "add", "origin", origin);
+    try {
+      const { detail, saved } = await runLoop(buildLoop(repo, more), repo, { continues: "resume" });
+      assert.equal(detail.run.status, "completed", `${what}: ${detail.run.detail}`);
+      const builds = detail.steps.filter((s) => s.kind === "agent");
+      const cwd = builds[0].session!.cwd;
+      assert.ok(builds.length >= 2 && builds.every((s) => s.session?.cwd === cwd && s.threadId === builds[0].threadId), `${what}: the continued steps stay in the session and its folder`);
+      assert.deepEqual(Object.values(saved.sessions).map((s: any) => s.cwd), [cwd], `${what}: the agent worked there`);
+      check(repo, cwd, git);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a workspace the runner cannot use fails the step before any agent starts", async (t) => {
+  const worktrees = tempWorktrees(t);
+  const { dir, repo } = gitRepo();
+  try {
+    const { detail, log } = await runLoop(buildLoop(repo, { workspace: { type: "worktree", baseRef: "no-such-ref" } }), repo, {});
+    assert.equal(detail.run.status, "paused");
+    assert.match(String(detail.steps.find((s) => s.name === "plan")?.detail), /could not create a worktree from no-such-ref/);
+    assert.deepEqual(log, []);
+    assert.deepEqual(readdirSync(worktrees), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("two worktrees of one step made in the same second get their own folder and branch", async (t) => {
+  const worktrees = tempWorktrees(t);
+  const { dir, repo, git } = gitRepo();
+  try {
+    // One after the other, so git's own locks play no part; both land well within one second.
+    const made = [await newWorktree(repo, "plan", "main", false), await newWorktree(repo, "plan", "main", false)];
+    assert.notEqual(made[0], made[1]);
+    assert.ok(made.every((d) => d.startsWith(worktrees + "/") && existsSync(d)));
+    assert.equal(new Set(made.map((d) => git("-C", d, "branch", "--show-current"))).size, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a sim run of a worktree step makes no worktree and runs no git in the project", async () => {
+  const { dir, repo, git } = gitRepo();
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  try {
+    const before = git("worktree", "list");
+    prepareRun(runsDir, "r", () => compileFlow("loop", new Map([["loop", buildLoop(repo, { workspace: { type: "worktree", baseRef: "no-such-ref", startFromOrigin: true } })]]), "runner"), workflowName("loop"), { project: repo });
+    const sim = simBackend({ agents: { plan: [{ exit: "built", message: "ok", delayMs: 0 }], build: [{ exit: "built", message: "ok", delayMs: 0 }] } });
+    const detail = await runRunner(runsDir, "r", sim);
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.equal(detail.steps.find((s) => s.name === "plan")?.session?.cwd, repo);
+    assert.equal(git("worktree", "list"), before);
+    assert.equal(git("branch", "--list", "flows/*"), "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(runsDir, { recursive: true, force: true });
+  }
+});
+
+test("a step whose folder is gone fails with a message naming it, before any agent starts", async () => {
+  const gone = join(tmpdir(), `t3f-gone-${process.pid}`);
+  const { step, log } = await runOneStep(scenario("submit"), { workspace: { type: "existing_worktree", worktreePath: gone } }, { noAgent: true });
+  assert.equal(step.status, "failed");
+  assert.match(String(step.detail), new RegExp(`works in ${gone}, which no longer exists`));
+  assert.deepEqual(log.filter((l) => "text" in l), []);
+});
+
+/**
+ * Runs a flow in a runner process with the fake keeping sessions in a file, kills the runner once the fake has `killAt`
+ * prompts, and runs it again to its end. Every runner and fake process is killed and the temp folders removed.
+ */
+async function killLoop(flow: Flow, project: string, turns: SessionScript["turns"], killAt: number) {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-acp-"));
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  const log = join(dir, "prompts.jsonl");
+  const state = join(dir, "state.json");
+  const file = join(dir, "scenario.json");
+  writeFileSync(file, JSON.stringify({ log, state, continues: "resume", sessions: [{ name: "build", turns }] } satisfies Scenario));
+  const prompts = () => readLines(log).filter((l) => "text" in l);
+  const pids = () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : []));
+  prepareRun(runsDir, "r", () => compileFlow("loop", new Map([["loop", flow]]), "runner"), workflowName("loop"), { project });
+  const runners: ReturnType<typeof spawn>[] = [];
+  const runner = () => {
+    const child = spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+    runners.push(child);
+    return child;
+  };
+  try {
+    const first = runner();
+    await until(() => prompts().length >= killAt, `prompt ${killAt}`, 20000);
+    first.kill("SIGKILL");
+    await once(first, "exit");
+    const second = runner();
+    let out = "";
+    second.stdout!.on("data", (d) => (out += d));
+    second.stderr!.on("data", (d) => (out += d));
+    const [code] = await once(second, "exit");
+    assert.equal(code, 0, out);
+    for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
+    assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
+    const detail = readRun(join(runsDir, "r"))!;
+    const transcripts = new Map(detail.steps.map((s) => [s.name, readLines(join(runsDir, "r", "steps", `${s.name}.jsonl`))]));
+    const transcript = (step: string) => transcripts.get(step) ?? [];
+    return { detail, prompts: prompts(), saved: JSON.parse(readFileSync(state, "utf8")), transcript };
+  } finally {
+    for (const r of runners) r.kill("SIGKILL");
+    for (const pid of pids()) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {}
+    }
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(runsDir, { recursive: true, force: true });
+  }
+}
+
+const BUILT = { exit: "built", message: "ok" };
+
+test("a runner killed during a worktree step resumes it in the same worktree, and makes no second one", async (t) => {
+  const worktrees = tempWorktrees(t);
+  const { dir, repo, git } = gitRepo();
+  try {
+    const turns: SessionScript["turns"] = [{ hang: true, submit: [BUILT] }, { submit: [BUILT] }];
+    const { detail, prompts, saved, transcript } = await killLoop(buildLoop(repo, { workspace: { type: "worktree", baseRef: "main" } }), repo, turns, 1);
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    const plan = detail.steps.find((s) => s.name === "plan")!;
+    assert.equal(readdirSync(worktrees).length, 1, "one worktree");
+    assert.equal(git("branch", "--list", "flows/*").split("\n").length, 1, "one flows branch");
+    assert.equal(saved.sessions[plan.threadId!].cwd, plan.session!.cwd, "the resumed session works in the step's worktree");
+    assert.equal(prompts[1].sessionId, prompts[0].sessionId);
+    assert.ok(transcript("plan").some((l) => l.kind === "resuming" && l.method === "session/resume"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a runner killed during a continued step resumes the same session, in the same folder and mode", async () => {
+  const { dir, repo } = gitRepo();
+  try {
+    // The session's turns run plan, build, then build#2, which hangs the first time, so the runner dies in the continued step.
+    const turns: SessionScript["turns"] = [{ submit: [BUILT] }, { submit: [BUILT] }, { hang: true, submit: [BUILT] }, { submit: [BUILT] }];
+    const { detail, prompts, transcript } = await killLoop(buildLoop(repo, { runtimeMode: "approval-required" }), repo, turns, 3);
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    const steps = detail.steps.filter((s) => s.kind === "agent");
+    assert.deepEqual(steps.map((s) => s.name), ["plan", "build", "build#2"]);
+    assert.ok(steps.every((s) => s.threadId === steps[0].threadId && s.session?.cwd === repo && s.session?.runtimeMode === "approval-required"));
+    assert.equal(steps[2].attempts, 2);
+    assert.ok(prompts.every((p) => p.sessionId === steps[0].threadId));
+    const sessions = transcript("build#2").filter((l) => l.kind === "session");
+    assert.deepEqual(sessions.map((l) => [l.runtimeMode, l.runtimeModeFrom, !!l.resumed]), [["approval-required", "continued session", false], ["approval-required", "continued session", true]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a worktree step whose base ref was missing runs once the ref exists, in one worktree", async (t) => {
+  const worktrees = tempWorktrees(t);
+  const { dir, repo, git } = gitRepo();
+  const agent = fakeAgent([{ name: "build", turns: [{ submit: [BUILT] }] }], { continues: "resume" });
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  try {
+    prepareRun(runsDir, "r", () => compileFlow("loop", new Map([["loop", buildLoop(repo, { workspace: { type: "worktree", baseRef: "later" } })]]), "runner"), workflowName("loop"), { project: repo });
+    const first = await runRunner(runsDir, "r", agent.backend);
+    assert.equal(first.run.status, "paused");
+    assert.deepEqual(readdirSync(worktrees), []);
+    git("branch", "later");
+    const second = await runRunner(runsDir, "r", agent.backend);
+    assert.equal(second.run.status, "completed", String(second.run.detail));
+    assert.equal(readdirSync(worktrees).length, 1);
+    assert.equal(second.steps.find((s) => s.name === "plan")?.session?.cwd, join(worktrees, readdirSync(worktrees)[0]));
+    await assertNoLeaks(agent);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(runsDir, { recursive: true, force: true });
+    rmSync(agent.dir, { recursive: true, force: true });
+  }
+});
+
+test("a sim run journaled before steps kept their session still continues one; on real agents that is an error", async () => {
+  for (const folders of [false, true]) {
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+    try {
+      const dir = join(runsDir, "r");
+      mkdirSync(dir);
+      // The opener completed under the old journal: a threadId, no session.
+      const at = new Date().toISOString();
+      const old = [
+        { at, event: "run_started", run: { runId: "r", workflow: "w", version: 1, title: "w", status: "running", detail: null, result: null, parentRunId: null, parentStep: null, startedAt: at, updatedAt: at, endedAt: null } },
+        { at, event: "step_started", step: "a", kind: "agent" },
+        { at, event: "step_completed", step: "a", set: { status: "completed", threadId: "old-thread", result: { value: { exit: "done", message: "ok" }, thread: "old-thread" }, endedAt: at } },
+      ];
+      writeFileSync(join(dir, "log.jsonl"), old.map((e) => JSON.stringify(e)).join("\n") + "\n");
+      const host = makeHost([]);
+      const def = {
+        name: "w",
+        options: { version: 1, payload: Schema.Unknown },
+        body: () => Effect.flatMap(host.agent("a", { project: "/p", brief: "x", returns: RETURNS }), () => host.agent("b", { thread: "old-thread", brief: "More.", returns: RETURNS })) as Effect.Effect<unknown, unknown>,
+      };
+      const sim = simBackend({ agents: { b: [{ exit: "done", message: "ok", delayMs: 0 }] } });
+      const detail = await Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend: { ...sim, folders } }));
+      const b = detail.steps.find((s) => s.name === "b")!;
+      if (folders) assert.match(String(b.detail), /continues session old-thread, which no agent step of this run opened/);
+      else assert.deepEqual([detail.run.status, b.threadId], ["completed", "old-thread"]);
+    } finally {
+      rmSync(runsDir, { recursive: true, force: true });
     }
   }
 });

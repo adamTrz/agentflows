@@ -30,7 +30,7 @@ const TURN: Turn = { say: "Opened the PR.", submit: [{ exit: "done", message: `D
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Agent step `a` on the fake agent, then a Human step `h` (`ask`) or subflow `two` with its own agent step `b` (`sub`). */
-function flows(project: string, then: "end" | "ask" | "sub"): Flow[] {
+function flows(project: string, then: "end" | "ask" | "sub" | "thread"): Flow[] {
   const base = { format: "agentflows/v1" as const, version: 1, inputs: [], project, model: { instanceId: "fakeInstance", model: "m2" } };
   const a = { id: "a", kind: "agent" as const, name: "Do it", prompt: "Do it.", exits: [{ id: "done", name: "Done" }] };
   const end = { id: "end", kind: "end" as const, name: "Shipped" };
@@ -41,6 +41,10 @@ function flows(project: string, then: "end" | "ask" | "sub"): Flow[] {
       edges: [{ from: "a", exit: "done", to: "h" }, { from: "h", exit: "yes", to: "end" }, { from: "h", exit: "no", to: "end" }],
     },
     sub: { nodes: [{ id: "s", kind: "subflow" as const, name: "Two", flow: "two" }], edges: [{ from: "a", exit: "done", to: "s" }, { from: "s", exit: "end2", to: "end" }] },
+    thread: {
+      nodes: [{ ...a, id: "b", name: "Do more", prompt: "Do more.", continueThreadOf: "a" }],
+      edges: [{ from: "a", exit: "done", to: "b" }, { from: "b", exit: "done", to: "end" }],
+    },
   }[then];
   const one: Flow = { ...base, id: "one", name: "One", start: ["a"], nodes: [a, ...next.nodes, end], edges: next.edges };
   const two: Flow = {
@@ -56,7 +60,7 @@ function flows(project: string, then: "end" | "ask" | "sub"): Flow[] {
  * that submits a result naming a PR) and logs its pids. Runs registered with `stops` are cancelled and waited for
  * before the folder is removed, so no runner outlives a failed test.
  */
-function setup(t: test.TestContext, then: "end" | "ask" | "sub" = "end", turns: Turn[] = [TURN]) {
+function setup(t: test.TestContext, then: "end" | "ask" | "sub" | "thread" = "end", turns: Turn[] = [TURN]) {
   const dir = mkdtempSync(join(tmpdir(), "flows-agent-runs-"));
   const data = join(dir, "data");
   const runsDir = join(data, "runs");
@@ -75,7 +79,8 @@ function setup(t: test.TestContext, then: "end" | "ask" | "sub" = "end", turns: 
   mkdirSync(project);
   const scenario = join(dir, "scenario.json");
   const log = join(dir, "log.jsonl");
-  writeFileSync(scenario, JSON.stringify({ log, models: ["m1", "m2"], sessions: [{ name: "pr", turns }] } satisfies Scenario));
+  // Sessions are kept in a file and offered through session/load, so a step can continue another's.
+  writeFileSync(scenario, JSON.stringify({ log, state: join(dir, "state.json"), continues: "load", models: ["m1", "m2"], sessions: [{ name: "pr", turns }] } satisfies Scenario));
   for (const f of flows(project, then)) writeFileSync(join(data, "flows", `${f.id}.flow.json`), JSON.stringify(f));
   writeFileSync(join(data, "agents.json"), JSON.stringify({ fake: { command: [process.execPath, FAKE, scenario], aliases: ["fakeInstance"] } }));
   const pids = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).flatMap((l) => ("pid" in l ? [l.pid as number] : [])) : []);
@@ -194,6 +199,19 @@ test("the server cancels a run mid agent turn: the run ends cancelled with the r
   assert.ok(pids.length >= 2, "the agent and its stubborn child logged their pids");
   for (let i = 0; i < 100 && pids.some(alive); i++) await wait(100);
   assert.deepEqual(pids.filter(alive), [], "agent processes left behind");
+});
+
+test("a server-started run continues a step's session in a later step, and serves both transcripts", async (t) => {
+  const s = setup(t, "thread");
+  const { call, until } = await serve(t, s);
+  const { data: started } = await call<{ runId: string }>("POST", "/api/flows/one/runs", { mode: "runner" });
+  const done = await until(started.runId, (d) => !!d.run.endedAt);
+  assert.equal(done.run.status, "completed", String(done.run.detail));
+  const [a, b] = ["a", "b"].map((n) => done.steps.find((x) => x.name === n)!);
+  assert.equal(b.threadId, a.threadId, "b continued a's session");
+  const { data: transcript } = await call<Transcript>("GET", `/api/runs/${started.runId}/transcript/b`);
+  assert.deepEqual([transcript.agent, transcript.model, transcript.sessionIds], ["fake", "m2", [a.threadId]]);
+  assert.ok(transcript.lines.some((l) => l.kind === "resuming" && l.method === "session/load"));
 });
 
 test("a subflow's agent steps count in the usage of the run that started it, each labelled with its own run", async (t) => {

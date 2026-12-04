@@ -15,7 +15,7 @@ import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
-import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
+import { openRunFolders, runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { agentRuns } from "./agent-runs.ts";
 import { simRuns } from "./sim-runs.ts";
@@ -898,7 +898,7 @@ export function startServer(opts: ServerOptions) {
   server.on("close", () => [rewatch, ...watchers.values()].forEach((timer) => clearInterval(timer)));
   const sweep = () => {
     try {
-      for (const r of sweepWorktrees()) if (r.action !== "kept") console.log(`worktree ${r.action}: ${r.path} (${r.reason})`);
+      for (const r of sweepWorktrees(undefined, { keep: openRunFolders(opts.home.runsDir) })) if (r.action !== "kept") console.log(`worktree ${r.action}: ${r.path} (${r.reason})`);
     } catch (e) {
       console.error("worktree sweep:", (e as Error).message);
     }
