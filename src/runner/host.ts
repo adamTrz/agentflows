@@ -399,7 +399,14 @@ export function makeHost(registry: Definition[]) {
                         write({ kind: "session", sessionId, runtimeMode, runtimeModeFrom, ...(resume ? { resumed: true } : {}) });
                         run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
                       },
-                      update: write,
+                      update: (u) => {
+                        write(u);
+                        // The model that ran, any substitution and the dropped options go in the journal too.
+                        if (u.kind === "model") {
+                          const { kind: _, ...ran } = u;
+                          run.emit({ event: "step_updated", step: name, set: { ran } });
+                        }
+                      },
                       usage: (total) => run.emit({ event: "step_usage", step: name, set: { usage: (usage = addAttempt(before, total)) } }),
                       ask: (request, signal) => askPermission(run, name, request, signal),
                     },

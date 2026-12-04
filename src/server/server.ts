@@ -11,6 +11,7 @@ import { nodeIdOfStep, type Flow, type FlowSource } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, limitAgents, loadAgents, startAgents } from "../runner/agents.ts";
+import { NO_SUBSTITUTIONS, substitutionStore } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
@@ -629,7 +630,7 @@ export function startServer(opts: ServerOptions) {
           const gone = new AbortController();
           res.on("close", () => res.writableEnded || gone.abort());
           try {
-            await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), limitAgents(loadAgents(agentsFile(opts.home.dir)), limit), { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal);
+            await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), limitAgents(loadAgents(agentsFile(opts.home.dir)), limit), { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal, agent ? NO_SUBSTITUTIONS : substitutionStore(opts.home.dir));
           } catch (e) {
             if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || existsSync(join(runsDir, runId, "start.json"))) throw e;
             bad((e as Error).message);

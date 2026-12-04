@@ -290,6 +290,35 @@ test("the start route refuses a missing claude-agent-acp with the install comman
   assert.deepEqual(readdirRuns(s.runsDir), [], "no run folder");
 });
 
+test("the start route resolves steps through substitutions.json, and a malformed one is the caller's 400 naming the file", async (t) => {
+  const s = setup(t);
+  const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+  flow.model = { instanceId: "acpRegistry_github_copilot", model: "gpt" };
+  writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+  const { call, until } = await serve(t, s);
+  writeFileSync(join(s.data, "substitutions.json"), "{");
+  const broken = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake"] });
+  assert.equal(broken.status, 400);
+  assert.match(broken.data.error, /substitutions\.json: .*; it holds an object such as/);
+  assert.deepEqual(readdirRuns(s.runsDir), []);
+  writeFileSync(join(s.data, "substitutions.json"), JSON.stringify({ "acpRegistry_github_copilot/gpt": "fake/m1" }));
+  const { data: started } = await call<{ runId: string }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake"] });
+  assert.deepEqual(JSON.parse(readFileSync(join(s.runsDir, started.runId, "start.json"), "utf8")).models, { "acpRegistry_github_copilot/gpt": { agent: "fake", model: "m1", by: "substitution" } });
+  const done = await until(started.runId, (d) => d.run.status === "completed");
+  assert.deepEqual(done.steps.find((x) => x.name === "a")?.ran?.substitution, { from: "acpRegistry_github_copilot/gpt", to: "fake/m1" });
+});
+
+test("a step on the agent's default model shows the model the agent reports in its transcript and usage", async (t) => {
+  const s = setup(t);
+  const { call, until } = await serve(t, s);
+  const { data: started } = await call<{ runId: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "fake" });
+  await until(started.runId, (d) => d.run.status === "completed");
+  const { data: transcript } = await call<Transcript>("GET", `/api/runs/${started.runId}/transcript/a`);
+  assert.deepEqual([transcript.agent, transcript.model], ["fake", "m1"]);
+  const { data: usage } = await call<{ runs: any[] }>("GET", "/api/usage");
+  assert.deepEqual(usage.runs.flatMap((r) => r.agents.map((a: any) => [a.agent, a.model])), [["fake", "m1"]]);
+});
+
 const readdirRuns = (runsDir: string) => (existsSync(runsDir) ? readdirSync(runsDir).filter((d) => d.startsWith("run-")) : []);
 
 test("a change from another site, or not sent as JSON, is refused before it reaches a route", async (t) => {

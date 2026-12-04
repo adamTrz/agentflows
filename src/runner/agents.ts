@@ -6,9 +6,10 @@ import { basename, delimiter, isAbsolute, join } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import { RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
-import { acpBackend, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
+import { acpBackend, isModelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
 import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
 import { prepareRun, readStart, runRunner, spawnRunner } from "./runner.ts";
+import { NO_SUBSTITUTIONS, substitutionHint, targetText, type SubstitutionStore, type Substitutions, type Target } from "./substitutions.ts";
 
 /** One agent as `agents.json` lists it, keyed by its id. */
 export type AgentEntry = {
@@ -33,8 +34,8 @@ export const DEFAULT_AGENTS: AgentConfig = {
   copilot: { command: ["copilot", "--acp"], aliases: ["acpRegistry_github_copilot"], modelArg: "--model", modes: { "approval-required": { option: "allow_all", value: "off" } } },
 };
 
-/** What a step's model selection runs on. A missing `model` leaves the agent's own default. */
-export type Resolved = { agent: string; model?: string };
+/** What a step's model selection runs on. A missing `model` leaves the agent's own default. `by` marks a substitution. */
+export type Resolved = Target & { by?: "substitution" };
 
 /** The key of a step's model selection in a run's mapping; a step with none is "default". */
 export const modelKey = (sel: ModelSelection | undefined) => (sel ? `${sel.instanceId}/${sel.model}` : "default");
@@ -108,29 +109,42 @@ export function checkPick(config: AgentConfig, pick: Pick) {
 }
 
 /**
- * Resolves each step's model selection once, at start. With `agent`, every step runs on it, with `model` or the
- * agent's default model; otherwise a step's instance id resolves through the config's ids and aliases, keeping its model.
+ * What a step's selection runs on: with `pick.agent`, that agent with `pick.model` or its default; else the selection's
+ * substitution; else the agent its instance id names, by id or alias, keeping its model. Undefined when none applies.
  */
-export function resolveModels(flowId: string, library: Map<string, Flow>, config: AgentConfig, pick: Pick): Record<string, Resolved> {
+export function resolveOne(config: AgentConfig, sel: ModelSelection | undefined, pick: Pick, subs: Substitutions): Resolved | undefined {
+  if (pick.agent) return { agent: pick.agent, ...(pick.model ? { model: pick.model } : {}) };
+  if (!sel) return undefined;
+  const sub = subs[modelKey(sel)];
+  if (sub) return { ...sub, by: "substitution" };
+  const agent = agentOf(config, sel.instanceId);
+  return agent ? { agent, model: sel.model } : undefined;
+}
+
+/** An example target for a substitution: another agent in the config, else the same one with a placeholder model. */
+const exampleTarget = (config: AgentConfig, not?: string) => Object.keys(config).find((id) => id !== not) ?? `${not ?? "claude"}/<model>`;
+
+/** Resolves each step's model selection once, at start, through `resolveOne`; a step nothing resolves stops the start. */
+// shortcut: an unmapped step stops the start with the line to add to the substitution store; the Start dialog asks instead once #39 lands.
+export function resolveModels(flowId: string, library: Map<string, Flow>, config: AgentConfig, pick: Pick, subs: SubstitutionStore = NO_SUBSTITUTIONS): Record<string, Resolved> {
   checkPick(config, pick);
   const out: Record<string, Resolved> = {};
   for (const sel of selections(flowId, library)) {
     const key = modelKey(sel);
     if (out[key]) continue;
-    if (pick.agent) out[key] = { agent: pick.agent, ...(pick.model ? { model: pick.model } : {}) };
-    else {
-      const agent = sel && agentOf(config, sel.instanceId);
-      // shortcut: no substitution yet, so a step whose agent is missing stops the start; #38 asks what to run it on.
-      if (!agent) throw new Error(`${flowId}: a step uses ${sel ? `"${sel.instanceId}"` : "no model"}, which no agent in the config (${Object.keys(config).join(", ")}) answers to; pick one with --agent`);
-      out[key] = { agent, model: sel.model };
-    }
+    const resolved = resolveOne(config, sel, pick, subs.map);
+    if (!resolved && !sel) throw new Error(`${flowId}: a step names no model, so it runs on no agent; give the flow a model, or pick an agent with --agent`);
+    if (!resolved)
+      throw new Error(`${flowId}: a step uses "${key}", and no agent in the config (${Object.keys(config).join(", ")}) answers to "${sel!.instanceId}"; ${substitutionHint(subs.file, key, exampleTarget(config))}, or pick one with --agent`);
+    if (!Object.hasOwn(config, resolved.agent)) throw new Error(`${subs.file} maps "${key}" to ${targetText(resolved)}, but the agent config has no ${resolved.agent} (it has ${Object.keys(config).join(", ")})`);
+    out[key] = resolved;
   }
   // A node continuing another opens its own session only when it runs first, so its model resolves where an agent answers to it, without stopping the start.
   for (const { node, sel } of agentNodes(flowId, library)) {
     const key = modelKey(sel);
     if (!node.continueThreadOf || out[key]) continue;
-    const agent = pick.agent ?? (sel && agentOf(config, sel.instanceId));
-    if (agent) out[key] = pick.agent ? { agent, ...(pick.model ? { model: pick.model } : {}) } : { agent, model: sel!.model };
+    const resolved = resolveOne(config, sel, pick, subs.map);
+    if (resolved && Object.hasOwn(config, resolved.agent)) out[key] = resolved;
   }
   return out;
 }
@@ -152,7 +166,14 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
       if (!resolved) throw new Error(`the run has no agent for model ${key}; it resolved ${Object.keys(start.models).join(", ") || "none"} at start`);
       const entry = start.agents[resolved.agent];
       if (!entry) throw new Error(`the run's agent config has no ${resolved.agent}`);
-      const agent: AcpAgent = { id: resolved.agent, ...entry, ...(resolved.model ? { model: resolved.model } : {}) };
+      const sel = o.options.model as ModelSelection | undefined;
+      const agent: AcpAgent = {
+        id: resolved.agent,
+        ...entry,
+        ...(resolved.model ? { model: resolved.model } : {}),
+        ...(sel?.options?.length ? { options: sel.options } : {}),
+        ...(resolved.by === "substitution" ? { substitution: { from: key, to: targetText(resolved) } } : {}),
+      };
       return acpBackend(agent).open(o, signal);
     },
   };
@@ -170,12 +191,13 @@ export async function startAgents(
   pick: Pick = {},
   /** Aborts the check before the run (the CLI's Ctrl-C); its sessions close. */
   signal?: AbortSignal,
+  subs: SubstitutionStore = NO_SUBSTITUTIONS,
 ) {
   if (existsSync(join(runsDir, runId, "start.json"))) throw new Error(`run ${runId} already exists; resume it with  agentflows run ${runId}`);
-  const models = resolveModels(flowId, library, config, pick);
+  const models = resolveModels(flowId, library, config, pick, subs);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
-  await checkModels(agents, models, signal);
+  await checkModels(agents, models, signal, CHECK_TIMEOUT_MS, pick.agent ? undefined : { ...subs, config });
   prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, { ...(pick.agent ? { agent: pick.agent } : {}), agents, models });
   return spawnRunner(runsDir, runId);
 }
@@ -185,8 +207,27 @@ export async function startAgents(
  * an agent that does not start) stops the run before any step spends tokens. No prompt is sent.
  */
 // shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot lists no models over ACP (1.0.119) and takes any value; check it once Copilot reports them.
-export async function checkModels(agents: AgentConfig, models: Record<string, Resolved>, signal?: AbortSignal, timeoutMs = CHECK_TIMEOUT_MS) {
-  const fail = (id: string, why: string) => new Error(`checking ${id} before the run: ${why}; the run was not started`);
+export async function checkModels(
+  agents: AgentConfig,
+  models: Record<string, Resolved>,
+  signal?: AbortSignal,
+  timeoutMs = CHECK_TIMEOUT_MS,
+  /** Where a step that failed the check could be mapped, and the whole agent config to pick an example from; none for --agent. */
+  subs?: SubstitutionStore & { config: AgentConfig },
+) {
+  const fail = (id: string, why: string, model?: string) => {
+    const keys = (by: boolean) => Object.keys(models).filter((k) => k !== "default" && models[k].agent === id && !!models[k].by === by && (model === undefined || models[k].model === model));
+    const mapped = keys(true);
+    const unmapped = keys(false);
+    // Another agent whose command is here; with none, mapping to another agent would fail the same way.
+    const other = subs && Object.keys(subs.config).find((a) => a !== id && !commandProblem(a, subs.config[a]));
+    const example = model ? `${id}/<a model it offers>` : other;
+    let hint = "";
+    if (subs && !signal?.aborted && mapped.length) hint = `; fix ${mapped.map((k) => `"${k}"`).join(", ")} in ${subs.file}`;
+    else if (subs && !signal?.aborted && unmapped.length && example)
+      hint = `; or ${substitutionHint(subs.file, unmapped[0], example)}${unmapped.length > 1 ? `, and likewise ${unmapped.slice(1).map((k) => `"${k}"`).join(", ")}` : ""}`;
+    return new Error(`checking ${id} before the run: ${why}${hint}; the run was not started`);
+  };
   for (const id of new Set(Object.values(models).map((m) => m.agent))) {
     const missing = commandProblem(id, agents[id]);
     if (missing) throw fail(id, missing);
@@ -198,7 +239,7 @@ export async function checkModels(agents: AgentConfig, models: Record<string, Re
     try {
       await probe({ id, ...agents[id], model }, signal, timeoutMs, () => {});
     } catch (e) {
-      throw fail(id, (e as Error).message);
+      throw fail(id, (e as Error).message, isModelMisfit(e) ? model : undefined);
     }
   }
 }
@@ -296,21 +337,37 @@ export async function detectAgents(config: AgentConfig, signal?: AbortSignal, ti
   return Object.fromEntries(await Promise.all(Object.entries(config).map(async ([id, entry]) => [id, await detect(id, entry)] as const)));
 }
 
-/** The agent a step's selection runs on, as `start` resolves it, with the model it asks for. */
-const pickAgent = (config: AgentConfig, sel: ModelSelection | undefined, pick: Pick) =>
-  pick.agent ? { id: pick.agent, model: pick.model } : sel ? { id: agentOf(config, sel.instanceId), model: sel.model } : undefined;
-
 /** The agents the flows' steps run on, subflows included, so detection starts only those. */
-export const agentsNamed = (flowIds: Iterable<string>, library: Map<string, Flow>, config: AgentConfig, pick: Pick = {}) =>
-  new Set([...flowIds].flatMap((f) => opening(f, library).map((a) => pickAgent(config, a.sel, pick)?.id)).filter((id) => id !== undefined));
+export const agentsNamed = (flowIds: Iterable<string>, library: Map<string, Flow>, config: AgentConfig, pick: Pick = {}, subs: Substitutions = {}) =>
+  new Set([...flowIds].flatMap((f) => opening(f, library).map((a) => resolveOne(config, a.sel, pick, subs)?.agent)).filter((id) => id !== undefined));
+
+/**
+ * Detection for `check --runner`: the agents the flows name, and, when a step resolves to no agent or to one that
+ * cannot run here, every other agent in the config too, so readiness can name one to map that step to, as start does.
+ */
+export async function detectForCheck(flowIds: string[], library: Map<string, Flow>, config: AgentConfig, pick: Pick, subs: Substitutions, signal?: AbortSignal) {
+  const named = agentsNamed(flowIds, library, config, pick, subs);
+  const only = (ids: Iterable<string>) => Object.fromEntries([...ids].filter((id) => Object.hasOwn(config, id)).map((id) => [id, config[id]]));
+  const detected = await detectAgents(only(named), signal);
+  const unresolved = !pick.agent && flowIds.some((f) => opening(f, library).some((a) => a.sel && !resolveOne(config, a.sel, pick, subs)));
+  if (!unresolved && Object.values(detected).every((d) => !d.problem)) return detected;
+  return { ...detected, ...(await detectAgents(only(Object.keys(config).filter((id) => !named.has(id))), signal)) };
+}
+
+/** Keys of the store that no step of any flow in the library uses, such as a typo. */
+export const unusedSubstitutions = (library: Map<string, Flow>, subs: Substitutions) => {
+  const used = new Set([...library.keys()].flatMap((f) => agentNodes(f, library).map((a) => modelKey(a.sel))));
+  return Object.keys(subs).filter((k) => !used.has(k));
+};
 
 /**
  * Runner readiness, the counterpart of T3's checkModels (src/model/models.ts): each step the run would start, subflows
- * included, against what detection found for the agent it resolves to (through `pick` as `start` does), and each
- * approval-required step against the asking mode that agent offers. `runtimeMode` is the per-user default.
+ * included, against what detection found for the agent it resolves to (through `pick` and the substitutions as `start`
+ * does), and each approval-required step against the asking mode that agent offers. `runtimeMode` is the per-user default.
+ * A step whose agent is missing or cannot run here, or whose model it does not offer, is a warning that names the
+ * substitution to add (decision 6); with `--agent`, or once a substitution maps it, the same problem is an error.
  * A path in a subflow is prefixed with its flow id.
  */
-// shortcut: a missing agent or model is an error, not the warning decision 6 asks for, since start refuses such a run (a T3 slug such as claude-opus-5-5 where Claude offers opus, too); make them warnings once #38 asks what to run those steps on.
 export function checkRunner(
   flowId: string,
   library: Map<string, Flow>,
@@ -318,6 +375,7 @@ export function checkRunner(
   detected: Record<string, Detection>,
   runtimeMode: RuntimeMode = "full-access",
   pick: Pick = {},
+  subs: SubstitutionStore = NO_SUBSTITUTIONS,
 ): { errors: Issue[]; warnings: Issue[] } {
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
@@ -332,29 +390,53 @@ export function checkRunner(
     list.push(issue);
   };
   const agents = Object.keys(config).join(", ");
+  /** An example target: a detected agent other than `not`, with a model it offers; undefined when none can run here. */
+  const example = (not?: string) => {
+    const id = Object.keys(config).find((a) => a !== not && detected[a] && !detected[a].problem);
+    const model = id && detected[id].models?.find((v) => v !== "default");
+    return model ? `${id}/${model}` : id;
+  };
   for (const { flowId: owner, node, sel } of opening(flowId, library)) {
     const callee = library.get(owner)!;
     const at = (path: string) => (owner === flowId ? path : `${owner}: ${path}`);
     const i = callee.nodes.indexOf(node);
     const path = at(pick.agent ? `nodes[${i}]` : node.model ? `nodes[${i}].model` : "model");
-    const resolved = pickAgent(config, sel, pick);
-    if (!resolved) {
+    if (!pick.agent && !sel) {
       push(errors, { code: "no_model", path: at(`nodes[${i}]`), message: `Step "${node.id}" names no model, so it runs on no agent. Give the flow a model, or start with --agent.` });
       continue;
     }
-    const { id, model } = resolved;
-    if (!id) {
-      push(errors, { code: "agent_unknown", path, message: `No agent in the agent config (${agents}) answers to "${sel!.instanceId}". Add one to agents.json with that alias, or start with --agent.` });
+    const key = modelKey(sel);
+    const resolved = resolveOne(config, sel, pick, subs.map);
+    const mapped = resolved?.by === "substitution";
+    /** A problem a substitution to `target` can solve is a warning while nothing maps the step; an error with no target, or once mapped. */
+    const problem = (code: string, why: string, target: string | undefined) =>
+      mapped || pick.agent || !target
+        ? push(errors, { code, path, message: mapped ? `${why} (${subs.file} maps "${key}" to ${targetText(resolved!)}).` : `${why}.` })
+        : push(warnings, {
+            code: "needs_substitution",
+            path,
+            message: `${why}, so the run needs a substitution: ${substitutionHint(subs.file, key, target)}.${(node.runtimeMode ?? runtimeMode) === "approval-required" ? " The asking mode for approval-required is checked on the agent it maps to, once mapped." : ""}`,
+          });
+    if (!resolved) {
+      problem("agent_unknown", `No agent in the agent config (${agents}) answers to "${sel!.instanceId}"`, example());
+      continue;
+    }
+    const { agent: id, model } = resolved;
+    if (mapped) push(warnings, { code: "substituted", path, message: `Runs on ${targetText(resolved)} instead of "${key}", as ${subs.file} maps it.` });
+    if (!Object.hasOwn(config, id)) {
+      push(errors, { code: "agent_unknown", path, message: `${subs.file} maps "${key}" to ${targetText(resolved)}, but the agent config (${agents}) has no ${id}.` });
       continue;
     }
     const found = detected[id];
     if (!found || found.problem) {
-      push(errors, { code: "agent_unavailable", path, message: `${id} cannot run here: ${found?.problem ?? "it was not detected"}.` });
+      problem("agent_unavailable", `${id} cannot run here: ${found?.problem ?? "it was not detected"}`, example(id));
       continue;
     }
     if (model !== undefined && found.models && !found.models.includes(model)) {
       const other = found.models.find((v) => v !== "default") ?? found.models[0];
-      push(errors, { code: "unknown_model", path, message: `${id} does not offer model "${model}". It offers: ${found.models.join(", ") || "none"}.${other ? ` Start with --agent ${id} --model ${other} to run every step on it.` : ""}` });
+      if (mapped || pick.agent)
+        push(errors, { code: "unknown_model", path, message: `${id} does not offer model "${model}". It offers: ${found.models.join(", ") || "none"}.${mapped ? ` Fix "${key}" in ${subs.file}.` : other ? ` Start with --agent ${id} --model ${other} to run every step on it.` : ""}` });
+      else problem("unknown_model", `${id} does not offer model "${model}" (it offers ${found.models.join(", ") || "none"})`, other && `${id}/${other}`);
     } else if (model !== undefined && !found.models && config[id].modelArg)
       push(warnings, { code: "model_unlisted", path, message: `${id} lists no models over ACP and takes its model through ${config[id].modelArg}, so "${model}" was not checked.` });
     else if (model !== undefined && !found.models)

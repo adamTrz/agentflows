@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { AgentNode, Flow } from "../src/model/flow.ts";
+import { loadSubstitutions, mapOptions, parseTarget, substitutionsFile } from "../src/runner/substitutions.ts";
 import { CLAUDE_ACP, DEFAULT_AGENTS, agentOf, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
@@ -25,8 +26,15 @@ const oneStep = (project: string, brief: string, model = { instanceId: "fakeInst
 });
 
 /** Runner readiness of one flow, alone or with the subflows it runs. */
-const checkRunner = (flow: Flow, config: Parameters<typeof checkRunnerIn>[2], detected: Parameters<typeof checkRunnerIn>[3], mode?: Parameters<typeof checkRunnerIn>[4], pick = {}, more: Flow[] = []) =>
-  checkRunnerIn(flow.id, new Map([flow, ...more].map((f) => [f.id, f])), config, detected, mode, pick);
+const checkRunner = (
+  flow: Flow,
+  config: Parameters<typeof checkRunnerIn>[2],
+  detected: Parameters<typeof checkRunnerIn>[3],
+  mode?: Parameters<typeof checkRunnerIn>[4],
+  pick = {},
+  more: Flow[] = [],
+  subs?: Parameters<typeof checkRunnerIn>[6],
+) => checkRunnerIn(flow.id, new Map([flow, ...more].map((f) => [f.id, f])), config, detected, mode, pick, subs);
 
 /** A data folder with the one-step flow, and a fake agent in agents.json following `sessions`. */
 function setup(sessions: SessionScript[], more: Partial<Scenario> = {}, entry: Record<string, unknown> = {}) {
@@ -92,7 +100,10 @@ test("each step's model resolves through ids and aliases, --agent puts every ste
   const lib = flow({ instanceId: "claudeAgent", model: "opus" });
   assert.deepEqual(resolveModels("one", lib, DEFAULT_AGENTS, {}), { "claudeAgent/opus": { agent: "claude", model: "opus" }, "acpRegistry_github_copilot/gpt": { agent: "copilot", model: "gpt" } });
   assert.deepEqual(resolveModels("one", lib, DEFAULT_AGENTS, { agent: "claude", model: "haiku" }), { "claudeAgent/opus": { agent: "claude", model: "haiku" }, "acpRegistry_github_copilot/gpt": { agent: "claude", model: "haiku" } });
-  assert.throws(() => resolveModels("one", lib, limitAgents(DEFAULT_AGENTS, ["claude"]), {}), /a step uses "acpRegistry_github_copilot", which no agent in the config \(claude\) answers to/);
+  assert.throws(
+    () => resolveModels("one", lib, limitAgents(DEFAULT_AGENTS, ["claude"]), {}),
+    /a step uses "acpRegistry_github_copilot\/gpt", and no agent in the config \(claude\) answers to "acpRegistry_github_copilot"; map it in substitutions\.json, for example {2}\{ "acpRegistry_github_copilot\/gpt": "claude" \}, or pick one with --agent/,
+  );
   assert.throws(() => resolveModels("one", lib, DEFAULT_AGENTS, { model: "haiku" }), /--model needs --agent/);
   assert.throws(() => resolveModels("one", lib, limitAgents(DEFAULT_AGENTS, ["claude"]), { agent: "copilot" }), /--agent copilot is not in the agent config \(claude\)/);
   assert.deepEqual(resolveModels("one", flow(undefined), DEFAULT_AGENTS, { agent: "copilot" }), { default: { agent: "copilot" }, "acpRegistry_github_copilot/gpt": { agent: "copilot" } });
@@ -162,10 +173,206 @@ test("--agents limits the agent config: a step whose agent is left out stops the
   try {
     const out = await cli(["start", "one", "--agents", "claude", "--run-id", "r"], s.data, s.dir);
     assert.equal(out.code, 1);
-    assert.match(out.out, /one: a step uses "fakeInstance", which no agent in the config \(claude\) answers to; pick one with --agent/);
+    assert.match(out.out, /one: a step uses "fakeInstance\/m2", and no agent in the config \(claude\) answers to "fakeInstance"; map it in \S+substitutions\.json, for example {2}\{ "fakeInstance\/m2": "claude" \}, or pick one with --agent/);
     assert.ok(!existsSync(s.runDir));
     assert.match((await cli(["start", "one", "--agents", "fake,codex"], s.data, s.dir)).out, /no agent codex in the agent config/);
     assert.match((await cli(["start", "one", "--agents", ""], s.data, s.dir)).out, /--agents needs at least one agent id/);
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("substitutions map a step's flow model to another agent and model, --agent wins over them, and a mapping to an agent left out stops the start", () => {
+  const lib = new Map([["one", { ...oneStep("/p", "x"), nodes: [{ id: "a", kind: "agent", name: "a", prompt: "x", exits: [], model: { instanceId: "acpRegistry_github_copilot", model: "gpt" } }, { id: "b", kind: "agent", name: "b", prompt: "y", exits: [], model: { instanceId: "claudeAgent", model: "claude-opus-5-5" } }] } as Flow]]);
+  const claudeOnly = limitAgents(DEFAULT_AGENTS, ["claude"]);
+  const subs = { file: "/data/substitutions.json", map: { "acpRegistry_github_copilot/gpt": { agent: "claude", model: "opus" }, "claudeAgent/claude-opus-5-5": { agent: "claude" } } };
+  assert.deepEqual(resolveModels("one", lib, claudeOnly, {}, subs), {
+    "acpRegistry_github_copilot/gpt": { agent: "claude", model: "opus", by: "substitution" },
+    "claudeAgent/claude-opus-5-5": { agent: "claude", by: "substitution" },
+  });
+  assert.deepEqual(resolveModels("one", lib, claudeOnly, { agent: "claude", model: "haiku" }, subs)["acpRegistry_github_copilot/gpt"], { agent: "claude", model: "haiku" });
+  // A node continuing another resolves its own model best-effort, through the store too.
+  const continuing = new Map([["one", { ...lib.get("one")!, nodes: [...lib.get("one")!.nodes, { id: "c", kind: "agent", name: "c", prompt: "z", exits: [], continueThreadOf: "a", model: { instanceId: "acpRegistry_github_copilot", model: "other" } }] } as Flow]]);
+  const withOther = { ...subs, map: { ...subs.map, "acpRegistry_github_copilot/other": { agent: "claude", model: "haiku" } } };
+  assert.deepEqual(resolveModels("one", continuing, claudeOnly, {}, withOther)["acpRegistry_github_copilot/other"], { agent: "claude", model: "haiku", by: "substitution" });
+  assert.equal(resolveModels("one", continuing, claudeOnly, {}, subs)["acpRegistry_github_copilot/other"], undefined);
+  assert.throws(
+    () => resolveModels("one", lib, claudeOnly, {}, { ...subs, map: { ...subs.map, "acpRegistry_github_copilot/gpt": { agent: "copilot" } } }),
+    /\/data\/substitutions\.json maps "acpRegistry_github_copilot\/gpt" to copilot, but the agent config has no copilot \(it has claude\)/,
+  );
+});
+
+test("the substitution store is a hand-editable map of flow models to agent and model, and a broken entry names the file", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-subs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = substitutionsFile(dir);
+  assert.deepEqual(loadSubstitutions(file), {});
+  writeFileSync(file, JSON.stringify({ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus", "claudeAgent/claude-opus-5-5": "claude", "x/y": "a/b/c" }));
+  assert.deepEqual(loadSubstitutions(file), { "acpRegistry_github_copilot/gpt-6.1-terra": { agent: "claude", model: "opus" }, "claudeAgent/claude-opus-5-5": { agent: "claude" }, "x/y": { agent: "a", model: "b/c" } });
+  writeFileSync(file, JSON.stringify({ copilot: "claude" }));
+  assert.throws(() => loadSubstitutions(file), /substitutions\.json: "copilot" must be a flow's <instanceId>\/<model>/);
+  writeFileSync(file, JSON.stringify({ "a/b": 3 }));
+  assert.throws(() => loadSubstitutions(file), /substitutions\.json: "a\/b" must map to "<agent>" or "<agent>\/<model>"/);
+  writeFileSync(file, "[");
+  assert.throws(() => loadSubstitutions(file), /substitutions\.json: /);
+});
+
+test("options map by meaning onto the session's: effort and reasoning_effort are one, and one the target lacks is dropped with the reason", () => {
+  const offered = [{ id: "effort", values: ["low", "high"] }, { id: "mode", values: ["auto"] }];
+  assert.deepEqual(mapOptions([{ id: "reasoning_effort", value: "high" }, { id: "thinking", value: true }], offered, "claude"), {
+    set: [{ id: "effort", value: "high", from: "reasoning_effort" }],
+    dropped: [{ id: "thinking", value: "true", why: "claude offers no thinking option" }],
+  });
+  assert.deepEqual(mapOptions([{ id: "effort", value: "max" }], offered, "claude").dropped, [{ id: "effort", value: "max", why: "claude offers effort low, high, not max" }]);
+  assert.deepEqual(mapOptions([{ id: "effort", value: "low" }], [{ id: "reasoning_effort", values: ["low"] }], "copilot").set, [{ id: "reasoning_effort", value: "low", from: "effort" }]);
+  assert.deepEqual(mapOptions(undefined, offered, "claude"), { set: [], dropped: [] });
+  // Both names in one flow set the option once; the runner's own options and an option with no listed values are never set.
+  assert.deepEqual(mapOptions([{ id: "effort", value: "low" }, { id: "reasoning_effort", value: "high" }], offered, "claude"), {
+    set: [{ id: "effort", value: "low" }],
+    dropped: [{ id: "reasoning_effort", value: "high", why: "effort is already set to low from effort" }],
+  });
+  assert.deepEqual(mapOptions([{ id: "mode", value: "auto" }], offered, "claude", new Set(["mode"])).dropped, [{ id: "mode", value: "auto", why: "the runner sets mode itself, so a flow option cannot" }]);
+  assert.deepEqual(mapOptions([{ id: "thinking", value: true }], [{ id: "thinking", values: [] }], "claude").dropped, [
+    { id: "thinking", value: "true", why: "claude's thinking lists no values to choose from, so true cannot be set" },
+  ]);
+});
+
+test("two-axis-review runs with the agent config limited to claude: each agent step journals its substitution, dropped options and the model that ran", async () => {
+  const flow = shared.flows!["two-axis-review"];
+  const dir = mkdtempSync(join(tmpdir(), "flows-subs-"));
+  const data = join(dir, "data");
+  const project = join(dir, "project");
+  mkdirSync(join(data, "flows"), { recursive: true });
+  mkdirSync(project);
+  const log = join(dir, "log.jsonl");
+  const scenario = join(dir, "scenario.json");
+  writeFileSync(scenario, JSON.stringify({ log, models: ["default", "opus", "haiku"], sessions: flow.sessions } satisfies Scenario));
+  writeFileSync(join(data, "agents.json"), JSON.stringify({ claude: { command: [process.execPath, FAKE, scenario] } }));
+  const pids = () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : []));
+  const input = Object.entries({ project, ...flow.input }).flatMap(([k, v]) => ["--input", `${k}=${v}`]);
+  try {
+    const unmapped = await cli(["check", "two-axis-review", "--runner", "--agents", "claude"], data, dir);
+    assert.equal(unmapped.code, 0, unmapped.out);
+    assert.match(unmapped.out, /warning runner needs_substitution at model: No agent in the agent config \(claude\) answers to "acpRegistry_github_copilot", so the run needs a substitution: map it in \S+substitutions\.json, for example {2}\{ "acpRegistry_github_copilot\/gpt-6\.1-terra": "claude\/opus" \}/);
+    assert.match(unmapped.out, /warning runner needs_substitution at nodes\[2\]\.model: claude does not offer model "claude-opus-5-5" \(it offers default, opus, haiku\), so the run needs a substitution: map it in \S+, for example {2}\{ "claudeAgent\/claude-opus-5-5": "claude\/opus" \}/);
+    const refused = await cli(["start", "two-axis-review", "--agents", "claude", "--run-id", "r0", ...input], data, dir);
+    assert.equal(refused.code, 1);
+    assert.match(refused.out, /a step uses "acpRegistry_github_copilot\/gpt-6\.1-terra", and no agent in the config \(claude\) answers to "acpRegistry_github_copilot"; map it in/);
+    assert.ok(!existsSync(join(data, "runs", "r0")));
+
+    writeFileSync(substitutionsFile(data), JSON.stringify({ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus", "claudeAgent/claude-opus-5-5": "claude/opus", "claudeAgent/claude-opsu-5-5": "claude" }));
+    const mapped = await cli(["check", "two-axis-review", "--runner", "--agents", "claude"], data, dir);
+    assert.equal(mapped.code, 0, mapped.out);
+    assert.match(mapped.out, /warning runner substitution_unused: "claudeAgent\/claude-opsu-5-5" in \S+substitutions\.json matches no step of any flow here; check it for a typo\./);
+    assert.doesNotMatch(mapped.out, /needs_substitution/);
+    assert.match(mapped.out, /warning runner substituted at model: Runs on claude\/opus instead of "acpRegistry_github_copilot\/gpt-6\.1-terra", as \S+substitutions\.json maps it\./);
+
+    const out = await cli(["start", "two-axis-review", "--agents", "claude", "--run-id", "r", ...input], data, dir);
+    assert.equal(out.code, 0, out.out);
+    assert.match(out.out, /^substituted: acpRegistry_github_copilot\/gpt-6\.1-terra -> claude\/opus \(\S+substitutions\.json\)$/m);
+    assert.match(out.out, /^substituted: claudeAgent\/claude-opus-5-5 -> claude\/opus \(\S+substitutions\.json\)$/m);
+    const runDir = join(data, "runs", "r");
+    assert.deepEqual(JSON.parse(readFileSync(join(runDir, "start.json"), "utf8")).models, {
+      "acpRegistry_github_copilot/gpt-6.1-terra": { agent: "claude", model: "opus", by: "substitution" },
+      "claudeAgent/claude-opus-5-5": { agent: "claude", model: "opus", by: "substitution" },
+    });
+    const detail = readRun(runDir)!;
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.equal((detail.run.result as { ending: string }).ending, flow.ending);
+    const steps = detail.steps.filter((x) => x.kind === "agent");
+    assert.deepEqual(steps.map((x) => x.name.replace(/@\d+$/, "")).sort(), flow.sessions.map((x) => x.name).sort());
+    const journal = readLines(join(runDir, "log.jsonl"));
+    for (const step of steps) {
+      const copilot = ["standards", "spec"].includes(step.name.replace(/@\d+$/, ""));
+      const from = copilot ? "acpRegistry_github_copilot/gpt-6.1-terra" : "claudeAgent/claude-opus-5-5";
+      const ran = journal.findLast((e) => e.event === "step_updated" && e.step === step.name && e.set.ran)?.set.ran;
+      assert.deepEqual(
+        ran,
+        {
+          agent: "claude",
+          requested: "opus",
+          via: "session model option",
+          reported: "opus",
+          substitution: { from, to: "claude/opus" },
+          ...(copilot ? { dropped: [{ id: "reasoning_effort", value: "high", why: "claude offers no effort or reasoning_effort option" }] } : {}),
+        },
+        step.name,
+      );
+      assert.deepEqual(step.ran, ran, `${step.name} in run.json`);
+    }
+    await noneLeft(pids());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a mapped option is set on the session and journaled, and a step on the agent's default model journals the model it reports", async () => {
+  const s = setup([SUBMIT], { options: { effort: ["low", "high"] } });
+  try {
+    const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+    flow.nodes[0].model.options = [{ id: "reasoning_effort", value: "high" }];
+    writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+    const out = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
+    assert.equal(out.code, 0, out.out);
+    assert.deepEqual(s.lines().filter((l) => "effort" in l), [{ effort: "high" }]);
+    assert.deepEqual(readRun(s.runDir)!.steps[0].ran, { agent: "fake", requested: "m2", via: "session model option", reported: "m2", options: [{ id: "effort", value: "high", from: "reasoning_effort" }] });
+    const plain = await cli(["start", "one", "--agent", "fake", "--run-id", "r2"], s.data, s.dir);
+    assert.equal(plain.code, 0, plain.out);
+    const ran = readRun(join(s.data, "runs", "r2"))!.steps[0].ran;
+    assert.deepEqual(ran, { agent: "fake", requested: null, via: "the agent's default", reported: "m1", options: [{ id: "effort", value: "high", from: "reasoning_effort" }] });
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("a flow that names only a missing agent gets the substitution warning in check and the same hint at start, naming an agent that can run here", async () => {
+  const s = setup([SUBMIT]);
+  try {
+    const fake = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8")).fake;
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ fake, copilot: { command: [join(s.dir, "no-copilot"), "--acp"] } }));
+    const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+    flow.nodes[0].model = { instanceId: "acpRegistry_github_copilot", model: "gpt" };
+    writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+    const check = await cli(["check", "one", "--runner", "--agents", "fake,copilot"], s.data, s.dir);
+    assert.equal(check.code, 0, check.out);
+    assert.match(check.out, /warning runner needs_substitution at nodes\[0\]\.model: copilot cannot run here: .*no-copilot does not exist.*, so the run needs a substitution: map it in \S+, for example {2}\{ "acpRegistry_github_copilot\/gpt": "fake\/m1" \}\./);
+    const start = await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir);
+    assert.equal(start.code, 1);
+    assert.match(start.out, /checking copilot before the run: .*no-copilot does not exist.*; or map it in \S+substitutions\.json, for example {2}\{ "acpRegistry_github_copilot\/gpt": "fake" \}; the run was not started/);
+    // With no other agent that can run here, start gives no example that would fail the same way.
+    const alone = await cli(["start", "one", "--agents", "copilot", "--run-id", "r"], s.data, s.dir);
+    assert.doesNotMatch(alone.out, /map it in/);
+    // A mapping whose model the agent does not offer names the line to fix.
+    writeFileSync(substitutionsFile(s.data), JSON.stringify({ "acpRegistry_github_copilot/gpt": "fake/m9" }));
+    const wrong = await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir);
+    assert.match(wrong.out, /checking fake before the run: fake does not offer model m9; .*; fix "acpRegistry_github_copilot\/gpt" in \S+substitutions\.json; the run was not started/);
+    // A broken store stops a run that needs it, and leaves --agent working.
+    writeFileSync(substitutionsFile(s.data), "{");
+    assert.match((await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir)).out, /substitutions\.json: .*; it holds an object such as/);
+    const picked = await cli(["check", "one", "--runner", "--agent", "fake"], s.data, s.dir);
+    assert.equal(picked.code, 0, picked.out);
+    assert.ok(!existsSync(s.runDir));
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("on approval-required a flow option naming the mode option is dropped, so the step still asks", async () => {
+  const s = setup([SUBMIT], {}, { modes: FAKE_MODES });
+  try {
+    const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+    flow.nodes[0].runtimeMode = "approval-required";
+    flow.nodes[0].model.options = [{ id: "mode", value: "auto" }];
+    writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+    const out = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
+    assert.equal(out.code, 0, out.out);
+    assert.deepEqual(s.lines().filter((l) => "mode" in l), [{ mode: "ask" }]);
+    assert.deepEqual(readRun(s.runDir)!.steps[0].ran?.dropped, [{ id: "mode", value: "auto", why: "the runner sets mode itself, so a flow option cannot" }]);
+    const transcript = readLines(join(s.runDir, "steps", "a.jsonl"));
+    assert.equal(transcript.find((l) => l.kind === "mode").agentMode.mode, "ask");
+    await noneLeft(s.pids());
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }
@@ -349,8 +556,27 @@ test("detection records the models and options an agent offers, and runner readi
     });
     const flow = (model: string) => oneStep(s.dir, "Do it.", { instanceId: "fakeInstance", model });
     assert.deepEqual(checkRunner(flow("m2"), config, detected), { errors: [], warnings: [] });
-    assert.deepEqual(checkRunner(flow("m3"), config, detected).errors, [
-      { code: "unknown_model", path: "nodes[0].model", message: `fake does not offer model "m3". It offers: m1, m2. Start with --agent fake --model m1 to run every step on it.` },
+    // A model the agent does not offer is a warning that names the substitution to add (decision 6), an error once mapped.
+    assert.deepEqual(checkRunner(flow("m3"), config, detected), {
+      errors: [],
+      warnings: [
+        {
+          code: "needs_substitution",
+          path: "nodes[0].model",
+          message: `fake does not offer model "m3" (it offers m1, m2), so the run needs a substitution: map it in substitutions.json, for example  { "fakeInstance/m3": "fake/m1" }.`,
+        },
+      ],
+    });
+    const subs = (to: Record<string, string>) => ({ file: "s.json", map: Object.fromEntries(Object.entries(to).map(([k, v]) => [k, parseTarget(v)])) });
+    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "fake/m2" })), {
+      errors: [],
+      warnings: [{ code: "substituted", path: "nodes[0].model", message: `Runs on fake/m2 instead of "fakeInstance/m3", as s.json maps it.` }],
+    });
+    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "fake/m9" })).errors, [
+      { code: "unknown_model", path: "nodes[0].model", message: `fake does not offer model "m9". It offers: m1, m2. Fix "fakeInstance/m3" in s.json.` },
+    ]);
+    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "gone" })).errors.map((i) => i.message), [
+      `s.json maps "fakeInstance/m3" to gone, but the agent config (fake) has no gone.`,
     ]);
     // --agent and --model resolve as start does: every step on that agent, with that model.
     assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake", model: "m2" }).errors, []);
@@ -365,16 +591,18 @@ test("detection records the models and options an agent offers, and runner readi
       nodes: [{ id: "sub", kind: "subflow", name: "sub", flow: "child" }, { id: "end", kind: "end", name: "end" }],
       edges: [{ from: "sub", exit: "done", to: "end" }],
     };
-    assert.deepEqual(checkRunner(parent, config, detected, undefined, {}, [child]).errors.map((i) => [i.code, i.path]), [["agent_unknown", "child: nodes[0].model"]]);
+    assert.deepEqual(checkRunner(parent, config, detected, undefined, {}, [child]).warnings.map((i) => [i.code, i.path]), [["needs_substitution", "child: nodes[0].model"]]);
     const continued = flow("m2");
     continued.nodes.splice(1, 0, { id: "b", kind: "agent", name: "b", prompt: "More.", continueThreadOf: "a", exits: [{ id: "done", name: "Done" }] });
     continued.edges = [{ from: "a", exit: "done", to: "b" }, { from: "b", exit: "done", to: "end" }];
     assert.deepEqual(checkRunner(continued, config, detected), { errors: [], warnings: [] });
     const { model: _, ...a } = flow("m2").nodes[0] as AgentNode;
     const loop: Flow = { ...flow("m2"), model: { instanceId: "fakeInstance", model: "m3" }, nodes: [{ ...a, continueThreadOf: "a" }, flow("m2").nodes[1]] };
-    assert.deepEqual(checkRunner(loop, config, detected).errors.map((i) => [i.code, i.path]), [["unknown_model", "model"]]);
+    assert.deepEqual(checkRunner(loop, config, detected).warnings.map((i) => [i.code, i.path]), [["needs_substitution", "model"]]);
     const other = oneStep(s.dir, "Do it.", { instanceId: "elsewhere", model: "m2" });
-    assert.deepEqual(checkRunner(other, config, detected).errors.map((i) => i.code), ["agent_unknown"]);
+    assert.match(checkRunner(other, config, detected).warnings[0].message, /^No agent in the agent config \(fake\) answers to "elsewhere", so the run needs a substitution: .*"elsewhere\/m2": "fake\/m1"/);
+    // With no agent that can run here, there is nothing to map to.
+    assert.deepEqual(checkRunner(other, config, { fake: { problem: "gone" } }).errors.map((i) => i.code), ["agent_unknown"]);
     // approval-required, as the per-user default or set on the step, needs the asking mode the agent offers.
     assert.deepEqual(checkRunner(flow("m2"), config, detected, "approval-required").errors, []);
     assert.deepEqual(checkRunner(flow("m2"), { fake }, detected, "approval-required").errors.map((i) => [i.code, i.path]), [["no_asking_mode", "nodes[0]"]]);
@@ -400,8 +628,13 @@ test("detection records the models and options an agent offers, and runner readi
     s.agents({});
     writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ log: s.log, models: ["m1"], sessions: [SUBMIT] }));
     const bad = await cli(["check", "one", "--runner"], s.data, s.dir);
-    assert.equal(bad.code, 1, bad.out);
-    assert.match(bad.out, /NOT READY one v1 .*\n {2}runner unknown_model at nodes\[0\]\.model: fake does not offer model "m2"\. It offers: m1\. Start with --agent fake --model m1/);
+    assert.equal(bad.code, 0, bad.out);
+    assert.match(bad.out, /warning runner needs_substitution at nodes\[0\]\.model: fake does not offer model "m2" \(it offers m1\), so the run needs a substitution/);
+    writeFileSync(substitutionsFile(s.data), JSON.stringify({ "fakeInstance/m2": "fake/m9" }));
+    const wrong = await cli(["check", "one", "--runner"], s.data, s.dir);
+    assert.equal(wrong.code, 1, wrong.out);
+    assert.match(wrong.out, /NOT READY one v1 .*\n {2}runner unknown_model at nodes\[0\]\.model: fake does not offer model "m9"\. It offers: m1\. Fix "fakeInstance\/m2" in \S+substitutions\.json\./);
+    rmSync(substitutionsFile(s.data));
     const picked = await cli(["check", "one", "--runner", "--agent", "fake", "--model", "m1"], s.data, s.dir);
     assert.equal(picked.code, 0, picked.out);
     const listed = await cli(["agents", "--agents", "fake"], s.data, s.dir);
@@ -435,7 +668,7 @@ test("a missing claude-agent-acp names the tested version and the install comman
     assert.match(listed.out, new RegExp(`^missing claude: ${esc(hint)}$`, "m"));
     const start = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
     assert.equal(start.code, 1);
-    assert.match(start.out, new RegExp(`checking claude before the run: ${esc(hint)}; the run was not started`));
+    assert.match(start.out, new RegExp(`checking claude before the run: ${esc(hint)}(; or map it in \\S+substitutions\\.json, for example  \\{ "claudeAgent/opus": "copilot" \\})?; the run was not started`));
     assert.ok(!existsSync(s.runDir));
     // Another agent's missing command names agents.json instead.
     writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: [join(empty, "copilot"), "--acp"] } }));

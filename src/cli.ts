@@ -8,9 +8,10 @@ import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
-import { agentsFile, agentsNamed, checkPick, checkRunner, detectAgents, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
+import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
+import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, startAgents, unusedSubstitutions } from "./runner/agents.ts";
 import { modelOption } from "./runner/acp.ts";
-import { requestCancel } from "./runner/runner.ts";
+import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
@@ -40,7 +41,8 @@ const USAGE = `agentflows <command>
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
                                   run a flow on real agents on the Flows runner and wait for it to end or
-                                  pause. Each step's model resolves through agents.json in the data folder
+                                  pause. Each step's model resolves through substitutions.json in the data
+                                  folder ({ "<instanceId>/<model>": "<agent>[/<model>]" }), then agents.json
                                   (defaults: claude, alias claudeAgent; copilot, alias acpRegistry_github_copilot);
                                   --agents limits that config, --agent runs every step on one agent
   run <run> [--runs dir]          run or resume a run on the Flows runner, on the backend its start.json
@@ -122,11 +124,13 @@ try {
         const config = agentConfig();
         const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
         checkPick(config, pick);
-        const named = agentsNamed(flows.map((f) => f.id), lib, config, pick);
-        const detected = await interruptible((signal) => detectAgents(Object.fromEntries(Object.entries(config).filter(([id]) => named.has(id))), signal));
+        // --agent bypasses the store, so it still works while the file is broken.
+        const subs = pick.agent ? NO_SUBSTITUTIONS : substitutionStore(home().dir);
+        for (const key of unusedSubstitutions(lib, subs.map)) console.log(`warning runner substitution_unused: "${key}" in ${subs.file} matches no step of any flow here; check it for a typo.`);
+        const detected = await interruptible((signal) => detectForCheck(flows.map((f) => f.id), lib, config, pick, subs.map, signal));
         const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
         runner = (flow) => {
-          const r = checkRunner(flow.id, lib, config, detected, runtimeModeOf(home()), pick);
+          const r = checkRunner(flow.id, lib, config, detected, runtimeModeOf(home()), pick, subs);
           return { errors: tag(r.errors), warnings: tag(r.warnings) };
         };
       }
@@ -210,6 +214,7 @@ try {
       const { runsDir } = home();
       const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
       const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
+      const subs = pick.agent ? NO_SUBSTITUTIONS : substitutionStore(home().dir);
       // A terminal Ctrl-C reaches neither the agents of the check before the run nor the detached runner, so it is passed on:
       // the check's signal aborts (its sessions close), then the runner is cancelled through cancel.json.
       const checking = new AbortController();
@@ -226,7 +231,8 @@ try {
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal);
+        child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
+        for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${subs.file})`);
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
         console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
         child.ref();

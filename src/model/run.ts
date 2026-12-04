@@ -46,6 +46,22 @@ export type RunStep = {
   resumeThread?: string;
   /** On the runner, where an agent step's session works and in which mode, so a step that continues it opens it the same way. */
   session?: { cwd: string; runtimeMode: RuntimeMode; model?: ModelSelection };
+  /** On the runner, what an agent step's latest session ran on: the agent, the model asked for and reported, any substitution and the options set or dropped. */
+  ran?: StepRan;
+};
+
+export type MappedOption = { id: string; value: string; from?: string };
+export type DroppedOption = { id: string; value: string; why: string };
+export type Substituted = { from: string; to: string };
+
+export type StepRan = {
+  agent: string;
+  requested: string | null;
+  via: string;
+  reported: string;
+  substitution?: Substituted;
+  options?: MappedOption[];
+  dropped?: DroppedOption[];
 };
 
 export type RunDetail = {

@@ -9,6 +9,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
 import { peer, RpcError, type Peer } from "./jsonrpc.ts";
+import type { MappedOption, StepRan } from "../model/run.ts";
+import { mapOptions } from "./substitutions.ts";
 
 const SUBMIT_MCP = fileURLToPath(new URL("./submit-mcp.ts", import.meta.url));
 const PROTOCOL_VERSION = 1;
@@ -21,10 +23,26 @@ export type ModeSetting = { option: string; value: string };
 
 /**
  * `model` is the step's resolved model: set through the command flag `modelArg` when the agent has one, else through the
- * session's model option. `modes` names, per runtime mode, the agent's own setting that goes with it; only
- * `approval-required` needs one, since the runner approves requests itself in the other modes.
+ * session's model option. `options` are the flow's model options, mapped by meaning onto the session's. `substitution`
+ * says which flow model this one stands in for. `modes` names, per runtime mode, the agent's own setting that goes with
+ * it; only `approval-required` needs one, since the runner approves requests itself in the other modes.
  */
-export type AcpAgent = { id: string; command: string[]; env?: Record<string, string>; cancelGrace?: number; model?: string; modelArg?: string; modes?: Record<string, ModeSetting> };
+export type AcpAgent = {
+  id: string;
+  command: string[];
+  env?: Record<string, string>;
+  cancelGrace?: number;
+  model?: string;
+  modelArg?: string;
+  options?: { id: string; value: string | boolean }[];
+  substitution?: StepRan["substitution"];
+  modes?: Record<string, ModeSetting>;
+};
+
+/** The transcript's "model" line: what a step asked for, what it ran on and how the flow's options landed. */
+export type ModelLine = { kind: "model" } & StepRan;
+
+export const NOT_REPORTED = "not reported by the agent";
 
 type PermissionOption = { optionId: string; name?: string; kind?: string };
 
@@ -75,30 +93,63 @@ export const modelOption = <T extends { id?: string; category?: string }>(option
 export const modelMisfit = (agent: string, model: string, offered: string[]) =>
   `${agent} does not offer model ${model}; it offers ${offered.join(", ")}. A run keeps the models it started with, so start a new run, for example with --agent ${agent} --model ${offered.find((v) => v !== "default") ?? offered[0]}`;
 
+const MISFIT = Symbol("model misfit");
+export const isModelMisfit = (e: unknown) => !!e && typeof e === "object" && MISFIT in e;
+
 /**
- * Sets the step's model and, for approval-required, the agent's asking mode, then journals what the agent reports.
+ * Sets the step's model, the flow's options mapped by meaning and, for approval-required, the agent's asking mode, then
+ * journals what the agent reports: one "model" line per session, a step on the agent's default model included.
  * A missing model option fails the step, except on a resumed session, which keeps the model its first process set.
+ * An option the session lacks, or one it refuses, is dropped and listed on that line.
  * approval-required fails closed: with no asking mode configured, or none the session offers, the step fails before its first prompt.
  */
-// shortcut: a flow's T3 model slug is sent as is, so one the agent does not offer fails (the shipped flows name claude-opus-5-5, Claude offers opus); `start` checks it before the run, #38 maps slugs.
 async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runtimeMode: string; onUpdate: (u: { kind: string } & Record<string, unknown>) => void }, sessionId: string, configOptions: unknown) {
   let options = optionsOf(configOptions);
+  let via = "the agent's default";
   if (agent.model) {
     const option = modelOption(options);
-    let via: string;
     if (agent.modelArg) via = `command flag ${agent.modelArg}`;
     else if (!option?.id && o.earlier) via = "kept from the resumed session";
     else if (!option?.id) throw new Error(`${agent.id} offers no model option, so model ${agent.model} cannot be set; give the agent a modelArg in agents.json`);
-    else if (!valuesOf(option).includes(agent.model)) throw new Error(modelMisfit(agent.id, agent.model, valuesOf(option)));
+    else if (!valuesOf(option).includes(agent.model)) throw Object.assign(new Error(modelMisfit(agent.id, agent.model, valuesOf(option))), { [MISFIT]: true });
     else {
       // An agent that reports no options back leaves the model unconfirmed, so the transcript says "not reported".
       options = (await setOption(rpc, sessionId, option, agent.model)) ?? options.filter((c) => c !== option);
       via = "session model option";
     }
-    // An agent that reports no model (Copilot) leaves only what was asked for.
-    const reported = modelOption(options)?.currentValue;
-    o.onUpdate({ kind: "model", agent: agent.id, requested: agent.model, via, reported: reported === undefined ? "not reported by the agent" : String(reported) });
   }
+  // After the model, since the options a session offers can depend on it.
+  // The model, mode and permission options are the runner's, so a flow option never undoes them, approval-required's asking mode least of all.
+  const reserved = new Set(
+    [modelOption(options)?.id, ...options.filter((c) => c.category === "mode" || c.category === "permissions").map((c) => c.id), ...Object.values(agent.modes ?? {}).map((m) => m.option)].filter(
+      (id): id is string => !!id,
+    ),
+  );
+  const { set, dropped } = mapOptions(agent.options, options.flatMap((c) => (c.id ? [{ id: c.id, values: valuesOf(c) }] : [])), agent.id, reserved);
+  const applied: MappedOption[] = [];
+  for (const m of set) {
+    try {
+      options = (await setOption(rpc, sessionId, options.find((c) => c.id === m.id)!, m.value)) ?? options;
+      applied.push(m);
+    } catch (e) {
+      // Only the agent's refusal drops the option; a session that died or was aborted fails the step with its own cause.
+      if (!(e instanceof RpcError)) throw e;
+      dropped.push({ id: m.from ?? m.id, value: m.value, why: `${agent.id} refused ${m.id}=${m.value}: ${e.message.slice(0, 200)}` });
+    }
+  }
+  // An agent that reports no model (Copilot) leaves only what was asked for.
+  const reported = modelOption(options)?.currentValue;
+  const line: ModelLine = {
+    kind: "model",
+    agent: agent.id,
+    requested: agent.model ?? null,
+    via,
+    reported: reported === undefined ? NOT_REPORTED : String(reported),
+    ...(agent.substitution ? { substitution: agent.substitution } : {}),
+    ...(applied.length ? { options: applied } : {}),
+    ...(dropped.length ? { dropped } : {}),
+  };
+  o.onUpdate(line);
   const asking = agent.modes?.[o.runtimeMode];
   if (o.runtimeMode === "approval-required") {
     if (!asking) throw new Error(`${agent.id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced; the step did not start`);
@@ -125,7 +176,6 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
     folders: true,
     ...(agent.cancelGrace !== undefined ? { cancelGrace: agent.cancelGrace } : {}),
     open: async (o, signal) => {
-      // shortcut: the model is the one the run resolved at start, without option mapping until #38.
       const { cwd } = o;
       // A crash resume or a continued step.
       const earlier = o.resume ?? o.continueThread;

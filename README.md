@@ -12,9 +12,9 @@ npm i -g agentflows-studio                    # or: npx agentflows-studio serve
 agentflows serve                              # http://127.0.0.1:4747
 ```
 
-To run flows on real agents without T3 (`agentflows start`), install the agents yourself: Claude Code through its ACP adapter, tested with version 0.113.0 (`npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`), and Copilot through `copilot --acp`, which is built in. `agents.json` in the data folder can override each agent's command. `agentflows agents` shows which ones are found here and the models and modes each offers; `agentflows check --runner` checks each step's model against them.
+To run flows on real agents without T3 (`agentflows start`), install the agents yourself: Claude Code through its ACP adapter, tested with version 0.113.0 (`npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`), and Copilot through `copilot --acp`, which is built in. `agents.json` in the data folder can override each agent's command. `agentflows agents` shows which ones are found here and the models and modes each offers; `agentflows check --runner` checks each step's model against them. A flow written for an agent or model you lack runs once `substitutions.json` in the data folder maps it, for example `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`: the key is the flow's `<instanceId>/<model>`, the value an agent and, optionally, its model. The map applies to every flow; `check --runner` names the line to add, and each step records the substitution, any options it dropped and the model that ran.
 
-Everything it writes (`config.json`, `flows/`, `runs/`, `agents.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root. Needs Node 26.
+Everything it writes (`config.json`, `flows/`, `runs/`, `agents.json`, `substitutions.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root. Needs Node 26.
 
 ## Use it in your repo
 
