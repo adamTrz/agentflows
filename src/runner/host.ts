@@ -8,7 +8,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
 import { isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
-import type { AskRequest, RunDetail, RunStep } from "../model/run.ts";
+import { QUEUED, type AskRequest, type RunDetail, type RunStep } from "../model/run.ts";
 import { worktreesRoot } from "../home.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
@@ -356,7 +356,7 @@ export function makeHost(registry: Definition[]) {
             const turnOf = continued ?? resumeId;
             const work = Effect.scoped(
               Effect.gen(function* () {
-                yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: "Queued" } }));
+                yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: QUEUED } }));
                 run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
                 // The clock starts once the step has a slot; correction prompts count against it.
                 const returns = options.returns;

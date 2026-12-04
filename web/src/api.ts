@@ -1,7 +1,8 @@
 import type { InvalidFlow } from "../../src/compiler/compile.ts";
 import type { Flow, FlowSource } from "../../src/model/flow.ts";
 import type { SaveTarget } from "./layers.ts";
-import type { PullRequest, RunSummary, RunView, Ticket } from "../../src/model/run.ts";
+import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
+import type { Transcript } from "../../src/server/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
 
 export type Usage = {
@@ -17,12 +18,14 @@ export type Usage = {
     status: string;
     startedAt: string;
     endedAt: string | null;
-    agents: { model: string | null; ms: number; context: number | null; window: number | null; turns: number; counted: number; inputTokens: number; outputTokens: number }[];
+    engine: RunEngine;
+    /** `cost` is only on runner runs, where the agent reports it (decision 10). */
+    agents: { model: string | null; ms: number; context: number | null; window: number | null; turns: number; counted: number; inputTokens: number; outputTokens: number; cost?: StepUsage["cost"] | null }[];
   }[];
 };
 export type Tracker = { kind: "none" | "azure" | "github"; url: string };
 export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
-export type Settings = { workflowsDir: string | null; t3: boolean; t3Detail: string; project: string | null; projectFile: string | null; projects: string[]; defaults: ProjectDefaults };
+export type Settings = { workflowsDir: string | null; t3: boolean; t3Cli: boolean; t3Detail: string; agents: string[]; agentsError: string | null; project: string | null; projectFile: string | null; projects: string[]; defaults: ProjectDefaults };
 export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; invalid: InvalidFlow[] };
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -43,12 +46,13 @@ export const api = {
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
-  start: (id: string, mode: "sim" | "t3", input: Record<string, string>, retryOf?: string) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, { mode, input, retryOf }),
+  start: (id: string, body: { mode: RunSource; input: Record<string, string>; retryOf?: string; agent?: string; model?: string }) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, body),
   runs: () => call<RunSummary[]>("GET", "/api/runs"),
   usage: () => call<Usage>("GET", "/api/usage"),
   run: (id: string) => call<RunView>("GET", `/api/runs/${encodeURIComponent(id)}`),
   answer: (id: string, step: string, choice: string, reason?: string) =>
     call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/answer`, { step, choice, reason }),
+  transcript: (id: string, step: string) => call<Transcript>("GET", `/api/runs/${encodeURIComponent(id)}/transcript/${encodeURIComponent(step)}`),
   cancel: (id: string, reason: string) => call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/cancel`, { reason }),
 };
 

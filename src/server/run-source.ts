@@ -6,7 +6,7 @@ import { engineOf, type ListedRun, type RunDetail, type RunSource, type RunTags,
 export type AdapterListing = { run: ListedRun & { runId: string }; input: Record<string, unknown> | undefined; agents?: string[] };
 
 /** A run as an adapter reads it. `run.input` is filled in when the adapter knows it. */
-export type AdapterDetail = RunDetail & Pick<RunView, "children"> & { agents?: string[] };
+export type AdapterDetail = RunDetail & Pick<RunView, "children" | "models" | "agent"> & { agents?: string[] };
 
 /** One agent step's session as its transcript tells it: the agent and model that ran, and every line the session journaled. */
 export type Transcript = { step: string; agent: string | null; model: string | null; sessionIds: string[]; lines: ({ at: string; kind: string } & Record<string, unknown>)[] };
@@ -16,7 +16,7 @@ export type Transcript = { step: string; agent: string | null; model: string | n
  * prompts; `counted` is all of them once the step reported any tokens, since the journal keeps one running total per
  * step, not usage per prompt. `ms` runs from the step's start, so it includes time Queued for a slot.
  */
-export type UsageAgent = { runId: string; step: string; agent: string | null; model: string | null; ms: number; turns: number; counted: number; inputTokens: number; outputTokens: number; cost: Usage["cost"] | null };
+export type UsageAgent = { runId: string; step: string; agent: string | null; model: string | null; ms: number; turns: number; counted: number; inputTokens: number; outputTokens: number; cost: Usage["cost"] | null; context: number | null; window: number | null };
 
 /** A top-level run's agent steps, its subflow runs' included. */
 export type UsageRun = { runId: string; workflow: string; status: string; startedAt: string; endedAt: string | null; input: Record<string, unknown>; agents: UsageAgent[] };
@@ -58,8 +58,8 @@ export function createRunSource(adapters: RunAdapter[]) {
 
   const detail = async (runId: string): Promise<SourcedDetail> => {
     const adapter = adapterOf(runId);
-    const { run, steps, children, agents } = await adapter.detail(runId);
-    return { run: { ...run, input: run.input ?? null }, steps, source: adapter.source, engine: engineOf(adapter.source), agents: agents ?? [], children };
+    const { run, steps, children, agents, models, agent } = await adapter.detail(runId);
+    return { run: { ...run, input: run.input ?? null }, steps, source: adapter.source, engine: engineOf(adapter.source), agents: agents ?? [], children, ...(models ? { models } : {}), ...(agent ? { agent } : {}) };
   };
 
   return {
