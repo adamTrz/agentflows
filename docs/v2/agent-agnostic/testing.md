@@ -75,7 +75,7 @@ Reset: `scripts/seed-playground.sh --reset` moves `main` and the `seed/*` branch
 ### 2.2 Pointing flows at it
 
 - Clone it outside this checkout, and pass `make-sample-repo.sh` a folder outside it too for live runs. Why: Claude Code loads instruction files from parent folders, so an agent in a clone under `.sandbox/` reads this repo's `AGENTS.md` ("Issue tracker: adamTrz/agentflows"); two live runs read this repo's issues instead of the playground's that way (`e2e-log.md`, 2026-12-04). That folder is the `project` input; `gh` reads the repo from its remote, as every flow prompt already assumes.
-- `ticket` input: `#1` or the issue URL. A bare number is read from the tracker in `.agentflows/project.json` (`tickets.kind`), or from the `origin` host when the clone has no project file (#80). `pr` input: the PR URL.
+- `ticket` input: `#1` or the issue URL. A bare number is read from the tracker in the `project` folder's `.agentflows/project.json` (`tickets.kind` and `tickets.url`), so an uncommitted file from `agentflows init` also covers steps in a flow worktree. With no project file, the `origin` host decides; any other host makes the step stop instead of guessing (#80). A fresh clone and `make-sample-repo.sh` have no project file; run `agentflows init --yes` in the folder to add one. `pr` input: the PR URL.
 - Per-folder defaults (`tickets: github`) for that folder are written by the setup script, later by `agentflows init`.
 - Shipped flows stay draft only (they never comment, push or open PRs). Adam's write permission for the playground covers the seed and reset scripts and any future flow option that posts; it does not change the shipped prompts.
 

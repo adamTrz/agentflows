@@ -1,7 +1,7 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -37,6 +37,9 @@ test("all flows are ready", () => {
 
 test("implement chain: plan, approval, build, verify, review loop, PR draft, ship approval", async () => {
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  // Uncommitted, as `agentflows init` leaves it: git does not carry it into the flow worktree.
+  mkdirSync(join(sample, ".agentflows"));
+  writeFileSync(join(sample, ".agentflows/project.json"), JSON.stringify({ tickets: { kind: "azure", url: "https://dev.azure.com/o/p" } }));
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
   const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
   for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 10;
@@ -57,8 +60,12 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   const worktree = (detail.steps.find((s) => s.name === "worktree")!.result as { output: string }).output.trim();
   assert.ok(worktree.startsWith(process.env.AGENTFLOWS_WORKTREES!) && existsSync(join(worktree, "slugify.js")), worktree);
   assert.match((detail.run.result as { message: string }).message, new RegExp(`Worktree: ${worktree}$`));
-  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: sample }).toString(), "", "the checkout itself is untouched");
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: sample }).toString(), "?? .agentflows/\n", "the checkout itself is untouched");
   const child: RunDetail = JSON.parse(readFileSync(join(runsDir, "r1.review", "run.json"), "utf8"));
+  // Steps run in the worktree, which lacks the project file, so the ticket rule points at the main checkout's copy.
+  assert.ok(!existsSync(join(worktree, ".agentflows/project.json")));
+  for (const step of [detail.steps.find((s) => s.name === "plan"), child.steps.find((s) => s.name === "spec@1")])
+    assert.ok(String(step?.detail).includes(`${sample}/.agentflows/project.json`), `${step?.name} reads the tracker from the main checkout`);
   assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
 });
 
