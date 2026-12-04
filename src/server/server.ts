@@ -503,7 +503,21 @@ export function startServer(opts: ServerOptions) {
   const settingsOf = (project: string | null) => ({ project, projectFile: project ? projectFile(projectRoot(project)) : null, defaults: defaultsOf(project) });
 
   const routes: [string, RegExp, (m: RegExpMatchArray, body: any, req: IncomingMessage, res: ServerResponse) => Promise<unknown> | unknown][] = [
-    ["GET", /^\/api\/settings$/, () => ({ workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Detail: t3Status.detail, projects: projectSuggestions(), ...settingsOf(active) })],
+    [
+      "GET",
+      /^\/api\/settings$/,
+      () => {
+        // The agents a runner run can be put on, for the Start dialog; a broken agents.json is shown, not thrown.
+        let agents: string[] = [];
+        let agentsError: string | null = null;
+        try {
+          agents = Object.keys(loadAgents(agentsFile(opts.home.dir)));
+        } catch (e) {
+          agentsError = (e as Error).message;
+        }
+        return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, projects: projectSuggestions(), ...settingsOf(active) };
+      },
+    ],
     [
       "PUT",
       /^\/api\/settings$/,

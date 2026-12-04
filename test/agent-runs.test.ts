@@ -102,6 +102,7 @@ test("the runner adapter reads a run folder made on the fake ACP agent: tags, us
 
   const detail = await source.detail("r");
   assert.deepEqual([detail.run.status, detail.source, detail.engine, detail.agents], ["completed", "runner", "runner", ["fake"]]);
+  assert.deepEqual([detail.models, detail.agent], [{ "fakeInstance/m2": { agent: "fake", model: "m2" } }, undefined]);
   const step = detail.steps.find((x) => x.name === "a")!;
   assert.deepEqual(step.usage, { ...USAGE, cost: { amount: 0.012, currency: "USD" } });
   assert.deepEqual(
@@ -152,6 +153,8 @@ async function serve(t: test.TestContext, { data, stops }: { data: string; stops
 test("the server starts a run on a named agent, lists it tagged, answers its question and serves its transcript and usage", async (t) => {
   const s = setup(t, "ask");
   const { call, until } = await serve(t, s);
+  const { data: settings } = await call<{ t3Cli: boolean; agents: string[]; agentsError: string | null }>("GET", "/api/settings");
+  assert.deepEqual([settings.t3Cli, settings.agents, settings.agentsError], [false, ["claude", "copilot", "fake"], null]);
   const bad = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "nobody" });
   assert.equal(bad.status, 400);
   assert.match(bad.data.error, /--agent nobody is not in the agent config \(claude, copilot, fake\)/);
@@ -161,7 +164,7 @@ test("the server starts a run on a named agent, lists it tagged, answers its que
   const first = await call<RunView>("GET", `/api/runs/${started.runId}`);
   assert.deepEqual([first.status, first.data.source], [200, "runner"]);
   const waiting = await until(started.runId, (d) => d.run.status === "waiting");
-  assert.deepEqual([waiting.source, waiting.engine, waiting.agents], ["runner", "runner", ["fake"]]);
+  assert.deepEqual([waiting.source, waiting.engine, waiting.agents, waiting.agent, waiting.models], ["runner", "runner", ["fake"], "fake", { "fakeInstance/m2": { agent: "fake", model: "m2" } }]);
   assert.deepEqual(waiting.produced?.map((p) => p.target), [PR]);
   const { data: list } = await call<RunSummary[]>("GET", "/api/runs");
   assert.deepEqual(list.map((r) => [r.runId, r.source, r.engine, r.agents, r.needsYou]), [[started.runId, "runner", "runner", ["fake"], true]]);

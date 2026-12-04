@@ -71,7 +71,7 @@ export function FlowNodeView({ data, selected }: NodeProps) {
         {d.issueCount > 0 && <span className="issue-dot" title={`${d.issueCount} readiness issue(s)`}>{d.issueCount}</span>}
         {run && (
           <span className={`status status-${run.status}`}>
-            {run.status === "running" && run.steps.at(-1)?.detail === "queued" ? "Queued" : STATUS_LABEL[run.status]}
+            {run.status === "running" && run.steps.at(-1)?.detail === "Queued" ? "Queued" : STATUS_LABEL[run.status]}
             {run.visits > 1 ? ` ×${run.visits}` : ""}
           </span>
         )}

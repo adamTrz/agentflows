@@ -5,6 +5,8 @@ import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from 
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api } from "./api.ts";
+import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
+import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { KIND_HINT, KIND_LABEL } from "./nodes.tsx";
 
@@ -316,7 +318,7 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hou
 
 // T3 only says "cancelled" or gives a short error; say how long the step ran and why the run stopped.
 function stopNote(s: RunStep, run: RunView["run"]): string {
-  const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ?? "T3 gave no error"})`;
+  const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ?? "no error was given"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
   const why = run.status === "cancelled" ? `\n\nThe run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
   return `This step ${what} after running ${duration(s.startedAt, s.endedAt)}.${answer}${why}`;
@@ -437,10 +439,10 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
       <div className="inspector">
         <h2>{detail.run.title}</h2>
         <p>
-          <span className={`status status-${detail.run.status}`}>{detail.run.status}</span> <span className="muted small">{detail.source === "sim" ? "simulated run" : "T3 workflow run"} · {detail.run.runId}</span>
+          <span className={`status status-${detail.run.status}`}>{detail.run.status}</span> <span className="muted small">{sourceLabel(detail)} · {detail.run.runId}</span>
         </p>
         {detail.run.detail && <pre className="result">{detail.run.detail}</pre>}
-        {detail.source === "t3" && isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} />}
+        {isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} />}
         {open.map((s) => (
           <AskCard key={s.name} runId={detail.run.runId} step={s} />
         ))}
@@ -451,7 +453,9 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
           </>
         )}
         {reportDialog}
+        {detail.models && Object.keys(detail.models).length > 0 && <ModelsUsed models={detail.models} />}
         <h3>Produced by this run</h3>
+        {detail.source !== "t3" && <p className="muted small">PRs found in step output</p>}
         {produced.length ? (
           <Produced items={produced} />
         ) : (
@@ -473,7 +477,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
               <li key={s.name}>
                 {node?.name ?? s.name}
                 {visit && ` (run ${visit})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
-                <span className={`status status-${s.status}`}>{s.status}</span>
+                <span className={`status status-${s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
                 <span className="muted small">
                   {exit && ` → ${exit}`} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
                 </span>
@@ -498,13 +502,14 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
       {run?.steps.map((s) => (
         <div key={s.name} className="visit">
           <div>
-            <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{s.status}</span>
+            <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
             {exitOfStep(selected, s) && <span className="muted small"> → {exitOfStep(selected, s)}</span>}
           </div>
           <div className="muted small">
             started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
           </div>
-          {s.threadId && <div className="muted small mono">thread {s.threadId}</div>}
+          {s.threadId && <div className="muted small mono">{detail.source === "t3" ? "thread" : "session"} {s.threadId}</div>}
+          {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
           {s.kind === "ask" && s.status === "running" ? (
             <AskCard runId={detail.run.runId} step={s} />
           ) : s.status === "failed" && s.result == null ? (
@@ -512,9 +517,103 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
           ) : (
             <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
           )}
+          {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
         </div>
       ))}
       {reportDialog}
+    </div>
+  );
+}
+
+const isQueued = (s: RunStep) => s.status === "running" && s.detail === "Queued";
+
+function sourceLabel(detail: RunView) {
+  if (detail.source === "t3") return "T3 workflow run";
+  if (detail.source === "sim") return "simulated run";
+  return `Flows runner run${detail.agents.length ? ` on ${detail.agents.join(", ")}` : ""}`;
+}
+
+/** What each of the flow's models ran on, as resolved at start. */
+// shortcut: lists the resolution only; marking which entries were substitutions waits for the substitution store (#38).
+function ModelsUsed({ models }: { models: NonNullable<RunView["models"]> }) {
+  return (
+    <>
+      <h3>Models this run used</h3>
+      <ul className="small">
+        {Object.entries(models).map(([key, r]) => (
+          <li key={key}>
+            <code>{key === "default" ? "flow default" : key}</code> on <strong>{r.agent}</strong>
+            {r.model ? ` (${r.model})` : " (its default model)"}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+const count = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+
+function StepUsage({ step }: { step: RunStep }) {
+  if (!step.usage) return <div className="muted small">No usage reported yet.</div>;
+  return (
+    <div className="muted small">
+      tokens {count(step.usage.inputTokens)} in / {count(step.usage.outputTokens)} out · cost {costLabel(step.usage.cost)}
+    </div>
+  );
+}
+
+/** "Transcript (Flows)": the step's session as the runner journaled it, with a command to resume it in the agent's CLI. */
+function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
+  const [open, setOpen] = useState(false);
+  const [t, setT] = useState<Transcript | null>(null);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const live = step.status === "running";
+  useEffect(() => {
+    if (!open) return;
+    const load = () => api.transcript(runId, step.name).then((x) => (setT(x), setError("")), (e) => setError((e as Error).message));
+    load();
+    if (!live) return;
+    const timer = setInterval(load, 2000);
+    return () => clearInterval(timer);
+  }, [open, runId, step.name, live]);
+  const entries = useMemo(() => (t ? transcriptEntries(t.lines) : []), [t]);
+  const resume = t && resumeCommand(t.agent, t.sessionIds.at(-1));
+  return (
+    <div className="transcript">
+      <button className="small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? "Hide transcript" : "Transcript (Flows)"}
+      </button>
+      {open && error && <div className="muted small">{error}</div>}
+      {open && t && (
+        <>
+          <div className="muted small">
+            {t.agent ?? "agent unknown"}
+            {t.model ? ` · ${t.model}` : ""}
+          </div>
+          {resume && (
+            <div className="resume">
+              <code className="mono small">{resume}</code>
+              <button
+                className="small"
+                onClick={() => navigator.clipboard?.writeText(resume).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => setError("Could not copy; select the command instead."))}
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+              <span className="muted small">Run it in the step's project folder.</span>
+            </div>
+          )}
+          <ol className="transcript-lines">
+            {entries.map((e, i) => (
+              <li key={i} className={`t-${e.who}`}>
+                <span className="muted small">{clock(e.at)} {e.who === "prompt" ? "prompt" : e.who === "agent" ? "agent" : e.who === "thought" ? "thinking" : e.who === "tool" ? "tool" : ""}</span>
+                <pre>{e.text}</pre>
+              </li>
+            ))}
+            {!entries.length && <li className="muted small">Nothing journaled yet.</li>}
+          </ol>
+        </>
+      )}
     </div>
   );
 }

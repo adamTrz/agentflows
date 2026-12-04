@@ -12,12 +12,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, FlowNode, FlowSource, NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
-import { isActiveRun, type PullRequest, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
+import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { defaultTarget, saveNote, sourceBadge, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
+import { costLabel } from "./transcript.ts";
 import { autoLayout } from "./layout.ts";
 import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
 
@@ -258,7 +259,9 @@ function TopBar({ settings, onSettings, active }: { settings: Settings | null; o
           Usage
         </a>
       </nav>
-      <span className="muted small">{settings ? (settings.t3 ? `T3 workflows: ${settings.t3Detail}` : `T3 not connected: ${settings.t3Detail}`) : ""}</span>
+      <span className="muted small">
+        {settings ? (!settings.t3Cli ? "T3 not found: runs use the Flows runner" : settings.t3 ? `T3 workflows: ${settings.t3Detail}` : `T3 not connected: ${settings.t3Detail}`) : ""}
+      </span>
       <span className="spacer" />
       <ProjectPicker settings={settings} onSettings={onSettings} />
       <ThemePicker />
@@ -305,6 +308,16 @@ function PrBadge({ pr }: { pr: PullRequest | null }) {
 // A finished run's outcome column says how it ended, so the badge stays neutral.
 const shownStatus = (status: string) => (status === "completed" ? "ended" : status);
 const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.needsYou ? "needs you" : "running");
+
+function EngineTag({ run }: { run: Pick<RunSummary, "source" | "agents"> }) {
+  if (run.source === "sim") return <span className="tag">simulated</span>;
+  if (run.source === "t3") return <span className="tag" title="Runs on T3's Workflows engine">T3</span>;
+  return (
+    <span className="tag" title="Runs on the Flows runner">
+      runner{run.agents.length ? ` · ${run.agents.join(", ")}` : ""}
+    </span>
+  );
+}
 
 function SourceBadge({ source, project }: { source: FlowSource | undefined; project: string | null }) {
   const badge = sourceBadge(source, project);
@@ -436,7 +449,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
                   </td>
                   <td>
                     {r.flowName}
-                    {r.source === "sim" && <span className="tag">simulated</span>}
+                    <EngineTag run={r} />
                   </td>
                   <td className="small">
                     <PrBadge pr={r.pr} /> <TicketLink ticket={r.ticket} /> {r.subject}
@@ -477,7 +490,17 @@ function totals(runs: Usage["runs"]) {
     turns: sum((a) => a.turns),
     peak,
     models: [...new Set(agents.map((a) => a.model).filter(Boolean))].join(", "),
+    cost: costOf(agents),
   };
+}
+
+/** Cost per currency where agents report it, never added across currencies (decision 10); "n/a" where none does. */
+function costOf(agents: Usage["runs"][number]["agents"]) {
+  const by = new Map<string, number>();
+  for (const a of agents) if (a.cost) by.set(a.cost.currency, (by.get(a.cost.currency) ?? 0) + a.cost.amount);
+  const reported = [...by].map(([currency, amount]) => costLabel({ currency, amount }));
+  const missing = agents.some((a) => !a.cost);
+  return !agents.length ? "" : reported.length ? `${reported.join(" + ")}${missing ? " (some n/a)" : ""}` : "n/a";
 }
 
 function UsageCells({ runs }: { runs: Usage["runs"] }) {
@@ -488,6 +511,7 @@ function UsageCells({ runs }: { runs: Usage["runs"] }) {
       <td>{t.ms ? hours(t.ms) : ""}</td>
       <td title={`${t.counted} of ${t.turns} agent turns reported tokens`}>{t.counted ? `${tokens(t.input)} / ${tokens(t.output)}` : t.turns ? "not reported" : ""}</td>
       <td title="The fullest any one agent's context got">{t.peak ? `${tokens(t.peak.context)}${t.peak.window ? ` of ${tokens(t.peak.window)}` : ""}` : t.turns ? "not reported" : ""}</td>
+      <td title="Only where the agent reports it: Claude on the Flows runner">{t.cost}</td>
       <td className="small">{t.models}</td>
     </>
   );
@@ -508,6 +532,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
       <th>Agent time</th>
       <th>Tokens in / out</th>
       <th>Largest context</th>
+      <th>Cost</th>
       <th>Models</th>
     </>
   );
@@ -524,9 +549,10 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
           )}
         </div>
         {error && <p className="error">{error}</p>}
-        {usage && !usage.available && <p className="muted">Usage comes from T3's own records, and this server is not connected to T3.</p>}
+        {usage && !usage.available && <p className="muted">No usage yet: it comes from T3's own records and from runs on the Flows runner with real agents.</p>}
         <p className="muted small">
-          T3 runs only, subflows counted in the run that started them. Claude reports tokens but not context size; Copilot reports context size but not tokens. Tokens in counts every request of a turn, cached ones included.
+          T3 runs and runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. On T3, Claude reports tokens but not context size and Copilot
+          reports context size but not tokens. On the runner, every agent reports tokens and only Claude reports cost; the others show n/a. Tokens in counts every request of a turn, cached ones included.
         </p>
         <table className="runs usage">
           <thead>
@@ -546,7 +572,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
             ))}
             {usage && !runs.length && (
               <tr>
-                <td className="muted">No T3 runs.</td>
+                <td className="muted">No runs with usage.</td>
               </tr>
             )}
           </tbody>
@@ -570,7 +596,10 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
                 <td>
                   <span className={`status status-${shownStatus(r.status)}`}>{shownStatus(r.status)}</span>
                 </td>
-                <td>{r.flowName}</td>
+                <td>
+                  {r.flowName}
+                  <EngineTag run={{ source: r.engine, agents: [] }} />
+                </td>
                 <td className="small">
                   <PrBadge pr={r.pr} /> <TicketLink ticket={r.ticket} /> {r.subject}
                 </td>
@@ -736,9 +765,11 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
         <button onClick={save} disabled={!dirty}>
           Save
         </button>
-        <button onClick={install} disabled={!!issues.length || !settings?.workflowsDir} title={settings?.workflowsDir ? `Writes ${settings.workflowsDir}` : "Set T3CODE_WORKFLOWS to install"}>
-          Install in T3
-        </button>
+        {settings?.t3Cli && (
+          <button onClick={install} disabled={!!issues.length || !settings.workflowsDir} title={settings.workflowsDir ? `Writes ${settings.workflowsDir}` : "Set T3CODE_WORKFLOWS to install"}>
+            Install in T3
+          </button>
+        )}
         <button className="primary" disabled={!!issues.length} onClick={() => setRunDialog(true)}>
           Run…
         </button>
@@ -823,10 +854,14 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   );
 }
 
-function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; initialMode?: "sim" | "t3"; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
+/** The engine a new run starts on (decision 3): T3 when its CLI is configured and connected, the Flows runner otherwise. */
+const defaultMode = (settings: Settings | null): RunSource => (settings?.t3Cli && settings.t3 ? "t3" : "runner");
+
+function RunDialog({ flow, settings, prefill, initialMode, initialAgent = "", note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; initialMode?: RunSource; initialAgent?: string; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
-  const [mode, setMode] = useState<"sim" | "t3">(initialMode);
+  const [mode, setMode] = useState<RunSource>(() => initialMode ?? defaultMode(settings));
+  const [agent, setAgent] = useState(initialAgent);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   return (
@@ -850,11 +885,30 @@ function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf
           </label>
         ))}
         <div className="mode">
+          {settings?.t3Cli && (
+            <label title={settings.t3Detail}>
+              <input type="radio" checked={mode === "t3"} disabled={!settings.t3} onChange={() => setMode("t3")} /> Run in T3 {settings.t3 ? "" : "(not connected)"}
+            </label>
+          )}
+          <label title="Real agents over ACP, without T3">
+            <input type="radio" checked={mode === "runner"} disabled={!!settings?.agentsError} onChange={() => setMode("runner")} /> Run on the Flows runner
+          </label>
+          {mode === "runner" && (
+            <label className="field">
+              <span className="field-label">Agent</span>
+              <select value={agent} onChange={(e) => setAgent(e.target.value)}>
+                <option value="">Each step on the agent its model names</option>
+                {settings?.agents.map((a) => (
+                  <option key={a} value={a}>
+                    Every step on {a}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
           <label>
             <input type="radio" checked={mode === "sim"} onChange={() => setMode("sim")} /> Simulate (scripted agents, real commands)
-          </label>
-          <label title={settings?.t3Detail}>
-            <input type="radio" checked={mode === "t3"} disabled={!settings?.t3} onChange={() => setMode("t3")} /> Run in T3 {settings?.t3 ? "" : "(not connected)"}
           </label>
         </div>
         {error && <div className="error">{error}</div>}
@@ -869,7 +923,7 @@ function RunDialog({ flow, settings, prefill, initialMode = "sim", note, retryOf
               setStarting(true);
               try {
                 if (dirty) await save();
-                const { runId } = await api.start(flow.id, mode, shared ? { ...input, project: shared } : input, retryOf);
+                const { runId } = await api.start(flow.id, mode, shared ? { ...input, project: shared } : input, retryOf, mode === "runner" ? agent : undefined);
                 onStarted(runId);
               } catch (e) {
                 setError((e as Error).message);
@@ -956,17 +1010,16 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
           Edit flow
         </button>
       </header>
-      {/* shortcut: a run on real agents reruns as a simulation until the Start dialog's engine switch (#40). */}
       {rerunning && rerun && (
-        <RunDialog flow={flow} settings={settings} prefill={rerun} initialMode={detail.source === "t3" ? "t3" : "sim"} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={flow} settings={settings} prefill={rerun} initialMode={detail.source} initialAgent={detail.agent} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       {retrying && detail.retry && chain && (
         <RunDialog
           flow={chain}
           settings={settings}
           prefill={detail.retry.input}
-          // shortcut: retrying a run on real agents starts a simulation (real commands, in that run's worktree) until the engine switch (#40).
-          initialMode={detail.source === "t3" ? "t3" : "sim"}
+          initialMode={detail.source}
+          initialAgent={detail.agent}
           note={`Starts at Build with the plan you approved, ${detail.retry.worktree ? `in the earlier worktree ${detail.retry.worktree}` : "in a fresh worktree (the earlier one is gone)"}.`}
           retryOf={runId}
           onClose={() => setRetrying(false)}
@@ -976,7 +1029,7 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         />
       )}
       {implementing && plan && chain && (
-        <RunDialog flow={chain} settings={settings} prefill={{ ticket: plan }} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={chain} settings={settings} prefill={{ ticket: plan }} initialMode={detail.source} initialAgent={detail.agent} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       <div className="body run">
         <div className="canvas">
