@@ -40,7 +40,7 @@ test("every shipped step that gets a ticket either reads it from the project's t
   assert.deepEqual(readers.sort(), ["implement-chain/plan", "investigate-and-decide/investigate", "ticket-to-fix/triage", "two-axis-review/spec", "verify-ticket/verify"]);
 });
 
-// Cheap models skip "if a PR is given read it, otherwise the local diff" (#81), so no step may get that choice.
+// #81: cheap models skip a PR-or-local-diff choice in a prompt.
 test("no shipped step is told to choose between a PR and the local diff", () => {
   for (const flow of loadLibrary(join(root, "flows")).values())
     for (const n of flow.nodes)

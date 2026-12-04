@@ -154,6 +154,7 @@ test("the other flows run to an ending in the simulator, with a title that says 
     ["ticket-to-fix", { project: "/tmp/repo", ticket: "4242", verify: "npm test" }, [{ step: "decide", choice: "drop" }], "dropped", "Ticket to fix: 4242 · repo"],
   ];
   for (const [id, input, answers, ending, title] of cases) {
+    tools.clear();
     const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
     const script = JSON.parse(readFileSync(join(root, `sims/${id}.sim.json`), "utf8"));
     for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
@@ -163,6 +164,7 @@ test("the other flows run to an ending in the simulator, with a title that says 
     assert.equal(detail.run.status, "completed", `${id}: ${detail.run.detail}`);
     assert.equal((detail.run.result as { ending: string }).ending, ending, id);
     if (title) assert.equal(detail.run.title, title);
+    if (id === "pr-review") assert.deepEqual(tools.calls().filter((c) => / (pr )?diff/.test(c)), [`gh pr diff ${input.pr}`], "pr-review reads its PR, not the local diff");
   }
 });
 
