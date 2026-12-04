@@ -24,6 +24,7 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.ts",
+    "test:contract": "node --test --test-concurrency=1 test/contract/*.test.ts",
     "build": "npm run build:web && npm run build:js",
     "build:web": "vite build web",
     "build:js": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"for (const f of ['interpreter.ts','runner-shell.js']) require('fs').cpSync('src/runtime/'+f,'dist/src/runtime/'+f)\"",

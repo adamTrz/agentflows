@@ -7,12 +7,20 @@ import { Effect } from "effect";
 import { hashOf } from "../compiler/compile.ts";
 import { isActiveRun, type RunDetail } from "../model/run.ts";
 import type { AgentBackend, RuntimeMode } from "./agent.ts";
+import type { AgentsStart } from "./agents.ts";
 import { alive, loadWorkflowFile, openJournal, readRun, runDefinition } from "./host.ts";
 
 const CLI = new URL(`../cli${extname(import.meta.url)}`, import.meta.url).pathname;
 
-/** `runtimeMode` is the per-user default when the run started, so a resumed run keeps the policy it began with. */
-type Start = { workflow: string; hash: string; payload: unknown; runtimeMode?: RuntimeMode };
+/**
+ * `runtimeMode` is the per-user default when the run started, so a resumed run keeps the policy it began with. `agent`
+ * is "sim" for a simulated run; a real-agent run records its agents and each step model's resolved agent and model
+ * instead, so `agentflows run` and the server's orphan restart resume it on the same backend. A run from before these
+ * fields is a sim run.
+ */
+export type Start = { workflow: string; hash: string; payload: unknown; runtimeMode?: RuntimeMode; engine?: "runner"; agent?: string } & Partial<Omit<AgentsStart, "agent">>;
+
+export const readStart = (runsDir: string, runId: string): Start => JSON.parse(readFileSync(join(runsDir, runId, "start.json"), "utf8"));
 
 // shortcut: liveness is by pid only, so a reused pid keeps a stale lock looking held; compare startedAt with `ps` if that happens.
 export function lockHolder(dir: string): { pid: number; startedAt: string } | null {
@@ -45,14 +53,23 @@ function takeLock(dir: string) {
   };
 }
 
-/** Saves the compiled flow, its hash and the default runtime mode once; a resumed run keeps what it started with. */
-export function prepareRun(runsDir: string, runId: string, compile: () => { source: string; hash: string }, workflow: string, payload: unknown, runtimeMode?: RuntimeMode) {
+/** Saves the compiled flow, its hash, the default runtime mode and the backend once; a resumed run keeps what it started with. */
+export function prepareRun(
+  runsDir: string,
+  runId: string,
+  compile: () => { source: string; hash: string },
+  workflow: string,
+  payload: unknown,
+  runtimeMode?: RuntimeMode,
+  backend: Pick<Start, "agent" | "agents" | "models"> = { agent: "sim" },
+) {
   const dir = join(runsDir, runId);
   mkdirSync(dir, { recursive: true });
   if (existsSync(join(dir, "start.json"))) return;
   const compiled = compile();
   writeFileSync(join(dir, "workflow.ts"), compiled.source);
-  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload, ...(runtimeMode ? { runtimeMode } : {}) } satisfies Start, null, 2));
+  // Owner only: a real-agent run records its agents' env, which can hold keys.
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload, ...(runtimeMode ? { runtimeMode } : {}), engine: "runner", ...backend } satisfies Start, null, 2), { mode: 0o600 });
 }
 
 /** Starts `agentflows run` for the run as a detached process with its output in runner.log. */
@@ -69,7 +86,7 @@ export async function runRunner(runsDir: string, runId: string, backend: AgentBa
   const dir = join(runsDir, runId);
   const release = takeLock(dir);
   try {
-    const start: Start = JSON.parse(readFileSync(join(dir, "start.json"), "utf8"));
+    const start = readStart(runsDir, runId);
     const file = join(dir, "workflow.ts");
     const source = readFileSync(file, "utf8");
     if (hashOf(source.slice(source.indexOf("\n") + 1)) !== start.hash) throw new Error(`workflow.ts does not match its hash ${start.hash}`);
@@ -91,9 +108,12 @@ export function cancelRun(runsDir: string, runId: string, reason: string) {
   const dir = join(runsDir, runId);
   if (!existsSync(join(dir, "start.json"))) throw Object.assign(new Error("This run was not started by the Flows runner."), { status: 400 });
   if (readRun(dir)?.run.endedAt) throw Object.assign(new Error("The run has already ended."), { status: 409 });
-  writeFileSync(join(dir, "cancel.json"), JSON.stringify({ reason }));
+  requestCancel(runsDir, runId, reason);
   if (!lockHolder(dir)) spawnRunner(runsDir, runId);
 }
+
+/** Leaves the cancel for the run's runner, which reads cancel.json from its start; for a caller that knows the runner is alive. */
+export const requestCancel = (runsDir: string, runId: string, reason: string) => writeFileSync(join(runsDir, runId, "cancel.json"), JSON.stringify({ reason }));
 
 /** Top-level runner runs that were running or waiting when their runner died. Paused runs wait for a person. */
 export function orphans(runsDir: string): string[] {
