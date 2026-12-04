@@ -12,7 +12,9 @@ npm i -g agentflows-studio                    # or: npx agentflows-studio serve
 agentflows serve                              # http://127.0.0.1:4747
 ```
 
-Everything it writes (`config.json`, `flows/`, `runs/`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root. Needs Node 26.
+To run flows on real agents without T3 (`agentflows start`), install the agents yourself: Claude Code through its ACP adapter, tested with version 0.113.0 (`npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`), and Copilot through `copilot --acp`, which is built in. `agents.json` in the data folder can override each agent's command. `agentflows agents` shows which ones are found here and the models and modes each offers; `agentflows check --runner` checks each step's model against them.
+
+Everything it writes (`config.json`, `flows/`, `runs/`, `agents.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root. Needs Node 26.
 
 ## Use it in your repo
 
@@ -53,7 +55,8 @@ The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`.
 ## CLI
 
 ```
-node src/cli.ts check [flow]
+node src/cli.ts check [flow] [--runner]
+node src/cli.ts agents [--agents id,...]
 node src/cli.ts compile <flow> [--out file]
 node src/cli.ts sim <flow> [--input k=v ...]
 node src/cli.ts answer <run> <step> <choice> [reason]

@@ -1,12 +1,13 @@
 // The agent config (decision 4): which ACP agents the runner can start, the T3 instance ids they stand for, and the
 // mapping a run resolves at start from each agent step's model to the agent and model it runs on.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import { RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
-import { acpBackend, type AcpAgent, type ModeSetting } from "./acp.ts";
-import type { AgentBackend, RuntimeMode } from "./agent.ts";
+import { validateFlow, type Issue } from "../model/validate.ts";
+import { acpBackend, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
+import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
 import { prepareRun, readStart, runRunner, spawnRunner } from "./runner.ts";
 
 /** One agent as `agents.json` lists it, keyed by its id. */
@@ -96,13 +97,20 @@ function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<s
 }
 const selections = (flowId: string, library: Map<string, Flow>) => agentNodes(flowId, library).filter((a) => !a.node.continueThreadOf).map((a) => a.sel);
 
+/** `--agent` and `--model`: every step on one agent, with that model or the agent's default. */
+export type Pick = { agent?: string; model?: string };
+
+export function checkPick(config: AgentConfig, pick: Pick) {
+  if (pick.agent && !Object.hasOwn(config, pick.agent)) throw new Error(`--agent ${pick.agent} is not in the agent config (${Object.keys(config).join(", ")})`);
+  if (pick.model && !pick.agent) throw new Error("--model needs --agent: it sets the model of every step on that agent");
+}
+
 /**
  * Resolves each step's model selection once, at start. With `agent`, every step runs on it, with `model` or the
  * agent's default model; otherwise a step's instance id resolves through the config's ids and aliases, keeping its model.
  */
-export function resolveModels(flowId: string, library: Map<string, Flow>, config: AgentConfig, pick: { agent?: string; model?: string }): Record<string, Resolved> {
-  if (pick.agent && !Object.hasOwn(config, pick.agent)) throw new Error(`--agent ${pick.agent} is not in the agent config (${Object.keys(config).join(", ")})`);
-  if (pick.model && !pick.agent) throw new Error("--model needs --agent: it sets the model of every step on that agent");
+export function resolveModels(flowId: string, library: Map<string, Flow>, config: AgentConfig, pick: Pick): Record<string, Resolved> {
+  checkPick(config, pick);
   const out: Record<string, Resolved> = {};
   for (const sel of selections(flowId, library)) {
     const key = modelKey(sel);
@@ -150,7 +158,7 @@ export async function startAgents(
   runId: string,
   runtimeMode: RuntimeMode | undefined,
   config: AgentConfig,
-  pick: { agent?: string; model?: string } = {},
+  pick: Pick = {},
   /** Aborts the check before the run (the CLI's Ctrl-C); its sessions close. */
   signal?: AbortSignal,
 ) {
@@ -171,28 +179,193 @@ export async function startAgents(
  * Opens one session per resolved agent and model, sets the model and closes it, so a model the agent does not offer (or
  * an agent that does not start) stops the run before any step spends tokens. No prompt is sent.
  */
-// shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot reports no model and takes any value; #25 lists its models.
+// shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot lists no models over ACP (1.0.119) and takes any value; check it once Copilot reports them.
 export async function checkModels(agents: AgentConfig, models: Record<string, Resolved>, signal?: AbortSignal, timeoutMs = CHECK_TIMEOUT_MS) {
+  const fail = (id: string, why: string) => new Error(`checking ${id} before the run: ${why}; the run was not started`);
+  for (const id of new Set(Object.values(models).map((m) => m.agent))) {
+    const missing = commandProblem(id, agents[id]);
+    if (missing) throw fail(id, missing);
+  }
   const seen = new Set<string>();
   for (const { agent: id, model } of Object.values(models)) {
     if (!model || agents[id].modelArg || seen.has(`${id}/${model}`)) continue;
     seen.add(`${id}/${model}`);
-    const cwd = mkdtempSync(join(tmpdir(), "agentflows-check-"));
-    // Aborting kills the agent's group (acpBackend closes the session it was opening).
-    const stop = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
     try {
-      const session = await acpBackend({ id, ...agents[id], model }).open(
-        { runId: "check", step: "check", nodeId: "check", options: { project: cwd }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
-        stop,
-      );
-      await session.close();
+      await probe({ id, ...agents[id], model }, signal, timeoutMs, () => {});
     } catch (e) {
-      const why = signal?.aborted ? "cancelled" : stop.aborted ? `${id} did not open a session within ${timeoutMs / 1000} seconds` : (e as Error).message;
-      throw new Error(`checking ${id} before the run: ${why}; the run was not started`);
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
+      throw fail(id, (e as Error).message);
     }
   }
+}
+
+/** The claude-agent-acp version the runner is tested with, and how to install it; users install it themselves (decision 4). */
+export const CLAUDE_ACP = { version: "0.113.0", install: "npm install -g @agentclientprotocol/claude-agent-acp@0.113.0" };
+
+const runnable = (file: string) => {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+const onPath = (command: string, env: Record<string, string> | undefined) => (env?.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, command));
+
+/** Why the agent's command cannot start, with the way to install it, or undefined when it is found. */
+export function commandProblem(id: string, entry: AgentEntry) {
+  const command = entry.command[0];
+  // A relative path would resolve against each step's project folder, so only names on PATH and absolute paths are taken.
+  const files = isAbsolute(command) ? [command] : command.includes("/") ? [] : onPath(command, entry.env);
+  if (files.some(runnable)) return undefined;
+  const unrunnable = files.find((f) => existsSync(f));
+  const why = unrunnable
+    ? `${unrunnable} is not an executable file`
+    : isAbsolute(command)
+      ? `${command} does not exist`
+      : command.includes("/")
+        ? `${command} is a relative path`
+        : `${command} is not on PATH`;
+  if (basename(command) === "claude-agent-acp") return `${why}; install the Claude Code ACP adapter, tested with version ${CLAUDE_ACP.version}:  ${CLAUDE_ACP.install}`;
+  return `${why}; install it, or give ${id} an absolute command in agents.json`;
+}
+
+/** Opens a session with no prompt in a scratch folder, hands it to `use` and closes it, within `timeoutMs` and until `signal` aborts. */
+async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeoutMs: number, use: (session: AgentSession, info: Detection["info"]) => T): Promise<T> {
+  const cwd = mkdtempSync(join(tmpdir(), "agentflows-check-"));
+  // Aborting kills the agent's group (acpBackend closes the session it was opening).
+  const stop = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
+  let info: Detection["info"];
+  try {
+    const session = await acpBackend(agent).open(
+      {
+        runId: "check",
+        step: "check",
+        nodeId: "check",
+        options: { project: cwd },
+        runtimeMode: "full-access",
+        onUpdate: (u) => {
+          if (u.kind === "agent" && u.info && typeof u.info === "object") info = u.info as Detection["info"];
+        },
+        permission: async () => false,
+      },
+      stop,
+    );
+    try {
+      return use(session, info);
+    } finally {
+      await session.close();
+    }
+  } catch (e) {
+    throw new Error(signal?.aborted ? "cancelled" : stop.aborted ? `${agent.id} did not open a session within ${timeoutMs / 1000} seconds` : (e as Error).message);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+export type Detection = {
+  /** Why the agent cannot run here: its command is missing, or no session opened. The other fields are unset then. */
+  problem?: string;
+  info?: { name?: string; title?: string; version?: string };
+  /** The values of the session's model option; unset when it has none, as with Copilot, which takes its model as a command flag. */
+  models?: string[];
+  /** Every config option the session offers (modes, permissions, model) with its values. */
+  options?: SessionOption[];
+};
+
+/** Detects each agent in the config at once: its command exists, a session opens, and the models and options it offers. No prompt is sent. */
+export async function detectAgents(config: AgentConfig, signal?: AbortSignal, timeoutMs = CHECK_TIMEOUT_MS): Promise<Record<string, Detection>> {
+  const detect = async (id: string, entry: AgentEntry): Promise<Detection> => {
+    const missing = commandProblem(id, entry);
+    if (missing) return { problem: missing };
+    try {
+      return await probe({ id, ...entry }, signal, timeoutMs, (session, info) => {
+        const options = session.options ?? [];
+        const models = modelOption(options)?.values;
+        return { ...(info ? { info } : {}), ...(models ? { models } : {}), options };
+      });
+    } catch (e) {
+      return { problem: `no session opened: ${(e as Error).message}` };
+    }
+  };
+  return Object.fromEntries(await Promise.all(Object.entries(config).map(async ([id, entry]) => [id, await detect(id, entry)] as const)));
+}
+
+/** The agent a step's selection runs on, as `start` resolves it, with the model it asks for. */
+const pickAgent = (config: AgentConfig, sel: ModelSelection | undefined, pick: Pick) =>
+  pick.agent ? { id: pick.agent, model: pick.model } : sel ? { id: agentOf(config, sel.instanceId), model: sel.model } : undefined;
+
+/** The agents the flows' steps run on, subflows included, so detection starts only those. */
+export const agentsNamed = (flowIds: Iterable<string>, library: Map<string, Flow>, config: AgentConfig, pick: Pick = {}) =>
+  new Set([...flowIds].flatMap((f) => agentNodes(f, library).map((a) => pickAgent(config, a.sel, pick)?.id)).filter((id) => id !== undefined));
+
+/**
+ * Runner readiness, the counterpart of T3's checkModels (src/model/models.ts): each step the run would start, subflows
+ * included, against what detection found for the agent it resolves to (through `pick` as `start` does), and each
+ * approval-required step against the asking mode that agent offers. `runtimeMode` is the per-user default.
+ * A path in a subflow is prefixed with its flow id.
+ */
+// shortcut: a missing agent or model is an error, not the warning decision 6 asks for, since start refuses such a run (a T3 slug such as claude-opus-5-5 where Claude offers opus, too); make them warnings once #38 asks what to run those steps on.
+export function checkRunner(
+  flowId: string,
+  library: Map<string, Flow>,
+  config: AgentConfig,
+  detected: Record<string, Detection>,
+  runtimeMode: RuntimeMode = "full-access",
+  pick: Pick = {},
+): { errors: Issue[]; warnings: Issue[] } {
+  const errors: Issue[] = [];
+  const warnings: Issue[] = [];
+  const flow = library.get(flowId);
+  if (!flow || validateFlow(flow).length) return { errors, warnings };
+  checkPick(config, pick);
+  const seen = new Set<string>();
+  const push = (list: Issue[], issue: Issue) => {
+    const key = `${issue.code} ${issue.path}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(issue);
+  };
+  const agents = Object.keys(config).join(", ");
+  for (const { flowId: owner, node, sel } of agentNodes(flowId, library)) {
+    const callee = library.get(owner)!;
+    const at = (path: string) => (owner === flowId ? path : `${owner}: ${path}`);
+    const i = callee.nodes.indexOf(node);
+    // shortcut: start refuses continueThreadOf on real agents; drop this error when #26 continues sessions.
+    if (node.continueThreadOf) {
+      push(errors, { code: "continues_thread", path: at(`nodes[${i}]`), message: `Step "${node.id}" continues the session of "${node.continueThreadOf}", which runs on real agents only once #26 lands.` });
+      continue;
+    }
+    const path = at(pick.agent ? `nodes[${i}]` : node.model ? `nodes[${i}].model` : "model");
+    const resolved = pickAgent(config, sel, pick);
+    if (!resolved) {
+      push(errors, { code: "no_model", path: at(`nodes[${i}]`), message: `Step "${node.id}" names no model, so it runs on no agent. Give the flow a model, or start with --agent.` });
+      continue;
+    }
+    const { id, model } = resolved;
+    if (!id) {
+      push(errors, { code: "agent_unknown", path, message: `No agent in the agent config (${agents}) answers to "${sel!.instanceId}". Add one to agents.json with that alias, or start with --agent.` });
+      continue;
+    }
+    const found = detected[id];
+    if (!found || found.problem) {
+      push(errors, { code: "agent_unavailable", path, message: `${id} cannot run here: ${found?.problem ?? "it was not detected"}.` });
+      continue;
+    }
+    if (model !== undefined && found.models && !found.models.includes(model)) {
+      const other = found.models.find((v) => v !== "default") ?? found.models[0];
+      push(errors, { code: "unknown_model", path, message: `${id} does not offer model "${model}". It offers: ${found.models.join(", ") || "none"}.${other ? ` Start with --agent ${id} --model ${other} to run every step on it.` : ""}` });
+    } else if (model !== undefined && !found.models && config[id].modelArg)
+      push(warnings, { code: "model_unlisted", path, message: `${id} lists no models over ACP and takes its model through ${config[id].modelArg}, so "${model}" was not checked.` });
+    else if (model !== undefined && !found.models)
+      push(errors, { code: "no_model_option", path, message: `${id} offers no model option, so "${model}" cannot be set. Give ${id} a modelArg in agents.json.` });
+    if ((node.runtimeMode ?? runtimeMode) !== "approval-required") continue;
+    const modePath = at(node.runtimeMode ? `nodes[${i}].runtimeMode` : `nodes[${i}]`);
+    const asking = config[id].modes?.["approval-required"];
+    if (!asking) push(errors, { code: "no_asking_mode", path: modePath, message: `${id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced.` });
+    else if (!found.options?.find((o) => o.id === asking.option)?.values.includes(asking.value))
+      push(errors, { code: "asking_mode_unoffered", path: modePath, message: `${id} does not offer ${asking.option}=${asking.value}, so approval-required cannot be enforced.` });
+  }
+  return { errors, warnings };
 }
 
 /** Real agents open a session in a few seconds (Claude about 1.5, Copilot about 5); a minute means one is stuck. */

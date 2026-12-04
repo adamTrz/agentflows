@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
-import { DEFAULT_AGENTS, agentOf, checkModels, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
+import { CLAUDE_ACP, DEFAULT_AGENTS, agentOf, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
 
@@ -23,6 +23,10 @@ const oneStep = (project: string, brief: string, model = { instanceId: "fakeInst
   nodes: [{ id: "a", kind: "agent", name: "a", prompt: brief, model, exits: [{ id: "done", name: "Done" }] }, { id: "end", kind: "end", name: "end" }],
   edges: [{ from: "a", exit: "done", to: "end" }],
 });
+
+/** Runner readiness of one flow, alone or with the subflows it runs. */
+const checkRunner = (flow: Flow, config: Parameters<typeof checkRunnerIn>[2], detected: Parameters<typeof checkRunnerIn>[3], mode?: Parameters<typeof checkRunnerIn>[4], pick = {}, more: Flow[] = []) =>
+  checkRunnerIn(flow.id, new Map([flow, ...more].map((f) => [f.id, f])), config, detected, mode, pick);
 
 /** A data folder with the one-step flow, and a fake agent in agents.json following `sessions`. */
 function setup(sessions: SessionScript[], more: Partial<Scenario> = {}, entry: Record<string, unknown> = {}) {
@@ -43,7 +47,7 @@ function setup(sessions: SessionScript[], more: Partial<Scenario> = {}, entry: R
 
 const cli = (args: string[], data: string, cwd: string) =>
   new Promise<{ code: number; out: string }>((done) =>
-    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args], { cwd, env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr })),
+    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args], { cwd, env: { ...process.env, AGENTFLOWS_HOME: data, T3CODE_HOME: join(data, "t3") } }, (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr })),
   );
 
 async function noneLeft(pids: number[]) {
@@ -314,6 +318,149 @@ test("Ctrl-C during the check before the run closes the agent and starts no run"
     try {
       process.kill(-silent.pid(), "SIGKILL");
     } catch {}
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("detection records the models and options an agent offers, and runner readiness flags a model it does not offer", async () => {
+  const s = setup([SUBMIT]);
+  try {
+    const fake = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8")).fake;
+    const config = { fake: { ...fake, modes: FAKE_MODES } };
+    const detected = await detectAgents(config);
+    assert.deepEqual(detected.fake, {
+      info: { name: "fake-acp", version: "0" },
+      models: ["m1", "m2"],
+      options: [{ id: "mode", category: "mode", values: ["auto", "ask"] }, { id: "model", category: "model", values: ["m1", "m2"] }],
+    });
+    const flow = (model: string) => oneStep(s.dir, "Do it.", { instanceId: "fakeInstance", model });
+    assert.deepEqual(checkRunner(flow("m2"), config, detected), { errors: [], warnings: [] });
+    assert.deepEqual(checkRunner(flow("m3"), config, detected).errors, [
+      { code: "unknown_model", path: "nodes[0].model", message: `fake does not offer model "m3". It offers: m1, m2. Start with --agent fake --model m1 to run every step on it.` },
+    ]);
+    // --agent and --model resolve as start does: every step on that agent, with that model.
+    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake", model: "m2" }).errors, []);
+    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake" }).errors, []);
+    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake", model: "m9" }).errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0]"]]);
+    assert.throws(() => checkRunner(flow("m2"), config, detected, undefined, { model: "m2" }), /--model needs --agent/);
+    // A subflow's steps count, as start resolves them, and a step that continues a session is refused until #26.
+    const child: Flow = { ...oneStep(s.dir, "Do it.", { instanceId: "nope", model: "m2" }), id: "child", name: "child" };
+    const parent: Flow = {
+      ...flow("m2"), id: "parent", name: "parent", start: ["sub"],
+      nodes: [{ id: "sub", kind: "subflow", name: "sub", flow: "child" }, { id: "end", kind: "end", name: "end" }],
+      edges: [{ from: "sub", exit: "done", to: "end" }],
+    };
+    assert.deepEqual(checkRunner(parent, config, detected, undefined, {}, [child]).errors.map((i) => [i.code, i.path]), [["agent_unknown", "child: nodes[0].model"]]);
+    const continued = flow("m2");
+    continued.nodes.splice(1, 0, { id: "b", kind: "agent", name: "b", prompt: "More.", continueThreadOf: "a", exits: [{ id: "done", name: "Done" }] });
+    continued.edges = [{ from: "a", exit: "done", to: "b" }, { from: "b", exit: "done", to: "end" }];
+    assert.deepEqual(checkRunner(continued, config, detected).errors.map((i) => [i.code, i.path]), [["continues_thread", "nodes[1]"]]);
+    const other = oneStep(s.dir, "Do it.", { instanceId: "elsewhere", model: "m2" });
+    assert.deepEqual(checkRunner(other, config, detected).errors.map((i) => i.code), ["agent_unknown"]);
+    // approval-required, as the per-user default or set on the step, needs the asking mode the agent offers.
+    assert.deepEqual(checkRunner(flow("m2"), config, detected, "approval-required").errors, []);
+    assert.deepEqual(checkRunner(flow("m2"), { fake }, detected, "approval-required").errors.map((i) => [i.code, i.path]), [["no_asking_mode", "nodes[0]"]]);
+    const asking = { ...flow("m2"), nodes: flow("m2").nodes.map((n) => (n.kind === "agent" ? { ...n, runtimeMode: "approval-required" as const } : n)) };
+    const noAsk = { fake: { ...fake, modes: { "approval-required": { option: "mode", value: "never" } } } };
+    assert.deepEqual(checkRunner(asking, noAsk, detected).errors.map((i) => [i.code, i.path]), [["asking_mode_unoffered", "nodes[0].runtimeMode"]]);
+    // An agent with no model option takes its model as a command flag (Copilot), so the model is not checked.
+    s.agents({ modelArg: "--model" });
+    writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ log: s.log, sessions: [SUBMIT] }));
+    const flagged = { fake: { ...fake, modelArg: "--model" } };
+    const plain = await detectAgents(flagged);
+    assert.equal(plain.fake.models, undefined);
+    assert.deepEqual(checkRunner(flow("anything"), flagged, plain), {
+      errors: [],
+      warnings: [{ code: "model_unlisted", path: "nodes[0].model", message: `fake lists no models over ACP and takes its model through --model, so "anything" was not checked.` }],
+    });
+    assert.deepEqual(checkRunner(flow("anything"), { fake }, plain).errors.map((i) => i.code), ["no_model_option"]);
+
+    // The same through the CLI, on the flow in the data folder (model m2).
+    const ok = await cli(["check", "one", "--runner"], s.data, s.dir);
+    assert.equal(ok.code, 0, ok.out);
+    assert.match(ok.out, /warning runner model_unlisted at nodes\[0\]\.model/);
+    s.agents({});
+    writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ log: s.log, models: ["m1"], sessions: [SUBMIT] }));
+    const bad = await cli(["check", "one", "--runner"], s.data, s.dir);
+    assert.equal(bad.code, 1, bad.out);
+    assert.match(bad.out, /NOT READY one v1 .*\n {2}runner unknown_model at nodes\[0\]\.model: fake does not offer model "m2"\. It offers: m1\. Start with --agent fake --model m1/);
+    const picked = await cli(["check", "one", "--runner", "--agent", "fake", "--model", "m1"], s.data, s.dir);
+    assert.equal(picked.code, 0, picked.out);
+    const listed = await cli(["agents", "--agents", "fake"], s.data, s.dir);
+    assert.equal(listed.code, 0, listed.out);
+    assert.match(listed.out, /^ready {3}fake \(.*, fake-acp 0\)\n {2}models: m1\n {2}mode: auto, ask$/m);
+    assert.equal(s.lines().filter((l) => "text" in l).length, 0, "detection sends no prompt");
+    assert.equal((await cli(["check", "one"], s.data, s.dir)).code, 0, "check without --runner starts no agent");
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("a missing claude-agent-acp names the tested version and the install command, in readiness, agents and start", async () => {
+  const s = setup([SUBMIT]);
+  try {
+    const empty = join(s.dir, "empty-path");
+    mkdirSync(empty);
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ claude: { env: { PATH: empty } } }));
+    const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+    flow.nodes[0].model = { instanceId: "claudeAgent", model: "opus" };
+    writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+    const hint = `claude-agent-acp is not on PATH; install the Claude Code ACP adapter, tested with version ${CLAUDE_ACP.version}:  ${CLAUDE_ACP.install}`;
+    assert.equal(CLAUDE_ACP.install, "npm install -g @agentclientprotocol/claude-agent-acp@0.113.0");
+    const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const check = await cli(["check", "one", "--runner"], s.data, s.dir);
+    assert.equal(check.code, 1, check.out);
+    assert.match(check.out, new RegExp(`runner agent_unavailable at nodes\\[0\\]\\.model: claude cannot run here: ${esc(hint)}\\.`));
+    const listed = await cli(["agents", "--agents", "claude"], s.data, s.dir);
+    assert.equal(listed.code, 1);
+    assert.match(listed.out, new RegExp(`^missing claude: ${esc(hint)}$`, "m"));
+    const start = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
+    assert.equal(start.code, 1);
+    assert.match(start.out, new RegExp(`checking claude before the run: ${esc(hint)}; the run was not started`));
+    assert.ok(!existsSync(s.runDir));
+    // Another agent's missing command names agents.json instead.
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: [join(empty, "copilot"), "--acp"] } }));
+    assert.match((await cli(["agents", "--agents", "copilot"], s.data, s.dir)).out, /missing copilot: .*empty-path\/copilot does not exist; install it, or give copilot an absolute command in agents\.json/);
+    // A file on PATH that cannot be run is named as such, not as missing.
+    writeFileSync(join(empty, "claude-agent-acp"), "", { mode: 0o644 });
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ claude: { env: { PATH: empty } } }));
+    assert.match((await cli(["agents", "--agents", "claude"], s.data, s.dir)).out, /missing claude: .*empty-path\/claude-agent-acp is not an executable file; install the Claude Code ACP adapter/);
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: ["./bin/copilot"] } }));
+    assert.match((await cli(["agents", "--agents", "copilot"], s.data, s.dir)).out, /missing copilot: \.\/bin\/copilot is a relative path; install it, or give copilot an absolute command in agents\.json/);
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("detection gives up on an agent that does not open a session, and on an abort, and kills it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-agents-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const silent = silentAgent(dir);
+  const slow = await detectAgents({ mute: { command: silent.command } }, undefined, 500);
+  assert.deepEqual(slow.mute, { problem: "no session opened: mute did not open a session within 0.5 seconds" });
+  const first = silent.pid();
+  assert.ok(first > 0, "the agent started");
+  await noneLeft([first]);
+  const stop = new AbortController();
+  const pending = detectAgents({ mute: { command: silent.command } }, stop.signal);
+  for (let i = 0; i < 200 && silent.pid() === first; i++) await wait(50);
+  assert.notEqual(silent.pid(), first, "the second agent started");
+  stop.abort();
+  assert.deepEqual((await pending).mute, { problem: "no session opened: cancelled" });
+  await noneLeft([silent.pid()]);
+});
+
+test("agents exits non-zero only when none of the agents can run here", async () => {
+  const s = setup([SUBMIT]);
+  try {
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ fake: JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8")).fake, claude: { command: [join(s.dir, "none")] } }));
+    const out = await cli(["agents", "--agents", "fake,claude"], s.data, s.dir);
+    assert.equal(out.code, 0, out.out);
+    assert.match(out.out, /^ready {3}fake /m);
+    assert.match(out.out, /^missing claude: /m);
+    await noneLeft(s.pids());
+  } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }
 });
