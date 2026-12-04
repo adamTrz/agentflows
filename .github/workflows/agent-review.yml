@@ -36,7 +36,7 @@ jobs:
       github.event.label.name == 'agent-needs-review' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       pull-requests: write
@@ -180,9 +180,9 @@ jobs:
       - name: Review
         id: claude
         if: steps.gate.outputs.run == 'true'
-        # A round that stalls (e.g. waiting on a background sub-agent) fails at 20 minutes, leaving the
-        # job's 30 for the finish step.
-        timeout-minutes: 20
+        # A round that stalls (e.g. waiting on a background sub-agent) fails at 30 minutes, leaving the
+        # job's other 10 of 40 for the finish step. Apex rounds on PR #68 took 15 minutes and hit 20.
+        timeout-minutes: 30
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Apex path: the gate put the gateway URL and model names in GITHUB_ENV, and Claude Code talks to
         # the gateway with ANTHROPIC_AUTH_TOKEN (Authorization: Bearer). The action spawns Claude Code with
