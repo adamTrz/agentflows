@@ -17,7 +17,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 
 | Label | Meaning | Next move |
 |---|---|---|
-| `agent-needs-review` | A review round is requested, or the last run was skipped or didn't finish (its comment says why) | Wait, or see [Limits](#limits) |
+| `agent-needs-review` | A review round is requested, or the last run was skipped or didn't finish (its comment says why) | Wait for a requested round. After a run that didn't finish, answer any inline comments it posted, then remove and re-add the label. After a skip, see [Limits](#limits) |
 | `agent-reviewing` | The round is running | Wait |
 | `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | Orchestrator checks the threads |
@@ -37,6 +37,7 @@ The cap is 3 rounds, counted from the workflow's summary comments. Failed and sk
 ### Limits
 
 - **The workflow must be on `main`**: claude-code-action skips the run when `.github/workflows/agent-review.yml` differs from `main`'s copy. It posts "Agent review skipped" and puts `agent-needs-review` back.
+- **Debugging a stalled round**: set the repo variable `REVIEW_DEBUG_OUTPUT=true` (`gh variable set REVIEW_DEBUG_OUTPUT --body true`) to log the reviewer's full output, re-request one round, then delete the variable (`gh variable delete REVIEW_DEBUG_OUTPUT`). The logs are public, so leave it off otherwise.
 - **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Get it reviewed some other way, such as a separate agent running `/code-review`.
 
 To list the threads, with each thread's `id` and each comment's `databaseId`:

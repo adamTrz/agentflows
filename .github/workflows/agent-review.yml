@@ -180,7 +180,8 @@ jobs:
       - name: Review
         id: claude
         if: steps.gate.outputs.run == 'true'
-        # A round that stalls (e.g. waiting on a background sub-agent) fails at 20 minutes, not 30.
+        # A round that stalls (e.g. waiting on a background sub-agent) fails at 20 minutes, leaving the
+        # job's 30 for the finish step.
         timeout-minutes: 20
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Apex path: the gate put the gateway URL and model names in GITHUB_ENV, and Claude Code talks to
@@ -189,9 +190,9 @@ jobs:
         # API key or an OAuth token; Claude Code then also sends it as x-api-key, the same key. It goes
         # through env, never the anthropic_api_key input: the action sends that input to api.anthropic.com
         # to classify comments. Both are empty on the claude path.
-        # show_full_output logs every message, so a timeout shows where the round stalled. The repo is
-        # public, so what the reviewer reads is already public; the API key and OAuth token come from
-        # the secrets context and the action masks its app token, so the runner masks all three.
+        # The repo variable REVIEW_DEBUG_OUTPUT=true turns on show_full_output, which logs every message
+        # so a timeout shows where the round stalled. Off by default: the logs are public, and masking
+        # only hides exact secret values, not whatever else the reviewer reads or prints.
         env:
           ANTHROPIC_AUTH_TOKEN: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
           ANTHROPIC_API_KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
@@ -199,7 +200,7 @@ jobs:
           claude_code_oauth_token: ${{ env.PROVIDER == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
-          show_full_output: true
+          show_full_output: ${{ vars.REVIEW_DEBUG_OUTPUT == 'true' }}
           prompt: |
             /mattpocock-skills:code-review origin/${{ github.event.pull_request.base.ref }}
 
@@ -260,7 +261,7 @@ jobs:
           fi
 
           summary=$(jq -r '.summary' <<<"$RESULT")
-          if [ "$(jq -r '.complete' <<<"$RESULT")" != "true" ]; then
+          if ! jq -e '.complete == true' <<<"$RESULT" >/dev/null; then
             # No round marker, so this run counts no round and never sets agent-reviewed.
             # A repeat since the last counted round (or ever, before round 1) goes to Adam.
             prior_incomplete=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '
