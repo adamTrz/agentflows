@@ -89,6 +89,7 @@ export function mapOptions(asked: ModelSelection["options"], offered: SessionOpt
 // shortcut: no lock between the read and the rename, so a hand edit made in that moment is lost; lock the file if two servers ever share a data folder.
 export function saveSubstitutions(file: string, answers: Substitutions) {
   loadSubstitutions(file);
+  if (!Object.keys(answers).length) return;
   const kept = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};
   const next = { ...kept, ...Object.fromEntries(Object.entries(answers).map(([k, t]) => [k, targetText(t)])) };
   const tmp = `${file}.${process.pid}.tmp`;

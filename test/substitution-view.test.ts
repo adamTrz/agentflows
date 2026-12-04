@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { NOT_REPORTED } from "../src/model/run.ts";
 import { substitutionsBody, firstPicks, modelRows, ranLine, type Question } from "../web/src/substitution.ts";
 
 const question: Question = {
@@ -27,7 +28,7 @@ test("the run marks the models a substitution chose, from start.json or a step's
   assert.deepEqual(rows.map((r) => [r.key, r.substituted]), [["acpRegistry_github_copilot/gpt-6.1-terra", true], ["claudeAgent/opus", false], ["x/y", true]]);
   assert.equal(ranLine(undefined), null);
   assert.equal(
-    ranLine({ agent: "claude", requested: "opus", via: "option", reported: "not reported by the agent", substitution: { from: "acpRegistry_github_copilot/gpt-6.1-terra", to: "claude/opus" }, dropped: [{ id: "effort", value: "high", why: "claude offers no effort option" }] }),
+    ranLine({ agent: "claude", requested: "opus", via: "option", reported: NOT_REPORTED, substitution: { from: "acpRegistry_github_copilot/gpt-6.1-terra", to: "claude/opus" }, dropped: [{ id: "effort", value: "high", why: "claude offers no effort option" }] }),
     "ran on claude (opus), substituted for acpRegistry_github_copilot/gpt-6.1-terra; dropped effort=high (claude offers no effort option)",
   );
 });

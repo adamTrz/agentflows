@@ -220,7 +220,8 @@ export async function checkModels(
   /** Where a step that failed the check could be mapped, and the whole agent config to pick an example from; none for --agent. */
   subs?: SubstitutionStore & { config: AgentConfig },
 ) {
-  const fail = (id: string, why: string, model?: string) => {
+  /** `kind` is set when a substitution can solve it: the agent's command is missing, or it does not offer the model. */
+  const fail = (id: string, why: string, kind?: "missing" | "misfit", model?: string) => {
     const keys = (by: boolean) => Object.keys(models).filter((k) => k !== "default" && models[k].agent === id && !!models[k].by === by && (model === undefined || models[k].model === model));
     const mapped = keys(true);
     const unmapped = keys(false);
@@ -228,15 +229,20 @@ export async function checkModels(
     const other = subs && Object.keys(subs.config).find((a) => a !== id && !commandProblem(a, subs.config[a]));
     const example = model ? `${id}/<a model it offers>` : other;
     let hint = "";
-    const needs = subs && !signal?.aborted && !mapped.length && unmapped.length ? unmapped : undefined;
+    // A failed session (timeout, crash, expired login) is not a question: mapping the step elsewhere would hide it for good.
+    const base = kind === "misfit" ? why : `${id} cannot run here: ${why}`;
+    const needs: Ask[] | undefined =
+      subs && kind && !signal?.aborted
+        ? [...mapped.map((key) => ({ key, why: `it maps to ${targetText(models[key])}, but ${base}`, steps: [] })), ...unmapped.map((key) => ({ key, why: base, steps: [] }))]
+        : undefined;
     if (subs && !signal?.aborted && mapped.length) hint = `; fix ${mapped.map((k) => `"${k}"`).join(", ")} in ${subs.file}`;
     else if (subs && !signal?.aborted && unmapped.length && example)
       hint = `; or ${substitutionHint(subs.file, unmapped[0], example)}${unmapped.length > 1 ? `, and likewise ${unmapped.slice(1).map((k) => `"${k}"`).join(", ")}` : ""}`;
-    return Object.assign(new Error(`checking ${id} before the run: ${why}${hint}; the run was not started`), needs ? { needs: needs.map((key) => ({ key, why: `${id} ${why}` })) } : {});
+    return Object.assign(new Error(`checking ${id} before the run: ${why}${hint}; the run was not started`), needs?.length ? { needs } : {});
   };
   for (const id of new Set(Object.values(models).map((m) => m.agent))) {
     const missing = commandProblem(id, agents[id]);
-    if (missing) throw fail(id, missing);
+    if (missing) throw fail(id, missing, "missing");
   }
   const seen = new Set<string>();
   for (const { agent: id, model } of Object.values(models)) {
@@ -245,7 +251,8 @@ export async function checkModels(
     try {
       await probe({ id, ...agents[id], model }, signal, timeoutMs, () => {});
     } catch (e) {
-      throw fail(id, (e as Error).message, isModelMisfit(e) ? model : undefined);
+      const why = (e as Error).message;
+      throw isModelMisfit(e) ? fail(id, why, "misfit", model) : fail(id, why);
     }
   }
 }
@@ -309,7 +316,8 @@ async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeou
       await session.close();
     }
   } catch (e) {
-    throw new Error(signal?.aborted ? "cancelled" : stop.aborted ? `${agent.id} did not open a session within ${timeoutMs / 1000} seconds` : (e as Error).message);
+    // The agent's own error is kept, so a model misfit stays one.
+    throw signal?.aborted ? new Error("cancelled") : stop.aborted ? new Error(`${agent.id} did not open a session within ${timeoutMs / 1000} seconds`) : e;
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -467,7 +475,7 @@ export function runRecorded(runsDir: string, runId: string, sim: () => AgentBack
 }
 
 /** A flow-file model this machine cannot run as written, for the Start dialog to ask what to run it on (decision 6). */
-export type Ask = { key: string; why: string; steps: string[] };
+export type Ask = { key: string; why: string; steps: string[]; /** The store's saved target for the key, when that target fails. */ saved?: string };
 
 /** The names of the steps that open a session on each model key, subflows included. */
 export const stepsByKey = (flowId: string, library: Map<string, Flow>) => {
@@ -504,8 +512,11 @@ export function skillsHere(config: AgentConfig, userHome: string, project?: stri
     const found = new Map<string, string>();
     for (const f of entry.skills ?? []) {
       const dir = folder(f);
-      if (!dir || !existsSync(dir)) continue;
-      for (const name of readdirSync(dir)) if (!found.has(name) && existsSync(join(dir, name, "SKILL.md"))) found.set(name, f);
+      let names: string[] = [];
+      try {
+        names = dir ? readdirSync(dir) : [];
+      } catch {}
+      for (const name of names) if (!found.has(name) && existsSync(join(dir!, name, "SKILL.md"))) found.set(name, f);
     }
     out[id] = found;
   }
@@ -517,7 +528,7 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Whether a prompt names skill `name` as a skill: "the pr-body skill", "skill pr-body", ".../skills/pr-body/", or "/pr-body". */
 const namesSkill = (prompt: string, name: string) => {
   const n = escape(name);
-  return new RegExp(`(?<![\\w/-])${n}[\`'"]?\\s+skill|\\bskill[\`'":]?\\s+[\`'"]?${n}(?![\\w-])|skills/${n}(?![\\w-])|(?<![\\w./~-])/${n}(?![\\w/-])`, "i").test(prompt);
+  return new RegExp(`(?<![\\w/-])${n}[\`'"]?\\s+skill|\\bskill[\`'":]?\\s+[\`'"]?${n}(?![\\w-])|skills/${n}(?![\\w-])|(?<![\\w./~}-])/${n}(?![\\w/-])`, "i").test(prompt);
 };
 
 /**

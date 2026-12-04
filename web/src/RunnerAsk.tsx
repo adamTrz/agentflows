@@ -66,7 +66,7 @@ export function SkillNotes({ flowId, agent, project, refresh }: { flowId: string
   }, [flowId, agent, project, refresh]);
   if (!notes.length) return null;
   return (
-    <ul className="issues small" aria-label="Readiness notes">
+    <ul className="issues notes small" aria-label="Readiness notes">
       {notes.map((n) => (
         <li key={`${n.path} ${n.message}`}>{n.message}</li>
       ))}

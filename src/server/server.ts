@@ -10,8 +10,8 @@ import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, t
 import { nodeIdOfStep, type Flow, type FlowSource } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
-import { agentsFile, checkSkills, commandProblem, limitAgents, loadAgents, skillsHere, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
-import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, substitutionStore, type Substitutions } from "../runner/substitutions.ts";
+import { agentsFile, checkModels, checkSkills, commandProblem, limitAgents, loadAgents, resolveOne, skillsHere, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
+import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
@@ -662,8 +662,9 @@ export function startServer(opts: ServerOptions) {
           // check cancels it, which closes the agent it opened.
           const gone = new AbortController();
           res.on("close", () => res.writableEnded || gone.abort());
-          // Without a named agent, a step this machine cannot run as written is a question (409, `question`), and the
-          // answers sent back in `substitutions` are saved to the store, so they apply to every later start of any flow.
+          // Without a named agent, a step this machine cannot run as written is a question (409, `question`). Answers sent
+          // back in `substitutions` are tried in memory and saved to the store once the start's check passes with them,
+          // so they apply to every later start of any flow and a model the agent lacks is never saved.
           let config: AgentConfig = {};
           const ask = (asks: Ask[], store: { file: string }): never => {
             throw Object.assign(new Error("Some steps need an agent to run on here."), {
@@ -674,12 +675,11 @@ export function startServer(opts: ServerOptions) {
           try {
             config = limitAgents(loadAgents(agentsFile(opts.home.dir)), limit);
             if (agent && body.substitutions !== undefined) bad("substitutions answer the question of a start without an agent; with agent, every step runs on it.");
-            let store = agent ? NO_SUBSTITUTIONS : substitutionStore(opts.home.dir);
-            if (!agent && body.substitutions !== undefined) {
-              saveSubstitutions(store.file, answersOf(body.substitutions, stepsByKey(flow.id, lib), config, bad));
-              // Saved before the start checks the models: an answer whose model the agent lacks is fixed in the file, as the error says.
-              store = substitutionStore(opts.home.dir);
-            }
+            const saved = agent ? NO_SUBSTITUTIONS : substitutionStore(opts.home.dir);
+            const steps = stepsByKey(flow.id, lib);
+            const answers = !agent && body.substitutions !== undefined ? answersOf(body.substitutions, steps, config, bad) : {};
+            await askedFor(flow.id, lib, config, saved, answers, gone.signal, bad);
+            const store = { ...saved, map: { ...saved.map, ...answers } };
             if (!agent) {
               const asks = substitutionAsks(flow.id, lib, config, store.map);
               if (asks.length) ask(asks, store);
@@ -687,11 +687,13 @@ export function startServer(opts: ServerOptions) {
             try {
               await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), config, { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal, store);
             } catch (e) {
-              const needs = (e as { needs?: { key: string; why: string }[] }).needs;
+              const needs = (e as { needs?: Ask[] }).needs;
               if (!needs) throw e;
-              const steps = stepsByKey(flow.id, lib);
-              ask(needs.map((n) => ({ ...n, steps: steps.get(n.key) ?? [] })), store);
+              // A saved entry that fails is shown with its value, so the dialog can fix it; a failed answer is only re-asked.
+              const kept = (key: string) => (saved.map[key] && !answers[key] ? { saved: targetText(saved.map[key]), why: needs.find((n) => n.key === key)!.why.replace(/^it maps/, `${saved.file} maps it`) } : {});
+              ask(needs.map((n) => ({ ...n, steps: steps.get(n.key) ?? [], ...kept(n.key) })), store);
             }
+            saveSubstitutions(saved.file, answers);
           } catch (e) {
             if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || (e as { status?: number }).status || existsSync(join(runsDir, runId, "start.json"))) throw e;
             bad((e as Error).message);
@@ -980,8 +982,30 @@ function answersOf(raw: unknown, steps: Map<string, string[]>, config: AgentConf
     if (!target || !Object.hasOwn(config, target.agent)) bad(`substitutions: "${key}" must map to an agent in the config (${Object.keys(config).join(", ")}), as "<agent>" or "<agent>/<model>".`);
     const problem = commandProblem(target!.agent, config[target!.agent]);
     if (problem) bad(`substitutions: "${key}" maps to ${target!.agent}, which cannot run here: ${problem}`);
-    if (target!.model !== undefined && !NAME.test(target!.model)) bad(`substitutions: the model for "${key}" is a name such as opus, with no spaces, that does not start with "-".`);
+    if (target!.model !== undefined && (!NAME.test(target!.model) || target!.model.length > 200)) bad(`substitutions: the model for "${key}" is a name such as opus, at most 200 characters, with no spaces, that does not start with "-".`);
     out[key] = target!;
   }
   return out;
+}
+
+/**
+ * Refuses an answer for a model the start would not ask about: one the store does not map, that resolves to an agent
+ * here, and that the agent opens a session on. Only that last case needs a session, opened as the start's check does.
+ */
+async function askedFor(flowId: string, library: Map<string, Flow>, config: AgentConfig, store: SubstitutionStore, answers: Substitutions, signal: AbortSignal, bad: (m: string) => never) {
+  const asked = new Set([...substitutionAsks(flowId, library, config, store.map).map((a) => a.key), ...Object.keys(store.map)]);
+  const native = Object.keys(answers).filter((k) => !asked.has(k));
+  if (!native.length) return;
+  const check = Object.fromEntries(native.flatMap((k) => {
+    const at = k.indexOf("/");
+    const resolved = resolveOne(config, { instanceId: k.slice(0, at), model: k.slice(at + 1) }, {}, store.map);
+    return resolved ? [[k, resolved]] : [];
+  }));
+  try {
+    await checkModels(config, check, signal, undefined, { ...store, config });
+  } catch (e) {
+    if ((e as { needs?: Ask[] }).needs?.length) return;
+    throw e;
+  }
+  bad(`substitutions: ${native.map((k) => `"${k}"`).join(", ")} already runs here as written, so there is nothing to answer.`);
 }

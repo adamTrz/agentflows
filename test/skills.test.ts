@@ -75,3 +75,20 @@ test("the skill note follows a substitution to the agent the step runs on, and n
   assert.deepEqual(mapped.map((n) => n.path), ["sub: nodes[0].prompt"]);
   assert.match(mapped[0].message, /names the code-review skill, which copilot \(~\/\.agents\/skills\) has but claude does not/);
 });
+
+test("the skill note ignores a template path segment, and a skill folder that is a file counts as empty", (t) => {
+  const f = fixture(t, { ".claude/skills": ["build", "pr-body"] });
+  mkdirSync(join(f.home, ".copilot"), { recursive: true });
+  writeFileSync(join(f.home, ".copilot", "skills"), "not a folder");
+  const skills = skillsHere(DEFAULT_AGENTS, f.home, f.project);
+  assert.deepEqual([...skills.copilot.keys()], []);
+  const step = (prompt: string): Flow => ({
+    format: "agentflows/v1", id: "one", name: "One", version: 1, inputs: [], start: ["a"],
+    model: { instanceId: "acpRegistry_github_copilot", model: "gpt" },
+    nodes: [{ id: "a", kind: "agent", name: "A", prompt, exits: [{ id: "done", name: "Done" }] }, { id: "end", kind: "end", name: "End" }],
+    edges: [{ from: "a", exit: "done", to: "end" }],
+  });
+  const notes = (prompt: string) => checkSkills("one", new Map([["one", step(prompt)]]), DEFAULT_AGENTS, skills).map((n) => n.message.match(/the (\S+) skill/)?.[1]);
+  assert.deepEqual(notes("cd {{input.project}}/build && ls, see https://example.com/build and/or ./build"), []);
+  assert.deepEqual(notes("Run /build, then follow ~/.claude/skills/pr-body/SKILL.md."), ["build", "pr-body"]);
+});

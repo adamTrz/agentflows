@@ -9,7 +9,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
 import { peer, RpcError, type Peer } from "./jsonrpc.ts";
-import type { MappedOption, StepRan } from "../model/run.ts";
+import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
+
+export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
 
 const SUBMIT_MCP = fileURLToPath(new URL("./submit-mcp.ts", import.meta.url));
@@ -42,7 +44,6 @@ export type AcpAgent = {
 /** The transcript's "model" line: what a step asked for, what it ran on and how the flow's options landed. */
 export type ModelLine = { kind: "model" } & StepRan;
 
-export const NOT_REPORTED = "not reported by the agent";
 
 type PermissionOption = { optionId: string; name?: string; kind?: string };
 

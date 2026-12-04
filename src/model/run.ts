@@ -54,6 +54,9 @@ export type MappedOption = { id: string; value: string; from?: string };
 export type DroppedOption = { id: string; value: string; why: string };
 export type Substituted = { from: string; to: string };
 
+/** `StepRan.reported` when the agent does not say which model answered. */
+export const NOT_REPORTED = "not reported by the agent";
+
 export type StepRan = {
   agent: string;
   requested: string | null;
