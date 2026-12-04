@@ -108,9 +108,12 @@ export function cancelRun(runsDir: string, runId: string, reason: string) {
   const dir = join(runsDir, runId);
   if (!existsSync(join(dir, "start.json"))) throw Object.assign(new Error("This run was not started by the Flows runner."), { status: 400 });
   if (readRun(dir)?.run.endedAt) throw Object.assign(new Error("The run has already ended."), { status: 409 });
-  writeFileSync(join(dir, "cancel.json"), JSON.stringify({ reason }));
+  requestCancel(runsDir, runId, reason);
   if (!lockHolder(dir)) spawnRunner(runsDir, runId);
 }
+
+/** Leaves the cancel for the run's runner, which reads cancel.json from its start; for a caller that knows the runner is alive. */
+export const requestCancel = (runsDir: string, runId: string, reason: string) => writeFileSync(join(runsDir, runId, "cancel.json"), JSON.stringify({ reason }));
 
 /** Top-level runner runs that were running or waiting when their runner died. Paused runs wait for a person. */
 export function orphans(runsDir: string): string[] {

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
-import { DEFAULT_AGENTS, agentOf, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
+import { DEFAULT_AGENTS, agentOf, checkModels, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
 
@@ -210,6 +210,9 @@ test("approval-required puts the agent in its asking mode before the first promp
     for (const [entry, more, why] of [
       [{ modes: undefined }, {}, /fake has no asking mode in agents\.json \(modes\["approval-required"\]\), so approval-required cannot be enforced; the step did not start/],
       [{ modes: FAKE_MODES }, { modes: false }, /fake does not offer mode=ask, so approval-required cannot be enforced; the step did not start/],
+      // An agent that answers set_config_option without the options, or ignores it and still reports auto.
+      [{ modes: FAKE_MODES }, { setConfig: "no-options" }, /fake did not confirm mode=ask \(it reports no options\), so approval-required cannot be enforced; the step did not start/],
+      [{ modes: FAKE_MODES }, { setConfig: "ignore" }, /fake did not confirm mode=ask \(it reports mode=auto\), so approval-required cannot be enforced; the step did not start/],
     ] as const) {
       const t = setup([SUBMIT], more, entry);
       try {
@@ -265,6 +268,52 @@ test("Ctrl-C on start cancels the detached run and waits for it to record cancel
     await noneLeft(s.pids());
   } finally {
     cliProcess.kill("SIGKILL");
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+/** An agent that starts, logs its pid and never answers: it waits on a timer, it does not spin. */
+function silentAgent(dir: string) {
+  const pidFile = join(dir, "silent.pid");
+  const command = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 60000)`];
+  const pid = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0);
+  return { command, pid };
+}
+
+test("the check before the run gives up on an agent that does not open a session, and kills it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-agents-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const silent = silentAgent(dir);
+  await assert.rejects(
+    checkModels({ mute: { command: silent.command } }, { "x/m": { agent: "mute", model: "m" } }, undefined, 1500),
+    /checking mute before the run: mute did not open a session within 1\.5 seconds; the run was not started/,
+  );
+  assert.ok(silent.pid() > 0, "the agent started");
+  await noneLeft([silent.pid()]);
+});
+
+test("Ctrl-C during the check before the run closes the agent and starts no run", async () => {
+  const s = setup([SUBMIT]);
+  const silent = silentAgent(s.dir);
+  s.agents({ command: silent.command });
+  const cliProcess = spawn(process.execPath, [join(repo, "src", "cli.ts"), "start", "one", "--run-id", "r"], { cwd: s.dir, env: { ...process.env, AGENTFLOWS_HOME: s.data }, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  cliProcess.stdout!.on("data", (d) => (out += d));
+  cliProcess.stderr!.on("data", (d) => (out += d));
+  try {
+    for (let i = 0; i < 200 && !silent.pid(); i++) await wait(50);
+    assert.ok(silent.pid() > 0, "the check started the agent");
+    cliProcess.kill("SIGINT");
+    const [code] = await once(cliProcess, "exit");
+    assert.equal(code, 1, out);
+    assert.match(out, /checking fake before the run: cancelled; the run was not started/);
+    assert.ok(!existsSync(s.runDir), "no run folder");
+    await noneLeft([silent.pid()]);
+  } finally {
+    cliProcess.kill("SIGKILL");
+    try {
+      process.kill(-silent.pid(), "SIGKILL");
+    } catch {}
     rmSync(s.dir, { recursive: true, force: true });
   }
 });
