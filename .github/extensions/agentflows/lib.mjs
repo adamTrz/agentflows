@@ -117,8 +117,8 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
 }
 
 /**
- * The transport seam: every action reaches agentflows through these calls. Today they are serve's HTTP routes;
- * a later start or cancel endpoint (#27) replaces one method here without touching the actions.
+ * The transport seam: every action reaches agentflows through these calls, serve's HTTP routes. A start with mode
+ * "runner" runs on real agents on serve's runner; "sim" runs scripted agents. Cancel is one route for both.
  */
 export function httpClient(base, fetchImpl = fetch) {
   const call = async (method, path, body) => {
@@ -139,7 +139,8 @@ export function httpClient(base, fetchImpl = fetch) {
   const id = (s) => encodeURIComponent(s);
   return {
     listFlows: () => call("GET", "/api/flows"),
-    startRun: (flowId, input) => call("POST", `/api/flows/${id(flowId)}/runs`, { input }),
+    startRun: (flowId, input, { mode, agent, model }) =>
+      call("POST", `/api/flows/${id(flowId)}/runs`, { mode, input, ...(agent ? { agent } : {}), ...(model ? { model } : {}) }),
     getRun: (runId) => call("GET", `/api/runs/${id(runId)}`),
     answer: (runId, step, choice, reason) => call("POST", `/api/runs/${id(runId)}/answer`, { step, choice, reason }),
     cancel: (runId, reason) => call("POST", `/api/runs/${id(runId)}/cancel`, { reason }),
@@ -175,6 +176,15 @@ const summarizeFlow = (flow, source) => ({
   inputs: (flow.inputs ?? []).map((i) => ({ id: i.id, required: i.required === true, default: i.default ?? null, description: i.description ?? null })),
 });
 
+/** An optional agent or model name for a runner start; serve checks it against the agent config. */
+const optionalName = (input, key) => {
+  const v = input?.[key];
+  if (v === undefined || v === null || v === "") return undefined;
+  // Keep this regex in step with NAME in src/server/server.ts; the extension imports nothing from src/ (D13).
+  if (typeof v !== "string" || !/^[^\s\p{Cc}-][^\s\p{Cc}]*$/u.test(v)) throw new ActionError("bad_input", `${key} is a name such as claude, with no spaces, that does not start with "-".`);
+  return v;
+};
+
 const FLOW_ID = /^[a-z0-9-]+$/;
 const checkFlowId = (id) => {
   if (typeof id !== "string" || !FLOW_ID.test(id)) throw new ActionError("bad_input", `The flow id ${JSON.stringify(id ?? null)} is not allowed: flow ids use lowercase letters, digits and dashes.`);
@@ -197,6 +207,7 @@ export function makeActions(connect) {
       detail: d.run.detail,
       result: d.run.result,
       source: d.source,
+      agents: d.agents ?? [],
       steps: d.steps.map((s) => ({ name: s.name, kind: s.kind, status: s.status, detail: s.detail })),
       questions: openQuestions(d),
       children: d.children ?? [],
@@ -222,17 +233,34 @@ export function makeActions(connect) {
     },
     {
       name: "launch_flow",
-      description: "Start a run of a flow on the agentflows runner (not in this chat). Returns the run id and its canvas URL; follow it with get_run.",
+      description:
+        "Start a run of a flow on the agentflows runner (not in this chat). By default it runs on real agents (Claude, Copilot), which spend tokens; mode sim runs scripted agents instead. Returns the run id and its canvas URL; follow it with get_run.",
       inputSchema: {
         type: "object",
-        properties: { flowId: { type: "string" }, input: { type: "object", additionalProperties: { type: "string" }, description: "Flow inputs by id, as list_flows shows them." } },
+        properties: {
+          flowId: { type: "string" },
+          input: { type: "object", additionalProperties: { type: "string" }, description: "Flow inputs by id, as list_flows shows them." },
+          mode: { type: "string", enum: ["runner", "sim"], description: "runner (default): real agents on the agentflows runner. sim: scripted agents, for trying a flow out." },
+          agent: { type: "string", description: "runner only: run every step on this agent, such as claude or copilot. Left out, each step uses the agent its model resolves to." },
+          model: { type: "string", description: "runner only, and only with agent: run every step on this model of that agent." },
+        },
         required: ["flowId"],
         additionalProperties: false,
       },
       run: async (input, cwd) => {
+        const flowId = need(input, "flowId");
+        const mode = input.mode ?? "runner";
+        if (mode !== "runner" && mode !== "sim") throw new ActionError("bad_input", `mode is "runner" (real agents) or "sim" (scripted agents), not ${JSON.stringify(mode)}.`);
+        const agent = optionalName(input, "agent");
+        const model = optionalName(input, "model");
+        if (mode === "sim" && (agent || model)) {
+          const named = agent && model ? "agent and model are" : agent ? "agent is" : "model is";
+          throw new ActionError("bad_input", `${named} only for mode "runner"; a sim run uses the flow's scripted agents.`);
+        }
+        if (model && !agent) throw new ActionError("bad_input", "model needs agent too, because it sets the model of every step on that agent. Say which agent, such as claude or copilot.");
         const { client, base } = await connect(cwd);
-        const { runId } = await client.startRun(need(input, "flowId"), input.input ?? {});
-        return { runId, canvasUrl: canvasUrl(base, { runId }) };
+        const { runId } = await client.startRun(flowId, input.input ?? {}, { mode, agent, model });
+        return { runId, mode, canvasUrl: canvasUrl(base, { runId }) };
       },
     },
     {
@@ -275,7 +303,7 @@ export function makeActions(connect) {
     },
     {
       name: "cancel_run",
-      description: "Cancel a run that is still going.",
+      description: "Cancel a run that is still going, on real agents or sim. The runner stops the run's agents, then marks it cancelled; follow it with get_run.",
       inputSchema: { type: "object", properties: { runId: { type: "string" }, reason: { type: "string" } }, required: ["runId"], additionalProperties: false },
       run: async (input, cwd) => {
         const { client } = await connect(cwd);

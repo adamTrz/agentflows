@@ -12,9 +12,11 @@ type Spawn = typeof import("node:child_process").spawn;
 export type Serve = { url: string; started: boolean; pid?: number; log?: string };
 export function ensureServe(config: Config, opts?: { cwd?: string; fetchImpl?: typeof fetch; spawn?: Spawn; waitMs?: number }): Promise<Serve>;
 
+/** How a run starts: on real agents on serve's runner, or on scripted ones. agent and model are for runner only. */
+export type RunStart = { mode: "runner" | "sim"; agent?: string; model?: string };
 export type Client = {
   listFlows(): Promise<any>;
-  startRun(flowId: string, input: Record<string, string>): Promise<{ runId: string }>;
+  startRun(flowId: string, input: Record<string, string>, start: RunStart): Promise<{ runId: string }>;
   getRun(runId: string): Promise<any>;
   answer(runId: string, step: string, choice: string, reason?: string): Promise<unknown>;
   cancel(runId: string, reason: string): Promise<unknown>;

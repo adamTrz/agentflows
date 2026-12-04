@@ -231,13 +231,18 @@ record() {
   printf '| %s | %s | %s |\n' "$check" "$verdict" "${why//|/\\|}" >> "$RESULTS_FILE"
 }
 
+# run_field RUN_ID 'JS expression over d' prints it for serve's run detail d; nothing when serve has no such run.
+# An expression that throws says so on stderr, so a typo here does not read as a missing run.
+run_field() { { curl -fsS "$BASE/api/runs/$1" 2>/dev/null || true; } | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d;try{d=JSON.parse(s)}catch{return}try{console.log(eval(process.argv[1]))}catch(e){console.error("run_field: "+e.message)}})' "$2"; }
 # run_status ID prints a run's status from the running serve, or nothing.
-run_status() { { curl -fsS "$BASE/api/runs/$1" 2>/dev/null || true; } | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).run.status)}catch{}})'; }
+run_status() { run_field "$1" 'd.run.status'; }
+# Who runs it: "runner" for real agents, "sim" for scripted ones, then the agents its steps run on.
+run_source() { run_field "$1" 'd.source + " " + (d.agents ?? []).join(",")'; }
 serve_up() { curl -fsS "$BASE/api/settings" 2>/dev/null | grep -q workflowsDir; }
 
 run_wizard() {
 
-TOTAL_STAGES=8
+TOTAL_STAGES=9
 mkdir -p "$REPO/.sandbox"
 
 banner "agentflows canvas in the Copilot app (#46)"
@@ -318,7 +323,8 @@ step "Check the app accepted a plain http://127.0.0.1 page (no blank panel, no b
 record "Canvas renders a 127.0.0.1 http URL"
 
 stage "Launch a sim flow from the chat (Q3)"
-step "In the chat, ask: \"Use the agentflows canvas to launch the morning-digest flow, then open its run.\""
+say "launch_flow runs on real agents unless told mode sim. This stage uses sim, so it spends no tokens."
+step "In the chat, ask: \"Use the agentflows canvas to launch the morning-digest flow with mode sim, then open its run.\""
 step "Expect the agent to call launch_flow and the canvas to show the run's graph."
 # Asked fresh every run (not kept in the .env), so a previous run's id cannot pass this check.
 RUN_ID=""
@@ -342,6 +348,31 @@ pause "Press Enter once the agent says it answered"
 status=$(run_status "$RUN_ID" || true)
 say "Run $RUN_ID is now: ${status:-unknown}"
 record "Agent answers the Human node through answer_human; run completes"
+
+stage "Launch on real agents, then cancel (optional, spends tokens)"
+say "Without mode sim, launch_flow starts the run on serve's runner on real agents (#63)."
+say "This starts real Claude sessions and spends tokens, so cancel it as soon as it shows up. Skip it if you'd rather not."
+REAL_ID=""
+if confirm "Launch morning-digest on real agents now?"; then
+  step "In the chat, ask: \"Use the agentflows canvas to launch the morning-digest flow on agent claude, open its run, then cancel it.\""
+  step "Expect launch_flow to return a run id starting run-morning-digest-, the canvas to show it, and cancel_run to cancel it."
+  read -e -r -p "  Run id the agent reported (starts run-morning-digest-): " REAL_ID || true
+  pause "Press Enter once the agent says it cancelled"
+  who=$(run_source "$REAL_ID" || true)
+  # The runner stops its agents, then marks the run cancelled, so give it a few seconds.
+  status=""
+  for _ in $(seq 15); do status=$(run_status "$REAL_ID" || true); [[ "$status" == cancelled || -z "$status" ]] && break; sleep 1; done
+  if [[ -z "$REAL_ID" || -z "$who" ]]; then
+    warn "serve on $BASE has no run '${REAL_ID}'. Record both checks as fail or skip."
+  elif [[ "$who" == runner* ]]; then
+    printf '  %s✓%s run %s is on the runner with real agents (%s), status %s.\n' "$GREEN" "$RESET" "$REAL_ID" "${who#runner }" "$status"
+  else
+    warn "run $REAL_ID is a ${who%% *} run, not a real-agent one. Record the launch as fail."
+  fi
+  [[ "$status" == cancelled ]] || warn "run $REAL_ID is ${status:-unknown}, not cancelled. Cancel it from the canvas, ask the agent to cancel_run it, or: curl -X POST -H 'content-type: application/json' -d '{}' $BASE/api/runs/$REAL_ID/cancel"
+fi
+record "Agent launches a flow on real agents through launch_flow (source runner)"
+record "Agent cancels the real-agent run through cancel_run (status cancelled, agents stopped)"
 
 stage "Canvas over ACP (Q2, optional)"
 say "Sessions started over ACP (T3 Code's Copilot provider, copilot --acp) have an ACP client, not the app, as renderer."
