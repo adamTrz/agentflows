@@ -127,8 +127,8 @@ Resolved by Adam on 2026-12-03 (raised in the review of PR #29):
 Other:
 
 - Every default in `docs/v2-agent-agnostic.md` sections 2 to 8 not named above stays unconfirmed (spec status line).
-- Not verified live: other ACP agents, Copilot model switching over ACP, plan mode in a real prompt, `claude --resume` on an adapter session, a run over hours, `kill -9` of the runner mid agent step, Windows.
-- Claude cancel is only partly verified: one of two attempts returned `end_turn` (decision 7 covers the handling, not the cause).
+- Not verified live: other ACP agents, Copilot model switching over ACP, plan mode in a real prompt, `claude --resume` on an adapter session, a run over hours, Windows. `kill -9` of the runner mid agent step was verified live on Claude and Copilot on 2026-12-04 (`e2e-log.md`).
+- Claude cancel is only partly verified: one of two attempts returned `end_turn` (decision 7 covers the handling, not the cause). On 2026-12-04 the contract test and a live cancel of two parallel turns both stopped within the bound (`e2e-log.md`).
 - Not checked: that a concurrency of 3 covers the widest parallel branch in every shipped flow.
 - How the settable root is passed is the publish-npm thread's call.
 - Steps 2, 3 and 7a are in progress; the other steps in `plan.md` have not started.
