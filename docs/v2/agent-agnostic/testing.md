@@ -44,7 +44,7 @@ Contents:
 
 Two homes:
 
-1. **Local generated repo** (`scripts/make-sample-repo.sh`, extended to copy the template): `git init`, one baseline commit, no remote, under `.sandbox/`. Recreated before each run. Used by `npm test` end to end sim runs, the contract tests, and implement chain live runs. Works offline and with no GitHub account.
+1. **Local generated repo** (`scripts/make-sample-repo.sh`, extended to copy the template): `git init`, one baseline commit, no remote, under `.sandbox/` (for `npm test`; live runs use a folder outside the checkout, see 2.2). Recreated before each run. Used by `npm test` end to end sim runs, the contract tests, and implement chain live runs. Works offline and with no GitHub account.
 2. **GitHub playground** (`adamTrz/agentflows-playground`, private): the same template pushed as `main`, plus issues and open PRs, so flows that read GitHub (`pr-review`, `two-axis-review` with a PR, `verify-ticket`, `morning-digest`, `ticket-to-fix` with an issue) have real data.
 
 Recommendation: both. The local repo keeps every per-change test free of network and accounts; the playground covers the GitHub-reading flows that a local repo cannot.
@@ -74,7 +74,7 @@ Reset: `scripts/seed-playground.sh --reset` moves `main` and the `seed/*` branch
 
 ### 2.2 Pointing flows at it
 
-- Clone it to a folder outside this checkout, such as a temp folder. A clone under `.sandbox/` sits inside this repo, and Claude Code loads instruction files from parent folders, so its agents read this repo's `AGENTS.md` ("Issue tracker: adamTrz/agentflows") and two live runs read this repo's issues instead of the playground's (`e2e-log.md`, 2026-12-04). The same holds for the local generated repo in live runs: pass `make-sample-repo.sh` a folder outside the checkout. That folder is the `project` input; `gh` reads the repo from its remote, as every flow prompt already assumes.
+- Clone it outside this checkout, and pass `make-sample-repo.sh` a folder outside it too for live runs. Why: Claude Code loads instruction files from parent folders, so an agent in a clone under `.sandbox/` reads this repo's `AGENTS.md` ("Issue tracker: adamTrz/agentflows"); two live runs read this repo's issues instead of the playground's that way (`e2e-log.md`, 2026-12-04). That folder is the `project` input; `gh` reads the repo from its remote, as every flow prompt already assumes.
 - `ticket` input: `#1` or the issue URL. Until #80 is fixed, the flows read a bare number from Azure Boards only, so on Claude use the issue URL. `pr` input: the PR URL.
 - Per-folder defaults (`tickets: github`) for that folder are written by the setup script, later by `agentflows init`.
 - Shipped flows stay draft only (they never comment, push or open PRs). Adam's write permission for the playground covers the seed and reset scripts and any future flow option that posts; it does not change the shipped prompts.
