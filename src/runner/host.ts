@@ -6,9 +6,9 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rena
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
-import { isRuntimeMode, nodeIdOfStep, RUNTIME_MODES } from "../model/flow.ts";
+import { isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
 import type { AskRequest, RunDetail, RunStep } from "../model/run.ts";
-import { worktreesRoot } from "../server/cleanup.ts";
+import { worktreesRoot } from "../home.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
 type LogEvent =
@@ -264,12 +264,13 @@ async function newWorktree(project: string, step: string, baseRef: string, fromO
   const dir = join(root, `${basename(project)}-${step.replace(/[^a-z0-9-]/gi, "_")}-${stamp}-${process.pid}`);
   let base = baseRef;
   if (fromOrigin) {
+    // A branch starts from its fetched remote copy; a tag or commit the remote has no branch for is used as is.
     const branch = baseRef.replace(/^origin\//, "");
-    await git(project, ["fetch", "-q", "origin", branch]);
-    base = `origin/${branch}`;
+    await git(project, ["fetch", "-q", "origin"]);
+    if (await git(project, ["rev-parse", "-q", "--verify", `origin/${branch}^{commit}`]).then(() => true, () => false)) base = `origin/${branch}`;
   }
   await git(project, ["worktree", "add", "-q", "-b", `flows/${basename(dir)}`, dir, base]);
-  // .env is gitignored, so git does not carry it; as the walker's worktree step does.
+  // Gitignored, so git does not carry it.
   for (const f of [".env", ".env.local"]) if (existsSync(join(project, f))) copyFileSync(join(project, f), join(dir, f));
   return dir;
 }
@@ -314,6 +315,7 @@ export function makeHost(registry: Definition[]) {
             let usage = left?.usage;
             const continued = typeof options.thread === "string" ? options.thread : undefined;
             // A continued session keeps the folder, mode and agent of the step that opened it; a redo or resume keeps its own.
+            // shortcut: two parallel branches continuing one session at once run two agent processes on it; serialise on the session id if a flow does that.
             let session = left?.session;
             if (!session && continued) {
               session = run.detail.steps.find((s) => s.threadId === continued && s.session)?.session;
@@ -324,11 +326,11 @@ export function makeHost(registry: Definition[]) {
               if (!isRuntimeMode(runtimeMode))
                 throw new Error(`agent("${name}") has runtimeMode ${JSON.stringify(runtimeMode)}; it takes one of ${RUNTIME_MODES.join(", ")}.`);
               const cwd = yield* workspaceDir(name, String(options.project), options.workspace);
-              session = { cwd, runtimeMode, ...(options.model !== undefined ? { model: options.model } : {}) };
+              session = { cwd, runtimeMode, ...(options.model !== undefined ? { model: options.model as ModelSelection } : {}) };
             }
             if (!left?.session) run.emit({ event: "step_updated", step: name, set: { session } });
             const { cwd } = session;
-            const runtimeMode = session.runtimeMode as RuntimeMode;
+            const { runtimeMode } = session;
             const runtimeModeFrom = continued ? "continued session" : options.runtimeMode ? "node" : "user config";
             yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: "Queued" } }));
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });

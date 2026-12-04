@@ -1,10 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
-import { defaultHome } from "../home.ts";
+import { worktreesRoot } from "../home.ts";
 import { dirname, join } from "node:path";
 
-// shortcut: worktrees stay in ~/.agentflows/worktrees even with --root, because T3-run workflows only see T3's env; pass the folder into the compiled workflow if a custom root needs its own.
-export const worktreesRoot = () => process.env.AGENTFLOWS_WORKTREES ?? join(defaultHome(), "worktrees");
+export { worktreesRoot };
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const sh = (cmd: string, ...args: string[]) => {

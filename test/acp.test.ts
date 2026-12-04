@@ -785,10 +785,21 @@ test("agent steps work in the walker's flow worktree, in a new worktree from a b
       assert.equal(git("-C", cwd, "rev-parse", "HEAD"), git("rev-parse", "main"));
       assert.match(git("-C", cwd, "branch", "--show-current"), /^flows\//);
     }],
+    ["new worktree from origin", { workspace: { type: "worktree", baseRef: "main", startFromOrigin: true } }, (repo, cwd, git) => {
+      assert.equal(git("-C", cwd, "log", "-1", "--format=%s"), "ahead on origin", "it starts from the fetched remote branch, not the stale local one");
+    }],
     ["root", { workspace: { type: "root" } }, (repo, cwd) => assert.equal(cwd, repo)],
   ];
   for (const [what, more, check] of cases) {
     const { dir, repo, git } = gitRepo();
+    // An origin one commit ahead of the local main.
+    const origin = join(dir, "origin.git");
+    execFileSync("git", ["clone", "-q", "--bare", repo, origin]);
+    const ahead = join(dir, "ahead");
+    execFileSync("git", ["clone", "-q", origin, ahead]);
+    execFileSync("git", ["-C", ahead, "commit", "-q", "--allow-empty", "-m", "ahead on origin"]);
+    execFileSync("git", ["-C", ahead, "push", "-q", "origin", "main"]);
+    git("remote", "add", "origin", origin);
     try {
       const { detail, saved } = await runLoop(buildLoop(repo, more), repo, { continues: "resume" });
       assert.equal(detail.run.status, "completed", `${what}: ${detail.run.detail}`);

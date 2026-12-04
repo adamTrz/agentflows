@@ -94,7 +94,6 @@ function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<s
   seen.add(flowId);
   return flow.nodes.flatMap((n) => (n.kind === "agent" ? [{ flowId, node: n, sel: n.model ?? flow.model }] : n.kind === "subflow" ? agentNodes(n.flow, library, seen) : []));
 }
-// A node that continues its own session opens it on its first visit, so it counts; one that continues another node's runs on that node's agent.
 // shortcut: a node continuing another node that has not run yet opens a new session the run resolved no model for, and fails; resolve those too if a flow needs it.
 const selections = (flowId: string, library: Map<string, Flow>) =>
   agentNodes(flowId, library)

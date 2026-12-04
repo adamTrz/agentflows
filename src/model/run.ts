@@ -1,7 +1,7 @@
 // Run shapes shared by the runner, the server and the canvas. A run's record (run.json) uses the shape
 // `t3 workflow show --json` uses, so the canvas reads runner runs and T3 runs the same way.
 
-import type { Flow } from "./flow.ts";
+import type { Flow, ModelSelection, RuntimeMode } from "./flow.ts";
 
 /** Who runs it: the Flows runner on simulated agents (`sim`) or real ones (`runner`), or T3's Workflows engine. */
 export type RunSource = "sim" | "runner" | "t3";
@@ -45,7 +45,7 @@ export type RunStep = {
   /** On the runner, the session of an agent step a dead runner left running, for the resumed runner to continue. */
   resumeThread?: string;
   /** On the runner, where an agent step's session works and in which mode, so a step that continues it opens it the same way. */
-  session?: { cwd: string; runtimeMode: string; model?: unknown };
+  session?: { cwd: string; runtimeMode: RuntimeMode; model?: ModelSelection };
 };
 
 export type RunDetail = {
