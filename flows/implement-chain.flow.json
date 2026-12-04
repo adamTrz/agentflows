@@ -12,7 +12,7 @@
     },
     {
       "id": "ticket",
-      "description": "Ticket text, a file path in the repo, or an Azure work item id",
+      "description": "Ticket text, a file path in the repo, or an issue or work item number or link",
       "required": true
     },
     {
@@ -63,7 +63,7 @@
       "kind": "agent",
       "name": "Plan",
       "interactionMode": "plan",
-      "prompt": "Ticket: {{input.ticket}}\n(If that is a file path, read it. If it is a number, read it with `az boards work-item show --id <n> --output json`; read only.)\n\nInvestigate the code and write an implementation plan: files to change, the smallest change that meets every acceptance criterion, the tests to add, and open questions with the default you would pick. Do not edit any file. The incoming message may hold review feedback on an earlier plan (revise the plan to answer it).",
+      "prompt": "Ticket: {{input.ticket}}\n(If that is a file path, read it. If it is a number (`12` or `#12`), read `tickets.kind` in `.agentflows/project.json` at the repo root: `github` means an issue in this repo, read it with `gh issue view <n>`; `azure` means an Azure Boards work item, read it with `az boards work-item show --id <n> --output json`. With no such file, or kind `none`, go by the `origin` remote: github.com means `gh`, dev.azure.com means `az`. If it is a link, read it with `gh` or `az` for its host. Read only.)\n\nInvestigate the code and write an implementation plan: files to change, the smallest change that meets every acceptance criterion, the tests to add, and open questions with the default you would pick. Do not edit any file. The incoming message may hold review feedback on an earlier plan (revise the plan to answer it).",
       "exits": [
         {
           "id": "ready",
