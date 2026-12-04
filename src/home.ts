@@ -29,6 +29,9 @@ export type Config = {
 
 export const defaultHome = (user = homedir()) => join(user, ".agentflows");
 
+// shortcut: worktrees stay in ~/.agentflows/worktrees even with --root, because T3-run workflows only see T3's env; pass the folder into the compiled workflow if a custom root needs its own.
+export const worktreesRoot = () => process.env.AGENTFLOWS_WORKTREES ?? join(defaultHome(), "worktrees");
+
 const expandTilde = (path: string, user: string) => (path === "~" ? user : path.startsWith("~/") ? join(user, path.slice(2)) : path);
 
 export function resolveHome(flag: string | undefined, env: NodeJS.ProcessEnv = process.env, user = homedir()) {

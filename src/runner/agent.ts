@@ -28,7 +28,9 @@ export type OpenSession = {
   resume?: string;
   /** Told of every process group the backend starts (with a temp folder it owns) and ends, so a resumed runner can kill one a dead runner left and remove its folder. */
   group?: { started: (pgid: number, tmp?: string) => void; ended: (pgid: number) => void };
-  /** The step's agent options as the walker gave them: project, model, workspace, modes. */
+  /** The folder the session works in: the step's workspace, or for a continued session the one it opened in. */
+  cwd: string;
+  /** The step's agent options as the walker gave them, with a continued session's model: project, model, workspace, modes. */
   options: Record<string, unknown>;
   /** JSON Schema of the result the step accepts, for the backend's submit tool. Absent when the step takes the reply text. */
   outputSchema?: object;
@@ -40,8 +42,7 @@ export type OpenSession = {
   permission: (request: PermissionRequest, signal: AbortSignal) => Promise<boolean>;
 };
 
-/** Adds a turn's tokens to the step's; the cost is the latest one reported. */
-// shortcut: a continued thread (#26) carries the earlier steps' cost in its running total; subtract the cost at open when that lands.
+/** Adds a turn's tokens to the step's; the cost is the latest one reported, a total for this agent process only (a continued session's cost restarts, seen on Claude). */
 export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
   if (!sum) return { ...turn };
   const add = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
@@ -56,7 +57,8 @@ export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
 }
 
 /** Adds the usage of a step's next attempt, in another agent process: tokens and costs both add up. */
-// shortcut: a resumed session's cost is taken to restart at zero in the new agent process; if the contract tests (#24) show it carries over, subtract the cost at open.
+// A resumed session's cost restarts at zero in the new agent process: Claude reported 0.0217 then 0.0035 USD for a session continued in a second process (#26).
+// shortcut: no contract test pins that, so an adapter upgrade that carries the cost over would double count; add one to test:contract on the next adapter upgrade.
 // shortcut: a turn in flight when the runner dies is not counted (its tokens come with the prompt response, its cost is journaled at turn end), and an earlier cost in another currency is dropped; journal mid-turn cost if that gap shows on real runs.
 export function addAttempt(sum: Usage | undefined, attempt: Usage): Usage {
   if (!sum) return { ...attempt };
@@ -65,8 +67,12 @@ export function addAttempt(sum: Usage | undefined, attempt: Usage): Usage {
   return out;
 }
 
+export type SessionOption = { id: string; category?: string; values: string[] };
+
 export type AgentSession = {
   id: string;
+  /** The session's config options (mode, permissions, model) and the values each offers, once the session is set up. */
+  options?: SessionOption[];
   /**
    * One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used.
    * A turn that fails may reject with an error carrying `usage`. When the signal aborts, the backend asks the agent to stop
@@ -80,6 +86,8 @@ export type AgentBackend = {
   id: string;
   /** How long a turn may take to stop after its signal aborts, in milliseconds. */
   cancelGrace?: number;
+  /** Its sessions work in real folders: the host makes `worktree` workspaces and checks a session's folder still exists. */
+  folders?: boolean;
   /** The signal aborts with an `AbortReason`. A session that resolves after the abort is closed by the runner. */
   open(o: OpenSession, signal: AbortSignal): Promise<AgentSession>;
 };

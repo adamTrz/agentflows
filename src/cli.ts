@@ -7,8 +7,9 @@ import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
-import { checkReadiness } from "./model/validate.ts";
-import { agentsFile, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
+import { checkReadiness, type Issue } from "./model/validate.ts";
+import { agentsFile, agentsNamed, checkPick, checkRunner, detectAgents, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
+import { modelOption } from "./runner/acp.ts";
 import { requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
@@ -24,8 +25,14 @@ const USAGE = `agentflows <command>
                                   repo link) from the git remote and gh or az on PATH, asking only what it
                                   cannot tell, and adds the repo to the known projects. Run again, it shows
                                   the current values and a blank answer keeps each. --yes, or CI set, asks nothing
-  check [flow]                    structural validation, readiness and T3 models for one or all flows, with
-                                  where each comes from: built-in, personal or project
+  check [flow] [--runner [--agents id,...] [--agent id [--model m]]]   structural validation, readiness
+                                  and T3 models for one or all flows, with where each comes from: built-in,
+                                  personal or project. --runner also checks each step, subflows included,
+                                  against the agent it runs on in the Flows runner as start resolves it, as
+                                  detected here (a session opens, no prompt is sent)
+  agents [--agents id,...]        detect the agents in agents.json: the command is found, a session opens
+                                  (no prompt is sent), and the models and modes it offers. Exits non-zero
+                                  only when none of them can run here
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
@@ -59,7 +66,7 @@ AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, agent: { type: "string" }, model: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, agent: { type: "string" }, model: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -70,6 +77,22 @@ const library = () => loadLibrary(flowLayers(home(), project()));
 const server = `http://127.0.0.1:${values.port ?? 4747}`;
 /** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
 const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
+const agentConfig = () => limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
+/** Runs `detect` with a signal that Ctrl-C aborts, since the agents it starts run in their own process groups. */
+async function interruptible<T>(detect: (signal: AbortSignal) => Promise<T>) {
+  const ctrl = new AbortController();
+  const stop = () => ctrl.abort();
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  try {
+    const out = await detect(ctrl.signal);
+    if (ctrl.signal.aborted) throw new Error("cancelled");
+    return out;
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+  }
+}
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
 try {
@@ -93,15 +116,29 @@ try {
     case "check": {
       const lib = library();
       const caches = join(t3Home(), "caches");
+      const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
+      let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunner>) | undefined;
+      if (values.runner) {
+        const config = agentConfig();
+        const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
+        checkPick(config, pick);
+        const named = agentsNamed(flows.map((f) => f.id), lib, config, pick);
+        const detected = await interruptible((signal) => detectAgents(Object.fromEntries(Object.entries(config).filter(([id]) => named.has(id))), signal));
+        const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
+        runner = (flow) => {
+          const r = checkRunner(flow.id, lib, config, detected, runtimeModeOf(home()), pick);
+          return { errors: tag(r.errors), warnings: tag(r.warnings) };
+        };
+      }
       let bad = 0;
-      for (const flow of lib.values()) {
-        if (rest[0] && flow.id !== rest[0]) continue;
+      for (const flow of flows) {
         const models = checkModels(flow, caches);
-        const issues = [...checkReadiness(flow, lib), ...models.errors];
+        const onRunner = runner?.(flow);
+        const issues = [...checkReadiness(flow, lib), ...models.errors, ...(onRunner?.errors ?? [])];
         bad += issues.length ? 1 : 0;
         console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version} (${lib.sourceOf(flow.id)})`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);
-        for (const i of models.warnings) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
+        for (const i of [...models.warnings, ...(onRunner?.warnings ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
       }
       for (const flow of lib.invalid) {
         if (rest[0] && flow.id !== rest[0]) continue;
@@ -111,6 +148,23 @@ try {
       }
       if (rest[0] && !lib.has(rest[0]) && !lib.invalid.some((f) => f.id === rest[0])) throw new Error(`No flow "${rest[0]}".`);
       process.exitCode = bad ? 1 : 0;
+      break;
+    }
+    case "agents": {
+      const config = agentConfig();
+      const detected = await interruptible((signal) => detectAgents(config, signal));
+      for (const [id, d] of Object.entries(detected)) {
+        if (d.problem) {
+          console.log(`missing ${id}: ${d.problem}`);
+          continue;
+        }
+        const info = d.info && [d.info.title ?? d.info.name, d.info.version].filter(Boolean).join(" ");
+        console.log(`ready   ${id} (${config[id].command.join(" ")}${info ? `, ${info}` : ""})`);
+        console.log(`  models: ${d.models ? d.models.join(", ") || "none" : `not listed over ACP${config[id].modelArg ? `; set through ${config[id].modelArg}` : ""}`}`);
+        const model = modelOption(d.options ?? []);
+        for (const o of d.options ?? []) if (o !== model) console.log(`  ${o.id}: ${o.values.join(", ")}`);
+      }
+      process.exitCode = Object.values(detected).every((d) => d.problem) ? 1 : 0;
       break;
     }
     case "compile": {
@@ -152,7 +206,7 @@ try {
     }
     case "start": {
       if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
-      const config = limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
+      const config = agentConfig();
       const { runsDir } = home();
       const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
       const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
