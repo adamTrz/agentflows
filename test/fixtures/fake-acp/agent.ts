@@ -56,11 +56,12 @@ export const FAKE_MODES = { "approval-required": { option: "mode", value: "ask" 
 /**
  * Sessions offer a `mode` option (`auto`, `ask`) unless `modes` is false. `models` makes them offer a model option with
  * these values. Setting an option, and any command arguments after the scenario file, are logged as { <option>: value } and { args }.
+ * `setConfig` makes setting an option misbehave: "no-options" applies it but answers {}, "ignore" keeps the old value.
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
  * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
  */
-export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[]; modes?: false };
+export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[]; modes?: false; setConfig?: "no-options" | "ignore" };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
 type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
@@ -137,9 +138,9 @@ if (import.meta.main) {
       if (method === "session/set_config_option") {
         const option = configOptions.find((c) => c.id === params.configId);
         if (!option || !option.options.some((o) => o.value === params.value)) throw new RpcError(-32602, `no ${params.configId}=${params.value}`);
-        option.currentValue = params.value;
+        if (scenario.setConfig !== "ignore") option.currentValue = params.value;
         if (scenario.log) appendFileSync(scenario.log, JSON.stringify({ [params.configId]: params.value }) + "\n");
-        return { configOptions };
+        return scenario.setConfig === "no-options" ? {} : { configOptions };
       }
       if (method === "session/prompt") return prompt(params);
       throw new RpcError(-32601, `method not found: ${method}`);

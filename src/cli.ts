@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -8,7 +9,7 @@ import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness } from "./model/validate.ts";
 import { agentsFile, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
-import { cancelRun } from "./runner/runner.ts";
+import { requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
@@ -155,27 +156,31 @@ try {
       const { runsDir } = home();
       const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
       const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
-      const child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick);
-      console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
-      // The runner is detached, so a terminal Ctrl-C never reaches it; it is cancelled through cancel.json instead.
+      // A terminal Ctrl-C reaches neither the agents of the check before the run nor the detached runner, so it is passed on:
+      // the check's signal aborts (its sessions close), then the runner is cancelled through cancel.json.
+      const checking = new AbortController();
+      let child: ChildProcess | undefined;
       let stopping = false;
       const stop = () => {
         if (stopping) process.exit(130);
         stopping = true;
-        try {
-          cancelRun(runsDir, runId, "cancelled from the terminal");
-          console.log(`cancelling ${runId}...`);
-        } catch (e) {
-          console.error((e as Error).message);
-        }
+        if (!child) return checking.abort();
+        // This process holds the live runner, so cancel.json alone reaches it; cancelRun could start a second runner before it takes its lock.
+        requestCancel(runsDir, runId, "cancelled from the terminal");
+        console.log(`cancelling ${runId}...`);
       };
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
-      child.ref();
-      await once(child, "exit");
-      process.off("SIGINT", stop);
-      process.off("SIGTERM", stop);
+      try {
+        child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal);
+        console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
+        console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
+        child.ref();
+        await once(child, "exit");
+      } finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
       const detail = readRun(join(runsDir, runId));
       if (!detail) throw new Error(`runner did not start ${runId}: ${readFileSync(join(runsDir, runId, "runner.log"), "utf8").slice(-2000)}`);
       console.log(JSON.stringify(detail.run, null, 2));

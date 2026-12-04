@@ -63,12 +63,10 @@ const optionsOf = (configOptions: unknown) => (Array.isArray(configOptions) ? (c
 // A select option's values can come in groups.
 const valuesOf = (option: ConfigOption) => (option.options ?? []).flatMap((o) => o.options ?? [o]).map((o) => String(o.value));
 
-/** Sets a session config option and returns the options as the agent reports them after. */
-async function setOption(rpc: Peer, sessionId: string, options: ConfigOption[], option: ConfigOption, value: string) {
+/** Sets a session config option; returns the options as the agent reports them after, or undefined when it reports none. */
+async function setOption(rpc: Peer, sessionId: string, option: ConfigOption, value: string) {
   const res = await rpc.request("session/set_config_option", { sessionId, configId: option.id, value });
-  if (Array.isArray(res?.configOptions)) return optionsOf(res.configOptions);
-  option.currentValue = value;
-  return options;
+  return Array.isArray(res?.configOptions) ? optionsOf(res.configOptions) : undefined;
 }
 
 const modelOption = (options: ConfigOption[]) => options.find((c) => c.id === "model" || c.category === "model");
@@ -93,7 +91,8 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { resume?: string; runti
     else if (!option?.id) throw new Error(`${agent.id} offers no model option, so model ${agent.model} cannot be set; give the agent a modelArg in agents.json`);
     else if (!valuesOf(option).includes(agent.model)) throw new Error(modelMisfit(agent.id, agent.model, valuesOf(option)));
     else {
-      options = await setOption(rpc, sessionId, options, option, agent.model);
+      // An agent that reports no options back leaves the model unconfirmed, so the transcript says "not reported".
+      options = (await setOption(rpc, sessionId, option, agent.model)) ?? options.filter((c) => c !== option);
       via = "session model option";
     }
     // An agent that reports no model (Copilot) leaves only what was asked for.
@@ -106,7 +105,14 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { resume?: string; runti
     const option = options.find((c) => c.id === asking.option);
     if (!option || !valuesOf(option).includes(asking.value))
       throw new Error(`${agent.id} does not offer ${asking.option}=${asking.value}${o.resume ? " on the resumed session" : ""}, so approval-required cannot be enforced; the step did not start`);
-    options = await setOption(rpc, sessionId, options, option, asking.value);
+    // Fails closed unless the agent reports the asking value back: one that ignores the request would still decide itself.
+    const after = await setOption(rpc, sessionId, option, asking.value);
+    const now = after?.find((c) => c.id === asking.option)?.currentValue;
+    if (now !== asking.value)
+      throw new Error(
+        `${agent.id} did not confirm ${asking.option}=${asking.value} (it reports ${after ? `${asking.option}=${now ?? "nothing"}` : "no options"}), so approval-required cannot be enforced; the step did not start`,
+      );
+    options = after!;
   }
   const state = Object.fromEntries(options.filter((c) => c.id && (c.category === "mode" || c.category === "permissions" || c.id === asking?.option)).map((c) => [c.id, c.currentValue ?? null]));
   o.onUpdate({ kind: "mode", agent: agent.id, runtimeMode: o.runtimeMode, ...(asking ? { set: asking } : {}), agentMode: state });

@@ -1,0 +1,60 @@
+# agentflows canvas for the GitHub Copilot app
+
+A canvas next to the Copilot chat that shows agentflows' live run canvas and flow editor, plus actions the
+Copilot agent calls to drive flows. Runs go to the agentflows runner through `agentflows serve`; the chat's
+agent only starts, follows and answers them.
+
+| Action | Does |
+| --- | --- |
+| `list_flows` | The flows and their inputs; with `flowId`, that flow's whole JSON |
+| `launch_flow` | Start a run (`flowId`, `input`); returns the run id and its canvas URL |
+| `get_run` | Status, steps and the questions a run waits on |
+| `answer_human` | Answer a Human step (`runId`, `choice`, optional `step` and `reason`) |
+| `cancel_run` | Cancel a run |
+| `validate_flow` | Readiness issues of a saved flow (`flowId`) or a draft (`flow`) |
+| `edit_flow` | Save a whole flow `to` `personal` or `project` |
+
+Opening the canvas (optionally with `runId` or `flowId`) reuses the `agentflows serve` already listening on
+the port, or starts one detached, and returns its `http://127.0.0.1:<port>` page.
+
+## Install
+
+- **Project scope**: nothing to do. The app loads `.github/extensions/agentflows/` for sessions in this repo.
+- **User scope**: link or copy this folder to `~/.copilot/extensions/agentflows`, so every session loads it.
+- **Plugin**: not packaged yet.
+
+The app resolves `@microsoft/copilot-sdk/extension` to the SDK it bundles; nothing is installed here.
+`package.json` pins the version it was tested against (the one GitHub Copilot.app 1.5.0 ships). The canvas
+API is experimental, so check `canvas.d.ts` in the app bundle again when the app updates.
+
+## Config
+
+A Dock-launched app does not see your shell's PATH. Put the serve command in `config.json` here
+(gitignored), or set the env vars, which win:
+
+```json
+{ "cli": ["/path/to/node26", "/path/to/agentflows/src/cli.ts"], "port": 4747, "root": "/path/to/data", "project": null }
+```
+
+| Field | Env | Default |
+| --- | --- | --- |
+| `cli` | `AGENTFLOWS_CLI` (JSON array or space-separated) | `["agentflows"]` |
+| `port` | `AGENTFLOWS_PORT` | `4747` |
+| `root` | `AGENTFLOWS_HOME` | serve's default (`~/.agentflows`) |
+| `project` | | the session's repo |
+
+A relative `root` or `project` in `config.json` is relative to this folder.
+
+`scripts/copilot-canvas-check.sh` writes this file and walks through the in-app checks.
+
+## Limits
+
+- `launch_flow` starts runs the way the editor's Run button does: on the Flows runner, which today runs sim
+  agents only. When #27 adds real-agent starts, `startRun` (and `cancel`, if it gets its own endpoint) in
+  `httpClient` in `lib.mjs` change; the actions do not.
+- One serve per port serves every session. It starts in the folder of the first session that needs it, so a
+  session in another repo still sees the first repo's project flows, and `edit_flow` to `project` saves into
+  that first repo.
+- `config.json` is read once, on the extension's first use. After editing it, reload extensions (ask the agent
+  to, or `/clear`).
+- No zero-setup fallback is needed: without the extension, open `http://127.0.0.1:4747` in the app's Browser canvas.

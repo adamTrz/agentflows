@@ -151,6 +151,8 @@ export async function startAgents(
   runtimeMode: RuntimeMode | undefined,
   config: AgentConfig,
   pick: { agent?: string; model?: string } = {},
+  /** Aborts the check before the run (the CLI's Ctrl-C); its sessions close. */
+  signal?: AbortSignal,
 ) {
   if (existsSync(join(runsDir, runId, "start.json"))) throw new Error(`run ${runId} already exists; resume it with  agentflows run ${runId}`);
   // shortcut: continuing another step's session is not built for ACP agents (#26), so such a flow is refused before any step spends tokens.
@@ -160,7 +162,7 @@ export async function startAgents(
   const models = resolveModels(flowId, library, config, pick);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
-  await checkModels(agents, models);
+  await checkModels(agents, models, signal);
   prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, { ...(pick.agent ? { agent: pick.agent } : {}), agents, models });
   return spawnRunner(runsDir, runId);
 }
@@ -170,25 +172,31 @@ export async function startAgents(
  * an agent that does not start) stops the run before any step spends tokens. No prompt is sent.
  */
 // shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot reports no model and takes any value; #25 lists its models.
-async function checkModels(agents: AgentConfig, models: Record<string, Resolved>) {
+export async function checkModels(agents: AgentConfig, models: Record<string, Resolved>, signal?: AbortSignal, timeoutMs = CHECK_TIMEOUT_MS) {
   const seen = new Set<string>();
   for (const { agent: id, model } of Object.values(models)) {
     if (!model || agents[id].modelArg || seen.has(`${id}/${model}`)) continue;
     seen.add(`${id}/${model}`);
     const cwd = mkdtempSync(join(tmpdir(), "agentflows-check-"));
+    // Aborting kills the agent's group (acpBackend closes the session it was opening).
+    const stop = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
     try {
       const session = await acpBackend({ id, ...agents[id], model }).open(
         { runId: "check", step: "check", nodeId: "check", options: { project: cwd }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
-        new AbortController().signal,
+        stop,
       );
       await session.close();
     } catch (e) {
-      throw new Error(`checking ${id} before the run: ${(e as Error).message}; the run was not started`);
+      const why = signal?.aborted ? "cancelled" : stop.aborted ? `${id} did not open a session within ${timeoutMs / 1000} seconds` : (e as Error).message;
+      throw new Error(`checking ${id} before the run: ${why}; the run was not started`);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
   }
 }
+
+/** Real agents open a session in a few seconds (Claude about 1.5, Copilot about 5); a minute means one is stuck. */
+const CHECK_TIMEOUT_MS = 60_000;
 
 /** The body of `agentflows run`: the backend is the one start.json records, sim or real agents. */
 export function runRecorded(runsDir: string, runId: string, sim: () => AgentBackend) {

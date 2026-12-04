@@ -1,0 +1,335 @@
+// The agentflows canvas extension without the Copilot SDK: config, starting or reusing `agentflows serve`,
+// the HTTP client the actions go through, and the actions themselves. extension.mjs wires these into
+// createCanvas and joinSession; the tests drive them against a stand-in `agentflows`.
+
+import { spawn as spawnChild } from "node:child_process";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+
+/** An action failure the agent can act on; extension.mjs turns it into a CanvasError. */
+export class ActionError extends Error {
+  /** @param {string} code @param {string} message */
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/**
+ * Where serve listens and how to start it: env vars win over config.json beside the extension, then defaults.
+ * AGENTFLOWS_CLI is a JSON array (`["/path/node", "/path/cli.ts"]`) or a space-separated command.
+ */
+export function readConfig(dir, env = process.env) {
+  const file = join(dir, "config.json");
+  let saved = {};
+  if (existsSync(file)) {
+    try {
+      saved = JSON.parse(readFileSync(file, "utf8"));
+    } catch (e) {
+      throw new ActionError("bad_config", `${file} is not valid JSON: ${e.message}`);
+    }
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new ActionError("bad_config", `${file} must hold one JSON object, like {"cli": [...], "port": 4747}.`);
+    for (const key of ["root", "project"])
+      if (saved[key] != null && (typeof saved[key] !== "string" || !saved[key].trim())) throw new ActionError("bad_config", `${file}: "${key}" must be a folder path.`);
+  }
+  // A relative folder in config.json is relative to the extension, not to whichever session starts serve.
+  const folder = (v) => (v ? (isAbsolute(v) ? v : resolve(dir, v)) : null);
+  const command = (v, from) => {
+    if (Array.isArray(v)) {
+      if (!v.length || v.some((p) => typeof p !== "string" || !p)) throw new ActionError("bad_config", `${from} must list the command and its arguments as non-empty strings, like ["/path/node", "/path/cli.ts"].`);
+      return v;
+    }
+    if (typeof v !== "string" || !v.trim()) return null;
+    if (!v.trim().startsWith("[")) return v.trim().split(/\s+/);
+    try {
+      return command(JSON.parse(v), from);
+    } catch (e) {
+      if (e instanceof ActionError) throw e;
+      throw new ActionError("bad_config", `AGENTFLOWS_CLI starts with [ but is not a JSON array: ${e.message}`);
+    }
+  };
+  const port = Number(env.AGENTFLOWS_PORT ?? saved.port ?? 4747);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new ActionError("bad_config", `The agentflows port must be a number from 1 to 65535, not ${JSON.stringify(env.AGENTFLOWS_PORT ?? saved.port)}.`);
+  return {
+    port,
+    cli: command(env.AGENTFLOWS_CLI, "AGENTFLOWS_CLI") ?? command(saved.cli, `${file}: "cli"`) ?? ["agentflows"],
+    root: env.AGENTFLOWS_HOME || folder(saved.root),
+    project: folder(saved.project),
+  };
+}
+
+/** True when `base` answers like `agentflows serve` does. */
+async function isServe(base, fetchImpl) {
+  try {
+    const res = await fetchImpl(`${base}/api/settings`, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) return "other";
+    const body = await res.json();
+    return body && typeof body === "object" && "workflowsDir" in body && "projects" in body ? "serve" : "other";
+  } catch (e) {
+    // Nothing listening is a refused connection; a non-JSON answer is something else on the port; no answer in
+    // time is a hung or busy process, which a second serve could not bind past either.
+    if (e?.name === "TimeoutError" || e?.name === "AbortError") return "busy";
+    return e instanceof SyntaxError ? "other" : "none";
+  }
+}
+
+/**
+ * Reuses the serve already on the port, else starts one detached, so it outlives extension reloads.
+ * @returns {Promise<{ url: string, started: boolean, pid?: number, log?: string }>}
+ */
+export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spawnChild, waitMs = 20000 } = {}) {
+  const url = `http://127.0.0.1:${config.port}`;
+  const found = await isServe(url, fetchImpl);
+  if (found === "serve") return { url, started: false };
+  if (found === "busy") throw new ActionError("port_busy", `Something on port ${config.port} accepts connections but did not answer within 2s. If it is a stuck agentflows serve, stop it and try again; or set another port in config.json or AGENTFLOWS_PORT.`);
+  if (found === "other") throw new ActionError("port_taken", `Port ${config.port} is in use by something that is not agentflows serve. Stop it, or set another port in config.json or AGENTFLOWS_PORT.`);
+  const [bin, ...pre] = config.cli;
+  const args = [...pre, "serve", "--port", String(config.port), ...(config.root ? ["--root", config.root] : []), ...(config.project ? ["--project", config.project] : [])];
+  const log = join(tmpdir(), `agentflows-serve-${config.port}.log`);
+  const out = openSync(log, "a");
+  let failed = null;
+  let child;
+  try {
+    child = spawn(bin, args, { cwd: cwd && existsSync(cwd) ? cwd : undefined, detached: true, stdio: ["ignore", out, out] });
+  } finally {
+    closeSync(out);
+  }
+  child.on("error", (e) => (failed = e));
+  child.on("exit", (code) => (failed ??= new Error(`it exited with code ${code}`)));
+  child.unref();
+  for (const until = Date.now() + waitMs; Date.now() < until; ) {
+    if (failed) break;
+    if ((await isServe(url, fetchImpl)) === "serve") return { url, started: true, pid: child.pid, log };
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  // Another window may have started serve at the same moment; ours then exits on the taken port.
+  if ((await isServe(url, fetchImpl)) === "serve") return { url, started: false };
+  // Detached, the child leads its own process group: signal the group, so a wrapper's real serve goes too.
+  if (!failed) {
+    try {
+      process.kill(-child.pid);
+    } catch {
+      child.kill();
+    }
+  }
+  throw new ActionError("serve_failed", `Could not start agentflows serve with \`${[bin, ...args].join(" ")}\`${failed ? `: ${failed.message}` : ` within ${waitMs / 1000}s`}. See ${log}. Set the command in config.json ("cli") or AGENTFLOWS_CLI.`);
+}
+
+/**
+ * The transport seam: every action reaches agentflows through these calls. Today they are serve's HTTP routes;
+ * a later start or cancel endpoint (#27) replaces one method here without touching the actions.
+ */
+export function httpClient(base, fetchImpl = fetch) {
+  const call = async (method, path, body) => {
+    const res = await fetchImpl(`${base}${path}`, { method, headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+    const text = await res.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      throw new ActionError("bad_response", `agentflows answered ${method} ${path} with something that is not JSON (status ${res.status}).`);
+    }
+    if (!res.ok) {
+      const issues = Array.isArray(data.issues) && data.issues.length ? ` ${data.issues.map((i) => i.message).join("; ")}` : "";
+      throw new ActionError(res.status === 404 ? "not_found" : "rejected", `${data.error ?? `agentflows answered ${res.status}`}${issues}`);
+    }
+    return data;
+  };
+  const id = (s) => encodeURIComponent(s);
+  return {
+    listFlows: () => call("GET", "/api/flows"),
+    startRun: (flowId, input) => call("POST", `/api/flows/${id(flowId)}/runs`, { input }),
+    getRun: (runId) => call("GET", `/api/runs/${id(runId)}`),
+    answer: (runId, step, choice, reason) => call("POST", `/api/runs/${id(runId)}/answer`, { step, choice, reason }),
+    cancel: (runId, reason) => call("POST", `/api/runs/${id(runId)}/cancel`, { reason }),
+    readiness: (flow) => call("POST", `/api/flows/${id(flow.id)}/readiness`, flow),
+    saveFlow: (flow, to) => call("PUT", `/api/flows/${id(flow.id)}?to=${to}`, flow),
+  };
+}
+
+/** The canvas page for a run, a flow, or the home list. */
+export function canvasUrl(base, { runId, flowId } = {}) {
+  return runId ? `${base}/#/run/${encodeURIComponent(runId)}` : flowId ? `${base}/#/flow/${encodeURIComponent(flowId)}` : `${base}/`;
+}
+
+const choiceOf = (c) => (typeof c === "string" ? { value: c } : c);
+/** The Human steps of a run that wait for an answer. */
+const openQuestions = (detail) =>
+  detail.steps
+    .filter((s) => s.kind === "ask" && s.status === "running")
+    .map((s) => ({ step: s.name, title: s.request?.title ?? s.name, message: s.request?.data?.message ?? null, choices: (s.request?.choices ?? []).map(choiceOf) }));
+
+const need = (input, key) => {
+  const v = input?.[key];
+  if (typeof v !== "string" || !v.trim()) throw new ActionError("bad_input", `The action needs ${key}, and it was missing or empty.`);
+  return v.trim();
+};
+
+const summarizeFlow = (flow, source) => ({
+  id: flow.id,
+  name: flow.name,
+  version: flow.version,
+  source,
+  description: flow.description ?? null,
+  inputs: (flow.inputs ?? []).map((i) => ({ id: i.id, required: i.required === true, default: i.default ?? null, description: i.description ?? null })),
+});
+
+const FLOW_ID = /^[a-z0-9-]+$/;
+const checkFlowId = (id) => {
+  if (typeof id !== "string" || !FLOW_ID.test(id)) throw new ActionError("bad_input", `The flow id ${JSON.stringify(id ?? null)} is not allowed: flow ids use lowercase letters, digits and dashes.`);
+};
+
+const flowSchema = { type: "object", description: "A whole flow in the agentflows/v1 format, as list_flows returns it with flowId.", required: ["id"] };
+
+/**
+ * The canvas actions. `connect` returns the client and base URL, starting serve on first use.
+ * @param {(cwd?: string) => Promise<{ client: ReturnType<typeof httpClient>, base: string }>} connect
+ */
+export function makeActions(connect) {
+  const runView = async (client, base, runId) => {
+    const d = await client.getRun(runId);
+    return {
+      runId: d.run.runId,
+      flowId: d.flowId,
+      title: d.run.title,
+      status: d.run.status,
+      detail: d.run.detail,
+      result: d.run.result,
+      source: d.source,
+      steps: d.steps.map((s) => ({ name: s.name, kind: s.kind, status: s.status, detail: s.detail })),
+      questions: openQuestions(d),
+      children: d.children ?? [],
+      canvasUrl: canvasUrl(base, { runId: d.run.runId }),
+    };
+  };
+  /** @type {{ name: string, description: string, inputSchema: object, run: (input: any, cwd?: string) => Promise<unknown> }[]} */
+  const actions = [
+    {
+      name: "list_flows",
+      description: "List the flows agentflows can run, with their inputs. Give flowId to get that flow's whole definition, for edit_flow.",
+      inputSchema: { type: "object", properties: { flowId: { type: "string", description: "Return this flow's full JSON instead of the list." } }, additionalProperties: false },
+      run: async (input, cwd) => {
+        const { client } = await connect(cwd);
+        const lib = await client.listFlows();
+        if (input?.flowId) {
+          const flow = lib.flows.find((f) => f.id === input.flowId);
+          if (!flow) throw new ActionError("not_found", `No flow "${input.flowId}". Flows: ${lib.flows.map((f) => f.id).join(", ")}.`);
+          return { flow, source: lib.sources[flow.id] };
+        }
+        return { flows: lib.flows.map((f) => summarizeFlow(f, lib.sources[f.id])), invalid: (lib.invalid ?? []).map((f) => ({ file: f.file, source: f.source, issues: f.issues })) };
+      },
+    },
+    {
+      name: "launch_flow",
+      description: "Start a run of a flow on the agentflows runner (not in this chat). Returns the run id and its canvas URL; follow it with get_run.",
+      inputSchema: {
+        type: "object",
+        properties: { flowId: { type: "string" }, input: { type: "object", additionalProperties: { type: "string" }, description: "Flow inputs by id, as list_flows shows them." } },
+        required: ["flowId"],
+        additionalProperties: false,
+      },
+      run: async (input, cwd) => {
+        const { client, base } = await connect(cwd);
+        const { runId } = await client.startRun(need(input, "flowId"), input.input ?? {});
+        return { runId, canvasUrl: canvasUrl(base, { runId }) };
+      },
+    },
+    {
+      name: "get_run",
+      description: "A run's status, its steps, and the questions it waits on (answer them with answer_human).",
+      inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"], additionalProperties: false },
+      run: async (input, cwd) => {
+        const { client, base } = await connect(cwd);
+        return runView(client, base, need(input, "runId"));
+      },
+    },
+    {
+      name: "answer_human",
+      description: "Answer a run's Human step with one of its choices. step may be left out when the run waits on one question only.",
+      inputSchema: {
+        type: "object",
+        properties: { runId: { type: "string" }, step: { type: "string" }, choice: { type: "string" }, reason: { type: "string", description: "Required by choices marked requireReason." } },
+        required: ["runId", "choice"],
+        additionalProperties: false,
+      },
+      run: async (input, cwd) => {
+        const { client, base } = await connect(cwd);
+        const runId = need(input, "runId");
+        const choice = need(input, "choice");
+        const view = await runView(client, base, runId);
+        const asked = input.step ? view.questions.find((q) => q.step === input.step) : view.questions.length === 1 ? view.questions[0] : null;
+        if (!asked)
+          throw new ActionError(
+            "no_question",
+            view.questions.length
+              ? `Run ${runId} waits on ${view.questions.length} questions; say which step: ${view.questions.map((q) => q.step).join(", ")}.`
+              : `Run ${runId} is not waiting on ${input.step ? `step "${input.step}"` : "a question"} (status ${view.status}).`,
+          );
+        const picked = asked.choices.find((c) => c.value === choice);
+        if (asked.choices.length && !picked) throw new ActionError("bad_input", `"${choice}" is not a choice of "${asked.title}". Choices: ${asked.choices.map((c) => c.value).join(", ")}.`);
+        if (picked?.requireReason && !input.reason?.trim()) throw new ActionError("bad_input", `"${choice}" needs a reason.`);
+        await client.answer(runId, asked.step, choice, input.reason);
+        return { ok: true, runId, step: asked.step, choice };
+      },
+    },
+    {
+      name: "cancel_run",
+      description: "Cancel a run that is still going.",
+      inputSchema: { type: "object", properties: { runId: { type: "string" }, reason: { type: "string" } }, required: ["runId"], additionalProperties: false },
+      run: async (input, cwd) => {
+        const { client } = await connect(cwd);
+        const runId = need(input, "runId");
+        await client.cancel(runId, input.reason?.trim() || "Cancelled from the Copilot canvas.");
+        return { ok: true, runId };
+      },
+    },
+    {
+      name: "validate_flow",
+      description: "Check whether a flow is ready to run: a saved flow by flowId, or a draft flow JSON before saving it.",
+      inputSchema: { type: "object", properties: { flowId: { type: "string" }, flow: flowSchema }, additionalProperties: false },
+      run: async (input, cwd) => {
+        const { client } = await connect(cwd);
+        let flow = input?.flow;
+        if (!flow) {
+          const id = need(input, "flowId");
+          flow = (await client.listFlows()).flows.find((f) => f.id === id);
+          if (!flow) throw new ActionError("not_found", `No flow "${id}".`);
+        }
+        checkFlowId(flow.id);
+        const { issues } = await client.readiness(flow);
+        return { flowId: flow.id, ready: issues.length === 0, issues };
+      },
+    },
+    {
+      name: "edit_flow",
+      description: "Save a whole flow JSON (get it with list_flows and flowId, change it, send it back). to: personal (your data folder) or project (the repo's .agentflows/flows). The canvas shows it on reload.",
+      inputSchema: { type: "object", properties: { flow: flowSchema, to: { type: "string", enum: ["personal", "project"] } }, required: ["flow", "to"], additionalProperties: false },
+      run: async (input, cwd) => {
+        const { client, base } = await connect(cwd);
+        if (!input?.flow || typeof input.flow.id !== "string") throw new ActionError("bad_input", "Give the whole flow, with its id.");
+        checkFlowId(input.flow.id);
+        if (input.to !== "personal" && input.to !== "project") throw new ActionError("bad_input", 'Say where to save it: to "personal" or "project".');
+        const out = await client.saveFlow(input.flow, input.to);
+        return { flowId: input.flow.id, file: out.file, source: out.source, issues: out.issues ?? [], canvasUrl: canvasUrl(base, { flowId: input.flow.id }) };
+      },
+    },
+  ];
+  return actions;
+}
+
+// shortcut: one serve per port for every session, started in the folder of the session that needed it first; a
+// session in another repo reuses it, so edit_flow to "project" saves into that first repo. Pass the session's
+// project per call if people use the canvas across repos.
+/**
+ * Finds serve, or starts it, on each use, so a serve that stopped is started again. Calls that overlap share
+ * one start, so two first actions do not race two serves for the port.
+ */
+export function makeConnector(config, { fetchImpl = fetch, spawn } = {}) {
+  let starting = null;
+  return async (cwd) => {
+    starting ??= ensureServe(config, { cwd, fetchImpl, spawn }).finally(() => (starting = null));
+    const s = await starting;
+    return { ...s, base: s.url, client: httpClient(s.url, fetchImpl) };
+  };
+}
