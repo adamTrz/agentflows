@@ -102,8 +102,7 @@ test("launch_flow starts on serve's runner on real agents by default, and cancel
 
   assert.deepEqual(await action(actions, "cancel_run").run({ runId: "run-demo-1", reason: "Wrong ticket." }), { ok: true, runId: "run-demo-1" });
   assert.deepEqual(log().find((l) => l.path === "/api/runs/run-demo-1/cancel")?.body, { reason: "Wrong ticket." });
-  // ok means the cancel was asked for; the run is still waiting until the runner has stopped its agents.
-  assert.equal((await action(actions, "get_run").run({ runId: "run-demo-1" })).status, "waiting");
+  // ok means the cancel was asked for: the stand-in, like serve's runner, marks the run cancelled a moment later.
   await statusBecomes(actions, "run-demo-1", "cancelled");
   await assert.rejects(action(actions, "cancel_run").run({ runId: "run-demo-1" }), (e: ActionError) => e.code === "rejected" && e.message === "The run has already ended.");
 });

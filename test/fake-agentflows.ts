@@ -72,7 +72,7 @@ createServer(async (req, res) => {
     runs.set(runId, { status: "waiting", input: body.input, answered: null, source: "sim", agents: ["sim"] });
     return send(200, { runId });
   }
-  if (req.method === "GET" && (m = /^\/api\/runs\/([^/]+)$/.exec(p))) return runs.has(m[1]) ? send(200, detail(m[1])) : send(404, { error: `No run ${m[1]}.` });
+  if (req.method === "GET" && (m = /^\/api\/runs\/([^/]+)$/.exec(p))) return runs.has(m[1]) ? send(200, detail(m[1])) : send(404, { error: `No run "${m[1]}".` });
   if (req.method === "POST" && (m = /^\/api\/runs\/([^/]+)\/answer$/.exec(p))) {
     const r = runs.get(m[1])!;
     r.answered = body;

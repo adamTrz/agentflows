@@ -357,6 +357,7 @@ if confirm "Launch morning-digest on real agents now?"; then
   step "In the chat, ask: \"Use the agentflows canvas to launch the morning-digest flow on agent claude, open its run, then cancel it.\""
   step "Expect launch_flow to return a run id starting run-morning-digest-, the canvas to show it, and cancel_run to cancel it."
   read -e -r -p "  Run id the agent reported (starts run-morning-digest-): " REAL_ID || true
+  pause "Press Enter once the agent says it cancelled"
   who=$(run_source "$REAL_ID" || true)
   # The runner stops its agents, then marks the run cancelled, so give it a few seconds.
   status=""
