@@ -24,4 +24,4 @@ Single-context: `CONTEXT.md`, `docs/adr/` and `DECISIONS.md` at the root. See `d
 
 ### Workflow
 
-Ticket-to-PR pipeline, PR scoping and stacking: read `docs/agents/workflow.md` before starting a ticket or opening a PR.
+Ticket-to-PR pipeline, ticket claims, merge and release-PR rules, machine safety, flow write limits, PR scoping and stacking: read `docs/agents/workflow.md` before starting a ticket or opening a PR.
