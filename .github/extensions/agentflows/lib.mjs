@@ -180,7 +180,8 @@ const summarizeFlow = (flow, source) => ({
 const optionalName = (input, key) => {
   const v = input?.[key];
   if (v === undefined || v === null || v === "") return undefined;
-  if (typeof v !== "string" || !/^[^\s-]\S*$/.test(v)) throw new ActionError("bad_input", `${key} is a name such as claude, with no spaces, that does not start with "-".`);
+  // Keep this regex in step with NAME in src/server/server.ts; the extension imports nothing from src/ (D13).
+  if (typeof v !== "string" || !/^[^\s\p{Cc}-][^\s\p{Cc}]*$/u.test(v)) throw new ActionError("bad_input", `${key} is a name such as claude, with no spaces, that does not start with "-".`);
   return v;
 };
 
@@ -241,7 +242,7 @@ export function makeActions(connect) {
           input: { type: "object", additionalProperties: { type: "string" }, description: "Flow inputs by id, as list_flows shows them." },
           mode: { type: "string", enum: ["runner", "sim"], description: "runner (default): real agents on the agentflows runner. sim: scripted agents, for trying a flow out." },
           agent: { type: "string", description: "runner only: run every step on this agent, such as claude or copilot. Left out, each step uses the agent its model resolves to." },
-          model: { type: "string", description: "runner only: run every step on this model." },
+          model: { type: "string", description: "runner only, and only with agent: run every step on this model of that agent." },
         },
         required: ["flowId"],
         additionalProperties: false,
@@ -252,7 +253,11 @@ export function makeActions(connect) {
         if (mode !== "runner" && mode !== "sim") throw new ActionError("bad_input", `mode is "runner" (real agents) or "sim" (scripted agents), not ${JSON.stringify(mode)}.`);
         const agent = optionalName(input, "agent");
         const model = optionalName(input, "model");
-        if (mode === "sim" && (agent || model)) throw new ActionError("bad_input", `${agent ? "agent" : "model"} is only for mode "runner"; a sim run uses the flow's scripted agents.`);
+        if (mode === "sim" && (agent || model)) {
+          const named = agent && model ? "agent and model are" : agent ? "agent is" : "model is";
+          throw new ActionError("bad_input", `${named} only for mode "runner"; a sim run uses the flow's scripted agents.`);
+        }
+        if (model && !agent) throw new ActionError("bad_input", "model needs agent too, because it sets the model of every step on that agent. Say which agent, such as claude or copilot.");
         const { client, base } = await connect(cwd);
         const { runId } = await client.startRun(flowId, input.input ?? {}, { mode, agent, model });
         return { runId, mode, canvasUrl: canvasUrl(base, { runId }) };
@@ -298,7 +303,7 @@ export function makeActions(connect) {
     },
     {
       name: "cancel_run",
-      description: "Cancel a run that is still going, on real agents or sim. A runner run's agents are stopped.",
+      description: "Cancel a run that is still going, on real agents or sim. The runner stops the run's agents, then marks it cancelled; follow it with get_run.",
       inputSchema: { type: "object", properties: { runId: { type: "string" }, reason: { type: "string" } }, required: ["runId"], additionalProperties: false },
       run: async (input, cwd) => {
         const { client } = await connect(cwd);

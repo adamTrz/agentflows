@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { ActionError, canvasUrl, ensureServe, makeActions, makeConnector, readConfig, type Config } from "../.github/extensions/agentflows/lib.mjs";
+import { ActionError, canvasUrl, ensureServe, httpClient, makeActions, makeConnector, readConfig, type Config } from "../.github/extensions/agentflows/lib.mjs";
 
 const repo = new URL("..", import.meta.url).pathname;
 const extDir = join(repo, ".github", "extensions", "agentflows");
@@ -42,6 +42,12 @@ async function startedServe() {
   return { config, connect, actions: makeActions(connect), log: () => lines(logFile), first, session };
 }
 const action = (actions: ReturnType<typeof makeActions>, name: string) => actions.find((a) => a.name === name)!;
+/** get_run until the run reaches `status`: a cancel only asks, and the runner marks the run a moment later. */
+async function statusBecomes(actions: ReturnType<typeof makeActions>, runId: string, status: string) {
+  for (const until = Date.now() + 5000; Date.now() < until; await new Promise((r) => setTimeout(r, 100)))
+    if ((await action(actions, "get_run").run({ runId })).status === status) return;
+  assert.fail(`run ${runId} never became ${status}`);
+}
 
 test("the first action starts agentflows serve with the port, data folder and session folder; later ones reuse it", async () => {
   const { connect, log, first, config, session } = await startedServe();
@@ -96,17 +102,24 @@ test("launch_flow starts on serve's runner on real agents by default, and cancel
 
   assert.deepEqual(await action(actions, "cancel_run").run({ runId: "run-demo-1", reason: "Wrong ticket." }), { ok: true, runId: "run-demo-1" });
   assert.deepEqual(log().find((l) => l.path === "/api/runs/run-demo-1/cancel")?.body, { reason: "Wrong ticket." });
-  assert.equal((await action(actions, "get_run").run({ runId: "run-demo-1" })).status, "cancelled");
-  await assert.rejects(action(actions, "cancel_run").run({ runId: "run-demo-1" }), (e: ActionError) => e.code === "rejected" && /already ended/.test(e.message));
+  // ok means the cancel was asked for; the run is still waiting until the runner has stopped its agents.
+  assert.equal((await action(actions, "get_run").run({ runId: "run-demo-1" })).status, "waiting");
+  await statusBecomes(actions, "run-demo-1", "cancelled");
+  await assert.rejects(action(actions, "cancel_run").run({ runId: "run-demo-1" }), (e: ActionError) => e.code === "rejected" && e.message === "The run has already ended.");
 });
 
 test("launch_flow refuses a mode, agent or model it cannot pass on, before calling serve", async () => {
-  const { actions, log } = await startedServe();
+  const { actions, log, first } = await startedServe();
   const launch = action(actions, "launch_flow");
   await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, mode: "t3" }), (e: ActionError) => e.code === "bad_input" && /mode is "runner" \(real agents\) or "sim"/.test(e.message));
   await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, agent: 3 }), (e: ActionError) => e.code === "bad_input" && /agent is a name/.test(e.message));
-  await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, mode: "sim", model: "m" }), (e: ActionError) => e.code === "bad_input" && /only for mode "runner"/.test(e.message));
+  await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, agent: "claude\u001b" }), (e: ActionError) => e.code === "bad_input" && /agent is a name/.test(e.message));
+  await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, mode: "sim", model: "m" }), (e: ActionError) => e.code === "bad_input" && /^model is only for mode "runner"/.test(e.message));
+  await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, mode: "sim", agent: "claude", model: "m" }), (e: ActionError) => e.code === "bad_input" && /^agent and model are only for mode "runner"/.test(e.message));
+  await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, model: "gpt-5" }), (e: ActionError) => e.code === "bad_input" && /model needs agent too/.test(e.message));
   assert.equal(log().filter((l) => l.path === "/api/flows/demo/runs").length, 0);
+  // The stand-in refuses it too, with serve's words, so the client's guard is not the only thing between it and a start.
+  await assert.rejects(httpClient(first.url).startRun("demo", { topic: "x" }, { mode: "runner", model: "gpt-5" }), /--model needs --agent/);
 });
 
 test("launch_flow, get_run and answer_human take a sim run through its Human step", async () => {
@@ -136,7 +149,7 @@ test("launch_flow passes serve's refusal on, and cancel_run cancels a sim run wi
   const { runId } = await action(actions, "launch_flow").run({ flowId: "demo", input: { topic: "x" }, mode: "sim" });
   assert.deepEqual(await action(actions, "cancel_run").run({ runId }), { ok: true, runId });
   assert.deepEqual(log().find((l) => l.path === `/api/runs/${runId}/cancel`)?.body, { reason: "Cancelled from the Copilot canvas." });
-  assert.equal((await action(actions, "get_run").run({ runId })).status, "cancelled");
+  await statusBecomes(actions, runId, "cancelled");
 });
 
 test("list_flows lists flows with their inputs, and gives one whole flow by id", async () => {

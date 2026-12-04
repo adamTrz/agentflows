@@ -8,7 +8,7 @@ agent only starts, follows and answers them.
 | --- | --- |
 | `list_flows` | The flows and their inputs; with `flowId`, that flow's whole JSON |
 | `launch_flow` | Start a run (`flowId`, `input`, optional `mode`, `agent`, `model`); returns the run id, its mode and its canvas URL |
-| `get_run` | Status, steps and the questions a run waits on |
+| `get_run` | Status, steps, who runs it (`source` runner or sim, and its `agents`) and the questions a run waits on |
 | `answer_human` | Answer a Human step (`runId`, `choice`, optional `step` and `reason`) |
 | `cancel_run` | Cancel a run, on real agents or sim |
 | `validate_flow` | Readiness issues of a saved flow (`flowId`) or a draft (`flow`) |
@@ -51,11 +51,10 @@ A relative `root` or `project` in `config.json` is relative to this folder.
 
 - `launch_flow` runs on real agents (Claude, Copilot) on serve's runner unless it is given `mode: "sim"`, so a
   launch spends tokens. `agent` runs every step on that agent; without it, each step's model resolves through
-  the agent config in the data folder, as `agentflows start` does. `model` runs every step on that model. Serve
+  the agent config in the data folder, as `agentflows start` does. `model`, given with `agent`, runs every step on that model of that agent. Serve
   checks the agents and models before it starts, so a launch can take as long as an agent takes to open a session.
-- `cancel_run` uses the one cancel route serve has for runner and sim runs; for a run on real agents, the runner
-  stops its agents.
-- Until #40, the web canvas shows a real-agent run with no Cancel button, so cancel it with `cancel_run`.
+- `cancel_run` uses the one cancel route serve has for runner and sim runs. It asks the runner to cancel: the
+  runner stops the run's agents, then marks the run cancelled, so `get_run` may show it running for a moment.
 - One serve per port serves every session. It starts in the folder of the first session that needs it, so a
   session in another repo still sees the first repo's project flows, and `edit_flow` to `project` saves into
   that first repo.

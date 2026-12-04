@@ -26,7 +26,7 @@ const flow = {
 };
 // The agent config serve's runner checks a named agent against.
 const agentConfig = ["claude", "copilot"];
-const runs = new Map<string, { status: string; input: unknown; answered: unknown; source: "sim" | "runner"; agents: string[] }>();
+const runs = new Map<string, { status: string; input: unknown; answered: unknown; source: "sim" | "runner"; agents: string[]; cancelling?: boolean }>();
 let next = 1;
 
 const detail = (runId: string) => {
@@ -59,8 +59,11 @@ createServer(async (req, res) => {
   if (req.method === "POST" && (m = /^\/api\/flows\/([^/]+)\/runs$/.exec(p))) {
     if (m[1] !== "demo") return send(404, { error: "No such flow." });
     if (!body.input?.topic) return send(400, { error: "Missing input: topic" });
+    if (body.mode === "t3") return send(400, { error: "The stand-in serve does not start T3 runs." });
     if (body.mode === "runner") {
+      // serve's checkPick (src/runner/agents.ts), word for word.
       if (body.agent && !agentConfig.includes(body.agent)) return send(400, { error: `--agent ${body.agent} is not in the agent config (${agentConfig.join(", ")})` });
+      if (body.model && !body.agent) return send(400, { error: "--model needs --agent: it sets the model of every step on that agent" });
       const runId = `run-demo-${next++}`;
       runs.set(runId, { status: "waiting", input: body.input, answered: null, source: "runner", agents: [body.agent ?? "claude"] });
       return send(200, { runId });
@@ -79,8 +82,10 @@ createServer(async (req, res) => {
   if (req.method === "POST" && (m = /^\/api\/runs\/([^/]+)\/cancel$/.exec(p))) {
     const r = runs.get(m[1]);
     if (!r) return send(404, { error: `No run "${m[1]}".` });
-    if (r.status !== "waiting") return send(409, { error: `Run ${m[1]} has already ended (${r.status}).` });
-    r.status = "cancelled";
+    if (r.status !== "waiting") return send(409, { error: "The run has already ended." });
+    // As on serve, cancel only asks: the runner marks the run cancelled a moment later, once its agents are stopped.
+    if (!r.cancelling) setTimeout(() => (r.status = "cancelled"), 300);
+    r.cancelling = true;
     return send(200, { ok: true });
   }
   if (req.method === "POST" && /^\/api\/flows\/[^/]+\/readiness$/.test(p)) return send(200, { issues: body.nodes?.length ? [] : [{ code: "no_nodes", path: "nodes", message: "The flow has no steps." }] });
