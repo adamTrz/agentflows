@@ -245,11 +245,12 @@ test("a broken agents.json shows on the page as its path only: the parser's quot
   writeFileSync(join(s.data, "agents.json"), `{"fake":{"command":["x"],"env":{"K":${secret}}}}`);
   const errors: unknown[] = [];
   t.mock.method(console, "error", (e: unknown) => void errors.push(e));
+  // Whether the parser's own message quotes the file differs by Node version; what is checked is that the page never gets it.
   const { call } = await serve(t, s);
   const { data } = await call<{ agents: string[]; agentsError: string | null }>("GET", "/api/settings");
   assert.deepEqual([data.agents, data.agentsError], [[], `${join(s.data, "agents.json")} is not valid JSON`]);
   assert.ok(!JSON.stringify(data).includes("sk-ant"));
-  assert.match(String((errors[0] as Error).cause), /sk-ant/);
+  assert.ok((errors[0] as Error).cause instanceof SyntaxError);
 });
 
 test("the start route refuses a malformed agent, model or agent list, and a model that would be a flag", async (t) => {
