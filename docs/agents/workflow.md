@@ -2,12 +2,14 @@
 
 Every change reaches `main` through this pipeline, in order:
 
+0. **Claim**: before starting a ticket, assign it to yourself or comment on it that you're taking it, so two agents don't take the same one. If it's already claimed, or an open PR already closes it, pick another.
 1. **Tickets**: `/to-tickets` breaks the work into tickets and publishes them as GitHub issues with native blocking links. Done when every ticket is an issue and every blocking edge is linked.
 2. **Implement**: `/implement` works the unblocked tickets. Done when they are committed to the branch and `npm run verify` passes.
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. After the `/pr` body, add `Closes #<n>` for each ticket the PR delivers, and `Stacked on #<n>` when it is stacked.
 5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`). PRs are squash merged, so the title becomes the commit subject on `main` that release-please reads; the `pr-title` CI job checks it.
-6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`. Adam merges.
+6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`.
+7. **Merge** under the rules in [Merging](#merging).
 
 If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
 
@@ -21,7 +23,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 | `agent-reviewing` | The round is running | Wait |
 | `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | Orchestrator checks the threads |
-| `agent-ready-to-merge` | Every thread is answered and resolved | Adam merges |
+| `agent-ready-to-merge` | Every thread is answered and resolved | Merge, as in [Merging](#merging) |
 | `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Stop and tell the parent agent or Adam |
 
 ### Author agent
@@ -63,7 +65,29 @@ gh api graphql -F id=<thread id> -f query='mutation($id: ID!) { resolveReviewThr
 
 ### Orchestrator
 
-On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Never merge.
+On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Once the label is set, the PR may be merged as in [Merging](#merging).
+
+## Merging
+
+An agent may merge a PR when all of these hold:
+
+- an agent opened it;
+- a different agent reviewed it (the CI review, or a separate agent running `/code-review`);
+- the author fixed or answered every review comment.
+
+The release-please PR is the exception: Adam merges it, and no agent does. Merging it publishes to npm, which can't be undone.
+
+## Machine safety
+
+Agents share Adam's machine, so one agent's load slows or breaks every other agent's runs and tests.
+
+- No CPU stress or busy-loop tests.
+- If load is truly needed, cap it at half the cores (`ncpu/2`), wrap it in `timeout`, and `trap` cleanup so nothing keeps running after an exit or a kill.
+- Run one test suite at a time on the machine.
+
+## Repo writes
+
+Flows may write only to `adamTrz/agentflows-playground`. Every other repo is read-only to a flow.
 
 ## Scoping a PR
 
