@@ -250,7 +250,8 @@ test("a broken agents.json shows on the page as its path only: the parser's quot
   const { data } = await call<{ agents: string[]; agentsError: string | null }>("GET", "/api/settings");
   assert.deepEqual([data.agents, data.agentsError], [[], `${join(s.data, "agents.json")} is not valid JSON`]);
   assert.ok(!JSON.stringify(data).includes("sk-ant"));
-  assert.ok((errors[0] as Error).cause instanceof SyntaxError);
+  const logged = errors.find((e): e is Error => e instanceof Error && /agents\.json is not valid JSON/.test(e.message));
+  assert.equal((logged?.cause as Error | undefined)?.name, "SyntaxError");
 });
 
 test("the start route refuses a malformed agent, model or agent list, and a model that would be a flag", async (t) => {
