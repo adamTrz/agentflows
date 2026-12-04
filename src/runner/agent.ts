@@ -65,10 +65,12 @@ export function addAttempt(sum: Usage | undefined, attempt: Usage): Usage {
   return out;
 }
 
+export type SessionOption = { id: string; category?: string; values: string[] };
+
 export type AgentSession = {
   id: string;
   /** The session's config options (mode, permissions, model) and the values each offers, once the session is set up. */
-  options?: { id: string; category?: string; values: string[] }[];
+  options?: SessionOption[];
   /**
    * One turn. `output` is the last result the agent submitted during it, `reply` its final text, `usage` what the turn used.
    * A turn that fails may reject with an error carrying `usage`. When the signal aborts, the backend asks the agent to stop

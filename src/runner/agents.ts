@@ -2,12 +2,12 @@
 // mapping a run resolves at start from each agent step's model to the agent and model it runs on.
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, join } from "node:path";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import { RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
 import { acpBackend, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
-import type { AgentBackend, AgentSession, RuntimeMode } from "./agent.ts";
+import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
 import { prepareRun, readStart, runRunner, spawnRunner } from "./runner.ts";
 
 /** One agent as `agents.json` lists it, keyed by its id. */
@@ -204,7 +204,8 @@ function findCommand(command: string, env: Record<string, string> | undefined) {
       return false;
     }
   };
-  if (command.includes("/")) return runnable(command) ? command : undefined;
+  if (isAbsolute(command)) return runnable(command) ? command : undefined;
+  if (command.includes("/")) return undefined;
   return (env?.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, command)).find(runnable);
 }
 
@@ -212,7 +213,8 @@ function findCommand(command: string, env: Record<string, string> | undefined) {
 export function commandProblem(id: string, entry: AgentEntry) {
   const command = entry.command[0];
   if (findCommand(command, entry.env)) return undefined;
-  const why = command.includes("/") ? `${command} does not exist or cannot be run` : `${command} is not on PATH`;
+  // A relative path would resolve against each step's project folder, so only names on PATH and absolute paths are taken.
+  const why = isAbsolute(command) ? `${command} does not exist or cannot be run` : command.includes("/") ? `${command} is a relative path` : `${command} is not on PATH`;
   if (basename(command) === "claude-agent-acp") return `${why}; install the Claude Code ACP adapter, tested with version ${CLAUDE_ACP.version}:  ${CLAUDE_ACP.install}`;
   return `${why}; install it, or give ${id} an absolute command in agents.json`;
 }
@@ -231,7 +233,9 @@ async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeou
         nodeId: "check",
         options: { project: cwd },
         runtimeMode: "full-access",
-        onUpdate: (u) => u.kind === "agent" && u.info && typeof u.info === "object" && (info = u.info as Detection["info"]),
+        onUpdate: (u) => {
+          if (u.kind === "agent" && u.info && typeof u.info === "object") info = u.info as Detection["info"];
+        },
         permission: async () => false,
       },
       stop,
@@ -248,21 +252,19 @@ async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeou
   }
 }
 
-/** What detection found for one agent on this machine. */
 export type Detection = {
   /** Why the agent cannot run here: its command is missing, or no session opened. The other fields are unset then. */
   problem?: string;
-  /** The name and version the agent reports. */
   info?: { name?: string; title?: string; version?: string };
   /** The values of the session's model option; unset when it has none, as with Copilot, which takes its model as a command flag. */
   models?: string[];
   /** Every config option the session offers (modes, permissions, model) with its values. */
-  options?: { id: string; category?: string; values: string[] }[];
+  options?: SessionOption[];
 };
 
 /** Detects each agent in the config at once: its command exists, a session opens, and the models and options it offers. No prompt is sent. */
 export async function detectAgents(config: AgentConfig, signal?: AbortSignal, timeoutMs = CHECK_TIMEOUT_MS): Promise<Record<string, Detection>> {
-  const one = async (id: string, entry: AgentEntry): Promise<Detection> => {
+  const detect = async (id: string, entry: AgentEntry): Promise<Detection> => {
     const missing = commandProblem(id, entry);
     if (missing) return { problem: missing };
     try {
@@ -275,7 +277,7 @@ export async function detectAgents(config: AgentConfig, signal?: AbortSignal, ti
       return { problem: `no session opened: ${(e as Error).message}` };
     }
   };
-  return Object.fromEntries(await Promise.all(Object.entries(config).map(async ([id, entry]) => [id, await one(id, entry)] as const)));
+  return Object.fromEntries(await Promise.all(Object.entries(config).map(async ([id, entry]) => [id, await detect(id, entry)] as const)));
 }
 
 /** The agents of `config` that a flow's model selections name, so detection starts only those. */
@@ -289,22 +291,22 @@ export const agentsNamed = (flows: Iterable<Flow>, config: AgentConfig) =>
  * what detection found for the agent it resolves to, and each approval-required step against the asking mode the agent
  * offers. `runtimeMode` is the per-user default, for steps that set none.
  */
-// shortcut: a T3 slug the agent does not offer (claude-opus-5-5 where Claude offers opus) is an error until #38 maps slugs.
-export function checkRunnerModels(flow: Flow, config: AgentConfig, detected: Record<string, Detection>, runtimeMode: RuntimeMode = "full-access"): { errors: Issue[]; warnings: Issue[] } {
+// shortcut: a missing agent or model is an error, not the warning decision 6 asks for, since start refuses such a run (a T3 slug such as claude-opus-5-5 where Claude offers opus, too); make them warnings once #38 asks what to run those steps on.
+export function checkRunner(flow: Flow, config: AgentConfig, detected: Record<string, Detection>, runtimeMode: RuntimeMode = "full-access"): { errors: Issue[]; warnings: Issue[] } {
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
   if (validateFlow(flow).length) return { errors, warnings };
   const agents = Object.keys(config).join(", ");
-  /** The agent the selection runs on and what detection found for it, or undefined after reporting why it cannot run. */
-  const ready = (sel: ModelSelection, path: string) => {
+  /** The agent the selection runs on and what detection found for it, or undefined after reporting (unless `quiet`) why it cannot run. */
+  const ready = (sel: ModelSelection, path: string, quiet = false) => {
     const id = agentOf(config, sel.instanceId);
     if (!id) {
-      errors.push({ code: "agent_unknown", path, message: `No agent in the agent config (${agents}) answers to "${sel.instanceId}". Add one to agents.json with that alias, or start with --agent.` });
+      if (!quiet) errors.push({ code: "agent_unknown", path, message: `No agent in the agent config (${agents}) answers to "${sel.instanceId}". Add one to agents.json with that alias, or start with --agent.` });
       return;
     }
     const found = detected[id];
     if (!found || found.problem) {
-      errors.push({ code: "agent_unavailable", path, message: `${id} cannot run here: ${found?.problem ?? "it was not detected"}.` });
+      if (!quiet) errors.push({ code: "agent_unavailable", path, message: `${id} cannot run here: ${found?.problem ?? "it was not detected"}.` });
       return;
     }
     return { id, found };
@@ -326,9 +328,9 @@ export function checkRunnerModels(flow: Flow, config: AgentConfig, detected: Rec
     const sel = node.model ?? flow.model;
     if ((node.runtimeMode ?? runtimeMode) !== "approval-required" || !sel) return;
     // An agent that is unknown or cannot run is reported at its model already.
-    const id = agentOf(config, sel.instanceId);
-    const found = id && detected[id];
-    if (!id || !found || found.problem) return;
+    const agent = ready(sel, "", true);
+    if (!agent) return;
+    const { id, found } = agent;
     const path = node.runtimeMode ? `nodes[${i}].runtimeMode` : `nodes[${i}]`;
     const asking = config[id].modes?.["approval-required"];
     if (!asking) errors.push({ code: "no_asking_mode", path, message: `${id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced.` });

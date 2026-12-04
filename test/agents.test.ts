@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
-import { CLAUDE_ACP, DEFAULT_AGENTS, agentOf, checkModels, checkRunnerModels, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
+import { CLAUDE_ACP, DEFAULT_AGENTS, agentOf, checkModels, checkRunner, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
 
@@ -330,27 +330,27 @@ test("detection records the models and options an agent offers, and runner readi
       options: [{ id: "mode", category: "mode", values: ["auto", "ask"] }, { id: "model", category: "model", values: ["m1", "m2"] }],
     });
     const flow = (model: string) => oneStep(s.dir, "Do it.", { instanceId: "fakeInstance", model });
-    assert.deepEqual(checkRunnerModels(flow("m2"), config, detected), { errors: [], warnings: [] });
-    assert.deepEqual(checkRunnerModels(flow("m3"), config, detected).errors, [{ code: "unknown_model", path: "nodes[0].model", message: `fake does not offer model "m3". It offers: m1, m2.` }]);
+    assert.deepEqual(checkRunner(flow("m2"), config, detected), { errors: [], warnings: [] });
+    assert.deepEqual(checkRunner(flow("m3"), config, detected).errors, [{ code: "unknown_model", path: "nodes[0].model", message: `fake does not offer model "m3". It offers: m1, m2.` }]);
     const other = oneStep(s.dir, "Do it.", { instanceId: "elsewhere", model: "m2" });
-    assert.deepEqual(checkRunnerModels(other, config, detected).errors.map((i) => i.code), ["agent_unknown"]);
+    assert.deepEqual(checkRunner(other, config, detected).errors.map((i) => i.code), ["agent_unknown"]);
     // approval-required, as the per-user default or set on the step, needs the asking mode the agent offers.
-    assert.deepEqual(checkRunnerModels(flow("m2"), config, detected, "approval-required").errors, []);
-    assert.deepEqual(checkRunnerModels(flow("m2"), { fake }, detected, "approval-required").errors.map((i) => [i.code, i.path]), [["no_asking_mode", "nodes[0]"]]);
+    assert.deepEqual(checkRunner(flow("m2"), config, detected, "approval-required").errors, []);
+    assert.deepEqual(checkRunner(flow("m2"), { fake }, detected, "approval-required").errors.map((i) => [i.code, i.path]), [["no_asking_mode", "nodes[0]"]]);
     const asking = { ...flow("m2"), nodes: flow("m2").nodes.map((n) => (n.kind === "agent" ? { ...n, runtimeMode: "approval-required" as const } : n)) };
     const noAsk = { fake: { ...fake, modes: { "approval-required": { option: "mode", value: "never" } } } };
-    assert.deepEqual(checkRunnerModels(asking, noAsk, detected).errors.map((i) => [i.code, i.path]), [["asking_mode_unoffered", "nodes[0].runtimeMode"]]);
+    assert.deepEqual(checkRunner(asking, noAsk, detected).errors.map((i) => [i.code, i.path]), [["asking_mode_unoffered", "nodes[0].runtimeMode"]]);
     // An agent with no model option takes its model as a command flag (Copilot), so the model is not checked.
     s.agents({ modelArg: "--model" });
     writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ log: s.log, sessions: [SUBMIT] }));
     const flagged = { fake: { ...fake, modelArg: "--model" } };
     const plain = await detectAgents(flagged);
     assert.equal(plain.fake.models, undefined);
-    assert.deepEqual(checkRunnerModels(flow("anything"), flagged, plain), {
+    assert.deepEqual(checkRunner(flow("anything"), flagged, plain), {
       errors: [],
       warnings: [{ code: "model_unlisted", path: "nodes[0].model", message: `fake lists no models over ACP and takes its model through --model, so "anything" was not checked.` }],
     });
-    assert.deepEqual(checkRunnerModels(flow("anything"), { fake }, plain).errors.map((i) => i.code), ["no_model_option"]);
+    assert.deepEqual(checkRunner(flow("anything"), { fake }, plain).errors.map((i) => i.code), ["no_model_option"]);
 
     // The same through the CLI, on the flow in the data folder (model m2).
     const ok = await cli(["check", "one", "--runner"], s.data, s.dir);
@@ -397,6 +397,8 @@ test("a missing claude-agent-acp names the tested version and the install comman
     // Another agent's missing command names agents.json instead.
     writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: [join(empty, "copilot"), "--acp"] } }));
     assert.match((await cli(["agents", "--agents", "copilot"], s.data, s.dir)).out, /missing copilot: .*empty-path\/copilot does not exist or cannot be run; install it, or give copilot an absolute command in agents\.json/);
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: ["./bin/copilot"] } }));
+    assert.match((await cli(["agents", "--agents", "copilot"], s.data, s.dir)).out, /missing copilot: \.\/bin\/copilot is a relative path; install it, or give copilot an absolute command in agents\.json/);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }

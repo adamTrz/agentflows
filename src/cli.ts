@@ -7,8 +7,8 @@ import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
-import { checkReadiness } from "./model/validate.ts";
-import { agentsFile, agentsNamed, checkRunnerModels, detectAgents, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
+import { checkReadiness, type Issue } from "./model/validate.ts";
+import { agentsFile, agentsNamed, checkRunner, detectAgents, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
 import { modelOption } from "./runner/acp.ts";
 import { requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
@@ -115,22 +115,26 @@ try {
       const lib = library();
       const caches = join(t3Home(), "caches");
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
-      let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunnerModels>) | undefined;
+      let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunner>) | undefined;
       if (values.runner) {
         const config = agentConfig();
         const named = agentsNamed(flows, config);
         const detected = await interruptible((signal) => detectAgents(Object.fromEntries(Object.entries(config).filter(([id]) => named.has(id))), signal));
-        runner = (flow) => checkRunnerModels(flow, config, detected, runtimeModeOf(home()));
+        const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
+        runner = (flow) => {
+          const r = checkRunner(flow, config, detected, runtimeModeOf(home()));
+          return { errors: tag(r.errors), warnings: tag(r.warnings) };
+        };
       }
       let bad = 0;
       for (const flow of flows) {
         const models = checkModels(flow, caches);
         const onRunner = runner?.(flow);
-        const issues = [...checkReadiness(flow, lib), ...models.errors, ...(onRunner?.errors.map((i) => ({ ...i, code: `runner ${i.code}` })) ?? [])];
+        const issues = [...checkReadiness(flow, lib), ...models.errors, ...(onRunner?.errors ?? [])];
         bad += issues.length ? 1 : 0;
         console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version} (${lib.sourceOf(flow.id)})`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);
-        for (const i of [...models.warnings, ...(onRunner?.warnings.map((i) => ({ ...i, code: `runner ${i.code}` })) ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
+        for (const i of [...models.warnings, ...(onRunner?.warnings ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
       }
       for (const flow of lib.invalid) {
         if (rest[0] && flow.id !== rest[0]) continue;
@@ -152,7 +156,7 @@ try {
         }
         const info = d.info && [d.info.title ?? d.info.name, d.info.version].filter(Boolean).join(" ");
         console.log(`ready   ${id} (${config[id].command.join(" ")}${info ? `, ${info}` : ""})`);
-        console.log(`  models: ${d.models?.join(", ") ?? `not listed over ACP${config[id].modelArg ? `; set through ${config[id].modelArg}` : ""}`}`);
+        console.log(`  models: ${d.models ? d.models.join(", ") || "none" : `not listed over ACP${config[id].modelArg ? `; set through ${config[id].modelArg}` : ""}`}`);
         const model = modelOption(d.options ?? []);
         for (const o of d.options ?? []) if (o !== model) console.log(`  ${o.id}: ${o.values.join(", ")}`);
       }
