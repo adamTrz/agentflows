@@ -96,7 +96,9 @@ function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<s
   seen.add(flowId);
   return flow.nodes.flatMap((n) => (n.kind === "agent" ? [{ flowId, node: n, sel: n.model ?? flow.model }] : n.kind === "subflow" ? agentNodes(n.flow, library, seen) : []));
 }
-const selections = (flowId: string, library: Map<string, Flow>) => agentNodes(flowId, library).filter((a) => !a.node.continueThreadOf).map((a) => a.sel);
+/** The agent steps that open a session: a node continuing its own session opens it on its first visit; one continuing another node's runs on that node's agent. */
+const opening = (flowId: string, library: Map<string, Flow>) => agentNodes(flowId, library).filter((a) => !a.node.continueThreadOf || a.node.continueThreadOf === a.node.id);
+const selections = (flowId: string, library: Map<string, Flow>) => opening(flowId, library).map((a) => a.sel);
 
 /** `--agent` and `--model`: every step on one agent, with that model or the agent's default. */
 export type Pick = { agent?: string; model?: string };
@@ -137,6 +139,13 @@ export function resolveModels(flowId: string, library: Map<string, Flow>, config
     if (!Object.hasOwn(config, resolved.agent)) throw new Error(`${subs.file} maps "${key}" to ${targetText(resolved)}, but the agent config has no ${resolved.agent} (it has ${Object.keys(config).join(", ")})`);
     out[key] = resolved;
   }
+  // A node continuing another opens its own session only when it runs first, so its model resolves where an agent answers to it, without stopping the start.
+  for (const { node, sel } of agentNodes(flowId, library)) {
+    const key = modelKey(sel);
+    if (!node.continueThreadOf || out[key]) continue;
+    const resolved = resolveOne(config, sel, pick, subs.map);
+    if (resolved && Object.hasOwn(config, resolved.agent)) out[key] = resolved;
+  }
   return out;
 }
 
@@ -148,10 +157,10 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
   const grace = Object.values(start.agents).map((a) => a.cancelGrace).filter((g) => g !== undefined);
   return {
     id: start.agent ?? "acp",
+    folders: true,
     ...(grace.length ? { cancelGrace: Math.max(...grace) } : {}),
     open: (o, signal) => {
-      // A continued step carries no model; acpBackend refuses it until #26.
-      if (o.continueThread) throw new Error(`continuing another step's session is not built for ACP agents yet (#26)`);
+      // A continued step runs on the agent of the step that opened the session: the host passes that step's model.
       const key = modelKey(o.options.model as ModelSelection | undefined);
       const resolved = start.models[key];
       if (!resolved) throw new Error(`the run has no agent for model ${key}; it resolved ${Object.keys(start.models).join(", ") || "none"} at start`);
@@ -185,10 +194,6 @@ export async function startAgents(
   subs: SubstitutionStore = NO_SUBSTITUTIONS,
 ) {
   if (existsSync(join(runsDir, runId, "start.json"))) throw new Error(`run ${runId} already exists; resume it with  agentflows run ${runId}`);
-  // shortcut: continuing another step's session is not built for ACP agents (#26), so such a flow is refused before any step spends tokens.
-  const continued = agentNodes(flowId, library).find((a) => a.node.continueThreadOf);
-  if (continued)
-    throw new Error(`${continued.flowId}: step "${continued.node.id}" continues the session of "${continued.node.continueThreadOf}", which runs on real agents only once #26 lands; the run was not started`);
   const models = resolveModels(flowId, library, config, pick, subs);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
@@ -282,6 +287,7 @@ async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeou
         runId: "check",
         step: "check",
         nodeId: "check",
+        cwd,
         options: { project: cwd },
         runtimeMode: "full-access",
         onUpdate: (u) => {
@@ -333,7 +339,7 @@ export async function detectAgents(config: AgentConfig, signal?: AbortSignal, ti
 
 /** The agents the flows' steps run on, subflows included, so detection starts only those. */
 export const agentsNamed = (flowIds: Iterable<string>, library: Map<string, Flow>, config: AgentConfig, pick: Pick = {}, subs: Substitutions = {}) =>
-  new Set([...flowIds].flatMap((f) => agentNodes(f, library).map((a) => resolveOne(config, a.sel, pick, subs)?.agent)).filter((id) => id !== undefined));
+  new Set([...flowIds].flatMap((f) => opening(f, library).map((a) => resolveOne(config, a.sel, pick, subs)?.agent)).filter((id) => id !== undefined));
 
 /**
  * Detection for `check --runner`: the agents the flows name, and, when a step resolves to no agent or to one that
@@ -343,7 +349,7 @@ export async function detectForCheck(flowIds: string[], library: Map<string, Flo
   const named = agentsNamed(flowIds, library, config, pick, subs);
   const only = (ids: Iterable<string>) => Object.fromEntries([...ids].filter((id) => Object.hasOwn(config, id)).map((id) => [id, config[id]]));
   const detected = await detectAgents(only(named), signal);
-  const unresolved = !pick.agent && flowIds.some((f) => agentNodes(f, library).some((a) => a.sel && !a.node.continueThreadOf && !resolveOne(config, a.sel, pick, subs)));
+  const unresolved = !pick.agent && flowIds.some((f) => opening(f, library).some((a) => a.sel && !resolveOne(config, a.sel, pick, subs)));
   if (!unresolved && Object.values(detected).every((d) => !d.problem)) return detected;
   return { ...detected, ...(await detectAgents(only(Object.keys(config).filter((id) => !named.has(id))), signal)) };
 }
@@ -390,15 +396,10 @@ export function checkRunner(
     const model = id && detected[id].models?.find((v) => v !== "default");
     return model ? `${id}/${model}` : id;
   };
-  for (const { flowId: owner, node, sel } of agentNodes(flowId, library)) {
+  for (const { flowId: owner, node, sel } of opening(flowId, library)) {
     const callee = library.get(owner)!;
     const at = (path: string) => (owner === flowId ? path : `${owner}: ${path}`);
     const i = callee.nodes.indexOf(node);
-    // shortcut: start refuses continueThreadOf on real agents; drop this error when #26 continues sessions.
-    if (node.continueThreadOf) {
-      push(errors, { code: "continues_thread", path: at(`nodes[${i}]`), message: `Step "${node.id}" continues the session of "${node.continueThreadOf}", which runs on real agents only once #26 lands.` });
-      continue;
-    }
     const path = at(pick.agent ? `nodes[${i}]` : node.model ? `nodes[${i}].model` : "model");
     if (!pick.agent && !sel) {
       push(errors, { code: "no_model", path: at(`nodes[${i}]`), message: `Step "${node.id}" names no model, so it runs on no agent. Give the flow a model, or start with --agent.` });

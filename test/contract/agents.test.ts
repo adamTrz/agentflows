@@ -221,6 +221,7 @@ for (const { id, model } of CELLS) {
             runId: "contract",
             step: "probe",
             nodeId: "probe",
+            cwd: fixtureRepo(),
             options: { project: fixtureRepo(), model: { instanceId: aliasOf(id), model } },
             runtimeMode: "full-access",
             onUpdate: (u) => updates.push(u),

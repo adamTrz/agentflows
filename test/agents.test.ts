@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Flow } from "../src/model/flow.ts";
+import type { AgentNode, Flow } from "../src/model/flow.ts";
 import { loadSubstitutions, mapOptions, parseTarget, substitutionsFile } from "../src/runner/substitutions.ts";
 import { CLAUDE_ACP, DEFAULT_AGENTS, agentOf, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
@@ -107,6 +107,11 @@ test("each step's model resolves through ids and aliases, --agent puts every ste
   assert.throws(() => resolveModels("one", lib, DEFAULT_AGENTS, { model: "haiku" }), /--model needs --agent/);
   assert.throws(() => resolveModels("one", lib, limitAgents(DEFAULT_AGENTS, ["claude"]), { agent: "copilot" }), /--agent copilot is not in the agent config \(claude\)/);
   assert.deepEqual(resolveModels("one", flow(undefined), DEFAULT_AGENTS, { agent: "copilot" }), { default: { agent: "copilot" }, "acpRegistry_github_copilot/gpt": { agent: "copilot" } });
+  // A node continuing another opens a session on the flow's model only when it runs first, so that model resolves where an agent answers to it, and never stops the start.
+  const continuing = (sel: Flow["model"]) =>
+    new Map([["one", { ...oneStep("/p", "x"), model: sel, nodes: [{ id: "a", kind: "agent", name: "a", prompt: "x", exits: [], model: { instanceId: "claudeAgent", model: "opus" } }, { id: "b", kind: "agent", name: "b", prompt: "y", exits: [], continueThreadOf: "a" }] } as Flow]]);
+  assert.deepEqual(resolveModels("one", continuing({ instanceId: "acpRegistry_github_copilot", model: "gpt" }), DEFAULT_AGENTS, {}), { "claudeAgent/opus": { agent: "claude", model: "opus" }, "acpRegistry_github_copilot/gpt": { agent: "copilot", model: "gpt" } });
+  assert.deepEqual(resolveModels("one", continuing({ instanceId: "nobody", model: "x" }), DEFAULT_AGENTS, {}), { "claudeAgent/opus": { agent: "claude", model: "opus" } });
 });
 
 test("start runs a one-agent-step flow on the agent its model names, sets the model, and journals usage and a transcript", async () => {
@@ -186,6 +191,11 @@ test("substitutions map a step's flow model to another agent and model, --agent 
     "claudeAgent/claude-opus-5-5": { agent: "claude", by: "substitution" },
   });
   assert.deepEqual(resolveModels("one", lib, claudeOnly, { agent: "claude", model: "haiku" }, subs)["acpRegistry_github_copilot/gpt"], { agent: "claude", model: "haiku" });
+  // A node continuing another resolves its own model best-effort, through the store too.
+  const continuing = new Map([["one", { ...lib.get("one")!, nodes: [...lib.get("one")!.nodes, { id: "c", kind: "agent", name: "c", prompt: "z", exits: [], continueThreadOf: "a", model: { instanceId: "acpRegistry_github_copilot", model: "other" } }] } as Flow]]);
+  const withOther = { ...subs, map: { ...subs.map, "acpRegistry_github_copilot/other": { agent: "claude", model: "haiku" } } };
+  assert.deepEqual(resolveModels("one", continuing, claudeOnly, {}, withOther)["acpRegistry_github_copilot/other"], { agent: "claude", model: "haiku", by: "substitution" });
+  assert.equal(resolveModels("one", continuing, claudeOnly, {}, subs)["acpRegistry_github_copilot/other"], undefined);
   assert.throws(
     () => resolveModels("one", lib, claudeOnly, {}, { ...subs, map: { ...subs.map, "acpRegistry_github_copilot/gpt": { agent: "copilot" } } }),
     /\/data\/substitutions\.json maps "acpRegistry_github_copilot\/gpt" to copilot, but the agent config has no copilot \(it has claude\)/,
@@ -437,18 +447,27 @@ test("approval-required puts the agent in its asking mode before the first promp
   }
 });
 
-test("start refuses a flow with continueThreadOf on real agents before any step runs (#26)", async () => {
-  const s = setup([SUBMIT]);
+test("start runs a flow whose step continues another step's session, on the same agent and session (#26)", async () => {
+  const s = setup([SUBMIT], { continues: "load" });
   try {
+    const scenario = JSON.parse(readFileSync(join(s.dir, "scenario.json"), "utf8"));
+    writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ ...scenario, state: join(s.dir, "state.json") }));
     const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
     flow.nodes.splice(1, 0, { id: "b", kind: "agent", name: "b", prompt: "More.", continueThreadOf: "a", exits: [{ id: "done", name: "Done" }] });
     flow.edges = [{ from: "a", exit: "done", to: "b" }, { from: "b", exit: "done", to: "end" }];
     writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
     const out = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
-    assert.equal(out.code, 1, out.out);
-    assert.match(out.out, /one: step "b" continues the session of "a", which runs on real agents only once #26 lands; the run was not started/);
-    assert.ok(!existsSync(s.runDir));
-    assert.deepEqual(s.pids(), [], "no agent started");
+    assert.equal(out.code, 0, out.out);
+    const wait = await cli(["wait", "r"], s.data, s.dir);
+    const detail = readRun(s.runDir)!;
+    assert.equal(detail.run.status, "completed", `${wait.out} ${detail.run.detail}`);
+    const [a, b] = ["a", "b"].map((n) => detail.steps.find((x) => x.name === n)!);
+    assert.equal(b.threadId, a.threadId);
+    const prompts = s.lines().filter((l) => "text" in l);
+    assert.deepEqual(prompts.map((l) => l.sessionId), [a.threadId, a.threadId], "b prompted a's session");
+    assert.match(prompts[1].text, /More\./);
+    assert.equal(s.lines().filter((l) => "pid" in l).length >= 2, true, "b ran in a new agent process");
+    await noneLeft(s.pids());
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }
@@ -564,7 +583,8 @@ test("detection records the models and options an agent offers, and runner readi
     assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake" }).errors, []);
     assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake", model: "m9" }).errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0]"]]);
     assert.throws(() => checkRunner(flow("m2"), config, detected, undefined, { model: "m2" }), /--model needs --agent/);
-    // A subflow's steps count, as start resolves them, and a step that continues a session is refused until #26.
+    // A subflow's steps count, as start resolves them. A step that continues another step's session runs on that step's
+    // agent, so only the opener counts; a step that continues its own session opens it on its first visit, so it counts.
     const child: Flow = { ...oneStep(s.dir, "Do it.", { instanceId: "nope", model: "m2" }), id: "child", name: "child" };
     const parent: Flow = {
       ...flow("m2"), id: "parent", name: "parent", start: ["sub"],
@@ -575,7 +595,10 @@ test("detection records the models and options an agent offers, and runner readi
     const continued = flow("m2");
     continued.nodes.splice(1, 0, { id: "b", kind: "agent", name: "b", prompt: "More.", continueThreadOf: "a", exits: [{ id: "done", name: "Done" }] });
     continued.edges = [{ from: "a", exit: "done", to: "b" }, { from: "b", exit: "done", to: "end" }];
-    assert.deepEqual(checkRunner(continued, config, detected).errors.map((i) => [i.code, i.path]), [["continues_thread", "nodes[1]"]]);
+    assert.deepEqual(checkRunner(continued, config, detected), { errors: [], warnings: [] });
+    const { model: _, ...a } = flow("m2").nodes[0] as AgentNode;
+    const loop: Flow = { ...flow("m2"), model: { instanceId: "fakeInstance", model: "m3" }, nodes: [{ ...a, continueThreadOf: "a" }, flow("m2").nodes[1]] };
+    assert.deepEqual(checkRunner(loop, config, detected).warnings.map((i) => [i.code, i.path]), [["needs_substitution", "model"]]);
     const other = oneStep(s.dir, "Do it.", { instanceId: "elsewhere", model: "m2" });
     assert.match(checkRunner(other, config, detected).warnings[0].message, /^No agent in the agent config \(fake\) answers to "elsewhere", so the run needs a substitution: .*"elsewhere\/m2": "fake\/m1"/);
     // With no agent that can run here, there is nothing to map to.
