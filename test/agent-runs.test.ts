@@ -259,6 +259,19 @@ test("the start route refuses a malformed agent, model or agent list, and a mode
   assert.deepEqual(readdirRuns(s.runsDir), [], "no refused start left a run behind");
 });
 
+test("the start route refuses a missing claude-agent-acp with the install command and tested version, and makes no run", async (t) => {
+  const s = setup(t);
+  const empty = join(s.dir, "empty-path");
+  mkdirSync(empty);
+  const agents = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8"));
+  writeFileSync(join(s.data, "agents.json"), JSON.stringify({ ...agents, claude: { env: { PATH: empty } } }));
+  const { call } = await serve(t, s);
+  const res = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "claude" });
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /checking claude before the run: claude-agent-acp is not on PATH; install the Claude Code ACP adapter, tested with version 0\.113\.0: {2}npm install -g @agentclientprotocol\/claude-agent-acp@0\.113\.0; the run was not started/);
+  assert.deepEqual(readdirRuns(s.runsDir), [], "no run folder");
+});
+
 const readdirRuns = (runsDir: string) => (existsSync(runsDir) ? readdirSync(runsDir).filter((d) => d.startsWith("run-")) : []);
 
 test("a change from another site, or not sent as JSON, is refused before it reaches a route", async (t) => {

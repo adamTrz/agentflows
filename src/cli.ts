@@ -8,7 +8,7 @@ import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
-import { agentsFile, agentsNamed, checkRunner, detectAgents, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
+import { agentsFile, agentsNamed, checkPick, checkRunner, detectAgents, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
 import { modelOption } from "./runner/acp.ts";
 import { requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
@@ -25,12 +25,14 @@ const USAGE = `agentflows <command>
                                   repo link) from the git remote and gh or az on PATH, asking only what it
                                   cannot tell, and adds the repo to the known projects. Run again, it shows
                                   the current values and a blank answer keeps each. --yes, or CI set, asks nothing
-  check [flow] [--runner [--agents id,...]]   structural validation, readiness and T3 models for one or all
-                                  flows, with where each comes from: built-in, personal or project. --runner
-                                  also checks each step's model against the agent it runs on in the Flows
-                                  runner, as detected here (a session opens, no prompt is sent)
+  check [flow] [--runner [--agents id,...] [--agent id [--model m]]]   structural validation, readiness
+                                  and T3 models for one or all flows, with where each comes from: built-in,
+                                  personal or project. --runner also checks each step, subflows included,
+                                  against the agent it runs on in the Flows runner as start resolves it, as
+                                  detected here (a session opens, no prompt is sent)
   agents [--agents id,...]        detect the agents in agents.json: the command is found, a session opens
-                                  (no prompt is sent), and the models and modes it offers
+                                  (no prompt is sent), and the models and modes it offers. Exits non-zero
+                                  only when none of them can run here
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
@@ -118,11 +120,13 @@ try {
       let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunner>) | undefined;
       if (values.runner) {
         const config = agentConfig();
-        const named = agentsNamed(flows, config);
+        const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
+        checkPick(config, pick);
+        const named = agentsNamed(flows.map((f) => f.id), lib, config, pick);
         const detected = await interruptible((signal) => detectAgents(Object.fromEntries(Object.entries(config).filter(([id]) => named.has(id))), signal));
         const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
         runner = (flow) => {
-          const r = checkRunner(flow, config, detected, runtimeModeOf(home()));
+          const r = checkRunner(flow.id, lib, config, detected, runtimeModeOf(home()), pick);
           return { errors: tag(r.errors), warnings: tag(r.warnings) };
         };
       }
@@ -160,7 +164,7 @@ try {
         const model = modelOption(d.options ?? []);
         for (const o of d.options ?? []) if (o !== model) console.log(`  ${o.id}: ${o.values.join(", ")}`);
       }
-      process.exitCode = Object.values(detected).some((d) => d.problem) ? 1 : 0;
+      process.exitCode = Object.values(detected).every((d) => d.problem) ? 1 : 0;
       break;
     }
     case "compile": {
