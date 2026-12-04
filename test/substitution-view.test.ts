@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answersOf, firstPicks, modelRows, ranLine, type Question } from "../web/src/substitution.ts";
+import { substitutionsBody, firstPicks, modelRows, ranLine, type Question } from "../web/src/substitution.ts";
 
 const question: Question = {
   file: "/data/substitutions.json",
@@ -14,7 +14,7 @@ const question: Question = {
 test("the dialog opens on an agent that can run here and sends only answered models, with or without a model", () => {
   assert.deepEqual(firstPicks(question), { "acpRegistry_github_copilot/gpt-6.1-terra": { agent: "claude", model: "" }, "claudeAgent/claude-opus-5-5": { agent: "claude", model: "" } });
   assert.deepEqual(
-    answersOf(question, { "acpRegistry_github_copilot/gpt-6.1-terra": { agent: "claude", model: " opus " }, "claudeAgent/claude-opus-5-5": { agent: "", model: "x" }, "other/key": { agent: "claude", model: "" } }),
+    substitutionsBody(question, { "acpRegistry_github_copilot/gpt-6.1-terra": { agent: "claude", model: " opus " }, "claudeAgent/claude-opus-5-5": { agent: "", model: "x" }, "other/key": { agent: "claude", model: "" } }),
     { "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" },
   );
 });

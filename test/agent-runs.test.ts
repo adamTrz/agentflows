@@ -427,6 +427,11 @@ test("a start with a model no agent here answers returns the question, and the s
     assert.deepEqual([JSON.stringify(substitutions), res.status], [JSON.stringify(substitutions), 400]);
     assert.match(res.data.error, error);
   }
+  const agents = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8"));
+  writeFileSync(join(s.data, "agents.json"), JSON.stringify({ ...agents, gone: { command: [join(s.dir, "no-such-agent")] } }));
+  const unusable = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake", "gone"], substitutions: { [key]: "gone" } });
+  assert.equal(unusable.status, 400);
+  assert.match(unusable.data.error, /maps to gone, which cannot run here: .*no-such-agent does not exist/);
   const named = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "fake", substitutions: { [key]: "fake" } });
   assert.equal(named.status, 400);
   assert.match(named.data.error, /with agent, every step runs on it/);

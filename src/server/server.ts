@@ -677,6 +677,7 @@ export function startServer(opts: ServerOptions) {
             let store = agent ? NO_SUBSTITUTIONS : substitutionStore(opts.home.dir);
             if (!agent && body.substitutions !== undefined) {
               saveSubstitutions(store.file, answersOf(body.substitutions, stepsByKey(flow.id, lib), config, bad));
+              // Saved before the start checks the models: an answer whose model the agent lacks is fixed in the file, as the error says.
               store = substitutionStore(opts.home.dir);
             }
             if (!agent) {
@@ -977,6 +978,8 @@ function answersOf(raw: unknown, steps: Map<string, string[]>, config: AgentConf
     if (!steps.has(key) || key === "default") bad(`substitutions: no step of this flow uses "${key}".`);
     const target = typeof value === "string" ? parseTarget(value) : undefined;
     if (!target || !Object.hasOwn(config, target.agent)) bad(`substitutions: "${key}" must map to an agent in the config (${Object.keys(config).join(", ")}), as "<agent>" or "<agent>/<model>".`);
+    const problem = commandProblem(target!.agent, config[target!.agent]);
+    if (problem) bad(`substitutions: "${key}" maps to ${target!.agent}, which cannot run here: ${problem}`);
     if (target!.model !== undefined && !NAME.test(target!.model)) bad(`substitutions: the model for "${key}" is a name such as opus, with no spaces, that does not start with "-".`);
     out[key] = target!;
   }

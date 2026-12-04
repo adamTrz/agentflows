@@ -1,14 +1,15 @@
 // The Start dialog's substitution question (decision 6) and what a run shows of the substitutions it used.
 import type { RunStep, RunView, StepRan } from "../../src/model/run.ts";
+import type { Ask } from "../../src/runner/agents.ts";
 
 /** What the start route answers with (409) when a step cannot run here as written. */
-export type Question = { file: string; asks: { key: string; why: string; steps: string[] }[]; agents: { id: string; problem: string | null }[] };
+export type Question = { file: string; asks: Ask[]; agents: { id: string; problem: string | null }[] };
 
 /** A person's pick per asked model: an agent id and an optional model; unanswered ones are left out. */
 export type Picks = Record<string, { agent: string; model: string }>;
 
 /** The `substitutions` body of the next start: `"<agent>"` or `"<agent>/<model>"` per asked model. */
-export const answersOf = (question: Question, picks: Picks): Record<string, string> =>
+export const substitutionsBody = (question: Question, picks: Picks): Record<string, string> =>
   Object.fromEntries(
     question.asks.flatMap(({ key }) => {
       const p = picks[key];

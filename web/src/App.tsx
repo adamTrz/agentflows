@@ -20,7 +20,7 @@ import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
-import { answersOf, firstPicks, type Picks, type Question } from "./substitution.ts";
+import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
 import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
 
@@ -902,7 +902,7 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
             </label>
           )}
           {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
-          {mode === "runner" && <SkillNotes flowId={flow.id} agent={agent} project={shared ?? input.project ?? null} />}
+          {mode === "runner" && <SkillNotes flowId={flow.id} agent={agent} project={shared ?? input.project ?? null} refresh={question} />}
           {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
           {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
           <label>
@@ -921,7 +921,7 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
               setStarting(true);
               try {
                 if (dirty) await save();
-                const answers = asking ? { substitutions: answersOf(question, picks) } : {};
+                const answers = asking ? { substitutions: substitutionsBody(question, picks) } : {};
                 const { runId } = await api.start(flow.id, { mode, input: shared ? { ...input, project: shared } : input, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}), ...answers });
                 onStarted(runId);
               } catch (e) {

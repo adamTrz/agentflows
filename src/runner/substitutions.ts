@@ -33,7 +33,7 @@ export const targetText = (t: Target) => (t.model ? `${t.agent}/${t.model}` : t.
  * The hand-editable store: `{ "<instanceId>/<model>": "<agent>[/<model>]" }`, for example
  * `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`. A missing file has none.
  */
-// shortcut: written by hand or by the Start dialog's answers; a Settings screen is roadmap work.
+// shortcut: edited by hand or through the Start dialog's question only, no screen to list or remove entries; add a Settings screen (roadmap) when people need one.
 export function loadSubstitutions(file: string): Substitutions {
   if (!existsSync(file)) return {};
   let raw: unknown;
@@ -86,6 +86,7 @@ export function mapOptions(asked: ModelSelection["options"], offered: SessionOpt
  * Adds `answers` to the store, keeping every entry already there and its order, through a temp file and rename so a
  * reader never sees half a file. A store that does not parse is left alone: the error says to fix it first.
  */
+// shortcut: no lock between the read and the rename, so a hand edit made in that moment is lost; lock the file if two servers ever share a data folder.
 export function saveSubstitutions(file: string, answers: Substitutions) {
   loadSubstitutions(file);
   const kept = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};

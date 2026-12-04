@@ -7,7 +7,7 @@ import type { Picks, Question } from "./substitution.ts";
 /** One row per flow model this machine cannot run as written: which agent, and optionally which model, to run it on. */
 export function SubstitutionQuestion({ question, picks, onPicks }: { question: Question; picks: Picks; onPicks: (p: Picks) => void }) {
   return (
-    <div className="substitution-question" role="group" aria-label="Run these steps on">
+    <div role="group" aria-label="Run these steps on">
       <p className="small">
         Some steps cannot run here as written. Pick what to run them on; the answer is saved in <code>{question.file}</code> and used for every flow.
       </p>
@@ -20,7 +20,7 @@ export function SubstitutionQuestion({ question, picks, onPicks }: { question: Q
               {a.steps.length ? ` (${a.steps.join(", ")})` : ""}
             </span>
             <span className="field-hint">Because {a.why}.</span>
-            <div className="row">
+            <div className="pair">
               <select aria-label={`Agent for ${a.key}`} value={pick.agent} onChange={(e) => onPicks({ ...picks, [a.key]: { ...pick, agent: e.target.value } })}>
                 <option value="">Choose an agent</option>
                 {question.agents.map((g) => (
@@ -46,21 +46,27 @@ export function SubstitutionQuestion({ question, picks, onPicks }: { question: Q
 }
 
 /** Non-blocking notes for a start on the runner, such as a prompt naming a skill the step's agent lacks (decision 9). */
-export function SkillNotes({ flowId, agent, project }: { flowId: string; agent: string; project: string | null }) {
+export function SkillNotes({ flowId, agent, project, refresh }: { flowId: string; agent: string; project: string | null; refresh: unknown }) {
   const [notes, setNotes] = useState<Issue[]>([]);
   useEffect(() => {
     let live = true;
-    api.runnerNotes(flowId, { ...(agent ? { agent } : {}), ...(project ? { project } : {}) }).then(
-      (r) => live && setNotes(r.notes),
-      () => live && setNotes([]),
+    // Waits for typing in the project field to stop.
+    const timer = setTimeout(
+      () =>
+        api.runnerNotes(flowId, { ...(agent ? { agent } : {}), ...(project ? { project } : {}) }).then(
+          (r) => live && setNotes(r.notes),
+          () => live && setNotes([]),
+        ),
+      300,
     );
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [flowId, agent, project]);
+  }, [flowId, agent, project, refresh]);
   if (!notes.length) return null;
   return (
-    <ul className="runner-notes small" aria-label="Readiness notes">
+    <ul className="issues small" aria-label="Readiness notes">
       {notes.map((n) => (
         <li key={`${n.path} ${n.message}`}>{n.message}</li>
       ))}
