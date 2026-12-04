@@ -21,6 +21,12 @@ export function agentRuns(runsDir: string): RunAdapter {
   /** The agents a run's steps resolved to at start, in the order the flow first uses them. */
   const agentsOf = (runId: string) => [...new Set(Object.values(startOf(runsDir, runId)?.models ?? {}).map((m) => m.agent))];
 
+  /** What the run was started with: each flow model's agent and model, and the agent every step was put on, if one was. */
+  const pickOf = (runId: string) => {
+    const start = startOf(runsDir, runId);
+    return { models: start?.models ?? {}, ...(start?.agent ? { agent: start.agent } : {}) };
+  };
+
   const transcript = (runId: string, step: string): Transcript => {
     const steps = join(runsDir, runId, "steps");
     const file = resolve(steps, `${step}.jsonl`);
@@ -53,6 +59,8 @@ export function agentRuns(runsDir: string): RunAdapter {
       .map((s) => {
         const t = existsSync(join(runsDir, runId, "steps", `${s.name}.jsonl`)) ? transcript(runId, s.name) : null;
         const turns = t?.lines.filter((l) => l.kind === "prompt").length ?? 0;
+        // The agent's last report of its context: tokens in use and the window's size.
+        const fill = t?.lines.findLast((l) => l.kind === "usage_update" && typeof l.used === "number");
         return {
           runId,
           step: s.name,
@@ -64,6 +72,8 @@ export function agentRuns(runsDir: string): RunAdapter {
           inputTokens: s.usage?.inputTokens ?? 0,
           outputTokens: s.usage?.outputTokens ?? 0,
           cost: s.usage?.cost ?? null,
+          context: (fill?.used as number | undefined) ?? null,
+          window: typeof fill?.size === "number" ? fill.size : null,
         };
       });
 
@@ -73,7 +83,7 @@ export function agentRuns(runsDir: string): RunAdapter {
       const listed = await folders.list();
       return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })) };
     },
-    detail: async (runId) => ({ ...(await folders.detail(runId)), agents: agentsOf(runId) }),
+    detail: async (runId) => ({ ...(await folders.detail(runId)), agents: agentsOf(runId), ...pickOf(runId) }),
     transcript: async (...args) => transcript(...args),
     // Subflow runs count in the run that started them, as on T3.
     // shortcut: rereads every runner run's journal and transcripts per request; cache ended runs when the Usage page gets slow.
