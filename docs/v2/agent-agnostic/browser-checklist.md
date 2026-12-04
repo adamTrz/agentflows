@@ -30,3 +30,17 @@ Setup: `serve --root .sandbox/home` on Node 26 with no `AGENTFLOWS_T3_CLI`. `age
 | Shipped flow on the runner | passed | Third pass, after merging #65: `implement-chain` on `fake` ran plan, build, verify, the two-axis review subflow and the PR draft in its worktree and ended at "ship-approved"; `investigate-and-decide` continued the investigate session in write-up. The fake offered session resume for this. |
 | Models the run asked for (9b, decision 6) | passed | Run inspector: "fakeInstance/m2 on fake (m2)"; the model that answered is in each step's transcript. Which entries are substitutions shows once #38 lands. |
 | T3 runs as before | passed | With the fake T3 CLI: a T3 run shows "T3 workflow run", Cancel run and its question, as before; its list row gains the "T3" tag. |
+
+## 2026-12-04, step 8c (#39)
+
+Setup: `serve --root .sandbox/home` on Node 26 with no `AGENTFLOWS_T3_CLI`, and `HOME` set to a sandbox folder whose only skill is `.claude/skills/pr-body`, so no real skill folder was read. `agents.json` had `claude` on the fake ACP agent and `copilot` on a command that does not exist, so no real agent ran. Two one-step flows, `copilot-draft` and `copilot-other`, each with a "Draft PR text" step on `acpRegistry_github_copilot/gpt-6.1-terra` whose prompt names the pr-body skill.
+
+| Row | Result | Seen |
+| --- | --- | --- |
+| Skill note (decision 9) | passed | Start dialog on the runner, each step on its own agent: "Step "Draft PR text" names the pr-body skill, which claude (~/.claude/skills) has but copilot does not ... The step still runs." Start stays enabled. |
+| Skill note follows the agent | passed | "Every step on claude": the note is gone. |
+| Substitution question | passed | Start on `copilot-draft` answered with the question: the model, its step, "Because copilot cannot run here: /nonexistent/copilot does not exist ...", an agent picker with claude preselected and copilot marked "not available here", and a model field. The button reads "Save and start". |
+| Answer saved | passed | Save and start with claude and model `opus` wrote `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }` to `substitutions.json`. The first try showed the start check's error (the sandbox's fake agent pointed at an old Node), with the answer already saved; that was the sandbox, not the dialog. |
+| Answer reused by another flow | passed | Start on `copilot-other` started at once with no question and ended at "Done". |
+| Substitution on the run | passed | Models panel: "acpRegistry_github_copilot/gpt-6.1-terra on claude (opus) · substituted (substitutions.json)". Step inspector: "ran on claude (opus), substituted for acpRegistry_github_copilot/gpt-6.1-terra". |
+| Model the agent does not offer | skipped | Covered by the server test (the question comes from the start's model check); not clicked through. |
