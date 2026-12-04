@@ -64,6 +64,7 @@ Each entry: the decision, the reason, and whether Adam has confirmed it (all unc
 - Reason: Adam wants CI reviews on Apex, with the Claude seat as a one-variable fallback. The marker comes from `GITHUB_TOKEN`, so the round count can't be faked.
 - Limit: claude-code-action's app-token exchange skips any run whose workflow file differs from the default branch's copy. So the first live review can only happen after merge, and a PR that edits `agent-review.yml` can't be agent-reviewed. A skipped run says so and puts `agent-needs-review` back.
 - Incomplete rounds: the reviewer must report `complete: true`, meaning both axes (or Standards plus a deliberate Spec skip) reported. Otherwise the run posts no round marker, so it counts no round and never sets `agent-reviewed`; it puts `agent-needs-review` back, or `ready-for-human` when it repeats before a round completes. Reason: on PR #60 the reviewer returned while its sub-agents were still running and the PR got `agent-reviewed` with nothing reviewed.
+- Time limits: the review step gets 30 minutes and the job 40, so the finish step keeps 10. Reason: on PR #68 an Apex round took 15 minutes and the next hit the earlier 20-minute step limit.
 - Unconfirmed.
 
 ## D13. Copilot app canvas extension (#46): what the prototype questions came to
