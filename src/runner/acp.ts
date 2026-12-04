@@ -119,14 +119,22 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { resume?: string; runti
     }
   }
   // After the model, since the options a session offers can depend on it.
-  const { set, dropped } = mapOptions(agent.options, options.flatMap((c) => (c.id ? [{ id: c.id, values: valuesOf(c) }] : [])), agent.id);
+  // The model, mode and permission options are the runner's, so a flow option never undoes them, approval-required's asking mode least of all.
+  const reserved = new Set(
+    [modelOption(options)?.id, ...options.filter((c) => c.category === "mode" || c.category === "permissions").map((c) => c.id), ...Object.values(agent.modes ?? {}).map((m) => m.option)].filter(
+      (id): id is string => !!id,
+    ),
+  );
+  const { set, dropped } = mapOptions(agent.options, options.flatMap((c) => (c.id ? [{ id: c.id, values: valuesOf(c) }] : [])), agent.id, reserved);
   const applied: MappedOption[] = [];
   for (const m of set) {
     try {
       options = (await setOption(rpc, sessionId, options.find((c) => c.id === m.id)!, m.value)) ?? options;
       applied.push(m);
     } catch (e) {
-      dropped.push({ id: m.from ?? m.id, value: m.value, why: `${agent.id} refused ${m.id}=${m.value}: ${(e as Error).message}` });
+      // Only the agent's refusal drops the option; a session that died or was aborted fails the step with its own cause.
+      if (!(e instanceof RpcError)) throw e;
+      dropped.push({ id: m.from ?? m.id, value: m.value, why: `${agent.id} refused ${m.id}=${m.value}: ${e.message.slice(0, 200)}` });
     }
   }
   // An agent that reports no model (Copilot) leaves only what was asked for.

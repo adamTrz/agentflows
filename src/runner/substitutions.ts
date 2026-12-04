@@ -40,7 +40,7 @@ export function loadSubstitutions(file: string): Substitutions {
   try {
     raw = JSON.parse(readFileSync(file, "utf8"));
   } catch (e) {
-    throw new Error(`${file}: ${(e as Error).message}`);
+    throw new Error(`${file}: ${(e as Error).message}; it holds an object such as { "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${file}: expected an object such as { "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`);
   const out: Substitutions = {};
@@ -56,21 +56,26 @@ export function loadSubstitutions(file: string): Substitutions {
 export const substitutionHint = (file: string, key: string, example: string) => `map it in ${file}, for example  { "${key}": "${example}" }`;
 
 /** Option ids that mean the same thing on different agents. */
+// shortcut: one pair, the only one the shipped flows and the two tested agents need; add pairs when a flow or agent needs one.
 const MEANINGS = [["effort", "reasoning_effort"]];
 
-
 /**
- * Each of the flow's options onto the session's: by id, else by an id that means the same. One the session does not
- * offer, or whose value it does not offer, is dropped with the reason.
+ * Each of the flow's options onto the session's: by id, else by an id that means the same. One is dropped with the
+ * reason when the session does not offer it or its value, when the runner sets that option itself (`reserved`: the
+ * model, the mode and permission options), or when an earlier flow option already set it.
  */
-export function mapOptions(asked: ModelSelection["options"], offered: SessionOption[], agent: string) {
+export function mapOptions(asked: ModelSelection["options"], offered: SessionOption[], agent: string, reserved: ReadonlySet<string> = new Set()) {
   const set: MappedOption[] = [];
   const dropped: DroppedOption[] = [];
   for (const { id, value } of asked ?? []) {
     const same = MEANINGS.find((m) => m.includes(id)) ?? [id];
     const option = offered.find((o) => o.id === id) ?? offered.find((o) => same.includes(o.id));
     const v = String(value);
+    const earlier = option && set.find((m) => m.id === option.id);
     if (!option) dropped.push({ id, value: v, why: `${agent} offers no ${same.join(" or ")} option` });
+    else if (reserved.has(option.id)) dropped.push({ id, value: v, why: `the runner sets ${option.id} itself, so a flow option cannot` });
+    else if (earlier) dropped.push({ id, value: v, why: `${option.id} is already set to ${earlier.value} from ${earlier.from ?? earlier.id}` });
+    else if (!option.values.length) dropped.push({ id, value: v, why: `${agent}'s ${option.id} lists no values to choose from, so ${v} cannot be set` });
     else if (!option.values.includes(v)) dropped.push({ id, value: v, why: `${agent} offers ${option.id} ${option.values.join(", ")}, not ${v}` });
     else set.push({ id: option.id, value: v, ...(option.id !== id ? { from: id } : {}) });
   }

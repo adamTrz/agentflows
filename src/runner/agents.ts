@@ -192,7 +192,7 @@ export async function startAgents(
   const models = resolveModels(flowId, library, config, pick, subs);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
-  await checkModels(agents, models, signal, CHECK_TIMEOUT_MS, pick.agent ? undefined : { ...subs, others: Object.keys(config) });
+  await checkModels(agents, models, signal, CHECK_TIMEOUT_MS, pick.agent ? undefined : { ...subs, config });
   prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, { ...(pick.agent ? { agent: pick.agent } : {}), agents, models });
   return spawnRunner(runsDir, runId);
 }
@@ -207,14 +207,20 @@ export async function checkModels(
   models: Record<string, Resolved>,
   signal?: AbortSignal,
   timeoutMs = CHECK_TIMEOUT_MS,
-  /** Where a step that failed the check could be mapped, and the agent ids the run could map it to; none for --agent. */
-  subs?: SubstitutionStore & { others: string[] },
+  /** Where a step that failed the check could be mapped, and the whole agent config to pick an example from; none for --agent. */
+  subs?: SubstitutionStore & { config: AgentConfig },
 ) {
   const fail = (id: string, why: string, model?: string) => {
-    // A step the store already maps is the user's own choice, so only unmapped ones get the hint.
-    const key = Object.keys(models).find((k) => models[k].agent === id && !models[k].by && (model === undefined || models[k].model === model) && k !== "default");
-    const other = subs?.others.find((a) => a !== id);
-    const hint = subs && !signal?.aborted && key ? `; or ${substitutionHint(subs.file, key, model ? `${id}/<a model it offers>` : (other ?? `${id}/<model>`))}` : "";
+    const keys = (by: boolean) => Object.keys(models).filter((k) => k !== "default" && models[k].agent === id && !!models[k].by === by && (model === undefined || models[k].model === model));
+    const mapped = keys(true);
+    const unmapped = keys(false);
+    // Another agent whose command is here; with none, mapping to another agent would fail the same way.
+    const other = subs && Object.keys(subs.config).find((a) => a !== id && !commandProblem(a, subs.config[a]));
+    const example = model ? `${id}/<a model it offers>` : other;
+    let hint = "";
+    if (subs && !signal?.aborted && mapped.length) hint = `; fix ${mapped.map((k) => `"${k}"`).join(", ")} in ${subs.file}`;
+    else if (subs && !signal?.aborted && unmapped.length && example)
+      hint = `; or ${substitutionHint(subs.file, unmapped[0], example)}${unmapped.length > 1 ? `, and likewise ${unmapped.slice(1).map((k) => `"${k}"`).join(", ")}` : ""}`;
     return new Error(`checking ${id} before the run: ${why}${hint}; the run was not started`);
   };
   for (const id of new Set(Object.values(models).map((m) => m.agent))) {
@@ -330,6 +336,25 @@ export const agentsNamed = (flowIds: Iterable<string>, library: Map<string, Flow
   new Set([...flowIds].flatMap((f) => agentNodes(f, library).map((a) => resolveOne(config, a.sel, pick, subs)?.agent)).filter((id) => id !== undefined));
 
 /**
+ * Detection for `check --runner`: the agents the flows name, and, when a step resolves to no agent or to one that
+ * cannot run here, every other agent in the config too, so readiness can name one to map that step to, as start does.
+ */
+export async function detectForCheck(flowIds: string[], library: Map<string, Flow>, config: AgentConfig, pick: Pick, subs: Substitutions, signal?: AbortSignal) {
+  const named = agentsNamed(flowIds, library, config, pick, subs);
+  const only = (ids: Iterable<string>) => Object.fromEntries([...ids].filter((id) => Object.hasOwn(config, id)).map((id) => [id, config[id]]));
+  const detected = await detectAgents(only(named), signal);
+  const unresolved = !pick.agent && flowIds.some((f) => agentNodes(f, library).some((a) => a.sel && !a.node.continueThreadOf && !resolveOne(config, a.sel, pick, subs)));
+  if (!unresolved && Object.values(detected).every((d) => !d.problem)) return detected;
+  return { ...detected, ...(await detectAgents(only(Object.keys(config).filter((id) => !named.has(id))), signal)) };
+}
+
+/** Keys of the store that no step of any flow in the library uses, such as a typo. */
+export const unusedSubstitutions = (library: Map<string, Flow>, subs: Substitutions) => {
+  const used = new Set([...library.keys()].flatMap((f) => agentNodes(f, library).map((a) => modelKey(a.sel))));
+  return Object.keys(subs).filter((k) => !used.has(k));
+};
+
+/**
  * Runner readiness, the counterpart of T3's checkModels (src/model/models.ts): each step the run would start, subflows
  * included, against what detection found for the agent it resolves to (through `pick` and the substitutions as `start`
  * does), and each approval-required step against the asking mode that agent offers. `runtimeMode` is the per-user default.
@@ -386,7 +411,11 @@ export function checkRunner(
     const problem = (code: string, why: string, target: string | undefined) =>
       mapped || pick.agent || !target
         ? push(errors, { code, path, message: mapped ? `${why} (${subs.file} maps "${key}" to ${targetText(resolved!)}).` : `${why}.` })
-        : push(warnings, { code: "needs_substitution", path, message: `${why}, so the run needs a substitution: ${substitutionHint(subs.file, key, target)}.` });
+        : push(warnings, {
+            code: "needs_substitution",
+            path,
+            message: `${why}, so the run needs a substitution: ${substitutionHint(subs.file, key, target)}.${(node.runtimeMode ?? runtimeMode) === "approval-required" ? " The asking mode for approval-required is checked on the agent it maps to, once mapped." : ""}`,
+          });
     if (!resolved) {
       problem("agent_unknown", `No agent in the agent config (${agents}) answers to "${sel!.instanceId}"`, example());
       continue;

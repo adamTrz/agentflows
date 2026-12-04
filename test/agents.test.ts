@@ -216,6 +216,15 @@ test("options map by meaning onto the session's: effort and reasoning_effort are
   assert.deepEqual(mapOptions([{ id: "effort", value: "max" }], offered, "claude").dropped, [{ id: "effort", value: "max", why: "claude offers effort low, high, not max" }]);
   assert.deepEqual(mapOptions([{ id: "effort", value: "low" }], [{ id: "reasoning_effort", values: ["low"] }], "copilot").set, [{ id: "reasoning_effort", value: "low", from: "effort" }]);
   assert.deepEqual(mapOptions(undefined, offered, "claude"), { set: [], dropped: [] });
+  // Both names in one flow set the option once; the runner's own options and an option with no listed values are never set.
+  assert.deepEqual(mapOptions([{ id: "effort", value: "low" }, { id: "reasoning_effort", value: "high" }], offered, "claude"), {
+    set: [{ id: "effort", value: "low" }],
+    dropped: [{ id: "reasoning_effort", value: "high", why: "effort is already set to low from effort" }],
+  });
+  assert.deepEqual(mapOptions([{ id: "mode", value: "auto" }], offered, "claude", new Set(["mode"])).dropped, [{ id: "mode", value: "auto", why: "the runner sets mode itself, so a flow option cannot" }]);
+  assert.deepEqual(mapOptions([{ id: "thinking", value: true }], [{ id: "thinking", values: [] }], "claude").dropped, [
+    { id: "thinking", value: "true", why: "claude's thinking lists no values to choose from, so true cannot be set" },
+  ]);
 });
 
 test("two-axis-review runs with the agent config limited to claude: each agent step journals its substitution, dropped options and the model that ran", async () => {
@@ -241,14 +250,17 @@ test("two-axis-review runs with the agent config limited to claude: each agent s
     assert.match(refused.out, /a step uses "acpRegistry_github_copilot\/gpt-6\.1-terra", and no agent in the config \(claude\) answers to "acpRegistry_github_copilot"; map it in/);
     assert.ok(!existsSync(join(data, "runs", "r0")));
 
-    writeFileSync(substitutionsFile(data), JSON.stringify({ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus", "claudeAgent/claude-opus-5-5": "claude/opus" }));
+    writeFileSync(substitutionsFile(data), JSON.stringify({ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus", "claudeAgent/claude-opus-5-5": "claude/opus", "claudeAgent/claude-opsu-5-5": "claude" }));
     const mapped = await cli(["check", "two-axis-review", "--runner", "--agents", "claude"], data, dir);
     assert.equal(mapped.code, 0, mapped.out);
+    assert.match(mapped.out, /warning runner substitution_unused: "claudeAgent\/claude-opsu-5-5" in \S+substitutions\.json matches no step of any flow here; check it for a typo\./);
     assert.doesNotMatch(mapped.out, /needs_substitution/);
     assert.match(mapped.out, /warning runner substituted at model: Runs on claude\/opus instead of "acpRegistry_github_copilot\/gpt-6\.1-terra", as \S+substitutions\.json maps it\./);
 
     const out = await cli(["start", "two-axis-review", "--agents", "claude", "--run-id", "r", ...input], data, dir);
     assert.equal(out.code, 0, out.out);
+    assert.match(out.out, /^substituted: acpRegistry_github_copilot\/gpt-6\.1-terra -> claude\/opus \(\S+substitutions\.json\)$/m);
+    assert.match(out.out, /^substituted: claudeAgent\/claude-opus-5-5 -> claude\/opus \(\S+substitutions\.json\)$/m);
     const runDir = join(data, "runs", "r");
     assert.deepEqual(JSON.parse(readFileSync(join(runDir, "start.json"), "utf8")).models, {
       "acpRegistry_github_copilot/gpt-6.1-terra": { agent: "claude", model: "opus", by: "substitution" },
@@ -298,6 +310,58 @@ test("a mapped option is set on the session and journaled, and a step on the age
     assert.equal(plain.code, 0, plain.out);
     const ran = readRun(join(s.data, "runs", "r2"))!.steps[0].ran;
     assert.deepEqual(ran, { agent: "fake", requested: null, via: "the agent's default", reported: "m1", options: [{ id: "effort", value: "high", from: "reasoning_effort" }] });
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("a flow that names only a missing agent gets the substitution warning in check and the same hint at start, naming an agent that can run here", async () => {
+  const s = setup([SUBMIT]);
+  try {
+    const fake = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8")).fake;
+    writeFileSync(join(s.data, "agents.json"), JSON.stringify({ fake, copilot: { command: [join(s.dir, "no-copilot"), "--acp"] } }));
+    const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+    flow.nodes[0].model = { instanceId: "acpRegistry_github_copilot", model: "gpt" };
+    writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+    const check = await cli(["check", "one", "--runner", "--agents", "fake,copilot"], s.data, s.dir);
+    assert.equal(check.code, 0, check.out);
+    assert.match(check.out, /warning runner needs_substitution at nodes\[0\]\.model: copilot cannot run here: .*no-copilot does not exist.*, so the run needs a substitution: map it in \S+, for example {2}\{ "acpRegistry_github_copilot\/gpt": "fake\/m1" \}\./);
+    const start = await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir);
+    assert.equal(start.code, 1);
+    assert.match(start.out, /checking copilot before the run: .*no-copilot does not exist.*; or map it in \S+substitutions\.json, for example {2}\{ "acpRegistry_github_copilot\/gpt": "fake" \}; the run was not started/);
+    // With no other agent that can run here, start gives no example that would fail the same way.
+    const alone = await cli(["start", "one", "--agents", "copilot", "--run-id", "r"], s.data, s.dir);
+    assert.doesNotMatch(alone.out, /map it in/);
+    // A mapping whose model the agent does not offer names the line to fix.
+    writeFileSync(substitutionsFile(s.data), JSON.stringify({ "acpRegistry_github_copilot/gpt": "fake/m9" }));
+    const wrong = await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir);
+    assert.match(wrong.out, /checking fake before the run: fake does not offer model m9; .*; fix "acpRegistry_github_copilot\/gpt" in \S+substitutions\.json; the run was not started/);
+    // A broken store stops a run that needs it, and leaves --agent working.
+    writeFileSync(substitutionsFile(s.data), "{");
+    assert.match((await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir)).out, /substitutions\.json: .*; it holds an object such as/);
+    const picked = await cli(["check", "one", "--runner", "--agent", "fake"], s.data, s.dir);
+    assert.equal(picked.code, 0, picked.out);
+    assert.ok(!existsSync(s.runDir));
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("on approval-required a flow option naming the mode option is dropped, so the step still asks", async () => {
+  const s = setup([SUBMIT], {}, { modes: FAKE_MODES });
+  try {
+    const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+    flow.nodes[0].runtimeMode = "approval-required";
+    flow.nodes[0].model.options = [{ id: "mode", value: "auto" }];
+    writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+    const out = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
+    assert.equal(out.code, 0, out.out);
+    assert.deepEqual(s.lines().filter((l) => "mode" in l), [{ mode: "ask" }]);
+    assert.deepEqual(readRun(s.runDir)!.steps[0].ran?.dropped, [{ id: "mode", value: "auto", why: "the runner sets mode itself, so a flow option cannot" }]);
+    const transcript = readLines(join(s.runDir, "steps", "a.jsonl"));
+    assert.equal(transcript.find((l) => l.kind === "mode").agentMode.mode, "ask");
     await noneLeft(s.pids());
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
@@ -581,7 +645,7 @@ test("a missing claude-agent-acp names the tested version and the install comman
     assert.match(listed.out, new RegExp(`^missing claude: ${esc(hint)}$`, "m"));
     const start = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
     assert.equal(start.code, 1);
-    assert.match(start.out, new RegExp(`checking claude before the run: ${esc(hint)}; or map it in \\S+substitutions\\.json, for example  \\{ "claudeAgent/opus": "copilot" \\}; the run was not started`));
+    assert.match(start.out, new RegExp(`checking claude before the run: ${esc(hint)}(; or map it in \\S+substitutions\\.json, for example  \\{ "claudeAgent/opus": "copilot" \\})?; the run was not started`));
     assert.ok(!existsSync(s.runDir));
     // Another agent's missing command names agents.json instead.
     writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: [join(empty, "copilot"), "--acp"] } }));
