@@ -1,8 +1,8 @@
 // The agent config (decision 4): which ACP agents the runner can start, the T3 instance ids they stand for, and the
 // mapping a run resolves at start from each agent step's model to the agent and model it runs on.
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, isAbsolute, join } from "node:path";
+import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import { RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
@@ -23,15 +23,17 @@ export type AgentEntry = {
   cancelGrace?: number;
   /** The agent's own setting per runtime mode; `approval-required` needs one that makes the agent ask before it acts. */
   modes?: Record<string, ModeSetting>;
+  /** Folders the agent loads skills from: `~/` is the user's home, a relative one is in the step's project folder. */
+  skills?: string[];
 };
 
 export type AgentConfig = Record<string, AgentEntry>;
 
 export const DEFAULT_AGENTS: AgentConfig = {
   // Claude's `default` mode is "Manual: always ask"; it starts in `auto` or the user's own defaultMode, where it can approve requests itself.
-  claude: { command: ["claude-agent-acp"], aliases: ["claudeAgent"], modes: { "approval-required": { option: "mode", value: "default" } } },
+  claude: { command: ["claude-agent-acp"], aliases: ["claudeAgent"], skills: ["~/.claude/skills", ".claude/skills"], modes: { "approval-required": { option: "mode", value: "default" } } },
   // Copilot's allow_all `off` is "Manual: require approval for tool, path, and URL requests".
-  copilot: { command: ["copilot", "--acp"], aliases: ["acpRegistry_github_copilot"], modelArg: "--model", modes: { "approval-required": { option: "allow_all", value: "off" } } },
+  copilot: { command: ["copilot", "--acp"], aliases: ["acpRegistry_github_copilot"], modelArg: "--model", skills: ["~/.copilot/skills", "~/.agents/skills", ".github/skills", ".agents/skills", ".claude/skills"], modes: { "approval-required": { option: "allow_all", value: "off" } } },
 };
 
 /** What a step's model selection runs on. A missing `model` leaves the agent's own default. `by` marks a substitution. */
@@ -70,6 +72,7 @@ export function loadAgents(file: string): AgentConfig {
       !(isMap(entry.modes) && Object.entries(entry.modes).every(([k, m]) => RUNTIME_MODES.includes(k as never) && isMap(m) && typeof m.option === "string" && typeof m.value === "string"))
     )
       throw bad(`modes must map runtime modes (${RUNTIME_MODES.join(", ")}) to { "option": <config option id>, "value": <value> }`);
+    if (entry.skills !== undefined && !isStrings(entry.skills)) throw bad("skills must be a list of folders");
     if (entry.cancelGrace !== undefined && !(typeof entry.cancelGrace === "number" && entry.cancelGrace >= 0)) throw bad("cancelGrace must be milliseconds, 0 or more");
     config[id] = entry;
   }
@@ -127,7 +130,7 @@ export function resolveOne(config: AgentConfig, sel: ModelSelection | undefined,
 const exampleTarget = (config: AgentConfig, not?: string) => Object.keys(config).find((id) => id !== not) ?? `${not ?? "claude"}/<model>`;
 
 /** Resolves each step's model selection once, at start, through `resolveOne`; a step nothing resolves stops the start. */
-// shortcut: an unmapped step stops the start with the line to add to the substitution store; the Start dialog asks instead once #39 lands.
+// The CLI stops with the line to add to the store; the server asks first (`substitutionAsks`), so it gets here only when every step resolves.
 export function resolveModels(flowId: string, library: Map<string, Flow>, config: AgentConfig, pick: Pick, subs: SubstitutionStore = NO_SUBSTITUTIONS): Record<string, Resolved> {
   checkPick(config, pick);
   const out: Record<string, Resolved> = {};
@@ -217,7 +220,8 @@ export async function checkModels(
   /** Where a step that failed the check could be mapped, and the whole agent config to pick an example from; none for --agent. */
   subs?: SubstitutionStore & { config: AgentConfig },
 ) {
-  const fail = (id: string, why: string, model?: string) => {
+  /** `kind` is set when a substitution can solve it: the agent's command is missing, or it does not offer the model. */
+  const fail = (id: string, why: string, kind?: "missing" | "misfit", model?: string) => {
     const keys = (by: boolean) => Object.keys(models).filter((k) => k !== "default" && models[k].agent === id && !!models[k].by === by && (model === undefined || models[k].model === model));
     const mapped = keys(true);
     const unmapped = keys(false);
@@ -225,14 +229,20 @@ export async function checkModels(
     const other = subs && Object.keys(subs.config).find((a) => a !== id && !commandProblem(a, subs.config[a]));
     const example = model ? `${id}/<a model it offers>` : other;
     let hint = "";
+    // A failed session (timeout, crash, expired login) is not a question: mapping the step elsewhere would hide it for good.
+    const base = kind === "misfit" ? why : `${id} cannot run here: ${why}`;
+    const needs: Ask[] | undefined =
+      subs && kind && !signal?.aborted
+        ? [...mapped.map((key) => ({ key, why: `it maps to ${targetText(models[key])}, but ${base}`, steps: [] })), ...unmapped.map((key) => ({ key, why: base, steps: [] }))]
+        : undefined;
     if (subs && !signal?.aborted && mapped.length) hint = `; fix ${mapped.map((k) => `"${k}"`).join(", ")} in ${subs.file}`;
     else if (subs && !signal?.aborted && unmapped.length && example)
       hint = `; or ${substitutionHint(subs.file, unmapped[0], example)}${unmapped.length > 1 ? `, and likewise ${unmapped.slice(1).map((k) => `"${k}"`).join(", ")}` : ""}`;
-    return new Error(`checking ${id} before the run: ${why}${hint}; the run was not started`);
+    return Object.assign(new Error(`checking ${id} before the run: ${why}${hint}; the run was not started`), needs?.length ? { needs } : {});
   };
   for (const id of new Set(Object.values(models).map((m) => m.agent))) {
     const missing = commandProblem(id, agents[id]);
-    if (missing) throw fail(id, missing);
+    if (missing) throw fail(id, missing, "missing");
   }
   const seen = new Set<string>();
   for (const { agent: id, model } of Object.values(models)) {
@@ -241,7 +251,8 @@ export async function checkModels(
     try {
       await probe({ id, ...agents[id], model }, signal, timeoutMs, () => {});
     } catch (e) {
-      throw fail(id, (e as Error).message, isModelMisfit(e) ? model : undefined);
+      const why = (e as Error).message;
+      throw isModelMisfit(e) ? fail(id, why, "misfit", model) : fail(id, why);
     }
   }
 }
@@ -305,7 +316,8 @@ async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeou
       await session.close();
     }
   } catch (e) {
-    throw new Error(signal?.aborted ? "cancelled" : stop.aborted ? `${agent.id} did not open a session within ${timeoutMs / 1000} seconds` : (e as Error).message);
+    // The agent's own error is kept, so a model misfit stays one.
+    throw signal?.aborted ? new Error("cancelled") : stop.aborted ? new Error(`${agent.id} did not open a session within ${timeoutMs / 1000} seconds`) : e;
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -460,4 +472,86 @@ const CHECK_TIMEOUT_MS = 60_000;
 export function runRecorded(runsDir: string, runId: string, sim: () => AgentBackend) {
   const start = readStart(runsDir, runId);
   return runRunner(runsDir, runId, start.agents && start.models ? agentsBackend({ ...start, agents: start.agents, models: start.models }) : sim());
+}
+
+/** A flow-file model this machine cannot run as written, for the Start dialog to ask what to run it on (decision 6). */
+export type Ask = { key: string; why: string; steps: string[]; /** The store's saved target for the key, when that target fails. */ saved?: string };
+
+/** The names of the steps that open a session on each model key, subflows included. */
+export const stepsByKey = (flowId: string, library: Map<string, Flow>) => {
+  const out = new Map<string, string[]>();
+  for (const { node, sel } of opening(flowId, library)) out.set(modelKey(sel), [...new Set([...(out.get(modelKey(sel)) ?? []), node.name])]);
+  return out;
+};
+
+/**
+ * The steps a substitution would let run, found without opening a session: no agent answers to the step's instance id,
+ * or the agent it names has no command here. A step already mapped is the store's to fix, so it is not asked again;
+ * a model the agent does not offer shows only when start opens a session (`checkModels`'s `needs`).
+ */
+export function substitutionAsks(flowId: string, library: Map<string, Flow>, config: AgentConfig, subs: Substitutions): Ask[] {
+  const steps = stepsByKey(flowId, library);
+  const asks = new Map<string, Ask>();
+  for (const { sel } of opening(flowId, library)) {
+    if (!sel || asks.has(modelKey(sel))) continue;
+    const key = modelKey(sel);
+    const resolved = resolveOne(config, sel, {}, subs);
+    const problem = resolved && !resolved.by && Object.hasOwn(config, resolved.agent) ? commandProblem(resolved.agent, config[resolved.agent]) : undefined;
+    if (!resolved) asks.set(key, { key, why: `no agent in the agent config (${Object.keys(config).join(", ")}) answers to "${sel.instanceId}"`, steps: steps.get(key) ?? [] });
+    else if (problem) asks.set(key, { key, why: `${resolved.agent} cannot run here: ${problem}`, steps: steps.get(key) ?? [] });
+  }
+  return [...asks.values()];
+}
+
+/** Each agent's skills found on this machine: skill name to the folder it is in. A skill is a folder with a SKILL.md. */
+// shortcut: reads the folders agents.json lists, not the agent's own settings or plugins; detect through the agent when one reports its skills over ACP.
+export function skillsHere(config: AgentConfig, userHome: string, project?: string): Record<string, Map<string, string>> {
+  const folder = (f: string) => (f.startsWith("~/") ? join(userHome, f.slice(2)) : isAbsolute(f) ? f : project ? resolve(project, f) : undefined);
+  const out: Record<string, Map<string, string>> = {};
+  for (const [id, entry] of Object.entries(config)) {
+    const found = new Map<string, string>();
+    for (const f of entry.skills ?? []) {
+      const dir = folder(f);
+      let names: string[] = [];
+      try {
+        names = dir ? readdirSync(dir) : [];
+      } catch {}
+      for (const name of names) if (!found.has(name) && existsSync(join(dir!, name, "SKILL.md"))) found.set(name, f);
+    }
+    out[id] = found;
+  }
+  return out;
+}
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether a prompt names skill `name` as a skill: "the pr-body skill", "skill pr-body", ".../skills/pr-body/", or "/pr-body". */
+const namesSkill = (prompt: string, name: string) => {
+  const n = escape(name);
+  return new RegExp(`(?<![\\w/-])${n}[\`'"]?\\s+skill|\\bskill[\`'":]?\\s+[\`'"]?${n}(?![\\w-])|skills/${n}(?![\\w-])|(?<![\\w./~}-])/${n}(?![\\w/-])`, "i").test(prompt);
+};
+
+/**
+ * The skill readiness note (decision 9): a warning, never an error, for each agent step whose prompt names a skill that
+ * some agent here has and the step's own agent does not. Only names found in some skill folder count, and only where
+ * the prompt names them as a skill (`namesSkill`), so ordinary words in a prompt do not warn. A step that resolves to no agent is left to the model checks.
+ */
+export function checkSkills(flowId: string, library: Map<string, Flow>, config: AgentConfig, skills: Record<string, Map<string, string>>, pick: Pick = {}, subs: Substitutions = {}): Issue[] {
+  const known = new Set(Object.values(skills).flatMap((found) => [...found.keys()]));
+  const warnings: Issue[] = [];
+  for (const { flowId: owner, node, sel } of agentNodes(flowId, library)) {
+    const agent = resolveOne(config, sel, pick, subs)?.agent;
+    if (!agent || !Object.hasOwn(config, agent)) continue;
+    const i = library.get(owner)!.nodes.indexOf(node);
+    for (const name of known) {
+      if (skills[agent]?.has(name) || !namesSkill(node.prompt, name)) continue;
+      const where = Object.entries(skills).filter(([, f]) => f.has(name)).map(([id, f]) => `${id} (${f.get(name)})`);
+      warnings.push({
+        code: "skill_missing",
+        path: `${owner === flowId ? "" : `${owner}: `}nodes[${i}].prompt`,
+        message: `Step "${node.name}" names the ${name} skill, which ${where.join(" and ")} has but ${agent} does not (it reads ${(config[agent].skills ?? []).join(", ") || "no skill folders"}). The step still runs.`,
+      });
+    }
+  }
+  return warnings;
 }

@@ -1,6 +1,6 @@
 // Model substitutions (decision 6): what a flow-file provider and model runs on here, per user and across all flows,
 // and the flow's model options mapped by meaning onto the options the target session offers.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelSelection } from "../model/flow.ts";
 import type { DroppedOption, MappedOption } from "../model/run.ts";
@@ -33,7 +33,7 @@ export const targetText = (t: Target) => (t.model ? `${t.agent}/${t.model}` : t.
  * The hand-editable store: `{ "<instanceId>/<model>": "<agent>[/<model>]" }`, for example
  * `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`. A missing file has none.
  */
-// shortcut: hand-edited only (Adam, 2026-12-03); the Start dialog (#39) writes it, a Settings screen is roadmap work.
+// shortcut: edited by hand or through the Start dialog's question only, no screen to list or remove entries; add a Settings screen (roadmap) when people need one.
 export function loadSubstitutions(file: string): Substitutions {
   if (!existsSync(file)) return {};
   let raw: unknown;
@@ -80,4 +80,19 @@ export function mapOptions(asked: ModelSelection["options"], offered: SessionOpt
     else set.push({ id: option.id, value: v, ...(option.id !== id ? { from: id } : {}) });
   }
   return { set, dropped };
+}
+
+/**
+ * Adds `answers` to the store, keeping every entry already there and its order, through a temp file and rename so a
+ * reader never sees half a file. A store that does not parse is left alone: the error says to fix it first.
+ */
+// shortcut: no lock between the read and the rename, so a hand edit made in that moment is lost; lock the file if two servers ever share a data folder.
+export function saveSubstitutions(file: string, answers: Substitutions) {
+  loadSubstitutions(file);
+  if (!Object.keys(answers).length) return;
+  const kept = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};
+  const next = { ...kept, ...Object.fromEntries(Object.entries(answers).map(([k, t]) => [k, targetText(t)])) };
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+  renameSync(tmp, file);
 }

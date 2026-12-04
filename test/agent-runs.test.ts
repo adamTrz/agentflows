@@ -17,6 +17,8 @@ import { simRuns } from "../src/server/sim-runs.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { cancelRun } from "../src/runner/runner.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
+import { substitutionsFile } from "../src/runner/substitutions.ts";
+import type { Question } from "../web/src/substitution.ts";
 import type { Scenario, Turn } from "./fixtures/fake-acp/agent.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
@@ -391,4 +393,144 @@ test("a run folder is on real agents only when its top-level run's start.json re
     ["real", false, true],
     ["real.k", false, true],
   ]);
+});
+
+test("a start with a model no agent here answers returns the question, and the saved answer applies to the next start of any flow", async (t) => {
+  const s = setup(t);
+  const key = "acpRegistry_github_copilot/gpt";
+  const onCopilot = (id: string, name: string) => {
+    const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+    writeFileSync(join(s.data, "flows", `${id}.flow.json`), JSON.stringify({ ...flow, id, name, model: { instanceId: "acpRegistry_github_copilot", model: "gpt" } }));
+  };
+  onCopilot("one", "One");
+  onCopilot("other", "Other");
+  writeFileSync(substitutionsFile(s.data), JSON.stringify({ "claudeAgent/kept": "claude" }));
+  const { call, until } = await serve(t, s);
+
+  const asked = await call<{ error: string; question: Question }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake"] });
+  assert.equal(asked.status, 409, JSON.stringify(asked.data));
+  assert.deepEqual(asked.data.question, {
+    file: substitutionsFile(s.data),
+    asks: [{ key, why: 'no agent in the agent config (fake) answers to "acpRegistry_github_copilot"', steps: ["Do it"] }],
+    agents: [{ id: "fake", problem: null }],
+  });
+  assert.deepEqual(readdirRuns(s.runsDir), []);
+
+  const refused: [unknown, RegExp][] = [
+    [{ "claudeAgent/other": "fake" }, /no step of this flow uses "claudeAgent\/other"/],
+    [{ [key]: "nobody/m1" }, /must map to an agent in the config \(fake\)/],
+    [{ [key]: "fake/-x" }, /the model for .* is a name/],
+    [[key], /substitutions maps a flow model to an agent/],
+  ];
+  for (const [substitutions, error] of refused) {
+    const res = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake"], substitutions });
+    assert.deepEqual([JSON.stringify(substitutions), res.status], [JSON.stringify(substitutions), 400]);
+    assert.match(res.data.error, error);
+  }
+  const agents = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8"));
+  writeFileSync(join(s.data, "agents.json"), JSON.stringify({ ...agents, gone: { command: [join(s.dir, "no-such-agent")] } }));
+  const unusable = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake", "gone"], substitutions: { [key]: "gone" } });
+  assert.equal(unusable.status, 400);
+  assert.match(unusable.data.error, /maps to gone, which cannot run here: .*no-such-agent does not exist/);
+  const named = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "fake", substitutions: { [key]: "fake" } });
+  assert.equal(named.status, 400);
+  assert.match(named.data.error, /with agent, every step runs on it/);
+  assert.deepEqual(JSON.parse(readFileSync(substitutionsFile(s.data), "utf8")), { "claudeAgent/kept": "claude" }, "no refused answer was saved");
+
+  const { status, data: started } = await call<{ runId: string }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake"], substitutions: { [key]: "fake/m1" } });
+  assert.equal(status, 200, JSON.stringify(started));
+  const text = readFileSync(substitutionsFile(s.data), "utf8");
+  assert.equal(text, `${JSON.stringify({ "claudeAgent/kept": "claude", [key]: "fake/m1" }, null, 2)}\n`, "the answer is added, the hand-written entry kept, the file still hand-editable");
+  assert.deepEqual(readdirSync(s.data).filter((f) => f.includes(".tmp")), []);
+  const first = await until(started.runId, (d) => d.run.status === "completed");
+  assert.deepEqual(first.models, { [key]: { agent: "fake", model: "m1", by: "substitution" } });
+  assert.deepEqual(first.steps.find((x) => x.name === "a")?.ran?.substitution, { from: key, to: "fake/m1" });
+
+  const { status: next, data: again } = await call<{ runId: string }>("POST", "/api/flows/other/runs", { mode: "runner", agents: ["fake"] });
+  assert.equal(next, 200, JSON.stringify(again));
+  const second = await until(again.runId, (d) => d.run.status === "completed");
+  assert.deepEqual(second.steps.find((x) => x.name === "a")?.ran?.substitution, { from: key, to: "fake/m1" }, "another flow reuses the saved answer without asking");
+
+  const { status: over, data: third } = await call<{ runId: string }>("POST", "/api/flows/other/runs", { mode: "runner", agents: ["fake"], substitutions: { [key]: "fake/m2" } });
+  assert.equal(over, 200, JSON.stringify(third));
+  await until(third.runId, (d) => d.run.status === "completed");
+  assert.equal(readFileSync(substitutionsFile(s.data), "utf8"), `${JSON.stringify({ "claudeAgent/kept": "claude", [key]: "fake/m2" }, null, 2)}\n`, "an answer for a saved key replaces it in place, other entries kept");
+});
+
+test("a model the agent lacks is asked, the answer is saved only once the check passes, and a saved answer that fails is asked again", async (t) => {
+  const s = setup(t);
+  const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+  const { call, until } = await serve(t, s);
+  const start = (body: object = {}) => call<{ runId: string; error: string; question: Question }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake"], ...body });
+
+  // fakeInstance/m2 runs here as written, so there is nothing to answer for it.
+  const native = await start({ substitutions: { "fakeInstance/m2": "fake/m1" } });
+  assert.equal(native.status, 400, JSON.stringify(native.data));
+  assert.match(native.data.error, /"fakeInstance\/m2" already runs here as written/);
+  assert.ok(!existsSync(substitutionsFile(s.data)));
+
+  writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify({ ...flow, model: { instanceId: "fakeInstance", model: "m9" } }));
+  const asked = await start();
+  assert.equal(asked.status, 409, JSON.stringify(asked.data));
+  assert.deepEqual(asked.data.question.asks.map((a) => [a.key, a.steps, a.saved]), [["fakeInstance/m9", ["Do it"], undefined]]);
+  assert.match(asked.data.question.asks[0].why, /^fake .*m9/);
+  assert.deepEqual(readdirRuns(s.runsDir), []);
+
+  const wrong = await start({ substitutions: { "fakeInstance/m9": "fake/m8" } });
+  assert.equal(wrong.status, 409, JSON.stringify(wrong.data));
+  assert.deepEqual(wrong.data.question.asks.map((a) => a.key), ["fakeInstance/m9"]);
+  assert.ok(!existsSync(substitutionsFile(s.data)), "an answer whose model the agent lacks is not saved");
+
+  const right = await start({ substitutions: { "fakeInstance/m9": "fake/m1" } });
+  assert.equal(right.status, 200, JSON.stringify(right.data));
+  await until(right.data.runId, (d) => d.run.status === "completed");
+  assert.deepEqual(JSON.parse(readFileSync(substitutionsFile(s.data), "utf8")), { "fakeInstance/m9": "fake/m1" });
+
+  // A hand edit to a model the agent lacks is asked again with the saved value, so the dialog can fix it.
+  writeFileSync(substitutionsFile(s.data), JSON.stringify({ "fakeInstance/m9": "fake/m8" }));
+  const stale = await start();
+  assert.equal(stale.status, 409, JSON.stringify(stale.data));
+  assert.deepEqual(stale.data.question.asks.map((a) => [a.key, a.saved]), [["fakeInstance/m9", "fake/m8"]]);
+  assert.match(stale.data.question.asks[0].why, /^\S+substitutions\.json maps it to fake\/m8, but fake does not offer model m8/);
+
+  writeFileSync(substitutionsFile(s.data), "{");
+  const broken = await start({ substitutions: { "fakeInstance/m9": "fake/m1" } });
+  assert.equal(broken.status, 400);
+  assert.match(broken.data.error, /substitutions\.json: .*; it holds an object such as/);
+  assert.equal(readFileSync(substitutionsFile(s.data), "utf8"), "{");
+});
+
+test("an agent whose session fails to open is a plain error with its cause, never a substitution question", async (t) => {
+  const s = setup(t);
+  const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+  writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify({ ...flow, model: { instanceId: "crash", model: "m1" } }));
+  const agents = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8"));
+  writeFileSync(join(s.data, "agents.json"), JSON.stringify({ ...agents, crash: { command: [process.execPath, "-e", "console.error('login expired'); process.exit(1)"] } }));
+  const { call } = await serve(t, s);
+  const res = await call<{ error: string; question?: Question }>("POST", "/api/flows/one/runs", { mode: "runner", agents: ["fake", "crash"] });
+  assert.equal(res.status, 400, JSON.stringify(res.data));
+  assert.equal(res.data.question, undefined);
+  assert.match(res.data.error, /checking crash before the run: .*login expired/);
+  assert.ok(!existsSync(substitutionsFile(s.data)));
+  assert.deepEqual(readdirRuns(s.runsDir), []);
+});
+
+test("runner notes name a skill the step's agent lacks, read from the server's skill home only", async (t) => {
+  const s = setup(t);
+  const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+  writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify({ ...flow, nodes: flow.nodes.map((n: any) => (n.id === "a" ? { ...n, prompt: "Use the pr-body skill." } : n)) }));
+  const userHome = join(s.dir, "home");
+  mkdirSync(join(userHome, ".claude", "skills", "pr-body"), { recursive: true });
+  writeFileSync(join(userHome, ".claude", "skills", "pr-body", "SKILL.md"), "# pr-body\n");
+  const server = startServer({ home: openHome(s.data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, userHome });
+  await once(server, "listening");
+  t.after(() => server.close());
+  const post = async (body: object) => {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/flows/one/runner-notes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return (await res.json()) as { notes: { code: string; message: string }[] };
+  };
+  const notes = await post({});
+  assert.deepEqual(notes.notes.map((n) => n.code), ["skill_missing"]);
+  assert.match(notes.notes[0].message, /names the pr-body skill, which claude \(~\/\.claude\/skills\) has but fake does not/);
+  assert.deepEqual((await post({ agent: "claude" })).notes, []);
 });

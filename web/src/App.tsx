@@ -19,6 +19,8 @@ import { sharedProject } from "./prefill.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
+import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
+import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
 import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
 
@@ -854,6 +856,12 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
   const model = agent && agent === pick.agent ? pick.model : "";
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [picks, setPicks] = useState<Picks>({});
+  const asking = mode === "runner" && !agent && question;
+  const unanswered = !!asking && !Object.keys(substitutionsBody(question, picks)).length;
+  // A failed start may have changed what the store maps, so the skill note is read again after each.
+  const [tries, setTries] = useState(0);
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
@@ -897,6 +905,9 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
             </label>
           )}
           {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
+          {mode === "runner" && <SkillNotes flowId={flow.id} agent={agent} project={shared ?? input.project ?? null} refresh={tries} />}
+          {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
+          {unanswered && <span className="field-hint">Pick an agent for at least one model to start.</span>}
           {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
           <label>
             <input type="radio" checked={mode === "sim"} onChange={() => setMode("sim")} /> Simulate (scripted agents, real commands)
@@ -909,20 +920,28 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
           </button>
           <button
             className="primary"
-            disabled={starting}
+            disabled={starting || unanswered}
             onClick={async () => {
               setStarting(true);
               try {
                 if (dirty) await save();
-                const { runId } = await api.start(flow.id, { mode, input: shared ? { ...input, project: shared } : input, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}) });
+                const answers = asking ? { substitutions: substitutionsBody(question, picks) } : {};
+                const { runId } = await api.start(flow.id, { mode, input: shared ? { ...input, project: shared } : input, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}), ...answers });
                 onStarted(runId);
               } catch (e) {
-                setError((e as Error).message);
+                const asked = (e as { question?: Question }).question;
+                // A new question keeps the picks it still asks for.
+                if (asked) {
+                  setQuestion(asked);
+                  setPicks({ ...firstPicks(asked), ...Object.fromEntries(Object.entries(picks).filter(([k]) => asked.asks.some((a) => a.key === k))) });
+                }
+                setError(asked ? "" : (e as Error).message);
+                setTries((n) => n + 1);
                 setStarting(false);
               }
             }}
           >
-            {starting ? "Starting…" : "Start"}
+            {starting ? "Starting…" : asking ? "Save and start" : "Start"}
           </button>
         </div>
       </div>

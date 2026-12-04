@@ -4,6 +4,7 @@ import type { SaveTarget } from "./layers.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
+import type { Question } from "./substitution.ts";
 
 export type Usage = {
   available: boolean;
@@ -33,7 +34,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   const change = method !== "GET";
   const res = await fetch(url, { method, headers: change ? { "content-type": "application/json" } : {}, body: change ? JSON.stringify(body ?? {}) : undefined });
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined });
+  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined, question: data.question as Question | undefined });
   return data as T;
 }
 
@@ -43,10 +44,11 @@ export const api = {
   setDefaults: (defaults: ProjectDefaults) => call<{ defaults: ProjectDefaults; file: string }>("PUT", "/api/settings/defaults", defaults),
   flows: () => call<FlowLibrary>("GET", "/api/flows"),
   save: (flow: Flow, to: SaveTarget) => call<{ flow: Flow; source: FlowSource; file: string; issues: Issue[] }>("PUT", `/api/flows/${flow.id}?to=${to}`, flow),
+  runnerNotes: (id: string, body: { agent?: string; project?: string }) => call<{ notes: Issue[] }>("POST", `/api/flows/${id}/runner-notes`, body),
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
-  start: (id: string, body: { mode: RunSource; input: Record<string, string>; retryOf?: string; agent?: string; model?: string }) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, body),
+  start: (id: string, body: { mode: RunSource; input: Record<string, string>; retryOf?: string; agent?: string; model?: string; substitutions?: Record<string, string> }) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, body),
   runs: () => call<RunSummary[]>("GET", "/api/runs"),
   usage: () => call<Usage>("GET", "/api/usage"),
   run: (id: string) => call<RunView>("GET", `/api/runs/${encodeURIComponent(id)}`),

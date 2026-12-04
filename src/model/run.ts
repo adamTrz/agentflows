@@ -54,6 +54,9 @@ export type MappedOption = { id: string; value: string; from?: string };
 export type DroppedOption = { id: string; value: string; why: string };
 export type Substituted = { from: string; to: string };
 
+/** `StepRan.reported` when the agent does not say which model answered. */
+export const NOT_REPORTED = "not reported by the agent";
+
 export type StepRan = {
   agent: string;
   requested: string | null;
@@ -95,7 +98,7 @@ export type RunView = RunDetail & RunTags & {
   flows?: Record<string, Flow>;
   children: { runId: string; step: string }[];
   /** On the runner with real agents: each flow model (`<instanceId>/<model>`, or "default") and the agent and model it ran on. */
-  models?: Record<string, { agent: string; model?: string }>;
+  models?: Record<string, { agent: string; model?: string; by?: "substitution" }>;
   /** On the runner, the agent every step was put on at start, when one was picked. */
   agent?: string;
   produced?: Produced[];

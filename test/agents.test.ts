@@ -53,9 +53,10 @@ function setup(sessions: SessionScript[], more: Partial<Scenario> = {}, entry: R
   return { dir, data, log, agents, runDir, lines: () => readLines(log), pids: () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : [])) };
 }
 
+// HOME is a folder under the data folder, so `check --runner` reads skills from there, never from the real home.
 const cli = (args: string[], data: string, cwd: string) =>
   new Promise<{ code: number; out: string }>((done) =>
-    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args], { cwd, env: { ...process.env, AGENTFLOWS_HOME: data, T3CODE_HOME: join(data, "t3") } }, (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr })),
+    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args], { cwd, env: { ...process.env, AGENTFLOWS_HOME: data, T3CODE_HOME: join(data, "t3"), HOME: join(data, "home") } }, (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr })),
   );
 
 async function noneLeft(pids: number[]) {
@@ -713,5 +714,24 @@ test("agents exits non-zero only when none of the agents can run here", async ()
     await noneLeft(s.pids());
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test("check --runner prints the skill note for the implement chain's PR draft step, as a warning that keeps the flow ready", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-skill-check-"));
+  const data = join(dir, "data");
+  mkdirSync(join(data, "home", ".claude", "skills", "pr-body"), { recursive: true });
+  writeFileSync(join(data, "home", ".claude", "skills", "pr-body", "SKILL.md"), "# pr-body\n");
+  const scenario = join(dir, "scenario.json");
+  writeFileSync(scenario, JSON.stringify({ log: join(dir, "log.jsonl"), models: ["default", "claude-opus-5-5", "claude-fable-5-2"], sessions: [] } satisfies Scenario));
+  // Both agents are the fake, so no real agent starts.
+  writeFileSync(join(data, "agents.json"), JSON.stringify({ claude: { command: [process.execPath, FAKE, scenario] }, copilot: { command: [process.execPath, FAKE, scenario] } }));
+  try {
+    const out = await cli(["check", "implement-chain", "--runner"], data, dir);
+    assert.equal(out.code, 0, out.out);
+    assert.match(out.out, /^ready +implement-chain/m);
+    assert.match(out.out, /warning runner skill_missing at nodes\[\d+\]\.prompt: Step "[^"]+" names the pr-body skill, which claude \(~\/\.claude\/skills\) has but copilot does not/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -2,6 +2,7 @@
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
@@ -9,7 +10,7 @@ import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
-import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, startAgents, unusedSubstitutions } from "./runner/agents.ts";
+import { agentsFile, checkPick, checkRunner, checkSkills, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, skillsHere, startAgents, unusedSubstitutions } from "./runner/agents.ts";
 import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
@@ -128,10 +129,11 @@ try {
         const subs = pick.agent ? NO_SUBSTITUTIONS : substitutionStore(home().dir);
         for (const key of unusedSubstitutions(lib, subs.map)) console.log(`warning runner substitution_unused: "${key}" in ${subs.file} matches no step of any flow here; check it for a typo.`);
         const detected = await interruptible((signal) => detectForCheck(flows.map((f) => f.id), lib, config, pick, subs.map, signal));
+        const skills = skillsHere(config, homedir(), project() ?? undefined);
         const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
         runner = (flow) => {
           const r = checkRunner(flow.id, lib, config, detected, runtimeModeOf(home()), pick, subs);
-          return { errors: tag(r.errors), warnings: tag(r.warnings) };
+          return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkSkills(flow.id, lib, config, skills, pick, subs.map)]) };
         };
       }
       let bad = 0;
