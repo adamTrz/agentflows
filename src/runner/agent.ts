@@ -42,8 +42,7 @@ export type OpenSession = {
   permission: (request: PermissionRequest, signal: AbortSignal) => Promise<boolean>;
 };
 
-/** Adds a turn's tokens to the step's; the cost is the latest one reported. */
-// shortcut: a continued thread (#26) carries the earlier steps' cost in its running total; subtract the cost at open when that lands.
+/** Adds a turn's tokens to the step's; the cost is the latest one reported, a total for this agent process only (a continued session's cost restarts, seen on Claude). */
 export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
   if (!sum) return { ...turn };
   const add = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
