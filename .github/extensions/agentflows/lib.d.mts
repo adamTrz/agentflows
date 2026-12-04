@@ -14,7 +14,7 @@ export function ensureServe(config: Config, opts?: { cwd?: string; fetchImpl?: t
 
 export type Client = {
   listFlows(): Promise<any>;
-  startRun(flowId: string, input: Record<string, string>): Promise<{ runId: string }>;
+  startRun(flowId: string, input: Record<string, string>, how?: { mode?: "runner" | "sim"; agent?: string; model?: string }): Promise<{ runId: string }>;
   getRun(runId: string): Promise<any>;
   answer(runId: string, step: string, choice: string, reason?: string): Promise<unknown>;
   cancel(runId: string, reason: string): Promise<unknown>;

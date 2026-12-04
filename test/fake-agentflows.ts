@@ -1,6 +1,7 @@
 // A stand-in for `agentflows serve`, for the Copilot extension's tests: the HTTP routes the extension uses, over
-// one in-memory flow whose runs wait on a Human step. No runner, no agents. Every start and request is appended
-// as a JSON line to FAKE_AGENTFLOWS_LOG.
+// one in-memory flow whose runs wait on a Human step. A start with mode "runner" stands for serve's runner on real
+// agents and one without stands for a sim run; neither runs anything. Every start and request is appended as a JSON
+// line to FAKE_AGENTFLOWS_LOG.
 import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
@@ -23,7 +24,9 @@ const flow = {
   ],
   edges: [{ from: "ask", exit: "yes", to: "end" }],
 };
-const runs = new Map<string, { status: string; input: unknown; answered: unknown }>();
+// The agent config serve's runner checks a named agent against.
+const agentConfig = ["claude", "copilot"];
+const runs = new Map<string, { status: string; input: unknown; answered: unknown; source: "sim" | "runner"; agents: string[] }>();
 let next = 1;
 
 const detail = (runId: string) => {
@@ -34,7 +37,9 @@ const detail = (runId: string) => {
     steps: [
       { name: "ask", kind: "ask", status: waiting ? "running" : "completed", attempts: 1, detail: null, threadId: null, result: r.answered, startedAt: "", endedAt: null, request: { title: "Ship?", choices: [{ value: "yes" }, { value: "no", requireReason: true }] } },
     ],
-    source: "sim",
+    source: r.source,
+    engine: "runner",
+    agents: r.agents,
     flowId: "demo",
     children: [],
   };
@@ -54,8 +59,15 @@ createServer(async (req, res) => {
   if (req.method === "POST" && (m = /^\/api\/flows\/([^/]+)\/runs$/.exec(p))) {
     if (m[1] !== "demo") return send(404, { error: "No such flow." });
     if (!body.input?.topic) return send(400, { error: "Missing input: topic" });
+    if (body.mode === "runner") {
+      if (body.agent && !agentConfig.includes(body.agent)) return send(400, { error: `--agent ${body.agent} is not in the agent config (${agentConfig.join(", ")})` });
+      const runId = `run-demo-${next++}`;
+      runs.set(runId, { status: "waiting", input: body.input, answered: null, source: "runner", agents: [body.agent ?? "claude"] });
+      return send(200, { runId });
+    }
+    if (body.mode !== undefined && body.mode !== "sim") return send(400, { error: `The stand-in serve has no mode ${JSON.stringify(body.mode)}.` });
     const runId = `sim-demo-${next++}`;
-    runs.set(runId, { status: "waiting", input: body.input, answered: null });
+    runs.set(runId, { status: "waiting", input: body.input, answered: null, source: "sim", agents: ["sim"] });
     return send(200, { runId });
   }
   if (req.method === "GET" && (m = /^\/api\/runs\/([^/]+)$/.exec(p))) return runs.has(m[1]) ? send(200, detail(m[1])) : send(404, { error: `No run ${m[1]}.` });
@@ -66,7 +78,10 @@ createServer(async (req, res) => {
     return send(200, { ok: true });
   }
   if (req.method === "POST" && (m = /^\/api\/runs\/([^/]+)\/cancel$/.exec(p))) {
-    runs.get(m[1])!.status = "cancelled";
+    const r = runs.get(m[1]);
+    if (!r) return send(404, { error: `No run "${m[1]}".` });
+    if (r.status !== "waiting") return send(409, { error: `Run ${m[1]} has already ended (${r.status}).` });
+    r.status = "cancelled";
     return send(200, { ok: true });
   }
   if (req.method === "POST" && /^\/api\/flows\/[^/]+\/readiness$/.test(p)) return send(200, { issues: body.nodes?.length ? [] : [{ code: "no_nodes", path: "nodes", message: "The flow has no steps." }] });
