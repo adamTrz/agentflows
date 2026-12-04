@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelSelection } from "../model/flow.ts";
+import type { DroppedOption, MappedOption } from "../model/run.ts";
 import type { SessionOption } from "./agent.ts";
 
 /** A target: an agent id from the agent config and, optionally, one of its models (none keeps the agent's default). */
@@ -12,6 +13,14 @@ export type Target = { agent: string; model?: string };
 export type Substitutions = Record<string, Target>;
 
 export const substitutionsFile = (dataDir: string) => join(dataDir, "substitutions.json");
+
+/** The store and the file it was read from, for messages that say where to map a step. */
+export type SubstitutionStore = { file: string; map: Substitutions };
+export const NO_SUBSTITUTIONS: SubstitutionStore = { file: "substitutions.json", map: {} };
+
+/** The store in a data folder. */
+// shortcut: read from the data folder (decision 11's current root); it moves with the user data folder of the publish-npm thread.
+export const substitutionStore = (dataDir: string): SubstitutionStore => ({ file: substitutionsFile(dataDir), map: loadSubstitutions(substitutionsFile(dataDir)) });
 
 /** `"claude/opus"` or `"claude"`; the model is everything after the first slash. */
 export const parseTarget = (value: string): Target => {
@@ -49,8 +58,6 @@ export const substitutionHint = (file: string, key: string, example: string) => 
 /** Option ids that mean the same thing on different agents. */
 const MEANINGS = [["effort", "reasoning_effort"]];
 
-export type MappedOption = { id: string; value: string; from?: string };
-export type DroppedOption = { id: string; value: string; why: string };
 
 /**
  * Each of the flow's options onto the session's: by id, else by an id that means the same. One the session does not

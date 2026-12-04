@@ -3,6 +3,7 @@
 // transcripts (runs/<runId>/steps/<step>.jsonl) and their usage from the journal.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { NOT_REPORTED } from "../runner/acp.ts";
 import { readRun } from "../runner/host.ts";
 import type { RunAdapter, Transcript, UsageAgent, UsageRun } from "./run-source.ts";
 import { runnerFolders, startOf, topRunOf } from "./runner-folders.ts";
@@ -11,7 +12,7 @@ const httpError = (status: number, message: string) => Object.assign(new Error(m
 
 /** The model a step's "model" line says ran: what the agent reported, else what was asked for (Copilot reports none); null for a default model the agent does not report. */
 const modelThatRan = (line: Record<string, unknown> | undefined) => {
-  const known = (v: unknown) => (typeof v === "string" && v !== "not reported by the agent" ? v : undefined);
+  const known = (v: unknown) => (typeof v === "string" && v !== NOT_REPORTED ? v : undefined);
   return known(line?.reported) ?? known(line?.requested) ?? known(line?.model) ?? null;
 };
 

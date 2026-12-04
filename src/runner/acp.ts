@@ -9,7 +9,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
 import { peer, RpcError, type Peer } from "./jsonrpc.ts";
-import { mapOptions, type DroppedOption, type MappedOption } from "./substitutions.ts";
+import type { MappedOption, StepRan } from "../model/run.ts";
+import { mapOptions } from "./substitutions.ts";
 
 const SUBMIT_MCP = fileURLToPath(new URL("./submit-mcp.ts", import.meta.url));
 const PROTOCOL_VERSION = 1;
@@ -34,23 +35,14 @@ export type AcpAgent = {
   model?: string;
   modelArg?: string;
   options?: { id: string; value: string | boolean }[];
-  substitution?: { from: string; to: string };
+  substitution?: StepRan["substitution"];
   modes?: Record<string, ModeSetting>;
 };
 
 /** The transcript's "model" line: what a step asked for, what it ran on and how the flow's options landed. */
-export type ModelLine = {
-  kind: "model";
-  agent: string;
-  requested: string | null;
-  via: string;
-  reported: string;
-  substitution?: { from: string; to: string };
-  options?: MappedOption[];
-  dropped?: DroppedOption[];
-};
+export type ModelLine = { kind: "model" } & StepRan;
 
-const NOT_REPORTED = "not reported by the agent";
+export const NOT_REPORTED = "not reported by the agent";
 
 type PermissionOption = { optionId: string; name?: string; kind?: string };
 
@@ -101,6 +93,9 @@ export const modelOption = <T extends { id?: string; category?: string }>(option
 export const modelMisfit = (agent: string, model: string, offered: string[]) =>
   `${agent} does not offer model ${model}; it offers ${offered.join(", ")}. A run keeps the models it started with, so start a new run, for example with --agent ${agent} --model ${offered.find((v) => v !== "default") ?? offered[0]}`;
 
+const MISFIT = Symbol("model misfit");
+export const isModelMisfit = (e: unknown) => !!e && typeof e === "object" && MISFIT in e;
+
 /**
  * Sets the step's model, the flow's options mapped by meaning and, for approval-required, the agent's asking mode, then
  * journals what the agent reports: one "model" line per session, a step on the agent's default model included.
@@ -116,7 +111,7 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { resume?: string; runti
     if (agent.modelArg) via = `command flag ${agent.modelArg}`;
     else if (!option?.id && o.resume) via = "kept from the resumed session";
     else if (!option?.id) throw new Error(`${agent.id} offers no model option, so model ${agent.model} cannot be set; give the agent a modelArg in agents.json`);
-    else if (!valuesOf(option).includes(agent.model)) throw new Error(modelMisfit(agent.id, agent.model, valuesOf(option)));
+    else if (!valuesOf(option).includes(agent.model)) throw Object.assign(new Error(modelMisfit(agent.id, agent.model, valuesOf(option))), { [MISFIT]: true });
     else {
       // An agent that reports no options back leaves the model unconfirmed, so the transcript says "not reported".
       options = (await setOption(rpc, sessionId, option, agent.model)) ?? options.filter((c) => c !== option);

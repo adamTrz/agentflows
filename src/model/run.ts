@@ -48,14 +48,18 @@ export type RunStep = {
   ran?: StepRan;
 };
 
+export type MappedOption = { id: string; value: string; from?: string };
+export type DroppedOption = { id: string; value: string; why: string };
+export type Substituted = { from: string; to: string };
+
 export type StepRan = {
   agent: string;
   requested: string | null;
   via: string;
   reported: string;
-  substitution?: { from: string; to: string };
-  options?: { id: string; value: string; from?: string }[];
-  dropped?: { id: string; value: string; why: string }[];
+  substitution?: Substituted;
+  options?: MappedOption[];
+  dropped?: DroppedOption[];
 };
 
 export type RunDetail = {

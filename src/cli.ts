@@ -8,7 +8,7 @@ import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
-import { loadSubstitutions, substitutionsFile } from "./runner/substitutions.ts";
+import { substitutionStore } from "./runner/substitutions.ts";
 import { agentsFile, agentsNamed, checkPick, checkRunner, detectAgents, limitAgents, loadAgents, runRecorded, startAgents } from "./runner/agents.ts";
 import { modelOption } from "./runner/acp.ts";
 import { requestCancel } from "./runner/runner.ts";
@@ -79,10 +79,6 @@ const library = () => loadLibrary(flowLayers(home(), project()));
 const server = `http://127.0.0.1:${values.port ?? 4747}`;
 /** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
 const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
-const substitutions = () => {
-  const file = substitutionsFile(home().dir);
-  return { file, map: loadSubstitutions(file) };
-};
 const agentConfig = () => limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
 /** Runs `detect` with a signal that Ctrl-C aborts, since the agents it starts run in their own process groups. */
 async function interruptible<T>(detect: (signal: AbortSignal) => Promise<T>) {
@@ -128,7 +124,7 @@ try {
         const config = agentConfig();
         const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
         checkPick(config, pick);
-        const subs = substitutions();
+        const subs = substitutionStore(home().dir);
         const named = agentsNamed(flows.map((f) => f.id), lib, config, pick, subs.map);
         const detected = await interruptible((signal) => detectAgents(Object.fromEntries(Object.entries(config).filter(([id]) => named.has(id))), signal));
         const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
@@ -233,7 +229,7 @@ try {
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, substitutions());
+        child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, substitutionStore(home().dir));
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
         console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
         child.ref();

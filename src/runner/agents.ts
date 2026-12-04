@@ -6,10 +6,10 @@ import { basename, delimiter, isAbsolute, join } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import { RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
-import { acpBackend, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
+import { acpBackend, isModelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
 import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
 import { prepareRun, readStart, runRunner, spawnRunner } from "./runner.ts";
-import { substitutionHint, targetText, type Substitutions, type Target } from "./substitutions.ts";
+import { NO_SUBSTITUTIONS, substitutionHint, targetText, type SubstitutionStore, type Substitutions, type Target } from "./substitutions.ts";
 
 /** One agent as `agents.json` lists it, keyed by its id. */
 export type AgentEntry = {
@@ -36,10 +36,6 @@ export const DEFAULT_AGENTS: AgentConfig = {
 
 /** What a step's model selection runs on. A missing `model` leaves the agent's own default. `by` marks a substitution. */
 export type Resolved = Target & { by?: "substitution" };
-
-/** The substitution store and the file it was read from, for messages that say where to map a step. */
-export type SubstitutionStore = { file: string; map: Substitutions };
-export const NO_SUBSTITUTIONS: SubstitutionStore = { file: "substitutions.json", map: {} };
 
 /** The key of a step's model selection in a run's mapping; a step with none is "default". */
 export const modelKey = (sel: ModelSelection | undefined) => (sel ? `${sel.instanceId}/${sel.model}` : "default");
@@ -232,8 +228,7 @@ export async function checkModels(
     try {
       await probe({ id, ...agents[id], model }, signal, timeoutMs, () => {});
     } catch (e) {
-      const why = (e as Error).message;
-      throw fail(id, why, why.includes("does not offer model") ? model : undefined);
+      throw fail(id, (e as Error).message, isModelMisfit(e) ? model : undefined);
     }
   }
 }
