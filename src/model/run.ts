@@ -95,7 +95,7 @@ export type RunView = RunDetail & RunTags & {
   flows?: Record<string, Flow>;
   children: { runId: string; step: string }[];
   /** On the runner with real agents: each flow model (`<instanceId>/<model>`, or "default") and the agent and model it ran on. */
-  models?: Record<string, { agent: string; model?: string }>;
+  models?: Record<string, { agent: string; model?: string; by?: "substitution" }>;
   /** On the runner, the agent every step was put on at start, when one was picked. */
   agent?: string;
   produced?: Produced[];

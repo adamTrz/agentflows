@@ -1,0 +1,69 @@
+// The Start dialog's parts for a run on the Flows runner: the substitution question and the skill note.
+import { useEffect, useState } from "react";
+import type { Issue } from "../../src/model/validate.ts";
+import { api } from "./api.ts";
+import type { Picks, Question } from "./substitution.ts";
+
+/** One row per flow model this machine cannot run as written: which agent, and optionally which model, to run it on. */
+export function SubstitutionQuestion({ question, picks, onPicks }: { question: Question; picks: Picks; onPicks: (p: Picks) => void }) {
+  return (
+    <div className="substitution-question" role="group" aria-label="Run these steps on">
+      <p className="small">
+        Some steps cannot run here as written. Pick what to run them on; the answer is saved in <code>{question.file}</code> and used for every flow.
+      </p>
+      {question.asks.map((a) => {
+        const pick = picks[a.key] ?? { agent: "", model: "" };
+        return (
+          <div className="field" key={a.key}>
+            <span className="field-label">
+              <code>{a.key}</code>
+              {a.steps.length ? ` (${a.steps.join(", ")})` : ""}
+            </span>
+            <span className="field-hint">Because {a.why}.</span>
+            <div className="row">
+              <select aria-label={`Agent for ${a.key}`} value={pick.agent} onChange={(e) => onPicks({ ...picks, [a.key]: { ...pick, agent: e.target.value } })}>
+                <option value="">Choose an agent</option>
+                {question.agents.map((g) => (
+                  <option key={g.id} value={g.id} disabled={!!g.problem} title={g.problem ?? undefined}>
+                    {g.id}
+                    {g.problem ? " (not available here)" : ""}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="mono"
+                aria-label={`Model for ${a.key}`}
+                placeholder="its default model"
+                value={pick.model}
+                onChange={(e) => onPicks({ ...picks, [a.key]: { ...pick, model: e.target.value } })}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Non-blocking notes for a start on the runner, such as a prompt naming a skill the step's agent lacks (decision 9). */
+export function SkillNotes({ flowId, agent, project }: { flowId: string; agent: string; project: string | null }) {
+  const [notes, setNotes] = useState<Issue[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.runnerNotes(flowId, { ...(agent ? { agent } : {}), ...(project ? { project } : {}) }).then(
+      (r) => live && setNotes(r.notes),
+      () => live && setNotes([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [flowId, agent, project]);
+  if (!notes.length) return null;
+  return (
+    <ul className="runner-notes small" aria-label="Readiness notes">
+      {notes.map((n) => (
+        <li key={`${n.path} ${n.message}`}>{n.message}</li>
+      ))}
+    </ul>
+  );
+}

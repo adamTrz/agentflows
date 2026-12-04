@@ -258,3 +258,7 @@ a.pr-badge:hover { text-decoration: underline; }
 .transcript-lines pre { margin: 2px 0 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
 .transcript-lines .t-thought pre, .transcript-lines .t-note pre, .transcript-lines .t-tool pre { color: var(--muted-foreground); }
 .transcript-lines .t-prompt { background: var(--muted); }
+.substitution-question { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.substitution-question .row { display: flex; gap: 6px; }
+.substitution-question .row > * { flex: 1; min-width: 0; }
+.runner-notes { margin: 4px 0; padding-left: 18px; color: var(--warning); }

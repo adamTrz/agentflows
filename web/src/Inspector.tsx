@@ -6,6 +6,7 @@ import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api } from "./api.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
+import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { KIND_HINT, KIND_LABEL } from "./nodes.tsx";
@@ -456,7 +457,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
           </>
         )}
         {reportDialog}
-        {detail.models && Object.keys(detail.models).length > 0 && <ModelsUsed models={detail.models} />}
+        {detail.models && Object.keys(detail.models).length > 0 && <ModelsUsed models={detail.models} steps={detail.steps} />}
         <h3>Produced by this run</h3>
         {detail.source !== "t3" && <p className="muted small">PRs found in step output</p>}
         {produced.length ? (
@@ -513,6 +514,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
           </div>
           {s.threadId && <div className="muted small mono">{detail.source === "t3" ? "thread" : "session"} {s.threadId}</div>}
           {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
+          {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
           {s.kind === "ask" && s.status === "running" ? (
             <AskCard runId={detail.run.runId} step={s} />
           ) : s.status === "failed" && s.result == null ? (
@@ -534,17 +536,17 @@ function sourceLabel(detail: RunView) {
   return `Flows runner run${detail.agents.length ? ` on ${detail.agents.join(", ")}` : ""}`;
 }
 
-/** What each of the flow's models was put on at start; the model that answered is in each step's transcript. */
-// shortcut: lists the resolution only, mark which entries were substitutions once the substitution store lands (#38).
-function ModelsUsed({ models }: { models: NonNullable<RunView["models"]> }) {
+/** What each of the flow's models was put on at start, and which of those a substitution chose; the model that answered is in each step's transcript. */
+function ModelsUsed({ models, steps }: { models: NonNullable<RunView["models"]>; steps: RunStep[] }) {
   return (
     <>
       <h3>Models this run asked for</h3>
       <ul className="small">
-        {Object.entries(models).map(([key, r]) => (
-          <li key={key}>
-            <code>{key === "default" ? "flow default" : key}</code> on <strong>{r.agent}</strong>
+        {modelRows(models, steps).map((r) => (
+          <li key={r.key}>
+            <code>{r.key === "default" ? "flow default" : r.key}</code> on <strong>{r.agent}</strong>
             {r.model ? ` (${r.model})` : " (its default model)"}
+            {r.substituted && <span className="muted"> · substituted (substitutions.json)</span>}
           </li>
         ))}
       </ul>

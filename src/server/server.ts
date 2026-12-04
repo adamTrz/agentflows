@@ -10,8 +10,8 @@ import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, t
 import { nodeIdOfStep, type Flow, type FlowSource } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
-import { agentsFile, limitAgents, loadAgents, startAgents } from "../runner/agents.ts";
-import { NO_SUBSTITUTIONS, substitutionStore } from "../runner/substitutions.ts";
+import { agentsFile, checkSkills, commandProblem, limitAgents, loadAgents, skillsHere, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
+import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, substitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
@@ -35,6 +35,8 @@ export type ServerOptions = {
   t3Cli: string[] | null;
   /** Where runs come from; tests pass an in-memory adapter. Defaults to the Flows runner, then T3. */
   runAdapters?: RunAdapter[];
+  /** The home folder agents read their skills from (`~/` in agents.json); tests pass a fixture. Defaults to the user's. */
+  userHome?: string;
   /** Posts a notification; tests pass a recorder. Defaults to a macOS notification. */
   notify?: (title: string, text: string, runId: string) => void;
 };
@@ -575,6 +577,21 @@ export function startServer(opts: ServerOptions) {
       },
     ],
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],
+    [
+      // Non-blocking notes for a start on the runner, read from files only (no agent session): the skill note (decision 9).
+      "POST",
+      /^\/api\/flows\/([a-z0-9-]+)\/runner-notes$/,
+      (m, body) => {
+        const lib = library();
+        if (!lib.has(m[1])) throw Object.assign(new Error("No such flow."), { status: 404 });
+        const agent = typeof body.agent === "string" && body.agent ? body.agent : undefined;
+        const config = loadAgents(agentsFile(opts.home.dir));
+        if (agent && !Object.hasOwn(config, agent)) return { notes: [] };
+        const subs = agent ? {} : substitutionStore(opts.home.dir).map;
+        const project = typeof body.project === "string" && body.project.startsWith("/") ? body.project : (active ?? undefined);
+        return { notes: checkSkills(m[1], lib, config, skillsHere(config, opts.userHome ?? homedir(), project), agent ? { agent } : {}, subs) };
+      },
+    ],
     ["GET", /^\/api\/flows\/([a-z0-9-]+)\/compiled$/, (m) => compileFlow(m[1], library())],
     [
       "POST",
@@ -645,10 +662,37 @@ export function startServer(opts: ServerOptions) {
           // check cancels it, which closes the agent it opened.
           const gone = new AbortController();
           res.on("close", () => res.writableEnded || gone.abort());
+          // Without a named agent, a step this machine cannot run as written is a question (409, `question`), and the
+          // answers sent back in `substitutions` are saved to the store, so they apply to every later start of any flow.
+          let config: AgentConfig = {};
+          const ask = (asks: Ask[], store: { file: string }): never => {
+            throw Object.assign(new Error("Some steps need an agent to run on here."), {
+              status: 409,
+              question: { file: store.file, asks, agents: Object.keys(config).map((id) => ({ id, problem: commandProblem(id, config[id]) ?? null })) },
+            });
+          };
           try {
-            await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), limitAgents(loadAgents(agentsFile(opts.home.dir)), limit), { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal, agent ? NO_SUBSTITUTIONS : substitutionStore(opts.home.dir));
+            config = limitAgents(loadAgents(agentsFile(opts.home.dir)), limit);
+            if (agent && body.substitutions !== undefined) bad("substitutions answer the question of a start without an agent; with agent, every step runs on it.");
+            let store = agent ? NO_SUBSTITUTIONS : substitutionStore(opts.home.dir);
+            if (!agent && body.substitutions !== undefined) {
+              saveSubstitutions(store.file, answersOf(body.substitutions, stepsByKey(flow.id, lib), config, bad));
+              store = substitutionStore(opts.home.dir);
+            }
+            if (!agent) {
+              const asks = substitutionAsks(flow.id, lib, config, store.map);
+              if (asks.length) ask(asks, store);
+            }
+            try {
+              await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), config, { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal, store);
+            } catch (e) {
+              const needs = (e as { needs?: { key: string; why: string }[] }).needs;
+              if (!needs) throw e;
+              const steps = stepsByKey(flow.id, lib);
+              ask(needs.map((n) => ({ ...n, steps: steps.get(n.key) ?? [] })), store);
+            }
           } catch (e) {
-            if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || existsSync(join(runsDir, runId, "start.json"))) throw e;
+            if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || (e as { status?: number }).status || existsSync(join(runsDir, runId, "start.json"))) throw e;
             bad((e as Error).message);
           }
           noteRetry(runId);
@@ -838,7 +882,7 @@ export function startServer(opts: ServerOptions) {
       res.end(readFileSync(file));
     } catch (e: any) {
       const status = e instanceof FlowIssues ? 409 : (e.status ?? 500);
-      send(status, { error: e.message, issues: e.issues });
+      send(status, { error: e.message, issues: e.issues, question: e.question });
     }
   });
 
@@ -923,4 +967,18 @@ export function startServer(opts: ServerOptions) {
   setTimeout(sweep, 10_000).unref();
   setInterval(sweep, SWEEP_EVERY_MS).unref();
   return server;
+}
+
+/** The Start dialog's answers, `{ "<instanceId>/<model>": "<agent>[/<model>]" }`, each for a model this flow uses and an agent in the config. */
+function answersOf(raw: unknown, steps: Map<string, string[]>, config: AgentConfig, bad: (m: string) => never): Substitutions {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) bad('substitutions maps a flow model to an agent, such as { "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }.');
+  const out: Substitutions = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!steps.has(key) || key === "default") bad(`substitutions: no step of this flow uses "${key}".`);
+    const target = typeof value === "string" ? parseTarget(value) : undefined;
+    if (!target || !Object.hasOwn(config, target.agent)) bad(`substitutions: "${key}" must map to an agent in the config (${Object.keys(config).join(", ")}), as "<agent>" or "<agent>/<model>".`);
+    if (target!.model !== undefined && !NAME.test(target!.model)) bad(`substitutions: the model for "${key}" is a name such as opus, with no spaces, that does not start with "-".`);
+    out[key] = target!;
+  }
+  return out;
 }
