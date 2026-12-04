@@ -4,7 +4,7 @@ One line per row of `docs/v2-agent-agnostic.md` section 6, plus the step 9b item
 
 ## 2026-12-04, step 9b (#40)
 
-Setup: `serve --root .sandbox/home` on Node 26 with no `AGENTFLOWS_T3_CLI`. `agents.json` had `fake` (alias `fakeInstance`) and `claude`, both on the fake ACP agent (`test/fixtures/fake-acp/agent.ts`), so no real agent ran. Three one-step flows: one submits a PR line with a cost, one reports no cost, one waits for cancel. Then a pass with `AGENTFLOWS_T3_CLI` set to `test/fake-t3.ts`. A second pass after the review of PR #66 added a flow whose agent step times out after 5 seconds and used the shipped `implement-chain`.
+Setup: `serve --root .sandbox/home` on Node 26 with no `AGENTFLOWS_T3_CLI`. `agents.json` had `fake` (alias `fakeInstance`) and `claude`, both on the fake ACP agent (`test/fixtures/fake-acp/agent.ts`), so no real agent ran. Three one-step flows: one submits a PR line with a cost, one reports no cost, one waits for cancel. Then a pass with `AGENTFLOWS_T3_CLI` set to `test/fake-t3.ts`. A second pass after the review of PR #66 added a flow whose agent step times out after 5 seconds. A third pass after merging #65 (#26) ran the shipped `implement-chain` and `investigate-and-decide` on `fake`, in a throwaway git repo, with the fake offering session resume.
 
 | Row | Result | Seen |
 | --- | --- | --- |
@@ -25,7 +25,8 @@ Setup: `serve --root .sandbox/home` on Node 26 with no `AGENTFLOWS_T3_CLI`. `age
 | Cost n/a (9b) | passed | Agent that reports no cost: step "cost n/a", Usage "n/a"; the Claude-like run shows "$0.012". |
 | Engine switch: Start (9b) | passed | Start dialog with no T3: runner preselected with an agent picker; started a run on the default and, in the second pass, on "Every step on fake" (the run records `agent: fake`). |
 | Engine switch: Run again (9b) | passed | Run again on a runner run opens with the runner and its agent preselected. |
-| Engine switch: Retry build and Implement this plan (9b) | skipped | Both start `implement-chain`, which the runner refuses until #26 (PR #65): its steps continue a session. |
-| Shipped flow on the runner default | failed | Second pass: `implement-chain` Start on the default runner answers "step \"build\" continues the session of \"build\", which runs on real agents only once #26 lands". Expected until #65 lands; re-check then. |
+| Engine switch: Implement this plan (9b) | passed | Third pass: an `investigate-and-decide` runner run on `fake` ended at "planned"; Implement this plan opened with the runner and `fake` preselected and started `implement-chain` on the runner. |
+| Engine switch: Retry build (9b) | passed | Third pass: an `investigate-and-decide` runner run whose implement child was rejected showed Retry build; it opened with the runner and `fake` preselected and the earlier worktree, and the new run started at Build, recorded as a retry of that run. The parent had no ticket (only a problem), so the dialog's empty ticket field had to be filled; that is the same on every engine. |
+| Shipped flow on the runner | passed | Third pass, after merging #65: `implement-chain` on `fake` ran plan, build, verify, the two-axis review subflow and the PR draft in its worktree and ended at "ship-approved"; `investigate-and-decide` continued the investigate session in write-up. The fake offered session resume for this. |
 | Models the run asked for (9b, decision 6) | passed | Run inspector: "fakeInstance/m2 on fake (m2)"; the model that answered is in each step's transcript. Which entries are substitutions shows once #38 lands. |
 | T3 runs as before | passed | With the fake T3 CLI: a T3 run shows "T3 workflow run", Cancel run and its question, as before; its list row gains the "T3" tag. |

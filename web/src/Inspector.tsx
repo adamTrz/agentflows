@@ -603,7 +603,9 @@ function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
               >
                 {copied ? "Copied" : "Copy"}
               </button>
-              <span className="muted small">Run it in the step's project folder.</span>
+              <span className="muted small">
+                Run it in {step.session?.cwd ? <code className="mono">{step.session.cwd}</code> : "the step's project folder"}.
+              </span>
             </div>
           )}
           <ol className="transcript-lines">

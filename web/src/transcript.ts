@@ -85,8 +85,7 @@ export function transcriptEntries(lines: Transcript["lines"]): Entry[] {
 /**
  * The command that opens a step's last session in the agent's own CLI, or null for an agent without a known one or an
  * id that is not a plain token: the agent picks the id, so it must never read as an option or need quoting.
- * shortcut: resuming an ACP adapter's session in the agent's CLI is not verified live, and the journal does not record the
- * folder it must run in (a worktree step's differs from the project); check both in #28.
+ * shortcut: resuming an ACP adapter's session in the agent's CLI is not verified live; check it in #28.
  */
 export function resumeCommand(agent: string | null, sessionId: string | undefined): string | null {
   if (!sessionId || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(sessionId)) return null;
