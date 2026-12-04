@@ -123,10 +123,10 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
     id: agent.id,
     ...(agent.cancelGrace !== undefined ? { cancelGrace: agent.cancelGrace } : {}),
     open: async (o, signal) => {
-      // shortcut: a node with continueThreadOf fails on ACP agents, until #26 continues the session through resume or load.
-      if (o.continueThread) throw new Error(`continuing another step's session is not built for ACP agents yet (#26)`);
-      // shortcut: the workspace option is not applied, until #26; the model is the one the run resolved at start, without option mapping until #38.
-      const cwd = typeof o.options.project === "string" ? o.options.project : process.cwd();
+      // shortcut: the model is the one the run resolved at start, without option mapping until #38.
+      const { cwd } = o;
+      // A crash resume and a continued step both go on with an earlier session in this new process.
+      const earlier = o.resume ?? o.continueThread;
       // shortcut: a result the agent submitted before its runner died is not carried over, so a resumed session submits again; read the dead runner's results file on resume if agents balk.
       const dir = mkdtempSync(join(tmpdir(), "agentflows-acp-"));
       const results = join(dir, "results.jsonl");
@@ -218,11 +218,11 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
           mcpServers.push({ name: "agentflows", command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
         }
-        const opened = o.resume
-          ? await resume(rpc, init.agentCapabilities, { sessionId: o.resume, cwd, mcpServers }, o.onUpdate)
+        const opened = earlier
+          ? await resume(rpc, init.agentCapabilities, { sessionId: earlier, cwd, mcpServers }, o.onUpdate)
           : await rpc.request("session/new", { cwd, mcpServers });
         const sessionId: string = opened.sessionId;
-        await configure(rpc, agent, o, sessionId, opened.configOptions);
+        await configure(rpc, agent, earlier ? { ...o, resume: earlier } : o, sessionId, opened.configOptions);
         // A replayed usage_update belongs to the earlier process, not to the first resumed turn.
         lastCost = undefined;
         let seen = 0;

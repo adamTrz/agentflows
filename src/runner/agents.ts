@@ -94,7 +94,12 @@ function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<s
   seen.add(flowId);
   return flow.nodes.flatMap((n) => (n.kind === "agent" ? [{ flowId, node: n, sel: n.model ?? flow.model }] : n.kind === "subflow" ? agentNodes(n.flow, library, seen) : []));
 }
-const selections = (flowId: string, library: Map<string, Flow>) => agentNodes(flowId, library).filter((a) => !a.node.continueThreadOf).map((a) => a.sel);
+// A node that continues its own session opens it on its first visit, so it counts; one that continues another node's runs on that node's agent.
+// shortcut: a node continuing another node that has not run yet opens a new session the run resolved no model for, and fails; resolve those too if a flow needs it.
+const selections = (flowId: string, library: Map<string, Flow>) =>
+  agentNodes(flowId, library)
+    .filter((a) => !a.node.continueThreadOf || a.node.continueThreadOf === a.node.id)
+    .map((a) => a.sel);
 
 /**
  * Resolves each step's model selection once, at start. With `agent`, every step runs on it, with `model` or the
@@ -128,8 +133,7 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
     id: start.agent ?? "acp",
     ...(grace.length ? { cancelGrace: Math.max(...grace) } : {}),
     open: (o, signal) => {
-      // A continued step carries no model; acpBackend refuses it until #26.
-      if (o.continueThread) throw new Error(`continuing another step's session is not built for ACP agents yet (#26)`);
+      // A continued step runs on the agent of the step that opened the session: the host passes that step's model.
       const key = modelKey(o.options.model as ModelSelection | undefined);
       const resolved = start.models[key];
       if (!resolved) throw new Error(`the run has no agent for model ${key}; it resolved ${Object.keys(start.models).join(", ") || "none"} at start`);
@@ -155,10 +159,6 @@ export async function startAgents(
   signal?: AbortSignal,
 ) {
   if (existsSync(join(runsDir, runId, "start.json"))) throw new Error(`run ${runId} already exists; resume it with  agentflows run ${runId}`);
-  // shortcut: continuing another step's session is not built for ACP agents (#26), so such a flow is refused before any step spends tokens.
-  const continued = agentNodes(flowId, library).find((a) => a.node.continueThreadOf);
-  if (continued)
-    throw new Error(`${continued.flowId}: step "${continued.node.id}" continues the session of "${continued.node.continueThreadOf}", which runs on real agents only once #26 lands; the run was not started`);
   const models = resolveModels(flowId, library, config, pick);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
@@ -182,7 +182,7 @@ export async function checkModels(agents: AgentConfig, models: Record<string, Re
     const stop = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
     try {
       const session = await acpBackend({ id, ...agents[id], model }).open(
-        { runId: "check", step: "check", nodeId: "check", options: { project: cwd }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
+        { runId: "check", step: "check", nodeId: "check", cwd, options: { project: cwd }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
         stop,
       );
       await session.close();

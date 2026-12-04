@@ -1,6 +1,6 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -648,5 +648,171 @@ test("approval-required from start.json holds through runRunner after a runner d
         } catch {}
       }
     }
+  }
+});
+
+const BUILD_BRIEF = "Build it, then call the submit_output tool with exit built and message ok.";
+/**
+ * The implement chain's build loop in small: build continues its own session after verify fails once. A workspace or
+ * runtime mode goes on a plan step before it, whose session build continues, since a continuing node takes neither.
+ */
+const buildLoop = (project: string, more: { worktree?: boolean; workspace?: object; runtimeMode?: RuntimeMode } = {}): Flow => {
+  const plan = !!(more.workspace || more.runtimeMode);
+  const exits = [{ id: "built", name: "Built" }];
+  return {
+    format: "agentflows/v1", id: "loop", name: "loop", version: 1, inputs: [{ id: "project" }], project: "{{input.project}}", start: [plan ? "plan" : "build"],
+    ...(more.worktree ? { worktree: true } : {}),
+    nodes: [
+      ...(plan ? [{ id: "plan", kind: "agent", name: "plan", prompt: BUILD_BRIEF, exits, ...(more.workspace ? { workspace: more.workspace } : {}), ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) } as Flow["nodes"][number]] : []),
+      { id: "build", kind: "agent", name: "build", prompt: BUILD_BRIEF, continueThreadOf: plan ? "plan" : "build", exits },
+      { id: "verify", kind: "command", name: "verify", command: 'm="$(git rev-parse --path-format=absolute --git-common-dir)/verified-once"; [ -f "$m" ] && exit 0; touch "$m"; echo "FAIL: case 3"; exit 1' },
+      { id: "guard", kind: "condition", name: "guard", rules: [{ exit: "give-up", name: "3rd failure", fromVisit: 3 }] },
+      { id: "end", kind: "end", name: "end" },
+    ],
+    edges: [
+      ...(plan ? [{ from: "plan", exit: "built", to: "build" }] : []),
+      { from: "build", exit: "built", to: "verify" }, { from: "verify", exit: "pass", to: "end" }, { from: "verify", exit: "fail", to: "guard" },
+      { from: "guard", exit: "give-up", to: "end" }, { from: "guard", exit: "otherwise", to: "build" },
+    ],
+  };
+};
+
+/** A git repo with one commit, in a temp folder of its own. */
+function gitRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-ws-"));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "a\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "base");
+  return { dir, repo, git };
+}
+
+async function runLoop(flow: Flow, project: string, scenario: Partial<Scenario>, runtimeMode?: RuntimeMode) {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-acp-"));
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
+  const log = join(dir, "prompts.jsonl");
+  const state = join(dir, "state.json");
+  const file = join(dir, "scenario.json");
+  const sessions: SessionScript[] = [{ name: "build", turns: [{ say: "Built.", submit: [{ exit: "built", message: "ok" }], usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } }] }];
+  writeFileSync(file, JSON.stringify({ log, state, sessions, ...scenario } satisfies Scenario));
+  const agent = { pids: () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : [])) } as ReturnType<typeof fakeAgent>;
+  prepareRun(runsDir, "r", () => compileFlow("loop", new Map([["loop", flow]]), "runner"), workflowName("loop"), { project }, runtimeMode);
+  try {
+    const detail = await runRunner(runsDir, "r", acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, file], modes: FAKE_MODES }));
+    if (agent.pids().length) await assertNoLeaks(agent);
+    const transcripts = new Map(detail.steps.map((s) => [s.name, readLines(join(runsDir, "r", "steps", `${s.name}.jsonl`))]));
+    const transcript = (step: string) => transcripts.get(step) ?? [];
+    return { detail, log: readLines(log), prompts: readLines(log).filter((l) => "text" in l), saved: existsSync(state) ? JSON.parse(readFileSync(state, "utf8")) : { sessions: {} }, transcript };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(runsDir, { recursive: true, force: true });
+  }
+}
+
+for (const continues of ["resume", "load"] as const) {
+  test(`a build loop's second visit continues the first visit's session with session/${continues}, in the same folder`, async () => {
+    const { dir, repo } = gitRepo();
+    try {
+      const { detail, prompts, saved, transcript } = await runLoop(buildLoop(repo), repo, { continues });
+      assert.equal(detail.run.status, "completed", String(detail.run.detail));
+      const builds = detail.steps.filter((s) => s.kind === "agent");
+      assert.deepEqual(builds.map((s) => s.name), ["build", "build#2"]);
+      assert.equal(builds[1].threadId, builds[0].threadId, "the second visit reuses the first visit's session");
+      assert.deepEqual(Object.keys(saved.sessions), [builds[0].threadId], "the fake opened one session only");
+      assert.deepEqual(prompts.map((p) => p.sessionId), [builds[0].threadId, builds[0].threadId]);
+      assert.match(prompts[1].text, /FAIL: case 3/, "the second prompt carries the failing output");
+      assert.equal(saved.sessions[builds[0].threadId!].cwd, repo);
+      assert.deepEqual(builds.map((s) => s.session?.cwd), [repo, repo]);
+      const second = transcript("build#2");
+      assert.equal(second.find((l) => l.kind === "resuming")?.method, `session/${continues}`);
+      assert.equal(second.find((l) => l.kind === "session")?.runtimeModeFrom, "continued session");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("a continued step keeps approval-required and sets the agent's asking mode again in its new process; it fails closed when the agent does not confirm it", async () => {
+  const { dir, repo } = gitRepo();
+  try {
+    const { detail, log, transcript } = await runLoop(buildLoop(repo, { runtimeMode: "approval-required" }), repo, { continues: "resume" }, "full-access");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.deepEqual(detail.steps.filter((s) => s.kind === "agent").map((s) => s.name), ["plan", "build", "build#2"]);
+    assert.deepEqual(log.filter((l) => "mode" in l), [{ mode: "ask" }, { mode: "ask" }, { mode: "ask" }], "each process set the asking mode");
+    const session = transcript("build#2").find((l) => l.kind === "session");
+    assert.deepEqual([session.runtimeMode, session.runtimeModeFrom], ["approval-required", "continued session"]);
+    assert.deepEqual(transcript("build#2").find((l) => l.kind === "mode")?.agentMode, { mode: "ask" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const other = gitRepo();
+  try {
+    // An agent that ignores the setting leaves the mode unconfirmed, so no step starts.
+    const { detail, prompts } = await runLoop(buildLoop(other.repo, { runtimeMode: "approval-required" }), other.repo, { continues: "resume", setConfig: "ignore" });
+    assert.equal(detail.run.status, "paused");
+    assert.match(String(detail.steps.find((s) => s.name === "plan")?.detail), /did not confirm mode=ask/);
+    assert.equal(prompts.length, 0);
+  } finally {
+    rmSync(other.dir, { recursive: true, force: true });
+  }
+});
+
+/** Points new worktrees at a temp folder for the test, never at ~/.agentflows. */
+function tempWorktrees(t: { after: (f: () => void) => void }) {
+  const worktrees = mkdtempSync(join(tmpdir(), "t3f-wt-"));
+  const before = process.env.AGENTFLOWS_WORKTREES;
+  process.env.AGENTFLOWS_WORKTREES = worktrees;
+  t.after(() => {
+    if (before === undefined) delete process.env.AGENTFLOWS_WORKTREES;
+    else process.env.AGENTFLOWS_WORKTREES = before;
+    rmSync(worktrees, { recursive: true, force: true });
+  });
+  return worktrees;
+}
+
+test("agent steps work in the walker's flow worktree, in a new worktree from a base ref, or in the project root", async (t) => {
+  const worktrees = tempWorktrees(t);
+  const cases: [string, Parameters<typeof buildLoop>[1], (repo: string, cwd: string, git: (...a: string[]) => string) => void][] = [
+    ["existing worktree", { worktree: true }, (repo, cwd, git) => {
+      assert.ok(cwd.startsWith(worktrees + "/"), cwd);
+      assert.match(git("worktree", "list"), new RegExp(cwd));
+    }],
+    ["new worktree", { workspace: { type: "worktree", baseRef: "main" } }, (repo, cwd, git) => {
+      assert.ok(cwd.startsWith(worktrees + "/") && cwd.includes("-plan-"), cwd);
+      assert.equal(git("-C", cwd, "rev-parse", "HEAD"), git("rev-parse", "main"));
+      assert.match(git("-C", cwd, "branch", "--show-current"), /^flows\//);
+    }],
+    ["root", { workspace: { type: "root" } }, (repo, cwd) => assert.equal(cwd, repo)],
+  ];
+  for (const [what, more, check] of cases) {
+    const { dir, repo, git } = gitRepo();
+    try {
+      const { detail, saved } = await runLoop(buildLoop(repo, more), repo, { continues: "resume" });
+      assert.equal(detail.run.status, "completed", `${what}: ${detail.run.detail}`);
+      const builds = detail.steps.filter((s) => s.kind === "agent");
+      const cwd = builds[0].session!.cwd;
+      assert.ok(builds.length >= 2 && builds.every((s) => s.session?.cwd === cwd && s.threadId === builds[0].threadId), `${what}: the continued steps stay in the session and its folder`);
+      assert.deepEqual(Object.values(saved.sessions).map((s: any) => s.cwd), [cwd], `${what}: the agent worked there`);
+      check(repo, cwd, git);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a workspace the runner cannot use fails the step before any agent starts", async (t) => {
+  const worktrees = tempWorktrees(t);
+  const { dir, repo } = gitRepo();
+  try {
+    const { detail, log } = await runLoop(buildLoop(repo, { workspace: { type: "worktree", baseRef: "no-such-ref" } }), repo, {});
+    assert.equal(detail.run.status, "paused");
+    assert.match(String(detail.steps.find((s) => s.name === "plan")?.detail), /could not create a worktree from no-such-ref/);
+    assert.deepEqual(log, []);
+    assert.deepEqual(readdirSync(worktrees), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

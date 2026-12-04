@@ -231,18 +231,27 @@ test("approval-required puts the agent in its asking mode before the first promp
   }
 });
 
-test("start refuses a flow with continueThreadOf on real agents before any step runs (#26)", async () => {
-  const s = setup([SUBMIT]);
+test("start runs a flow whose step continues another step's session, on the same agent and session (#26)", async () => {
+  const s = setup([SUBMIT], { continues: "load" });
   try {
+    const scenario = JSON.parse(readFileSync(join(s.dir, "scenario.json"), "utf8"));
+    writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ ...scenario, state: join(s.dir, "state.json") }));
     const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
     flow.nodes.splice(1, 0, { id: "b", kind: "agent", name: "b", prompt: "More.", continueThreadOf: "a", exits: [{ id: "done", name: "Done" }] });
     flow.edges = [{ from: "a", exit: "done", to: "b" }, { from: "b", exit: "done", to: "end" }];
     writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
     const out = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
-    assert.equal(out.code, 1, out.out);
-    assert.match(out.out, /one: step "b" continues the session of "a", which runs on real agents only once #26 lands; the run was not started/);
-    assert.ok(!existsSync(s.runDir));
-    assert.deepEqual(s.pids(), [], "no agent started");
+    assert.equal(out.code, 0, out.out);
+    const wait = await cli(["wait", "r"], s.data, s.dir);
+    const detail = readRun(s.runDir)!;
+    assert.equal(detail.run.status, "completed", `${wait.out} ${detail.run.detail}`);
+    const [a, b] = ["a", "b"].map((n) => detail.steps.find((x) => x.name === n)!);
+    assert.equal(b.threadId, a.threadId);
+    const prompts = s.lines().filter((l) => "text" in l);
+    assert.deepEqual(prompts.map((l) => l.sessionId), [a.threadId, a.threadId], "b prompted a's session");
+    assert.match(prompts[1].text, /More\./);
+    assert.equal(s.lines().filter((l) => "pid" in l).length >= 2, true, "b ran in a new agent process");
+    await noneLeft(s.pids());
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }

@@ -1,12 +1,14 @@
 // T3's workflow primitives for the Flows runner, so a generated workflow file runs without a T3 server.
 // Every change is an event appended to runs/<runId>/log.jsonl (the record) and folded into run.json
 // (a cache in the shape `t3 workflow show --json` uses, which keeps the canvas identical for T3 and runner runs).
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { execFile } from "node:child_process";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema } from "effect";
 import { isRuntimeMode, nodeIdOfStep, RUNTIME_MODES } from "../model/flow.ts";
 import type { AskRequest, RunDetail, RunStep } from "../model/run.ts";
+import { worktreesRoot } from "../server/cleanup.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
 type LogEvent =
@@ -83,7 +85,7 @@ function apply(detail: RunDetail | undefined, e: LogEvent): RunDetail | undefine
     // Completed steps replay; anything left running is redone. An agent step stays, so a redo keeps its usage and one
     // left running keeps its session id to be resumed.
     detail.steps = detail.steps
-      .filter((s) => s.status === "completed" || (s.kind === "agent" && (s.threadId || s.usage)))
+      .filter((s) => s.status === "completed" || (s.kind === "agent" && (s.threadId || s.usage || s.session)))
       .map(({ resumeThread: _, ...s }) =>
         s.status === "running" ? { ...s, status: "failed", detail: "the runner stopped during this step", endedAt: e.at, ...(s.threadId ? { resumeThread: s.threadId } : {}) } : s,
       );
@@ -249,6 +251,42 @@ const agentSlot = (runsDir: string, onWait: () => void) => {
   );
 };
 
+const git = (cwd: string, args: string[]) =>
+  new Promise<string>((resolve, reject) =>
+    execFile("git", ["-C", cwd, ...args], { encoding: "utf8" }, (e, out, err) => (e ? reject(new Error(String(err || e.message).trim())) : resolve(out.trim()))),
+  );
+
+/** A new worktree for one agent step, named like the walker's flow worktree so the sweep in cleanup.ts finds it. */
+async function newWorktree(project: string, step: string, baseRef: string, fromOrigin: boolean) {
+  const root = worktreesRoot();
+  mkdirSync(root, { recursive: true });
+  const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+  const dir = join(root, `${basename(project)}-${step.replace(/[^a-z0-9-]/gi, "_")}-${stamp}-${process.pid}`);
+  let base = baseRef;
+  if (fromOrigin) {
+    const branch = baseRef.replace(/^origin\//, "");
+    await git(project, ["fetch", "-q", "origin", branch]);
+    base = `origin/${branch}`;
+  }
+  await git(project, ["worktree", "add", "-q", "-b", `flows/${basename(dir)}`, dir, base]);
+  // .env is gitignored, so git does not carry it; as the walker's worktree step does.
+  for (const f of [".env", ".env.local"]) if (existsSync(join(project, f))) copyFileSync(join(project, f), join(dir, f));
+  return dir;
+}
+
+/** The folder a new session works in, from the step's `workspace` option; a `worktree` one is made now. */
+function workspaceDir(name: string, project: string, workspace: unknown) {
+  const w = (workspace ?? { type: "root" }) as { type?: unknown; worktreePath?: unknown; baseRef?: unknown; startFromOrigin?: unknown };
+  if (w.type === "root") return Effect.succeed(project);
+  if (w.type === "existing_worktree" && typeof w.worktreePath === "string") return Effect.succeed(w.worktreePath);
+  if (w.type === "worktree" && typeof w.baseRef === "string" && w.baseRef)
+    return Effect.tryPromise({
+      try: () => newWorktree(project, name, w.baseRef as string, w.startFromOrigin === true),
+      catch: (e) => new Error(`agent("${name}") could not create a worktree from ${w.baseRef}: ${e instanceof Error ? e.message : e}`),
+    });
+  return Effect.fail(new Error(`agent("${name}") has workspace ${JSON.stringify(workspace)}; it takes root, worktree with a baseRef, or existing_worktree with a worktreePath.`));
+}
+
 export function makeHost(registry: Definition[]) {
   const workflow = (name: string, options: Definition["options"], body: Definition["body"]) => {
     checkOptions(`workflow("${name}")`, options, ["version", "payload", "returns", "triggers", "resumeAfter", "asks", "concurrency", "onEnd"]);
@@ -274,6 +312,24 @@ export function makeHost(registry: Definition[]) {
             const left = run.detail.steps.find((s) => s.name === name);
             const resumeId = left?.resumeThread;
             let usage = left?.usage;
+            const continued = typeof options.thread === "string" ? options.thread : undefined;
+            // A continued session keeps the folder, mode and agent of the step that opened it; a redo or resume keeps its own.
+            let session = left?.session;
+            if (!session && continued) {
+              session = run.detail.steps.find((s) => s.threadId === continued && s.session)?.session;
+              if (!session) throw new Error(`agent("${name}") continues session ${continued}, which no agent step of this run opened.`);
+            }
+            if (!session) {
+              const runtimeMode = options.runtimeMode ?? run.runtimeMode;
+              if (!isRuntimeMode(runtimeMode))
+                throw new Error(`agent("${name}") has runtimeMode ${JSON.stringify(runtimeMode)}; it takes one of ${RUNTIME_MODES.join(", ")}.`);
+              const cwd = yield* workspaceDir(name, String(options.project), options.workspace);
+              session = { cwd, runtimeMode, ...(options.model !== undefined ? { model: options.model } : {}) };
+            }
+            if (!left?.session) run.emit({ event: "step_updated", step: name, set: { session } });
+            const { cwd } = session;
+            const runtimeMode = session.runtimeMode as RuntimeMode;
+            const runtimeModeFrom = continued ? "continued session" : options.runtimeMode ? "node" : "user config";
             yield* agentSlot(run.runsDir, () => run.emit({ event: "step_queued", step: name, set: { detail: "Queued" } }));
             run.emit({ event: "step_updated", step: name, set: { detail: String(options.brief).slice(0, 2000) } });
             // The clock starts once the step has a slot; correction prompts count against it.
@@ -292,9 +348,6 @@ export function makeHost(registry: Definition[]) {
             // shortcut: one synchronous append per update and no size cap; buffer and flush on a timer when chunk updates show up in cancel latency.
             const write = (line: object) => appendFileSync(transcript, JSON.stringify({ at: now(), ...line }) + "\n");
             // Each attempt runs in its own agent process; the step's usage is every attempt's added up.
-            const runtimeMode = options.runtimeMode ?? run.runtimeMode;
-            if (!isRuntimeMode(runtimeMode))
-              throw new Error(`agent("${name}") has runtimeMode ${JSON.stringify(runtimeMode)}; it takes one of ${RUNTIME_MODES.join(", ")}.`);
             const attempt = (resume?: string) => {
               const before = usage;
               return runSession(
@@ -303,9 +356,10 @@ export function makeHost(registry: Definition[]) {
                   runId: run.detail.run.runId,
                   step: name,
                   nodeId: nodeIdOfStep(name),
-                  ...(typeof options.thread === "string" ? { continueThread: options.thread } : {}),
+                  ...(continued ? { continueThread: continued } : {}),
                   ...(resume ? { resume } : {}),
-                  options,
+                  cwd,
+                  options: session.model !== undefined ? { ...options, model: session.model } : options,
                   runtimeMode,
                   ...(returns ? { outputSchema: Schema.toJsonSchemaDocument(returns as Schema.Top).schema } : {}),
                   group: { started: RUNNER.groupStarted, ended: RUNNER.groupEnded },
@@ -316,7 +370,7 @@ export function makeHost(registry: Definition[]) {
                 {
                   opened: (sessionId) => {
                     // A redone step appends to the same file, so each session starts with its id.
-                    write({ kind: "session", sessionId, runtimeMode, runtimeModeFrom: options.runtimeMode ? "node" : "user config", ...(resume ? { resumed: true } : {}) });
+                    write({ kind: "session", sessionId, runtimeMode, runtimeModeFrom, ...(resume ? { resumed: true } : {}) });
                     run.emit({ event: "step_updated", step: name, set: { threadId: sessionId } });
                   },
                   update: write,

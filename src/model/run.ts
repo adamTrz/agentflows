@@ -37,6 +37,8 @@ export type RunStep = {
   usage?: Usage;
   /** On the runner, the session of an agent step a dead runner left running, for the resumed runner to continue. */
   resumeThread?: string;
+  /** On the runner, where an agent step's session works and in which mode, so a step that continues it opens it the same way. */
+  session?: { cwd: string; runtimeMode: string; model?: unknown };
 };
 
 export type RunDetail = {

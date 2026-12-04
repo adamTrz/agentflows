@@ -28,7 +28,9 @@ export type OpenSession = {
   resume?: string;
   /** Told of every process group the backend starts (with a temp folder it owns) and ends, so a resumed runner can kill one a dead runner left and remove its folder. */
   group?: { started: (pgid: number, tmp?: string) => void; ended: (pgid: number) => void };
-  /** The step's agent options as the walker gave them: project, model, workspace, modes. */
+  /** The folder the session works in: the step's workspace, or for a continued session the one it opened in. */
+  cwd: string;
+  /** The step's agent options as the walker gave them, with a continued session's model: project, model, workspace, modes. */
   options: Record<string, unknown>;
   /** JSON Schema of the result the step accepts, for the backend's submit tool. Absent when the step takes the reply text. */
   outputSchema?: object;
