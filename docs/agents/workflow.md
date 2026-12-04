@@ -17,12 +17,12 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 
 | Label | Meaning | Next move |
 |---|---|---|
-| `agent-needs-review` | A review round is requested, or the last run was skipped (its comment says why) | Wait, or see [Limits](#limits) |
+| `agent-needs-review` | A review round is requested, or the last run was skipped or didn't finish (its comment says why) | Wait for a requested round. After a run that didn't finish, answer any inline comments it posted, then remove and re-add the label. After a skip, see [Limits](#limits) |
 | `agent-reviewing` | The round is running | Wait |
 | `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | Orchestrator checks the threads |
 | `agent-ready-to-merge` | Every thread is answered and resolved | Adam merges |
-| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, or the repo has no auth secret | Stop and tell the parent agent or Adam |
+| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Stop and tell the parent agent or Adam |
 
 ### Author agent
 
@@ -32,11 +32,12 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 4. **Resolve the threads you handled**: do it after the reply is posted and any fix is pushed. Leave a thread open only when it needs Adam, and say so in the reply.
 5. **Re-request**: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round.
 
-The cap is 3 rounds, counted from the workflow's summary comments. Failed and skipped runs post no summary, so they don't count. If round 3 leaves findings, the PR goes to `ready-for-human`, and so does any request after round 3.
+The cap is 3 rounds, counted from the workflow's summary comments. Failed and skipped runs post no summary, so they don't count. Neither does a run whose reviewer returned before both axes reported: it never sets `agent-reviewed`. If round 3 leaves findings, the PR goes to `ready-for-human`, and so does any request after round 3.
 
 ### Limits
 
 - **The workflow must be on `main`**: claude-code-action skips the run when `.github/workflows/agent-review.yml` differs from `main`'s copy. It posts "Agent review skipped" and puts `agent-needs-review` back.
+- **Debugging a stalled round**: set the repo variable `REVIEW_DEBUG_OUTPUT=true` (`gh variable set REVIEW_DEBUG_OUTPUT --body true`) to log the reviewer's full output, re-request one round, then delete the variable (`gh variable delete REVIEW_DEBUG_OUTPUT`). The logs are public, so leave it off otherwise.
 - **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Get it reviewed some other way, such as a separate agent running `/code-review`.
 
 To list the threads, with each thread's `id` and each comment's `databaseId`:
