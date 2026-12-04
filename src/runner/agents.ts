@@ -96,7 +96,6 @@ function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<s
   return flow.nodes.flatMap((n) => (n.kind === "agent" ? [{ flowId, node: n, sel: n.model ?? flow.model }] : n.kind === "subflow" ? agentNodes(n.flow, library, seen) : []));
 }
 /** The agent steps that open a session: a node continuing its own session opens it on its first visit; one continuing another node's runs on that node's agent. */
-// shortcut: a node continuing another node that has not run yet opens a new session the run resolved no model for, and fails; resolve those too if a flow needs it.
 const opening = (flowId: string, library: Map<string, Flow>) => agentNodes(flowId, library).filter((a) => !a.node.continueThreadOf || a.node.continueThreadOf === a.node.id);
 const selections = (flowId: string, library: Map<string, Flow>) => opening(flowId, library).map((a) => a.sel);
 
@@ -126,6 +125,13 @@ export function resolveModels(flowId: string, library: Map<string, Flow>, config
       out[key] = { agent, model: sel.model };
     }
   }
+  // A node continuing another opens its own session only when it runs first, so its model resolves where an agent answers to it, without stopping the start.
+  for (const { node, sel } of agentNodes(flowId, library)) {
+    const key = modelKey(sel);
+    if (!node.continueThreadOf || out[key]) continue;
+    const agent = pick.agent ?? (sel && agentOf(config, sel.instanceId));
+    if (agent) out[key] = pick.agent ? { agent, ...(pick.model ? { model: pick.model } : {}) } : { agent, model: sel!.model };
+  }
   return out;
 }
 
@@ -137,6 +143,7 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
   const grace = Object.values(start.agents).map((a) => a.cancelGrace).filter((g) => g !== undefined);
   return {
     id: start.agent ?? "acp",
+    folders: true,
     ...(grace.length ? { cancelGrace: Math.max(...grace) } : {}),
     open: (o, signal) => {
       // A continued step runs on the agent of the step that opened the session: the host passes that step's model.

@@ -122,6 +122,7 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runt
 export function acpBackend(agent: AcpAgent): AgentBackend {
   return {
     id: agent.id,
+    folders: true,
     ...(agent.cancelGrace !== undefined ? { cancelGrace: agent.cancelGrace } : {}),
     open: async (o, signal) => {
       // shortcut: the model is the one the run resolved at start, without option mapping until #38.

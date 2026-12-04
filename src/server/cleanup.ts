@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { worktreesRoot } from "../home.ts";
 import { dirname, join } from "node:path";
 
@@ -52,13 +52,17 @@ const touchedWithin = (dir: string, days: number) => touchedSince(dir, Date.now(
  * Frees disk from flow worktrees. Idle 7 days and clean: worktree removed, its branch too when it holds no commit
  * found on any other branch or remote. Idle 14 days with uncommitted work: only node_modules goes.
  */
-export function sweepWorktrees(root = worktreesRoot(), opts: { cleanDays?: number; dirtyDays?: number } = {}) {
-  const { cleanDays = 7, dirtyDays = 14 } = opts;
+export function sweepWorktrees(root = worktreesRoot(), opts: { cleanDays?: number; dirtyDays?: number; keep?: Set<string> } = {}) {
+  const { cleanDays = 7, dirtyDays = 14, keep = new Set() } = opts;
   const report: { path: string; action: "removed" | "node_modules" | "kept"; reason: string }[] = [];
   if (!existsSync(root)) return report;
   for (const name of readdirSync(root)) {
     const dir = join(root, name);
     if (!existsSync(join(dir, ".git"))) continue;
+    if (keep.has(dir)) {
+      report.push({ path: dir, action: "kept", reason: "an open run works in it" });
+      continue;
+    }
     try {
       const dirty = git(dir, "status", "--porcelain") !== "";
       const days = dirty ? dirtyDays : cleanDays;
@@ -88,3 +92,22 @@ export function sweepWorktrees(root = worktreesRoot(), opts: { cleanDays?: numbe
 }
 
 export const SWEEP_EVERY_MS = DAY;
+
+/** The worktrees runner runs that have not ended work in: their flow worktree and their agent steps' folders. */
+export function openRunFolders(runsDir: string) {
+  const out = new Set<string>();
+  if (!existsSync(runsDir)) return out;
+  for (const name of readdirSync(runsDir)) {
+    let detail: { run?: { endedAt?: string | null }; steps?: { name: string; result?: unknown; session?: { cwd?: string } }[] };
+    try {
+      detail = JSON.parse(readFileSync(join(runsDir, name, "run.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!detail.run || detail.run.endedAt || !detail.steps) continue;
+    const flow = runWorktree(detail.steps);
+    if (flow) out.add(flow);
+    for (const s of detail.steps) if (s.session?.cwd) out.add(s.session.cwd);
+  }
+  return out;
+}

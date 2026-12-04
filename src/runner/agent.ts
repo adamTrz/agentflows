@@ -57,7 +57,8 @@ export function addUsage(sum: Usage | undefined, turn: Usage): Usage {
 }
 
 /** Adds the usage of a step's next attempt, in another agent process: tokens and costs both add up. */
-// shortcut: a resumed session's cost is taken to restart at zero in the new agent process; if the contract tests (#24) show it carries over, subtract the cost at open.
+// A resumed session's cost restarts at zero in the new agent process: Claude reported 0.0217 then 0.0035 USD for a session continued in a second process (#26).
+// shortcut: no contract test pins that, so an adapter upgrade that carries the cost over would double count; add one to test:contract on the next adapter upgrade.
 // shortcut: a turn in flight when the runner dies is not counted (its tokens come with the prompt response, its cost is journaled at turn end), and an earlier cost in another currency is dropped; journal mid-turn cost if that gap shows on real runs.
 export function addAttempt(sum: Usage | undefined, attempt: Usage): Usage {
   if (!sum) return { ...attempt };
@@ -85,6 +86,8 @@ export type AgentBackend = {
   id: string;
   /** How long a turn may take to stop after its signal aborts, in milliseconds. */
   cancelGrace?: number;
+  /** Its sessions work in real folders: the host makes `worktree` workspaces and checks a session's folder still exists. */
+  folders?: boolean;
   /** The signal aborts with an `AbortReason`. A session that resolves after the abort is closed by the runner. */
   open(o: OpenSession, signal: AbortSignal): Promise<AgentSession>;
 };

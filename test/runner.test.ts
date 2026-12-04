@@ -339,3 +339,17 @@ test("three rejected results fail the agent step after two corrections and pause
   assert.equal(asked[1], "Your turn ended without an accepted result. Do not redo the work: call `submit_output` now with the result of what you did.");
   assert.match(asked[2], /^The result you submitted does not fit/);
 });
+
+test("parallel branches that continue one session take turns on it; other agent steps still run side by side", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const nodes = [agent("plan"), agent("b1", { continueThreadOf: "plan" }), agent("b2", { continueThreadOf: "plan" }), agent("free"), { id: "j", kind: "join", name: "Join" } as FlowNode, { id: "end", kind: "end", name: "End" } as FlowNode];
+  const forked = flowOf("forked", ["plan"], nodes, [["plan", "done", "b1"], ["plan", "done", "b2"], ["plan", "done", "free"], ["b1", "done", "j"], ["b2", "done", "j"], ["free", "done", "j"], ["j", "output", "end"]]);
+  const detail = await simulate("forked", lib(forked), {}, script({ plan: 0, b1: 600, b2: 600, free: 600 }), runsDir, "forked");
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  const log = events(runsDir, "forked");
+  // Branch steps are named <node>@<branch>.
+  const at = (event: string, node: string) => log.findIndex((e) => e.event === event && e.step && nodeIdOfStep(e.step) === node && (event !== "step_updated" || String(e.set.detail).startsWith("Do it.")));
+  const [first, second] = ["b1", "b2"].sort((a, b) => at("step_updated", a) - at("step_updated", b));
+  assert.ok(at("step_completed", first) < at("step_updated", second), "the second branch opened the session only after the first was done with it");
+  assert.ok(at("step_updated", "free") < at("step_completed", first), "a step on its own session did not wait");
+});

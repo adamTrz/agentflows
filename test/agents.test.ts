@@ -96,6 +96,11 @@ test("each step's model resolves through ids and aliases, --agent puts every ste
   assert.throws(() => resolveModels("one", lib, DEFAULT_AGENTS, { model: "haiku" }), /--model needs --agent/);
   assert.throws(() => resolveModels("one", lib, limitAgents(DEFAULT_AGENTS, ["claude"]), { agent: "copilot" }), /--agent copilot is not in the agent config \(claude\)/);
   assert.deepEqual(resolveModels("one", flow(undefined), DEFAULT_AGENTS, { agent: "copilot" }), { default: { agent: "copilot" }, "acpRegistry_github_copilot/gpt": { agent: "copilot" } });
+  // A node continuing another opens a session on the flow's model only when it runs first, so that model resolves where an agent answers to it, and never stops the start.
+  const continuing = (sel: Flow["model"]) =>
+    new Map([["one", { ...oneStep("/p", "x"), model: sel, nodes: [{ id: "a", kind: "agent", name: "a", prompt: "x", exits: [], model: { instanceId: "claudeAgent", model: "opus" } }, { id: "b", kind: "agent", name: "b", prompt: "y", exits: [], continueThreadOf: "a" }] } as Flow]]);
+  assert.deepEqual(resolveModels("one", continuing({ instanceId: "acpRegistry_github_copilot", model: "gpt" }), DEFAULT_AGENTS, {}), { "claudeAgent/opus": { agent: "claude", model: "opus" }, "acpRegistry_github_copilot/gpt": { agent: "copilot", model: "gpt" } });
+  assert.deepEqual(resolveModels("one", continuing({ instanceId: "nobody", model: "x" }), DEFAULT_AGENTS, {}), { "claudeAgent/opus": { agent: "claude", model: "opus" } });
 });
 
 test("start runs a one-agent-step flow on the agent its model names, sets the model, and journals usage and a transcript", async () => {
