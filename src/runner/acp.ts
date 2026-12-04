@@ -69,7 +69,7 @@ async function setOption(rpc: Peer, sessionId: string, option: ConfigOption, val
   return Array.isArray(res?.configOptions) ? optionsOf(res.configOptions) : undefined;
 }
 
-const modelOption = (options: ConfigOption[]) => options.find((c) => c.id === "model" || c.category === "model");
+export const modelOption = <T extends { id?: string; category?: string }>(options: T[]) => options.find((c) => c.id === "model" || c.category === "model");
 
 /** Why a model cannot run on the agent, with the way out: a run keeps the models it started with, so only a new run helps. */
 export const modelMisfit = (agent: string, model: string, offered: string[]) =>
@@ -116,6 +116,7 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runt
   }
   const state = Object.fromEntries(options.filter((c) => c.id && (c.category === "mode" || c.category === "permissions" || c.id === asking?.option)).map((c) => [c.id, c.currentValue ?? null]));
   o.onUpdate({ kind: "mode", agent: agent.id, runtimeMode: o.runtimeMode, ...(asking ? { set: asking } : {}), agentMode: state });
+  return options;
 }
 
 export function acpBackend(agent: AcpAgent): AgentBackend {
@@ -222,12 +223,13 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           ? await resume(rpc, init.agentCapabilities, { sessionId: earlier, cwd, mcpServers }, o.onUpdate)
           : await rpc.request("session/new", { cwd, mcpServers });
         const sessionId: string = opened.sessionId;
-        await configure(rpc, agent, { ...o, ...(earlier ? { earlier } : {}) }, sessionId, opened.configOptions);
+        const options = await configure(rpc, agent, { ...o, ...(earlier ? { earlier } : {}) }, sessionId, opened.configOptions);
         // A replayed usage_update belongs to the earlier process, not to the first resumed turn.
         lastCost = undefined;
         let seen = 0;
         const session: AgentSession = {
           id: sessionId,
+          options: options.flatMap((c) => (c.id ? [{ id: c.id, ...(c.category ? { category: c.category } : {}), values: valuesOf(c) }] : [])),
           prompt: async (text, promptSignal) => {
             turn = { reply: "", signal: promptSignal };
             // An abort asks the agent to stop; the turn still ends with a response, which may carry a late result.
