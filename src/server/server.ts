@@ -9,13 +9,15 @@ import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type Ticket } from "../model/run.ts";
+import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
+import { agentsFile, limitAgents, loadAgents, startAgents } from "../runner/agents.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
+import { agentRuns } from "./agent-runs.ts";
 import { simRuns } from "./sim-runs.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
 
@@ -69,7 +71,7 @@ export function summarizeRun(
     childEnded: ReadonlySet<string>;
     now: number;
   },
-): Omit<RunSummary, "produced"> {
+): Omit<RunSummary, "produced" | keyof RunTags> {
   const runId = (r.runId ?? r.id)!;
   const flowId = flowIdOf(r.workflow);
   const flow = ctx.flows.get(flowId);
@@ -172,6 +174,33 @@ export function producedIn(steps: { name: string; result: unknown }[], startedAt
   }
   for (const l of linked) if (!out.has(l.url)) out.set(l.url, { target: l.url, step: l.step, how: "T3 linked it to the agent's thread" });
   return [...out.values()];
+}
+
+/** An agent or model name from a request: it ends up in an agent's argv, so never a flag, a space or a control character. */
+const NAME = /^[^\s\p{Cc}-][^\s\p{Cc}]*$/u;
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const hostname = (host: string) => {
+  try {
+    return new URL(`http://${host}`).hostname;
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * Why an API request is refused, or null. Any web page the user has open can send requests here, so a request must name
+ * this machine as its host (no DNS rebinding), and one that changes anything must come from this server's own page (or
+ * from no page, as the CLI) and be JSON, which a page elsewhere cannot send without a CORS preflight this server never allows.
+ */
+export function refuseForeign(req: Pick<IncomingMessage, "method" | "headers">): string | null {
+  const host = req.headers.host ?? "";
+  if (!LOOPBACK.has(hostname(host))) return "Flows answers only requests to 127.0.0.1 or localhost.";
+  if (req.method === "GET" || req.method === "HEAD") return null;
+  const origin = req.headers.origin;
+  if (origin !== undefined && origin !== `http://${host}`) return "Flows takes changes only from its own page.";
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return "Send changes as JSON (content-type: application/json).";
+  return null;
 }
 
 /** Whether writing a compiled flow over this installed file changes what it does. */
@@ -280,7 +309,7 @@ export function startServer(opts: ServerOptions) {
     return {
       ...view,
       flows,
-      produced: producedIn(detail.steps, detail.run.startedAt, linkedPrs(detail.steps)),
+      produced: producedIn(detail.steps, detail.run.startedAt, detail.source === "t3" ? linkedPrs(detail.steps) : []),
       retry: await retryOf(view, lib),
       retryOf: retries[runId] ?? null,
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
@@ -423,7 +452,7 @@ export function startServer(opts: ServerOptions) {
   };
 
   const runs = createRunSource(
-    opts.runAdapters ?? [simRuns(runsDir), t3Runs({ cli: t3, connected: () => t3Status.ok, runInputs, logDir: join(runsDir, "t3") })],
+    opts.runAdapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Runs({ cli: t3, connected: () => t3Status.ok, runInputs, logDir: join(runsDir, "t3") })],
   );
 
   // Ended runs do not change, so what they produced is worked out once.
@@ -544,7 +573,7 @@ export function startServer(opts: ServerOptions) {
     [
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/runs$/,
-      async (m, body) => {
+      async (m, body, _req, res) => {
         const lib = library();
         const flow = lib.get(m[1]);
         if (!flow) throw Object.assign(new Error("No such flow."), { status: 404 });
@@ -581,6 +610,37 @@ export function startServer(opts: ServerOptions) {
           watchRun(runId, flow, "t3");
           return { runId };
         }
+        if (body.mode === "runner") {
+          // A named agent runs every step; without one, each step's model resolves through the agent config's ids and aliases.
+          const bad = (message: string): never => {
+            throw Object.assign(new Error(message), { status: 400 });
+          };
+          const name = (v: unknown, what: string) =>
+            v === undefined || v === null || v === "" ? undefined : typeof v === "string" && NAME.test(v) ? v : bad(`${what} is a name such as claude, with no spaces, that does not start with "-".`);
+          const agent = name(body.agent, "agent");
+          const model = name(body.model, "model");
+          const limit: string[] | undefined =
+            body.agents === undefined ? undefined : Array.isArray(body.agents) ? body.agents.map((a: unknown) => name(a, "Each of agents") ?? bad("agents lists agent names, such as [\"claude\"].")) : bad("agents lists agent names, such as [\"claude\"].");
+          const runId = `run-${flow.id}-${Date.now().toString(36)}`;
+          // The same start as `agentflows start`: models checked up front, a flow that continues a session refused.
+          // A config, agent or model problem is the caller's (400), as is an agent that opens no session within the
+          // check's own timeout; a failure writing the run folder is the server's. A caller that goes away during the
+          // check cancels it, which closes the agent it opened.
+          const gone = new AbortController();
+          res.on("close", () => res.writableEnded || gone.abort());
+          try {
+            await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), limitAgents(loadAgents(agentsFile(opts.home.dir)), limit), { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal);
+          } catch (e) {
+            if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || existsSync(join(runsDir, runId, "start.json"))) throw e;
+            bad((e as Error).message);
+          }
+          noteRetry(runId);
+          started.set(runId, Date.now());
+          // The canvas opens the run at once; until the runner writes run.json no adapter has it.
+          for (const until = Date.now() + 5000; !existsSync(join(runsDir, runId, "run.json")) && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
+          watchRun(runId, flow, "runner");
+          return { runId };
+        }
         const scriptFile = simScriptFile(flow.id, active);
         const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
         const runId = `sim-${flow.id}-${Date.now().toString(36)}`;
@@ -597,17 +657,18 @@ export function startServer(opts: ServerOptions) {
       /^\/api\/runs$/,
       () => withProjects(async (known) => {
         const lib = library();
-        const all = (await runs.list()).map(({ run, input, source, childEnded }) => {
+        const all = (await runs.list()).map(({ run, input, source, engine, agents, childEnded }) => {
           const project = runProject(run.runId, input?.project, known);
           const pr = input ? prOf(input, project) : null;
           const ticket = input ? ticketOf(input, defaultsOf(project).tickets) : null;
-          return summarizeRun(run, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() });
+          return { ...summarizeRun(run, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() }), engine, agents };
         });
         const counts = await producedCounts(all);
         return all.map((r) => ({ ...r, produced: counts[r.runId] ?? null })).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
       }),
     ],
     ["GET", /^\/api\/runs\/([^/]+)$/, (m) => getDetail(decodeURIComponent(m[1]))],
+    ["GET", /^\/api\/runs\/([^/]+)\/transcript\/(.+)$/, (m) => runs.transcript(decodeURIComponent(m[1]), decodeURIComponent(m[2]))],
     [
       "POST",
       /^\/api\/runs\/([^/]+)\/answer$/,
@@ -629,8 +690,10 @@ export function startServer(opts: ServerOptions) {
     [
       "GET",
       /^\/api\/usage$/,
-      () =>
-        withProjects((known) => {
+      async () => {
+        // Runs on real agents, from their journals; T3 runs from T3's database.
+        const fromRunner = await runs.usage();
+        return withProjects((known) => {
           // Per top-level run, its subflow runs included: each agent thread's context use and its turns' token counts.
           const rows = t3Db(
             (db) =>
@@ -657,31 +720,38 @@ export function startServer(opts: ServerOptions) {
                 .all() as any[],
             null,
           );
-          if (!rows) return { available: false, runs: [] };
           const lib = library();
-          const runs = new Map<string, any>();
-          for (const row of rows) {
-            const flowId = flowIdOf(row.workflow);
-            const input = JSON.parse(row.input ?? "{}");
-            const run = runs.get(row.runId) ?? {
-              runId: row.runId,
-              flowId,
-              flowName: lib.get(flowId)?.name ?? flowId,
-              subject: aboutRun(lib.get(flowId), input),
-              project: runProject(row.runId, input.project, known),
-              pr: prOf(input, known[row.runId] ?? null),
-              ticket: ticketOf(input, defaultsOf(runProject(row.runId, input.project, known)).tickets),
+          const byRun = new Map<string, any>();
+          const about = (runId: string, workflow: string, input: Record<string, unknown>) => {
+            const flowId = flowIdOf(workflow);
+            const project = runProject(runId, input.project, known);
+            return { runId, flowId, flowName: lib.get(flowId)?.name ?? flowId, subject: aboutRun(lib.get(flowId), input), project, pr: prOf(input, known[runId] ?? null), ticket: ticketOf(input, defaultsOf(project).tickets) };
+          };
+          for (const r of fromRunner)
+            byRun.set(r.runId, {
+              ...about(r.runId, r.workflow, r.input),
+              engine: "runner",
+              status: r.status,
+              startedAt: r.startedAt,
+              endedAt: r.endedAt,
+              agents: r.agents.map((a) => ({ ...a, context: null, window: null })),
+            });
+          for (const row of rows ?? []) {
+            const run = byRun.get(row.runId) ?? {
+              ...about(row.runId, row.workflow, JSON.parse(row.input ?? "{}")),
+              engine: "t3",
               status: row.status,
               startedAt: row.startedAt,
               endedAt: row.endedAt,
               agents: [],
             };
-            runs.set(row.runId, run);
+            byRun.set(row.runId, run);
             if (row.thread)
               run.agents.push({ model: row.model, ms: Math.round(row.ms ?? 0), context: row.context, window: row.window, turns: row.turns, counted: row.counted, inputTokens: row.inputTokens ?? 0, outputTokens: row.outputTokens ?? 0 });
           }
-          return { available: true, runs: [...runs.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))) };
-        }),
+          return { available: !!rows || fromRunner.length > 0, runs: [...byRun.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))) };
+        });
+      },
     ],
   ];
 
@@ -725,6 +795,8 @@ export function startServer(opts: ServerOptions) {
     };
     try {
       if (url.pathname.startsWith("/api/")) {
+        const refused = refuseForeign(req);
+        if (refused) return send(403, { error: refused });
         const events = /^\/api\/runs\/([^/]+)\/events$/.exec(url.pathname);
         if (events && req.method === "GET") return streamRun(decodeURIComponent(events[1]), req, res);
         if (url.pathname === "/api/file" && req.method === "GET") return sendOutput(url.searchParams.get("path") ?? "", res);

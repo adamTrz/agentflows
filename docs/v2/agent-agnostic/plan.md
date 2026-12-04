@@ -39,7 +39,7 @@ T3 stays the default engine wherever it is configured.
 - **Agent seam:** one call per agent step, `agent(call) -> { exit, message, thread }`. Only the sim backend (`src/sim/run.ts`) implements it, and `node src/cli.ts run <run>` always uses it.
 - **Command steps:** `exec` with a fixed 30 minutes. A cancel ends the run, but the shell command keeps running.
 - **Worktrees:** the walker already creates the flow-level worktree as an ordinary step (`flow.worktree`, used by the implement chain) and passes `workspace: existing_worktree` to agents, on both engines. `src/server/cleanup.ts` sweeps old worktrees.
-- **Run-source seam:** `src/server/run-source.ts` serves list, detail, answer and cancel through adapters: `sim-runs.ts` (runner runs, source `"sim"`) and `t3-runs.ts`. A runner adapter for real agents plugs in here.
+- **Run-source seam:** `src/server/run-source.ts` serves list, detail, answer and cancel through adapters: `sim-runs.ts` (runner runs on simulated agents, source `"sim"`), `agent-runs.ts` (runner runs on real agents, source `"runner"`, step 9a) and `t3-runs.ts`.
 - **Model check:** `src/model/models.ts` (`checkModels`) checks model slugs against T3's provider caches. Without T3 there are no caches, so runner readiness needs the agent's own model list.
 
 ## Implementation decisions

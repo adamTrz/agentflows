@@ -26,7 +26,9 @@ export type Settings = { workflowsDir: string | null; t3: boolean; t3Detail: str
 export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; invalid: InvalidFlow[] };
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  // The server takes changes only as JSON (refuseForeign in server.ts).
+  const change = method !== "GET";
+  const res = await fetch(url, { method, headers: change ? { "content-type": "application/json" } : {}, body: change ? JSON.stringify(body ?? {}) : undefined });
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined });
   return data as T;
