@@ -1,12 +1,25 @@
 // The run-source seam: list, detail, answer and cancel for runs, whoever runs them. The server's routes
-// call this module and never ask which kind a run is; each kind is an adapter (sim-runs.ts, t3-runs.ts).
-import type { ListedRun, RunDetail, RunSource, RunView } from "../model/run.ts";
+// call this module and never ask which kind a run is; each kind is an adapter (sim-runs.ts, agent-runs.ts, t3-runs.ts).
+import { engineOf, type ListedRun, type RunDetail, type RunSource, type RunTags, type RunView, type Usage } from "../model/run.ts";
 
-/** A top-level run as an adapter lists it, with the input it started with when the adapter knows it. */
-export type AdapterListing = { run: ListedRun & { runId: string }; input: Record<string, unknown> | undefined };
+/** A top-level run as an adapter lists it, with the input it started with and its agents when the adapter knows them. */
+export type AdapterListing = { run: ListedRun & { runId: string }; input: Record<string, unknown> | undefined; agents?: string[] };
 
 /** A run as an adapter reads it. `run.input` is filled in when the adapter knows it. */
-export type AdapterDetail = RunDetail & Pick<RunView, "children">;
+export type AdapterDetail = RunDetail & Pick<RunView, "children"> & { agents?: string[] };
+
+/** One agent step's session as its transcript tells it: the agent and model that ran, and every line the session journaled. */
+export type Transcript = { step: string; agent: string | null; model: string | null; sessionIds: string[]; lines: ({ at: string; kind: string } & Record<string, unknown>)[] };
+
+/**
+ * One agent step's usage, for the Usage page, in run `runId` (the run itself or one of its subflow runs). `turns` counts
+ * prompts; `counted` is all of them once the step reported any tokens, since the journal keeps one running total per
+ * step, not usage per prompt. `ms` runs from the step's start, so it includes time Queued for a slot.
+ */
+export type UsageAgent = { runId: string; step: string; agent: string | null; model: string | null; ms: number; turns: number; counted: number; inputTokens: number; outputTokens: number; cost: Usage["cost"] | null };
+
+/** A top-level run's agent steps, its subflow runs' included. */
+export type UsageRun = { runId: string; workflow: string; status: string; startedAt: string; endedAt: string | null; input: Record<string, unknown>; agents: UsageAgent[] };
 
 /** One kind of run behind the seam. */
 export type RunAdapter = {
@@ -23,10 +36,14 @@ export type RunAdapter = {
   cancel(runId: string, reason: string): Promise<void>;
   /** A canvas showed this state of the run. */
   shown?(detail: RunDetail): void;
+  /** An agent step's transcript, where the adapter keeps one. */
+  transcript?(runId: string, step: string): Promise<Transcript>;
+  /** Per top-level run, its agent steps' usage, where the adapter reads it from its own records. */
+  usage?(): Promise<UsageRun[]>;
 };
 
-export type SourcedListing = AdapterListing & { source: RunSource; childEnded: ReadonlySet<string> };
-export type SourcedDetail = AdapterDetail & Pick<RunView, "source">;
+export type SourcedListing = AdapterListing & RunTags & { source: RunSource; childEnded: ReadonlySet<string> };
+export type SourcedDetail = Omit<AdapterDetail, "agents"> & RunTags & Pick<RunView, "source">;
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
@@ -41,15 +58,15 @@ export function createRunSource(adapters: RunAdapter[]) {
 
   const detail = async (runId: string): Promise<SourcedDetail> => {
     const adapter = adapterOf(runId);
-    const { run, steps, children } = await adapter.detail(runId);
-    return { run: { ...run, input: run.input ?? null }, steps, source: adapter.source, children };
+    const { run, steps, children, agents } = await adapter.detail(runId);
+    return { run: { ...run, input: run.input ?? null }, steps, source: adapter.source, engine: engineOf(adapter.source), agents: agents ?? [], children };
   };
 
   return {
     /** Every adapter's top-level runs. */
     list: async (): Promise<SourcedListing[]> =>
       (await Promise.all(adapters.map(async (a) => ({ a, listed: await a.list() })))).flatMap(({ a, listed }) =>
-        listed.runs.map((r) => ({ ...r, source: a.source, childEnded: listed.childEnded })),
+        listed.runs.map((r) => ({ ...r, source: a.source, engine: engineOf(a.source), agents: r.agents ?? [], childEnded: listed.childEnded })),
       ),
     detail,
     /** Checks the answer against the run's open question, then hands it to the run's adapter. */
@@ -67,6 +84,14 @@ export function createRunSource(adapters: RunAdapter[]) {
     /** How often to re-read a run of this source. */
     poll: (source: RunSource) => adapterFor(source).poll,
     sourceOf: (runId: string) => adapterOf(runId).source,
+    /** An agent step's transcript; 404 for a run whose adapter keeps none. */
+    transcript: async (runId: string, step: string) => {
+      const adapter = adapterOf(runId);
+      if (!adapter.transcript) throw httpError(404, "Flows keeps no transcript for this run; its engine keeps its own.");
+      return adapter.transcript(runId, step);
+    },
+    /** Every adapter's usage that it reads from its own records. */
+    usage: async () => (await Promise.all(adapters.map((a) => a.usage?.() ?? []))).flat(),
     shown: (detail: SourcedDetail) => adapterFor(detail.source).shown?.(detail),
   };
 }
