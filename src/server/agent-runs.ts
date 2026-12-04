@@ -9,8 +9,7 @@ import { runnerFolders, startOf, topRunOf } from "./runner-folders.ts";
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
-/** The model a step's "model" line says ran: what the agent reported, else what was asked for (Copilot reports none). */
-// shortcut: a step left on the agent's default model journals no model line, so its model is null; journal the session's current model in acp.ts to fill it.
+/** The model a step's "model" line says ran: what the agent reported, else what was asked for (Copilot reports none); null for a default model the agent does not report. */
 const modelThatRan = (line: Record<string, unknown> | undefined) => {
   const known = (v: unknown) => (typeof v === "string" && v !== "not reported by the agent" ? v : undefined);
   return known(line?.reported) ?? known(line?.requested) ?? known(line?.model) ?? null;

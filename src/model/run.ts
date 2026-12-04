@@ -44,6 +44,18 @@ export type RunStep = {
   usage?: Usage;
   /** On the runner, the session of an agent step a dead runner left running, for the resumed runner to continue. */
   resumeThread?: string;
+  /** On the runner, what an agent step's latest session ran on: the agent, the model asked for and reported, any substitution and the options set or dropped. */
+  ran?: StepRan;
+};
+
+export type StepRan = {
+  agent: string;
+  requested: string | null;
+  via: string;
+  reported: string;
+  substitution?: { from: string; to: string };
+  options?: { id: string; value: string; from?: string }[];
+  dropped?: { id: string; value: string; why: string }[];
 };
 
 export type RunDetail = {

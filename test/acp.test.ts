@@ -143,10 +143,10 @@ test("a step on the fake ACP agent journals usage and a transcript", async () =>
   assert.deepEqual(step.usage, { inputTokens: 10, outputTokens: 120, cachedReadTokens: 2000, cachedWriteTokens: 300, totalTokens: 2430, cost: { amount: 0.012, currency: "USD" } });
   assert.equal(detail.run.status, "completed");
   assert.ok(readLines(join(runsDir, "r", "log.jsonl")).some((e) => e.event === "step_usage" && e.step === "a"));
-  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "mode", "session", "prompt", "agent_message_chunk", "tool_call", "tool_call_update", "usage_update", "submitted"]);
+  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "model", "mode", "session", "prompt", "agent_message_chunk", "tool_call", "tool_call_update", "usage_update", "submitted"]);
   assert.equal(transcript[0].info.name, "fake-acp");
-  assert.equal(transcript[4].content.text, "Did the work.");
-  assert.equal(transcript[5].toolKind, "other");
+  assert.equal(transcript[5].content.text, "Did the work.");
+  assert.equal(transcript[6].toolKind, "other");
 });
 
 test("a bad submit_output is rejected by the MCP server, and the correction loop accepts the next one", async () => {
@@ -162,7 +162,7 @@ test("the agent exiting mid prompt fails the step with its reason, and keeps the
   assert.equal(detail.run.status, "paused");
   assert.equal(step.status, "failed");
   assert.match(String(step.detail), /the agent exited \(code 1\): fake agent crashed/);
-  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "mode", "session", "prompt", "agent_message_chunk", "usage_update"]);
+  assert.deepEqual(transcript.map((l) => l.kind), ["agent", "model", "mode", "session", "prompt", "agent_message_chunk", "usage_update"]);
   assert.deepEqual(step.usage, { inputTokens: 0, outputTokens: 0, totalTokens: 0, cost: { amount: 0.02, currency: "USD" } });
 });
 

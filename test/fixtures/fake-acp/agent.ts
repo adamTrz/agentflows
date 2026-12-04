@@ -55,13 +55,13 @@ export const FAKE_MODES = { "approval-required": { option: "mode", value: "ask" 
 
 /**
  * Sessions offer a `mode` option (`auto`, `ask`) unless `modes` is false. `models` makes them offer a model option with
- * these values. Setting an option, and any command arguments after the scenario file, are logged as { <option>: value } and { args }.
+ * these values, and `options` adds select options by id with their values. Setting an option, and any command arguments after the scenario file, are logged as { <option>: value } and { args }.
  * `setConfig` makes setting an option misbehave: "no-options" applies it but answers {}, "ignore" keeps the old value.
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
  * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
  */
-export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[]; modes?: false; setConfig?: "no-options" | "ignore" };
+export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[]; options?: Record<string, string[]>; modes?: false; setConfig?: "no-options" | "ignore" };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
 type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
@@ -80,7 +80,7 @@ if (import.meta.main) {
   logPid(process.pid);
   if (scenario.log && process.argv.length > 3) appendFileSync(scenario.log, JSON.stringify({ args: process.argv.slice(3) }) + "\n");
   const select = (id: string, category: string, values: string[]) => ({ id, name: id, category, type: "select", currentValue: values[0], options: values.map((value) => ({ value, name: value })) });
-  const configOptions = [...(scenario.modes === false ? [] : [select("mode", "mode", ["auto", "ask"])]), ...(scenario.models ? [select("model", "model", scenario.models)] : [])];
+  const configOptions = [...(scenario.modes === false ? [] : [select("mode", "mode", ["auto", "ask"])]), ...(scenario.models ? [select("model", "model", scenario.models)] : []), ...Object.entries(scenario.options ?? {}).map(([id, values]) => select(id, id, values))];
   const saved = (): Saved => (scenario.state && existsSync(scenario.state) ? JSON.parse(readFileSync(scenario.state, "utf8")) : { sessions: {}, once: [] });
   const save = (change: (s: Saved) => void) => {
     if (!scenario.state) return;
