@@ -12,7 +12,7 @@
     },
     {
       "id": "ticket",
-      "description": "Optional spec: ticket text, a file path, or an Azure work item id. Empty: the PR description is the spec"
+      "description": "Optional spec: ticket text, a file path, or an issue or work item number or link. Empty: the PR description is the spec"
     },
     {
       "id": "base",
@@ -61,7 +61,7 @@
       "id": "spec",
       "kind": "agent",
       "name": "Spec review",
-      "prompt": "You are the Spec axis of a two-axis code review. READ ONLY: never edit files, commit, push, comment, or change anything on GitHub or Azure.\n\nThe spec: {{input.ticket}}\n(If that is a file path, read it. If it is a number, read it with `az boards work-item show --id <n> --output json`. If it is empty, the spec is the PR's title and description plus any work item they link; with no PR either, say there is no spec and only report what the change appears to intend.)\n\nThe change: if a PR link or number is given (\"{{input.pr}}\"), read it with `gh pr diff {{input.pr}}`. Otherwise it is `git diff {{input.base}}` plus untracked files from `git status --porcelain`.\n\nJudge the change ONLY against the spec: every acceptance criterion met, nothing missing, nothing extra beyond the ticket. Ignore code style; that is the other axis.\n\nList each acceptance criterion as met / not met / cannot tell, with file:line evidence. Then list scope creep. Rank within this axis only.",
+      "prompt": "You are the Spec axis of a two-axis code review. READ ONLY: never edit files, commit, push, comment, or change anything on GitHub or Azure.\n\nThe spec: {{input.ticket}}\nIf that is a file path, read it.\nIf it is a number (`12`, `#12` or `AB#12`; <n> below is the digits only), read `tickets` in `{{input.project}}/.agentflows/project.json` (that folder, not a flow worktree, which may lack the file):\n- kind `github`: a GitHub issue. Read it with `gh issue view <n> --repo <tickets.url>`, or `gh issue view <n>` when there is no url.\n- kind `azure`: an Azure Boards work item. Read it with `az boards work-item show --id <n> --output json`, adding `--org https://dev.azure.com/<org>` from `tickets.url` when there is one.\n- no file, or kind `none`: go by the `origin` remote of that folder. github.com (https or `git@github.com:`) reads like `github`; dev.azure.com, ssh.dev.azure.com or visualstudio.com reads like `azure`. Any other host, or no remote: do not guess; say the spec could not be read and only report what the change appears to intend.\nIf it is a link, read it with `gh` for github.com or `az` for dev.azure.com and visualstudio.com.\nIf it is empty, the spec is the PR's title and description plus any work item they link; with no PR either, say there is no spec and only report what the change appears to intend.\n\nThe change: if a PR link or number is given (\"{{input.pr}}\"), read it with `gh pr diff {{input.pr}}`. Otherwise it is `git diff {{input.base}}` plus untracked files from `git status --porcelain`.\n\nJudge the change ONLY against the spec: every acceptance criterion met, nothing missing, nothing extra beyond the ticket. Ignore code style; that is the other axis.\n\nList each acceptance criterion as met / not met / cannot tell, with file:line evidence. Then list scope creep. Rank within this axis only.",
       "exits": [
         {
           "id": "done",

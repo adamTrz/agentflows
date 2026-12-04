@@ -13,3 +13,29 @@ test("T3 compile output of every shipped flow matches its golden hash", () => {
   const golden: Record<string, string> = JSON.parse(readFileSync(join(root, "test/fixtures/t3-hashes.json"), "utf8"));
   assert.deepEqual(Object.fromEntries([...library.keys()].map((id) => [id, compileFlow(id, library).hash])), golden);
 });
+
+// Steps that take the ticket as given and work from what an earlier step read: the approved plan, the Spec reviewer's claims, the code check.
+const worksFromEarlierSteps = ["implement-chain/build", "implement-chain/pr-draft", "two-axis-review/check-spec", "verify-ticket/report"];
+
+test("every shipped step that gets a ticket either reads it from the project's tracker or works from an earlier step", () => {
+  const library = loadLibrary(join(root, "flows"));
+  const readers: string[] = [];
+  for (const flow of library.values())
+    for (const n of flow.nodes) {
+      if (n.kind !== "agent" || !/\{\{input\.(ticket|workItem)\}\}|gh issue view|az boards work-item/.test(n.prompt)) continue;
+      const id = `${flow.id}/${n.id}`;
+      if (worksFromEarlierSteps.includes(id)) continue;
+      readers.push(id);
+      const lines = n.prompt.split("\n");
+      const line = (start: string) => lines.find((l) => l.startsWith(start)) ?? "";
+      const github = line("- kind `github`:");
+      const azure = line("- kind `azure`:");
+      const fallback = line("- no file, or kind `none`:");
+      assert.match(n.prompt, /`\{\{input\.project\}\}\/\.agentflows\/project\.json`/, `${id} reads the main checkout's project file`);
+      assert.match(n.prompt, /`AB#12`; <(n|id)> below is the digits only/, `${id} says how to take the number`);
+      assert.ok(/`gh issue view <(n|id)> --repo <tickets\.url>`/.test(github) && !github.includes("az "), `${id}: github maps to gh`);
+      assert.ok(/`az boards work-item show --id <(n|id)>/.test(azure) && /--org .*tickets\.url/.test(azure) && !azure.includes("gh "), `${id}: azure maps to az`);
+      assert.ok(fallback.includes("`origin` remote") && fallback.includes("Any other host, or no remote: do not guess"), `${id}: the fallback never guesses`);
+    }
+  assert.deepEqual(readers.sort(), ["implement-chain/plan", "investigate-and-decide/investigate", "ticket-to-fix/triage", "two-axis-review/spec", "verify-ticket/verify"]);
+});

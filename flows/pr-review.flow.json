@@ -17,7 +17,7 @@
     },
     {
       "id": "ticket",
-      "description": "Optional spec: ticket text, a file path, or an Azure work item id. Empty: the PR description is the spec",
+      "description": "Optional spec: ticket text, a file path, or an issue or work item number or link. Empty: the PR description is the spec",
       "default": ""
     }
   ],
