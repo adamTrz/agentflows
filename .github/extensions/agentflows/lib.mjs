@@ -139,7 +139,7 @@ export function httpClient(base, fetchImpl = fetch) {
   const id = (s) => encodeURIComponent(s);
   return {
     listFlows: () => call("GET", "/api/flows"),
-    startRun: (flowId, input, { mode = "runner", agent, model } = {}) =>
+    startRun: (flowId, input, { mode, agent, model }) =>
       call("POST", `/api/flows/${id(flowId)}/runs`, { mode, input, ...(agent ? { agent } : {}), ...(model ? { model } : {}) }),
     getRun: (runId) => call("GET", `/api/runs/${id(runId)}`),
     answer: (runId, step, choice, reason) => call("POST", `/api/runs/${id(runId)}/answer`, { step, choice, reason }),

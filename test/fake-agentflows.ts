@@ -65,7 +65,6 @@ createServer(async (req, res) => {
       runs.set(runId, { status: "waiting", input: body.input, answered: null, source: "runner", agents: [body.agent ?? "claude"] });
       return send(200, { runId });
     }
-    if (body.mode !== undefined && body.mode !== "sim") return send(400, { error: `The stand-in serve has no mode ${JSON.stringify(body.mode)}.` });
     const runId = `sim-demo-${next++}`;
     runs.set(runId, { status: "waiting", input: body.input, answered: null, source: "sim", agents: ["sim"] });
     return send(200, { runId });
