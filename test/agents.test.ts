@@ -1,6 +1,6 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -245,6 +245,7 @@ test("two-axis-review runs with the agent config limited to claude: each agent s
   const project = join(dir, "project");
   mkdirSync(join(data, "flows"), { recursive: true });
   mkdirSync(project);
+  for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "base"]]) execFileSync("git", args, { cwd: project });
   const log = join(dir, "log.jsonl");
   const scenario = join(dir, "scenario.json");
   writeFileSync(scenario, JSON.stringify({ log, models: ["default", "opus", "haiku"], sessions: flow.sessions } satisfies Scenario));

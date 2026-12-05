@@ -16,6 +16,30 @@ process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "t3f-wt-"));
 const root = new URL("..", import.meta.url).pathname;
 const library = loadLibrary(join(root, "flows"));
 
+/** Puts a `gh` that answers with a canned PR and a logging `git` first on PATH; runners started meanwhile inherit both. */
+function fakeTools() {
+  const bin = mkdtempSync(join(tmpdir(), "t3f-bin-"));
+  const log = join(bin, "calls.log");
+  const git = execFileSync("sh", ["-c", "command -v git"]).toString().trim();
+  // PR 999 cannot be read; PR 77 has a 22,000 character diff.
+  const gh = [
+    `echo "gh $1 $2 $3" >> "${log}"`,
+    `case "$3" in *999*) echo "no such PR" >&2; exit 1 ;; esac`,
+    `[ "$2" = view ] && { echo "PR #5: PR-TITLE"; exit 0; }`,
+    `case "$3" in *77*) echo "diff --git a/big.js b/big.js BIG-START"; awk 'BEGIN { for (i = 0; i < 400; i++) printf "+// filler line %04d of a long diff, padded to fifty\\n", i }'; echo "BIG-END" ;;`,
+    `*) printf 'diff --git a/slugify.js b/slugify.js\\n+// PR-ONLY-LINE\\n' ;; esac`,
+  ];
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n${gh.join("\n")}\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "git"), `#!/bin/sh\necho "git $*" >> "${log}"\nexec "${git}" "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  return {
+    calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []),
+    clear: () => writeFileSync(log, ""),
+    restore: () => void (process.env.PATH = path),
+  };
+}
+
 /** Answers each question as it opens, in order. */
 function answerer(runsDir: string, runId: string, answers: { step: string; choice: string; reason?: string }[]) {
   const timer = setInterval(() => {
@@ -66,7 +90,7 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   assert.ok(!existsSync(join(worktree, ".agentflows/project.json")));
   for (const step of [detail.steps.find((s) => s.name === "plan"), child.steps.find((s) => s.name === "spec@1")])
     assert.ok(String(step?.detail).includes(`${sample}/.agentflows/project.json`), `${step?.name} reads the tracker from the main checkout`);
-  assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
+  assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["change", "standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
 });
 
 test("implement chain: a plan passed in by the calling flow is built without a second plan or approval", async () => {
@@ -124,15 +148,21 @@ test("a replay after a crash reuses journaled steps and keeps step names", async
   assert.equal((second.run.result as { ending: string }).ending, "focus-chosen");
 });
 
-test("the other flows run to an ending in the simulator, with a title that says what the run is about", async () => {
+test("the other flows run to an ending in the simulator, with a title that says what the run is about", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const repo = join(mkdtempSync(join(tmpdir(), "t3f-pr-")), "repo");
+  mkdirSync(repo);
+  const tools = fakeTools();
+  t.after(tools.restore);
   const cases: [string, Record<string, string>, { step: string; choice: string; reason?: string }[], string, string?][] = [
-    ["two-axis-review", { project: "/tmp", ticket: "TICKET-1" }, [], "clean"],
+    ["two-axis-review", { project: sample, ticket: "TICKET-1" }, [], "clean"],
     ["verify-ticket", { workItem: "4242", project: "/tmp" }, [], "reported"],
     ["morning-digest", {}, [{ step: "choose", choice: "review", reason: "#40" }], "focus-chosen"],
-    ["pr-review", { project: "/tmp/repo", pr: "https://ghe.example.com/o/r/pull/123" }, [], "clean", "PR review: PR #123 · repo"],
+    ["pr-review", { project: repo, pr: "https://ghe.example.com/o/r/pull/123" }, [], "clean", "PR review: PR #123 · repo"],
     ["ticket-to-fix", { project: "/tmp/repo", ticket: "4242", verify: "npm test" }, [{ step: "decide", choice: "drop" }], "dropped", "Ticket to fix: 4242 · repo"],
   ];
   for (const [id, input, answers, ending, title] of cases) {
+    tools.clear();
     const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
     const script = JSON.parse(readFileSync(join(root, `sims/${id}.sim.json`), "utf8"));
     for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
@@ -142,5 +172,75 @@ test("the other flows run to an ending in the simulator, with a title that says 
     assert.equal(detail.run.status, "completed", `${id}: ${detail.run.detail}`);
     assert.equal((detail.run.result as { ending: string }).ending, ending, id);
     if (title) assert.equal(detail.run.title, title);
+    if (id === "pr-review") assert.deepEqual(tools.calls().filter((c) => / diff/.test(c)), [`gh pr diff ${input.pr}`], "pr-review reads its PR, not the local diff");
   }
+});
+
+test("two-axis-review reads a given PR with gh and never the local diff, and every reviewing step gets the change it read (#81)", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  writeFileSync(join(sample, "slugify.js"), `${readFileSync(join(sample, "slugify.js"), "utf8")}// LOCAL-ONLY-LINE\n`);
+  const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
+  const tools = fakeTools();
+  t.after(tools.restore);
+  for (const [pr, seen, unseen, read] of [
+    ["https://github.com/o/r/pull/5", "PR-ONLY-LINE", "LOCAL-ONLY-LINE", ["gh pr view https://github.com/o/r/pull/5", "gh pr diff https://github.com/o/r/pull/5"]],
+    ["", "LOCAL-ONLY-LINE", "PR-ONLY-LINE", ["git --no-pager diff --no-ext-diff HEAD --", "git status --porcelain"]],
+  ] as const) {
+    tools.clear();
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+    const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr }, script, runsDir, "r");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.deepEqual(tools.calls(), read, `pr "${pr}": the change is read one way only`);
+    const change = (detail.steps.find((s) => s.name === "change")!.result as { output: string }).output;
+    assert.ok(change.includes(seen) && !change.includes(unseen), `pr "${pr}": ${change}`);
+    // A step's detail keeps the first 2,000 characters of its brief, which ends before an axis's incoming message.
+    for (const name of ["check-standards@0", "check-spec@1", "verify-findings"]) {
+      const brief = String(detail.steps.find((s) => s.name === name)?.detail);
+      assert.ok(brief.includes(seen) && !brief.includes(unseen), `pr "${pr}": ${name} gets the change that was read`);
+    }
+  }
+  const flow = library.get("two-axis-review")!;
+  assert.deepEqual(flow.start, ["change"]);
+  for (const axis of ["standards", "spec"]) assert.deepEqual(flow.edges.filter((e) => e.to === axis), [{ from: "change", exit: "pass", to: axis }]);
+});
+
+test("two-axis-review stops when the change cannot be read, and never hands a shell hostile input (#81)", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+  const tools = fakeTools();
+  t.after(tools.restore);
+  for (const [input, read] of [
+    [{ pr: "https://github.com/o/r/pull/999" }, ["gh pr view https://github.com/o/r/pull/999"]],
+    [{ pr: "x'; echo INJECTED > pwned.txt; '" }, []],
+    [{ pr: "--repo=evil/x" }, []],
+    [{ base: "--output=outfile.txt" }, []],
+    [{ base: "HEAD'; touch pwned.txt; '" }, ["git --no-pager diff --no-ext-diff HEAD'; touch pwned.txt; ' --"]],
+  ] as const) {
+    tools.clear();
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+    const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", ...input }, script, runsDir, "r");
+    assert.equal(detail.run.status, "stopped", JSON.stringify(input));
+    assert.deepEqual(detail.steps.map((s) => s.name), ["change"], JSON.stringify(input));
+    assert.deepEqual(tools.calls(), read, JSON.stringify(input));
+  }
+  assert.ok(!existsSync(join(sample, "pwned.txt")) && !existsSync(join(sample, "outfile.txt")));
+});
+
+test("two-axis-review marks a long change as cut and names the file that holds all of it (#81)", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
+  const tools = fakeTools();
+  t.after(tools.restore);
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr: "77" }, script, runsDir, "r");
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  const output = (detail.steps.find((s) => s.name === "change")!.result as { output: string }).output;
+  assert.ok(output.startsWith("PR #5: PR-TITLE") && output.includes("BIG-START") && !output.includes("BIG-END"), output.slice(0, 200));
+  const cut = /\[cut: the first 7000 of (\d+) characters; the whole change is in (\S+)\]\n$/.exec(output);
+  assert.ok(cut, output.slice(-300));
+  const whole = readFileSync(cut[2], "utf8");
+  assert.equal(whole.length, Number(cut[1]));
+  assert.ok(whole.includes("BIG-START") && whole.includes("BIG-END"));
 });

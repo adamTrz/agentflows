@@ -18,13 +18,18 @@ const runShell = (command, cwd) =>
     });
   });
 
+// `{{x|sh}}` renders x as one single-quoted shell word, for values a command must not run.
 const render = (template, ctx, message) =>
-  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (whole, path) => {
-    if (path === "message") return message;
-    const [root, a, b] = path.split(".");
-    if (root === "input") return ctx.input[a] ?? "";
-    if (root === "nodes") return ctx.nodes[a]?.[b ?? "message"] ?? "";
-    return whole;
+  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(\|\s*sh\s*)?\}\}/g, (whole, path, sh) => {
+    const value = (() => {
+      if (path === "message") return message;
+      const [root, a, b] = path.split(".");
+      if (root === "input") return ctx.input[a] ?? "";
+      if (root === "nodes") return ctx.nodes[a]?.[b ?? "message"] ?? "";
+      return undefined;
+    })();
+    if (value === undefined) return whole;
+    return sh ? `'${String(value).replace(/'/g, "'\\''")}'` : value;
   });
 
 const exitsOf = (flow, node) => {
