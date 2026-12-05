@@ -203,6 +203,7 @@ test("an agent that cannot start fails the step with the reason", async () => {
 test("two-axis-review runs on the fake ACP agent: every agent step journals usage and a transcript", async () => {
   const flow = shared.flows!["two-axis-review"];
   const agent = fakeAgent(flow.sessions);
+  for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "base"]]) execFileSync("git", args, { cwd: agent.dir });
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
   prepareRun(runsDir, "r1", () => compileFlow("two-axis-review", loadLibrary(join(root, "flows")), "runner"), workflowName("two-axis-review"), { project: agent.dir, ...flow.input });
   const detail = await runRunner(runsDir, "r1", agent.backend);
