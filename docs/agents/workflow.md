@@ -64,7 +64,7 @@ gh api graphql -F id=<thread id> -f query='mutation($id: ID!) { resolveReviewThr
 
 ### Orchestrator
 
-On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. The label doesn't merge the PR or prove it may be merged; see [Merging](#merging).
+On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Merging is a separate check: see [Merging](#merging).
 
 ## Merging
 
