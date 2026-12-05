@@ -3,7 +3,7 @@
 Every change reaches `main` through this pipeline, in order:
 
 1. **Tickets**: `/to-tickets` breaks the work into tickets and publishes them as GitHub issues with native blocking links. Done when every ticket is an issue and every blocking edge is linked.
-2. **Implement**: first claim each ticket with `gh issue edit <n> --add-assignee @me` (the **Claim** in [issue-tracker.md](issue-tracker.md#wayfinding-operations)), so two agents don't take the same one. Skip a ticket that already has an assignee or that an open PR already closes. Then `/implement` works the unblocked tickets. Done when they are committed to the branch and `npm run verify` passes.
+2. **Implement**: first claim each ticket with `gh issue edit <n> --add-assignee @me` (the **Claim** in [issue-tracker.md](issue-tracker.md#wayfinding-operations)), so two agents don't take the same one. Skip a ticket that already has an assignee or that an open PR already closes: `gh pr list --state open --json number,closingIssuesReferences --jq '.[] | select(any(.closingIssuesReferences[]; .number == <n>)) | .number'` prints that PR's number. Then `/implement` works the unblocked tickets. Done when they are committed to the branch and `npm run verify` passes.
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. After the `/pr` body, add `Closes #<n>` for each ticket the PR delivers, and `Stacked on #<n>` when it is stacked.
 5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`). PRs are squash merged, so the title becomes the commit subject on `main` that release-please reads; the `pr-title` CI job checks it.
@@ -21,9 +21,9 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 | `agent-needs-review` | A review round is requested, or the last run was skipped or didn't finish (its comment says why) | Wait for a requested round. After a run that didn't finish, answer any inline comments it posted, then remove and re-add the label. After a skip, see [Limits](#limits) |
 | `agent-reviewing` | The round is running | Wait |
 | `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
-| `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | Orchestrator checks the threads |
-| `agent-ready-to-merge` | Every thread is answered and resolved | Orchestrator or chief of staff checks and merges, as in [Merging](#merging) |
-| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Stop and tell the parent agent or Adam |
+| `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | The orchestrator (the agent that hands tickets to other agents, tracks their PRs and merges them; here, the Chief of staff thread) checks the threads |
+| `agent-ready-to-merge` | Every thread is answered and resolved | The orchestrator checks and merges, as in [Merging](#merging) |
+| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Stop and tell the orchestrator or Adam |
 
 ### Author agent
 
@@ -68,10 +68,10 @@ On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-
 
 ## Merging
 
-The orchestrator or chief of staff may merge a PR when all of these hold. The PR's author never merges its own PR.
+The orchestrator may merge a PR when all of these hold. The PR's author never merges its own PR.
 
 - It is not the release-please PR. Adam merges that one, and no agent does: merging it publishes to npm, which can't be undone.
-- An agent opened it.
+- An agent opened it: its commits carry a `Co-Authored-By:` trailer naming an AI model. Every PR here is opened as `adamTrz`, so the PR author can't tell. Check with `gh pr view <n> --json commits --jq '.commits[].messageBody | scan("(?im)^Co-Authored-By: .*$")'`. A PR with no such trailer is a human PR, and only Adam merges it.
 - A different agent reviewed it: the CI review, or for a PR that edits `agent-review.yml`, the local review in [Limits](#limits).
 - The author fixed or answered every review comment.
 
@@ -83,7 +83,7 @@ Agents share Adam's machine, so one agent's load slows or breaks every other age
 
 - No CPU stress or busy-loop tests.
 - If load is truly needed, cap it at half the CPU cores (`sysctl -n hw.ncpu` on macOS, `nproc` on Linux), wrap it in `timeout`, and `trap` cleanup so nothing keeps running after an exit or a kill.
-- One test run at a time on Adam's machine: this covers an agent's own `npm run verify` and test suites. Orchestrators sequence the tickets that run tests, so two agents don't run them at once. Agent steps inside a flow run aren't affected.
+- One test run at a time on Adam's machine: this covers an agent's own `npm run verify` and test suites, and flow runs whose steps run tests (such as `implement-chain`'s `verify`). The orchestrator sequences them, starting no such ticket or run while another is going.
 
 ## Flow runs and repo writes
 
@@ -96,4 +96,4 @@ Flows, meaning runs started by agentflows, write only to the playground repo; th
 
 ## When unsure
 
-Ask the parent agent, or the user when there is none, and wait for the answer. This covers scope and which tickets share a PR.
+Ask the orchestrator, or Adam when there is none, and wait for the answer. This covers scope and which tickets share a PR.
