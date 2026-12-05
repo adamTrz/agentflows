@@ -42,8 +42,16 @@ test("every shipped step that gets a ticket either reads it from the project's t
 
 // #81: cheap models skip a PR-or-local-diff choice in a prompt.
 test("no shipped step is told to choose between a PR and the local diff", () => {
-  for (const flow of loadLibrary(join(root, "flows")).values())
+  const library = loadLibrary(join(root, "flows"));
+  for (const flow of library.values())
     for (const n of flow.nodes)
       if (n.kind === "agent" && /git (--no-pager )?diff/.test(n.prompt))
         assert.doesNotMatch(n.prompt, /\{\{input\.pr\}\}|gh pr (diff|view)/, `${flow.id}/${n.id}`);
+  const review = library.get("two-axis-review")!;
+  for (const n of review.nodes) {
+    if (n.kind === "command") assert.doesNotMatch(n.command, /\{\{\s*input\.[a-z]+\s*\}\}/, `${n.id} passes inputs to the shell only as {{input.x|sh}}`);
+    if (n.kind !== "agent") continue;
+    assert.doesNotMatch(n.prompt, /gh pr|\{\{input\.pr\}\}|git (--no-pager )?(diff|status)/, `two-axis-review/${n.id} reads no change itself`);
+    if (["check-standards", "check-spec", "verify-findings"].includes(n.id)) assert.match(n.prompt, /\{\{nodes\.change\.message\}\}/, n.id);
+  }
 });
