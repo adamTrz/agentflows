@@ -9,7 +9,8 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
-import { KIND_HINT, KIND_LABEL } from "./nodes.tsx";
+import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
+import { KIND_LABEL } from "./nodes.tsx";
 
 const MODELS = [
   { label: "Flow default", value: "" },
@@ -26,6 +27,8 @@ type Props = {
   issues: Issue[];
   onChange: (flow: Flow) => void;
   onRenameNode: (from: string, to: string) => void;
+  /** T3's CLI is set; without it the hints don't name T3 (#76). */
+  t3Cli: boolean;
 };
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
@@ -71,7 +74,7 @@ function ExitsEditor({ exits, onChange, noun, withReason }: { exits: Exit[]; onC
   );
 }
 
-export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode }: Props) {
+export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli }: Props) {
   const update = (patch: Partial<FlowNode>) =>
     onChange({ ...flow, nodes: flow.nodes.map((n) => (n.id === selected!.id ? ({ ...n, ...patch } as FlowNode) : n)) });
 
@@ -120,12 +123,12 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
   return (
     <div className="inspector">
       <h2>
-        {KIND_LABEL[n.kind]} <span className="muted small">{KIND_HINT[n.kind]}</span>
+        {KIND_LABEL[n.kind]} <span className="muted small">{kindHint(n.kind, t3Cli)}</span>
       </h2>
       <Field label="Name">
         <input value={n.name} onChange={(e) => update({ name: e.target.value })} />
       </Field>
-      <Field label="Id" hint="Step name in T3; renaming rewires edges">
+      <Field label="Id" hint={idHint(t3Cli)}>
         <input className="mono" defaultValue={n.id} key={n.id} onBlur={(e) => e.target.value !== n.id && onRenameNode(n.id, e.target.value)} />
       </Field>
       {n.kind === "agent" && (
@@ -155,9 +158,9 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
               <option value="plan">Plan mode</option>
             </select>
           </Field>
-          <Field label="Continue thread of" hint="Reuse an agent node's thread (itself: keep context on loops)">
+          <Field label={`Continue ${threadWord(t3Cli)} of`} hint={`Reuse an agent node's ${threadWord(t3Cli)} (itself: keep context on loops)`}>
             <select value={n.continueThreadOf ?? ""} onChange={(e) => update({ continueThreadOf: e.target.value || undefined })}>
-              <option value="">New thread</option>
+              <option value="">New {threadWord(t3Cli)}</option>
               {flow.nodes
                 .filter((x) => x.kind === "agent")
                 .map((x) => (
@@ -193,7 +196,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           <Field label="Working folder">
             <input className="mono" value={n.cwd ?? ""} placeholder="flow project" onChange={(e) => update({ cwd: e.target.value || undefined })} />
           </Field>
-          <Field label="Timeout" hint='e.g. "10 minutes"; runner only (T3 stops at 30 minutes); ends in "fail"'>
+          <Field label="Timeout" hint={timeoutHint(t3Cli)}>
             <input value={n.timeout ?? ""} placeholder="30 minutes" onChange={(e) => update({ timeout: e.target.value || undefined })} />
           </Field>
         </>

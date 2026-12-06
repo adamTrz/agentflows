@@ -2,8 +2,8 @@
   "format": "agentflows/v1",
   "id": "live-smoke",
   "name": "Live smoke (no agents)",
-  "version": 3,
-  "description": "Tests the flow runner on T3 with commands only, no agents or tokens. For flow development.",
+  "version": 4,
+  "description": "Tests the flow runner with commands only, no agents or tokens. For flow development.",
   "inputs": [
     {
       "id": "project",

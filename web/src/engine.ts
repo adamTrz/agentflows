@@ -3,7 +3,7 @@ import type { RunSource, RunView } from "../../src/model/run.ts";
 import type { Usage } from "./api.ts";
 import { costLabel } from "./transcript.ts";
 
-type EngineSettings = { t3: boolean; t3Cli: boolean; agents: string[]; agentsError: string | null };
+export type EngineSettings = { t3: boolean; t3Cli: boolean; agents: string[]; agentsError: string | null };
 
 /** The engine a new run starts on (decision 3): T3 when its CLI is set and answers, else the runner, else Simulate when the agent config does not load. */
 export const defaultMode = (s: EngineSettings | null): RunSource => (s?.t3Cli && s.t3 ? "t3" : s?.agentsError ? "sim" : "runner");
