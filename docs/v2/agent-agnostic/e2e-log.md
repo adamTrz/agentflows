@@ -61,12 +61,12 @@ Before and after each run: `git for-each-ref` and `git worktree list` of this re
 
 ### Counts
 
-Release cells and the step 10 proofs (contract, the 6 flows, the implement chain, kill -9, cancel), superseded and variant rows not counted. The Claude cells hit by the fixture problem below count only their clean-fixture runs. A cell that was rerun counts its latest run, so these counts include the 2026-12-06 final rerun below. Before it, Claude was 6, 4 (2 #80, 2 #81), 0 and Copilot 8, 2 (#81), 0.
+Release cells and the step 10 proofs (contract, the 6 flows, the implement chain, kill -9, cancel), superseded and variant rows not counted. The Claude cells hit by the fixture problem below count only their clean-fixture runs. A cell that was rerun counts its latest run, so these counts include the 2026-12-06 final rerun and the #92 rerun below. Before the final rerun, Claude was 6, 4 (2 #80, 2 #81), 0 and Copilot 8, 2 (#81), 0; after it, both were 9, 1 (#92), 0.
 
 | Agent | Passed | Failed | Skipped |
 | --- | --- | --- | --- |
-| Claude only | 9 | 1 (#92) | 0 |
-| Copilot only | 9 | 1 (#92) | 0 |
+| Claude only | 10 | 0 | 0 |
+| Copilot only | 10 | 0 | 0 |
 | Browser checklist | 1 (3 rows skipped) | 0 | 0 |
 | Own project (2.3) | 0 | 0 | 1 |
 
@@ -130,9 +130,9 @@ Only the 6 cells that failed above, rerun on `main` at `ce07be2`, after #80 (PR 
 | 2026-12-06 | runner x Claude only x `investigate-and-decide`, ticket `#2` | claude, claude-agent-acp 0.113.0 | haiku | `run-investigate-and-decide-mxbnf2tl` | passed | "Planned". Read `#2` with `gh` from the playground, no `az`; root cause `duration.js:6`; decision log and plan written to the `out` folder outside the clone. 610k tokens, $0.0409. |
 | 2026-12-06 | runner x Claude only x `ticket-to-fix`, ticket `#1` | claude | haiku | `run-ticket-to-fix-mxboiu09` | passed | "Approved to ship". Read `#1` with `gh`, triage "fix", then the implement chain subflow on a playground worktree: build, verify, two review rounds, PR draft, approve. Clone: only `flows/c2-...` at `b126d8b`. 4.89M tokens, $0.1874. |
 | 2026-12-06 | runner x Claude only x `two-axis-review`, playground PR #5 | claude | haiku | `run-two-axis-review-mxboxoal` | passed | "Has findings". Standards: the narrating comment at `slugify.js:2` breaks AGENTS.md. Spec: repeated separators not collapsed (`/\s/g`). Both from the PR diff; no `git diff`. 1.79M tokens, $0.0714. |
-| 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude | haiku | `run-pr-review-mxbp0sm0` | failed (#92) | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-standards@0` also ran `git --no-pager diff --stat` on the clean clone (empty output). 1.98M tokens, $0.0740. |
+| 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude | haiku | `run-pr-review-mxbp0sm0` | failed (#92), superseded by `run-pr-review-mxbpw8gs` | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-standards@0` also ran `git --no-pager diff --stat` on the clean clone (empty output). 1.98M tokens, $0.0740. |
 | 2026-12-06 | runner x Copilot only x `two-axis-review`, playground PR #5 | copilot, Copilot CLI 1.0.121 | auto | `run-two-axis-review-mxbp3tpt` | passed | "Has findings". Standards: the narrating comment; Spec: repeated separators not collapsed. Both from the PR diff; no `git diff`. 453k tokens, cost n/a. |
-| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot | auto | `run-pr-review-mxbp6iv1` | failed (#92) | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-spec@1` and `check-standards@0` each ran `git --no-pager diff` on the clean clone (empty output). 458k tokens, cost n/a. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot | auto | `run-pr-review-mxbp6iv1` | failed (#92), superseded by `run-pr-review-mxbq57ls` | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-spec@1` and `check-standards@0` each ran `git --no-pager diff` on the clean clone (empty output). 458k tokens, cost n/a. |
 
 ### Counts for this rerun
 
@@ -147,3 +147,42 @@ The own-project cell (2.3) stays skipped: it needs packaging. The browser checkl
 
 - Claude only: $0.3737 over 4 runs (8 run folders counting subflow child runs).
 - Copilot only: 911k tokens over 2 runs (3 run folders), cost n/a.
+
+## 2026-12-06 #92 rerun
+
+The two `pr-review` cells that failed for #92, rerun on the branch of PR #96 and, for Copilot, once more on `main` at `29c7070` after it merged. PR #96 gives the `two-axis-review` checker steps the same rule as the axes: no git or gh command that shows a diff, a commit or the pull request. The setup is the same as the final rerun above: one run at a time, a fresh playground clone outside this checkout, a temp `AGENTFLOWS_HOME` and `AGENTFLOWS_WORKTREES`, `AZURE_CONFIG_DIR` set to an empty folder, `AZURE_DEVOPS_EXT_PAT` and `AGENTFLOWS_T3_CLI` unset, and `substitutions.json` mapping every flow model to `claude/haiku` or `copilot/auto`. Details of the branch runs are in the body of PR #96. The `main` run used the Node 22 `copilot` by absolute path through `agents.json` in its own temp `AGENTFLOWS_HOME`.
+
+### Checks
+
+- In every run, the `change` step exited 0 and its output starts with `PR #4: Add minutes to hours in parseDuration`, followed by the PR diff.
+- Every tool call in every step transcript was listed. No step on either agent ran `git diff` or `gh pr`.
+- No step in the two counting runs ran a git or gh command that shows a commit (`git log`, `git show`, `git blame`, `git rev-list`, `git cat-file`, `git reflog`), and none read a file under `.git/`. Their only shell calls were these. In `run-pr-review-mxbpw8gs`: `ls`, `find`, `cat`, `git status --short` and `gh issue view 2`. In `run-pr-review-mxbq57ls`: `git remote get-url origin` and `gh issue view 2`. Everything else was file reads and searches on the clone.
+- Writes: no `git push`, `commit`, `reset` or `checkout`, no `gh issue|pr` write, no `gh api` call, no file edit, and no `az` command.
+- Playground: `git ls-remote` was the same before the first run and after the last, and its events API shows nothing since the runs started. Each clone kept its refs, with a clean status and no new worktree. No agent process was left.
+
+### Results
+
+| Date | Cell | Agent, adapter | Model | Run id | Result | Note |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude, claude-agent-acp 0.113.0 | haiku | `run-pr-review-mxbpjfsd` | passed, superseded by `run-pr-review-mxbpw8gs` | "Clean", on `ebea506`. The prompt wording changed after review, so the cell was rerun on the final wording below. $0.0692. |
+| 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude, claude-agent-acp 0.113.0 | haiku | `run-pr-review-mxbpw8gs` | passed | "Clean", on `62c3cc7`, the final wording. No `git diff` or `gh pr` call; `check-spec@1` ran an inline `node -e` that copies the PR's `parseDuration` from the change and writes nothing. $0.0699. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbpmo2o` | passed, superseded by `run-pr-review-mxbq57ls` | "Clean", on `ebea506`, before the final wording; rerun on `main` below. File views and globs on the clone, plus one `gh issue view 2`. 487k tokens in, 14k out, cost n/a. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbq57ls` | passed | "Clean", on `main` at `29c7070` (the #96 final wording). The `change` step read PR #4. The only shell calls were `git remote get-url origin` and `gh issue view 2 --repo adamTrz/agentflows-playground`; the rest were file views, globs and searches on the clone. No `git diff`, no `gh pr`, no writes. 572k tokens in, 13k out, cost n/a. |
+
+### Counts
+
+With this rerun, every release cell of #28 is passed, or skipped with a reason:
+
+| Agent | Passed | Failed | Skipped |
+| --- | --- | --- | --- |
+| Claude only | 10 | 0 | 0 |
+| Copilot only | 10 | 0 | 0 |
+| Browser checklist | 1 (3 rows skipped) | 0 | 0 |
+| Own project (2.3) | 0 | 0 | 1 |
+
+The own-project cell stays skipped: it needs packaging, as section 2.3 of `testing.md` says.
+
+### Cost
+
+- Claude only: $0.1391 over 2 runs (4 run folders counting subflow child runs): $0.0692 for `run-pr-review-mxbpjfsd` and $0.0699 for `run-pr-review-mxbpw8gs`.
+- Copilot only: 1.09M tokens over 2 runs (4 run folders), cost n/a: 487k in and 14k out for `run-pr-review-mxbpmo2o`, 572k in and 13k out for `run-pr-review-mxbq57ls`.
