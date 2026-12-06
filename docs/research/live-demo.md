@@ -8,7 +8,7 @@ Sources: this repo at `main` (`9793bad`). Read only; nothing was built or run.
 
 ## 1. The `/api/*` calls `web/` makes
 
-The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSource` (`web/src/api.ts:61-65`) and two direct `/api/file` URLs (`web/src/outputs.ts:4`, `web/src/Inspector.tsx:397`, `:407-414`).
+The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSource` (`web/src/api.ts:61-65`). The one other client is `fileUrl` (`web/src/outputs.ts:4`), which builds `/api/file` URLs. `Inspector.tsx` uses it at 6 call sites: a bare `fetch` (`web/src/Inspector.tsx:397`), the markdown link rewrite (`:298`) and the `img`/`video`/`a` outputs (`:407-414`).
 
 | Call | Route | Server code | Demo |
 |---|---|---|---|
@@ -35,10 +35,10 @@ The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSourc
 
 ## 2. What runs in the browser and what is Node-only
 
-**Already browser-safe.** The web bundle imports these today:
-- `src/model/validate.ts`: `checkReadiness` is imported by `web/src/App.tsx:14`. It imports only `./flow.ts` (`src/model/validate.ts:1`).
-- `src/model/flow.ts` and `src/model/run.ts`: imported throughout `web/src`. `run.ts` imports only types (`src/model/run.ts:4`).
-- `src/server/run-source.ts`: imports only `../model/run.ts` (`:3`). `createRunSource` (`:51`) is the existing adapter seam, and its answer check (`:73-82`) can be reused as is.
+**Already browser-safe.**
+- `src/model/validate.ts`: in today's bundle; `checkReadiness` is imported by `web/src/App.tsx:14`. It imports only `./flow.ts` (`src/model/validate.ts:1`).
+- `src/model/flow.ts` and `src/model/run.ts`: in today's bundle, imported throughout `web/src`. `run.ts` imports only types (`src/model/run.ts:4`).
+- `src/server/run-source.ts`: **not** in today's bundle: its three `web/src` imports are `import type` (`web/src/api.ts:5`, `web/src/Inspector.tsx:10`, `web/src/transcript.ts:3`), so Vite erases them. Its only import is `../model/run.ts` (`:3`), so adding it pulls in nothing Node-only. The demo would be the first to bundle it. `createRunSource` (`:51`) is the existing adapter seam, and its answer check (`:73-82`) can be reused as is.
 - `effect` (the runner's only runtime dependency, `package.json`) runs in the browser.
 
 **The walker.** `src/runtime/interpreter.ts` is plain JS that uses only the globals `T3`, `Effect`, `Schema` and `Option` (`:1-8`). Two parts touch Node:
@@ -64,7 +64,7 @@ The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSourc
 
 ## 3. The seam
 
-**A build flag, `VITE_DEMO=1`, that swaps the `api` object and `watchRun` in `web/src/api.ts` for `web/src/demo/api.ts`.** Every server call in `web/` goes through that module (§1), so nothing else in the app changes. Use a Vite alias or `import.meta.env.VITE_DEMO ? demoApi : httpApi`, so the normal build doesn't ship the demo code.
+**A build flag, `VITE_DEMO=1`, that swaps the `api` object and `watchRun` in `web/src/api.ts` for `web/src/demo/api.ts`.** Every server call in `web/` goes through that module (§1) except `fileUrl`, so the only other change is a demo-aware `fileUrl` (`web/src/outputs.ts:4`) that yields nothing, plus hiding its outputs in `Inspector.tsx` (§4). Use a Vite alias or `import.meta.env.VITE_DEMO ? demoApi : httpApi`, so the normal build doesn't ship the demo code.
 
 What the fake API holds:
 
@@ -80,7 +80,7 @@ What the fake API holds:
   - `flow.worktree` short-circuited, because the `"worktree"` step is a `runShell` call (`src/runtime/interpreter.ts:228-243`)
 
   Two ways to build it:
-  - **(a) Recommended: a separate small demo host**, about 200-300 lines, that loads the interpreter text with Vite `?raw` and evaluates it with `new Function("T3","Effect","Schema","Option","runShell", ...)`. The compiled header (`compile.ts:124-128`) is `PREFIX`, `ORDER` and `FLOWS` built from the library. Doing that in the browser means taking the pure part of `compileFlow` out of its `fs` and `crypto` imports.
+  - **(a) Recommended: a separate small demo host**, about 200-300 lines, that loads the interpreter text with Vite `?raw` and evaluates it with `new Function("T3","Effect","Schema","Option","runShell", ...)`. The compiled header (`compile.ts:124-128`) is `PREFIX`, `ORDER` and `FLOWS` built from the library. Doing that in the browser means taking the pure part of `compileFlow` out of its `fs` and `crypto` imports. The `runShell` it binds is the demo host's own canned function; `src/runtime/runner-shell.js` is Node-only (`spawn`, process groups) and can't be reused.
   - **(b)** Change `host.ts` so the journal, answers, cancel and slots sit behind a storage interface that has a file version and a memory version. That gives one code path but touches the runner core that real-agent runs depend on. The demo needs none of resume, locks, slots, worktrees or permissions.
 
   With (a), add a test that runs each `sims/*.sim.json` through `simulate` (`src/sim/run.ts:61-76`) and through the demo host, and compares the step names, exits and endings. That catches drift between the two hosts.
@@ -92,7 +92,7 @@ Most of it falls out of the fake `settings`: `{ t3: false, t3Cli: false, agents:
 - **Real agents (runner mode):** the radio is disabled when `agentsError` is set (`web/src/hostText.ts:20`), and `defaultMode` then picks `"sim"` (`web/src/engine.ts:8`). The demo should hide the radio and the agent-config error (`web/src/App.tsx:886`) instead.
 - **Project folders:** the `ProjectPicker` (`web/src/App.tsx:100-153`, used at `:269` and `:753`) and the per-project Defaults dialog (`:155-218`) need a demo flag to hide them. Flows that template `{{input.project}}` need a fake path, because `agent()` refuses a step with no `project` (`src/runner/host.ts:329`).
 - **The "real commands" label** (`web/src/hostText.ts:21`) should read "commands are not run".
-- **Output links and transcripts:** hide `/api/file` links (`web/src/Inspector.tsx:397-414`) and the transcript tab (`:591-593`) for demo runs.
+- **Output links and transcripts:** hide everything built on `fileUrl` (6 call sites: `web/src/Inspector.tsx:298`, `:397`, `:407-414`) and the transcript tab (`:591-593`) for demo runs.
 - **Usage page:** hide it, or show it empty.
 - **Save target:** hide the project/personal choice (`web/src/layers.ts`). Everything saves to browser storage.
 
