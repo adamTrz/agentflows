@@ -79,7 +79,7 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
 3. Done (2026-12-03): `agentflows-studio@0.1.0` published by hand from `e4edd6d`, tagged `v0.1.0`. The trusted publisher needs the package to exist first (`npm help trust`).
 4. Done (2026-12-03): trusted publisher added (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`), and GitHub Actions may create pull requests. Run `npm trust` from an interactive terminal: with its output captured, npm cannot show the 2FA sign-in and fails with EOTP.
-5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the release PR to publish from CI. Only Adam merges it; agents merge feature PRs, which update it. PRs are squash merged and the PR title is the commit subject, so titles are conventional commits; the `pr-title` CI job checks it.
+5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the release PR to publish from CI. Who may merge which PR is in [agents/workflow.md](agents/workflow.md#merging). Commit and PR title rules are in [agents/workflow.md](agents/workflow.md) step 5.
 6. Smoke test on a clean machine: `npx agentflows-studio serve` and a sim run (`init` once it exists).
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
 

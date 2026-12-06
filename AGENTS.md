@@ -2,7 +2,7 @@
 
 Spec in [SPEC.md](SPEC.md), decisions in [DECISIONS.md](DECISIONS.md). Commands: `package.json` scripts and `node src/cli.ts --help`.
 
-- **Verify**: `npm run verify`. Typecheck also runs on pre-commit.
+- **Verify**: `npm run verify`. Typecheck also runs on pre-commit, but the hook skips it when `node_modules` is missing, as in a fresh worktree. Run `npm ci` to turn it on.
 - **Data folder**: `npm run serve` keeps its data in `.sandbox/home`; pass `--root .sandbox/home` to other CLI commands.
 - **Waiting on a run**: `node src/cli.ts wait <run>`.
 - **Replacing an installed flow**: `install` and `compile --out` guard open T3 runs only when `AGENTFLOWS_T3_CLI` is set (for `install`, in the server's environment).
@@ -24,4 +24,4 @@ Single-context: `CONTEXT.md`, `docs/adr/` and `DECISIONS.md` at the root. See `d
 
 ### Workflow
 
-Ticket-to-PR pipeline, PR scoping and stacking: read `docs/agents/workflow.md` before starting a ticket or opening a PR.
+Ticket-to-PR pipeline, ticket claims, merge and release-PR rules, machine safety, flow write limits, PR scoping and stacking: read `docs/agents/workflow.md` before starting a ticket or opening a PR.
