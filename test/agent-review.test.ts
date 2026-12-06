@@ -1,0 +1,139 @@
+// The shell helpers in .github/workflows/agent-review.yml that decide a review round's scope and outcome.
+// They live in the workflow's env (SCOPE_LIB, LABEL_LIB), so these tests pull them out of the YAML and run them.
+import "./git-isolation.ts";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+const workflow = readFileSync(new URL("../.github/workflows/agent-review.yml", import.meta.url), "utf8");
+
+/** The body of a `NAME: |` block under the job's env, unindented. */
+const envBlock = (name: string) => {
+  const lines = workflow.split("\n");
+  const start = lines.findIndex((line) => line === `      ${name}: |`);
+  assert.ok(start >= 0, `${name} not found in agent-review.yml`);
+  const body: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() !== "" && !line.startsWith("        ")) break;
+    body.push(line.slice(8));
+  }
+  return body.join("\n");
+};
+
+const bash = (cwd: string, script: string, env: Record<string, string> = {}) =>
+  spawnSync("bash", ["-c", script], { cwd, encoding: "utf8", env: { ...process.env, ...env } });
+
+const repo = () => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-review-"));
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (files: Record<string, string>) => {
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, path), text);
+    git("add", "-A");
+    git("commit", "-qm", "change");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const base = commit({ "README.md": "one\ntwo\nthree\n", "app.ts": "export const a = 1;\n" });
+  return { dir, git, commit, base };
+};
+
+const scope = (dir: string, call: string) => bash(dir, `${envBlock("SCOPE_LIB")}\n${call}`);
+
+test("docs_only is true when every changed file is markdown", () => {
+  const { dir, git, commit, base } = repo();
+  git("checkout", "-qb", "pr");
+  commit({ "README.md": "one\nTWO\nthree\n", "notes.md": "new\n" });
+  assert.equal(scope(dir, `docs_only ${base} HEAD`).status, 0);
+});
+
+test("docs_only is false when any changed file is not markdown", () => {
+  const { dir, git, commit, base } = repo();
+  git("checkout", "-qb", "pr");
+  commit({ "README.md": "one\nTWO\nthree\n", "app.ts": "export const a = 2;\n" });
+  assert.notEqual(scope(dir, `docs_only ${base} HEAD`).status, 0);
+});
+
+test("docs_only counts a code file renamed to markdown as code", () => {
+  const { dir, git, base } = repo();
+  git("checkout", "-qb", "pr");
+  git("mv", "app.ts", "app.md");
+  git("commit", "-qm", "rename");
+  assert.notEqual(scope(dir, `docs_only ${base} HEAD`).status, 0);
+});
+
+test("docs_only only looks at the PR's side of the base, not at main's later commits", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  commit({ "README.md": "one\nTWO\nthree\n" });
+  git("checkout", "-q", "main");
+  commit({ "app.ts": "export const a = 3;\n" });
+  git("checkout", "-q", "pr");
+  assert.equal(scope(dir, "docs_only main HEAD").status, 0);
+});
+
+test("review_from uses the base on round 1", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  commit({ "README.md": "x\n" });
+  assert.equal(scope(dir, `review_from origin/main "" HEAD`).stdout.trim(), "origin/main");
+});
+
+test("review_from uses the last reviewed SHA from round 2 on", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  const reviewed = commit({ "README.md": "x\n" });
+  commit({ "README.md": "y\n" });
+  assert.equal(scope(dir, `review_from main ${reviewed} HEAD`).stdout.trim(), reviewed);
+});
+
+test("review_from falls back to the base when a force-push dropped the last reviewed SHA", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  const reviewed = commit({ "README.md": "x\n" });
+  git("reset", "-q", "--hard", "main");
+  commit({ "README.md": "rewritten\n" });
+  assert.equal(scope(dir, `review_from main ${reviewed} HEAD`).stdout.trim(), "main");
+});
+
+test("changed_lines lists only the lines changed since the last reviewed SHA", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  const reviewed = commit({ "README.md": "one\nTWO\nthree\nfour\n", "app.ts": "export const a = 2;\n" });
+  commit({ "README.md": "one\nTWO\nTHREE\nfour\nfive\nsix\n" });
+  const result = scope(dir, `changed_lines ${reviewed} HEAD`);
+  assert.equal(result.status, 0, result.stderr);
+  // Line 2 and app.ts changed in round 1's commit, so they're out of scope now.
+  assert.deepEqual(result.stdout.trim().split("\n"), ["README.md:3-3", "README.md:5-6"]);
+});
+
+test("changed_lines leaves out pure deletions, which have no line on HEAD to comment on", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  const reviewed = commit({ "notes.md": "keep\ndrop\n" });
+  commit({ "notes.md": "keep\n" });
+  assert.equal(scope(dir, `changed_lines ${reviewed} HEAD`).stdout.trim(), "");
+});
+
+const outcome = (findings: number, round: number) => {
+  const result = bash(tmpdir(), `${envBlock("LABEL_LIB")}\noutcome_label ${findings} ${round}`, { MAX_ROUNDS: "3" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+
+test("a round with no blocking findings sets agent-reviewed, even with notes and on round 1", () => {
+  // Notes aren't passed in at all: the finish step hands outcome_label only the blocking count.
+  assert.equal(outcome(0, 1), "agent-reviewed");
+  assert.equal(outcome(0, 3), "agent-reviewed");
+});
+
+test("blocking findings set agent-changes-requested, or ready-for-human on the last round", () => {
+  assert.equal(outcome(1, 1), "agent-changes-requested");
+  assert.equal(outcome(2, 3), "ready-for-human");
+});
