@@ -832,6 +832,11 @@ test("a workspace the runner cannot use fails the step before any agent starts",
     assert.match(String(detail.steps.find((s) => s.name === "plan")?.detail), /could not create a worktree from no-such-ref/);
     assert.deepEqual(log, []);
     assert.deepEqual(readdirSync(worktrees), []);
+    const dash = await runLoop(buildLoop(repo, { workspace: { type: "worktree", baseRef: "--orphan=x" } }), repo, {});
+    assert.equal(dash.detail.run.status, "paused");
+    assert.match(String(dash.detail.steps.find((s) => s.name === "plan")?.detail), /could not create a worktree from --orphan=x: a base ref cannot start with -/);
+    assert.deepEqual(dash.log, []);
+    assert.deepEqual(readdirSync(worktrees), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

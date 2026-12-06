@@ -247,6 +247,7 @@ test("implement chain: a hostile base makes no worktree and runs nothing in the 
     ['HEAD"; touch pwned.txt; "', ["worktree"]],
     ["HEAD\ntouch pwned.txt", []],
     ["HEAD\rtouch pwned.txt", []],
+    ["HEAD\ttouch pwned.txt", []],
     ["--orphan=pwned", []],
     [" -b pwned", []],
     ["  ", []],
@@ -260,6 +261,28 @@ test("implement chain: a hostile base makes no worktree and runs nothing in the 
   assert.ok(!existsSync(join(sample, "pwned.txt")) && !existsSync(join(process.env.AGENTFLOWS_WORKTREES!, "pwned.txt")));
   assert.equal(worktrees(), before);
   assert.doesNotMatch(execFileSync("git", ["branch", "--list"], { cwd: sample }).toString(), /pwned/);
+});
+
+test("implement chain: an explicit base, slashed or relative, is where the worktree starts (#94)", async () => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: sample }).toString().trim();
+  git("tag", "release/v1");
+  git("commit", "-q", "--allow-empty", "-m", "after the tag");
+  const tagged = git("rev-parse", "release/v1");
+  assert.notEqual(git("rev-parse", "HEAD"), tagged);
+  const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 10;
+  for (const base of ["release/v1", "HEAD~1"]) {
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+    const stop = answerer(runsDir, "r", [{ step: "approve-plan", choice: "abandon" }]);
+    const detail = await simulate("implement-chain", library, { project: sample, ticket: "TICKET.md", base }, script, runsDir, "r");
+    stop();
+    assert.equal(detail.run.status, "completed", `${base}: ${detail.run.detail}`);
+    assert.deepEqual(detail.steps.map((s) => s.name).slice(0, 2), ["worktree", "has-plan"], base);
+    const worktree = (detail.steps.find((s) => s.name === "worktree")!.result as { output: string }).output.trim();
+    assert.ok(worktree.startsWith(process.env.AGENTFLOWS_WORKTREES!) && existsSync(join(worktree, "slugify.js")), worktree);
+    assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree }).toString().trim(), tagged, `${base}: the worktree starts at the base`);
+  }
 });
 
 test("two-axis-review marks a long change as cut and names the file that holds all of it (#81)", async (t) => {

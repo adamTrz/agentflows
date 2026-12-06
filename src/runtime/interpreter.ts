@@ -221,7 +221,8 @@ const makeBody = (flow, defs) =>
       // Starts from the fetched remote default branch so a stale checkout does not leak in; an explicit base wins.
       // .env is gitignored, so git does not carry it; without it a private registry install fails.
       // The base reaches the shell as one single-quoted word after `--`, so it never runs or reads as an option.
-      if (input.base && input.base !== "HEAD" && (/^\s*-/.test(input.base) || !input.base.trim() || /[\r\n]/.test(input.base)))
+      // This check only gives a clear stop; like two-axis-review, it refuses every control character.
+      if (input.base && input.base !== "HEAD" && (/^\s*-/.test(input.base) || !input.base.trim() || /[\x00-\x1f\x7f]/.test(input.base)))
         return yield* stop(`base is not a ref: ${JSON.stringify(input.base)}`);
       const base = input.base && input.base !== "HEAD" ? shQuote(input.base) : '"$(git fetch -q origin 2>/dev/null && git rev-parse -q --verify origin/HEAD >/dev/null && echo origin/HEAD || echo HEAD)"';
       const made = yield* step(

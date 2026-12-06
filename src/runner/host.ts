@@ -264,6 +264,8 @@ const safe = (part: string) => part.replace(/[^a-z0-9-]/gi, "_");
 
 /** A new worktree for one agent step, named like the walker's flow worktree so the sweep in cleanup.ts finds it. */
 export async function newWorktree(project: string, step: string, baseRef: string, fromOrigin: boolean, signal?: AbortSignal) {
+  // git would read a leading dash as an option; execFile means no shell, so this is not injection.
+  if (baseRef.startsWith("-")) throw new Error("a base ref cannot start with -");
   const root = worktreesRoot();
   mkdirSync(root, { recursive: true });
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
@@ -277,7 +279,7 @@ export async function newWorktree(project: string, step: string, baseRef: string
     signal?.throwIfAborted();
     if (fetched && (await git(project, ["rev-parse", "-q", "--verify", `origin/${branch}^{commit}`]).then(() => true, () => false))) base = `origin/${branch}`;
   }
-  await git(project, ["worktree", "add", "-q", "-b", `flows/${basename(dir)}`, dir, base], { signal });
+  await git(project, ["worktree", "add", "-q", "-b", `flows/${basename(dir)}`, "--", dir, base], { signal });
   // Gitignored, so git does not carry it.
   for (const f of [".env", ".env.local"]) if (existsSync(join(project, f))) copyFileSync(join(project, f), join(dir, f));
   return dir;
