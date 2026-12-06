@@ -7,5 +7,6 @@ dist/
 .serve.pid
 .runs-serve.log
 web/dist/
+web/.dist-building-*/
 .settings.json
 research/t3home/

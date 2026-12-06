@@ -2,8 +2,8 @@
 // naming every source file it bundled and their hash; `serve` checks the stamp on start and rebuilds when it
 // no longer matches. The npm package ships no web/src and a dist built from it, so it skips the check.
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 export const STAMP_FILE = ".source-stamp.json";
@@ -77,31 +77,47 @@ const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fresh" }>):
   }
 };
 
-/** `vite build web`, run with this Node so it works without npm on PATH (as when the Copilot app starts serve). */
-const viteBuild = (root: string): void => {
+/** Longer than any vite build of this page; a hung one is killed and serve keeps the page it has. */
+export const BUILD_TIMEOUT_MS = 120_000;
+
+/**
+ * `vite build web`, run with this Node so it works without npm on PATH (as when the Copilot app starts serve).
+ * It builds into a folder beside web/dist and swaps it in when done, so a build that fails or is killed
+ * leaves the old web/dist in place rather than an emptied one.
+ */
+const viteBuild = async (root: string): Promise<void> => {
   const vite = join(root, "node_modules", "vite", "bin", "vite.js");
   if (!existsSync(vite)) throw new Error("vite is not installed; run npm ci");
-  try {
-    execFileSync(process.execPath, [vite, "build", "web"], { cwd: root, stdio: ["ignore", 2, 2] });
-  } catch {
-    throw new Error("the vite build failed; its output is above");
+  const out = join(root, "web", `.dist-building-${process.pid}`);
+  const code = await new Promise<number | null>((done) =>
+    spawn(process.execPath, [vite, "build", "web", "--outDir", out, "--emptyOutDir"], { cwd: root, stdio: ["ignore", 2, 2], timeout: BUILD_TIMEOUT_MS })
+      .on("error", () => done(null))
+      .on("close", done),
+  );
+  if (code !== 0) {
+    rmSync(out, { recursive: true, force: true });
+    throw new Error(`the vite build failed or took over ${BUILD_TIMEOUT_MS / 1000}s; its output is above`);
   }
+  const dist = join(root, "web", "dist");
+  rmSync(dist, { recursive: true, force: true });
+  renameSync(out, dist);
 };
 
 /**
  * On a source checkout, rebuild web/dist when it doesn't match the source, and warn loudly when that fails,
- * so serve never quietly sends a page built for another server. Returns the state it leaves web/dist in.
+ * so serve never quietly sends a page built for another server. Never rejects; resolves to the state it
+ * leaves web/dist in. Serve calls it once it listens, so the build never holds up its start.
  */
-export const ensureWebBuild = (
+export const ensureWebBuild = async (
   root: string,
-  { build = viteBuild, warn = (m: string) => console.error(m) }: { build?: (root: string) => void; warn?: (m: string) => void } = {},
-): WebBuildState => {
+  { build = viteBuild, warn = (m: string) => console.error(m) }: { build?: (root: string) => Promise<void> | void; warn?: (m: string) => void } = {},
+): Promise<WebBuildState> => {
   const before = webBuildState(root);
   if (before.kind === "packaged" || before.kind === "fresh") return before;
   warn(`agentflows: ${staleReason(before)}; rebuilding it with vite…`);
   let error = "";
   try {
-    build(root);
+    await build(root);
   } catch (e) {
     error = (e as Error).message;
   }

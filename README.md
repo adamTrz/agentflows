@@ -125,7 +125,7 @@ scripts/serve-isolated.sh                     # same, wired to the isolated T3 b
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
-In a checkout, `serve` rebuilds `web/dist` on start when it no longer matches the source, such as after a pull, and warns loudly if that rebuild fails.
+In a checkout, `serve` rebuilds `web/dist` once it is listening when the build no longer matches the source, such as after a pull, and warns loudly if that rebuild fails. Pages show "Rebuilding" until it ends; `AGENTFLOWS_NO_WEB_BUILD=1` turns the rebuild off.
 
 ## Releases
 
