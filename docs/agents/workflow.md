@@ -6,7 +6,7 @@ Every change reaches `main` through this pipeline, in order:
 2. **Implement**: first claim each ticket with `gh issue edit <n> --add-assignee @me` (the **Claim** in [issue-tracker.md](issue-tracker.md#wayfinding-operations)), so two agents don't take the same one. Skip a ticket that already has an assignee or that an open PR already closes: `gh pr list --state open --json number,closingIssuesReferences --jq '.[] | select(any(.closingIssuesReferences[]; .number == <n>)) | .number'` prints that PR's number. Then `/implement` works the unblocked tickets. Done when they are committed to the branch and `npm run verify` passes.
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. After the `/pr` body, add `Closes #<n>` for each ticket the PR delivers, and `Stacked on #<n>` when it is stacked.
-5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`); the `pr-title` CI job checks it. PRs land with merge commits, and release-please reads every commit merged into `main`, so each commit message must be a conventional commit too. An agent's commits each end with a `Co-Authored-By:` trailer naming its model, which [Merging](#merging) reads.
+5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`); PRs are squash merged, so the PR title becomes the one commit subject on `main` that release-please reads; the `pr-title` CI job checks it. End each agent commit with a `Co-Authored-By:` trailer naming the model; [Merging](#merging) reads it.
 6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`, or, for a PR the CI review can't run on, when the local review in [Limits](#limits) is answered.
 7. **Merge**: see [Merging](#merging) for who merges and when.
 
@@ -68,18 +68,18 @@ On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-
 
 ## Merging
 
-The orchestrator may merge a PR when all of these hold. The PR's author never merges its own PR. With no second agent to review it, these don't hold: leave the PR for Adam.
+The orchestrator may merge a PR when all of these hold. The PR's author never merges its own PR. If the agent that opened the PR is also the only orchestrator, nobody may merge it: leave it for Adam.
 
 - It is not the release-please PR. Adam merges that one, and no agent does: merging it publishes to npm, which can't be undone.
 - An agent opened it. Every PR here is opened as `adamTrz`, so the PR author can't tell; either signal counts:
   - a commit carries a `Co-Authored-By:` trailer naming a model: `gh pr view <n> --json commits --jq '[.commits[].messageBody | scan("(?im)^Co-Authored-By: .*(Claude|Copilot|GPT|noreply@anthropic\\.com)")] | length'` prints more than 0;
-  - the PR body ends with the `🤖 Generated with` footer: `gh pr view <n> --json body --jq '.body | test("🤖 Generated with")'` prints `true`.
+  - the PR body contains the `🤖 Generated with` footer: `gh pr view <n> --json body --jq '.body | test("🤖 Generated with")'` prints `true`.
 
   Neither signal: don't merge it as an agent PR; comment why and leave it for Adam.
 - A different agent reviewed it: the CI review, or for a PR that edits `agent-review.yml`, the local review in [Limits](#limits).
 - The author fixed or answered every review comment.
 
-Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. Before merging, check each condition yourself: the PR's author, the review that ran, and every thread with the thread query in [Agent review](#agent-review). Then merge: `gh pr merge <n> --merge`.
+Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. Before merging, check each condition yourself: the PR's author, the review that ran, and every thread with the thread query in [Agent review](#agent-review). Then squash merge: `gh pr merge <n> --squash`.
 
 ## Machine safety
 
