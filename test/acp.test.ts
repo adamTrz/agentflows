@@ -832,6 +832,22 @@ test("a workspace the runner cannot use fails the step before any agent starts",
     assert.match(String(detail.steps.find((s) => s.name === "plan")?.detail), /could not create a worktree from no-such-ref/);
     assert.deepEqual(log, []);
     assert.deepEqual(readdirSync(worktrees), []);
+    const dash = await runLoop(buildLoop(repo, { workspace: { type: "worktree", baseRef: "--orphan=x" } }), repo, {});
+    assert.equal(dash.detail.run.status, "paused");
+    assert.match(String(dash.detail.steps.find((s) => s.name === "plan")?.detail), /could not create a worktree from --orphan=x: a base ref cannot start with -/);
+    assert.deepEqual(dash.log, []);
+    assert.deepEqual(readdirSync(worktrees), []);
+    // With an origin to fetch from, `fetch origin --upload-pack=<cmd>` would run the command.
+    execFileSync("git", ["clone", "-q", "--bare", repo, join(dir, "origin.git")]);
+    execFileSync("git", ["-C", repo, "remote", "add", "origin", join(dir, "origin.git")]);
+    const pwned = join(dir, "PWNED");
+    const baseRef = `origin/--upload-pack=touch ${pwned};`;
+    const pack = await runLoop(buildLoop(repo, { workspace: { type: "worktree", baseRef, startFromOrigin: true } }), repo, {});
+    assert.equal(pack.detail.run.status, "paused");
+    assert.match(String(pack.detail.steps.find((s) => s.name === "plan")?.detail), /a base ref cannot start with -/);
+    assert.ok(!existsSync(pwned), "the upload-pack command never ran");
+    assert.deepEqual(pack.log, []);
+    assert.deepEqual(readdirSync(worktrees), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

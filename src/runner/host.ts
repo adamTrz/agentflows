@@ -264,6 +264,8 @@ const safe = (part: string) => part.replace(/[^a-z0-9-]/gi, "_");
 
 /** A new worktree for one agent step, named like the walker's flow worktree so the sweep in cleanup.ts finds it. */
 export async function newWorktree(project: string, step: string, baseRef: string, fromOrigin: boolean, signal?: AbortSignal) {
+  // git would read a leading dash as an option (`--upload-pack=<cmd>` runs a command), with or without the origin/ prefix.
+  if (/^(origin\/)?-/.test(baseRef)) throw new Error("a base ref cannot start with -");
   const root = worktreesRoot();
   mkdirSync(root, { recursive: true });
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
@@ -273,11 +275,11 @@ export async function newWorktree(project: string, step: string, baseRef: string
   if (fromOrigin) {
     // A branch starts from its fetched remote copy. Offline, or for a tag or commit, the ref is taken as the repo has it.
     const branch = baseRef.replace(/^origin\//, "");
-    const fetched = await git(project, ["fetch", "-q", "origin", branch], { signal, timeout: FETCH_LIMIT_MS }).then(() => true, () => false);
+    const fetched = await git(project, ["fetch", "-q", "origin", "--", branch], { signal, timeout: FETCH_LIMIT_MS }).then(() => true, () => false);
     signal?.throwIfAborted();
     if (fetched && (await git(project, ["rev-parse", "-q", "--verify", `origin/${branch}^{commit}`]).then(() => true, () => false))) base = `origin/${branch}`;
   }
-  await git(project, ["worktree", "add", "-q", "-b", `flows/${basename(dir)}`, dir, base], { signal });
+  await git(project, ["worktree", "add", "-q", "-b", `flows/${basename(dir)}`, "--", dir, base], { signal });
   // Gitignored, so git does not carry it.
   for (const f of [".env", ".env.local"]) if (existsSync(join(project, f))) copyFileSync(join(project, f), join(dir, f));
   return dir;
