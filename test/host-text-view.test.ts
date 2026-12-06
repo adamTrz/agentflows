@@ -46,3 +46,9 @@ test("without T3 no hint, thread word or usage note names T3; with it they keep 
   assert.match(timeoutHint(true), /T3 stops at 30 minutes/);
   assert.match(usageNotes(true).about, /^T3 runs and runs on the Flows runner/);
 });
+
+test("both usage notes make the same claims about how the numbers are counted", () => {
+  const shared = ["subflows counted in the run that started them.", "every agent reports tokens and only Claude reports cost (the others show n/a); context size is not read yet.", "Tokens in counts every request of a turn, cached ones included."];
+  for (const claim of shared) for (const t3Cli of [true, false]) assert.ok(usageNotes(t3Cli).about.toLowerCase().includes(claim.toLowerCase()), `${t3Cli ? "T3" : "no-T3"} note lacks: ${claim}`);
+  assert.ok(usageNotes(true).empty.endsWith("runs on the Flows runner with real agents.") && usageNotes(false).empty.endsWith("runs on the Flows runner with real agents."));
+});

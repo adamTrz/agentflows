@@ -60,7 +60,7 @@ export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, N
 export function toReactFlow(
   flow: Flow,
   library: Map<string, Flow>,
-  opts: { issuesByNode?: Map<string, number>; detail?: RunView; selected?: string | null; t3Cli?: boolean },
+  opts: { issuesByNode?: Map<string, number>; detail?: RunView; selected?: string | null; t3Cli: boolean },
 ): { nodes: RFNode[]; edges: RFEdge[] } {
   const runs = nodeRuns(flow, opts.detail);
   const taken = new Set<string>();
@@ -89,7 +89,7 @@ export function toReactFlow(
         issueCount: opts.issuesByNode?.get(node.id) ?? 0,
         takenExits: taken,
         model: modelOf(flow, node),
-        t3Cli: !!opts.t3Cli,
+        t3Cli: opts.t3Cli,
       } satisfies FlowNodeData,
     })),
   ];

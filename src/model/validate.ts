@@ -165,7 +165,7 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
           if (!other || other.kind !== "agent")
             add("invalid_thread_source", `${at}.continueThreadOf`, `"${node.continueThreadOf}" is not an agent node.`);
           else if (node.model || node.interactionMode || node.workspace || node.runtimeMode)
-            add("thread_options_conflict", at, "A node that continues a thread keeps that thread's model, mode and workspace; remove them.");
+            add("thread_options_conflict", at, "A node that continues another agent node's conversation keeps that node's model, mode and workspace; remove them.");
         }
         break;
       case "human":

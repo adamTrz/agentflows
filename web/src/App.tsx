@@ -970,7 +970,7 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
   useEffect(() => {
     if (flow && flow.nodes.some((n) => !n.position)) autoLayout(flow, library).then(setLaidOut);
   }, [flow]);
-  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : { nodes, edges }), [laidOut, nodes, edges]);
+  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : { nodes, edges }), [laidOut, nodes, edges, t3Cli]);
   const runs = useMemo(() => (flow ? nodeRuns(flow, detail) : new Map()), [flow, detail]);
   const active = [...runs].find(([, r]) => r.status === "waiting")?.[0] ?? [...runs].find(([, r]) => r.status === "running")?.[0];
   const focus = (view: { fitView: typeof rf.fitView }) =>
