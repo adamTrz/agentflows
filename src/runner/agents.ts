@@ -21,7 +21,7 @@ export type AgentEntry = {
   /** A command flag that picks the model, for an agent whose sessions offer no model option. */
   modelArg?: string;
   cancelGrace?: number;
-  /** The agent's own setting per runtime mode; `approval-required` needs one that makes the agent ask before it acts. */
+  /** The agent's own setting per runtime mode, set at session start; `approval-required` needs one that makes the agent ask before it acts. */
   modes?: Record<string, ModeSetting>;
   /** Folders the agent loads skills from: `~/` is the user's home, a relative one is in the step's project folder. */
   skills?: string[];
@@ -377,7 +377,7 @@ export const unusedSubstitutions = (library: Map<string, Flow>, subs: Substituti
 /**
  * Runner readiness, the counterpart of T3's checkModels (src/model/models.ts): each step the run would start, subflows
  * included, against what detection found for the agent it resolves to (through `pick` and the substitutions as `start`
- * does), and each approval-required step against the asking mode that agent offers. `runtimeMode` is the per-user default.
+ * does), and each step's runtime mode against the mode setting that agent offers (approval-required needs one). `runtimeMode` is the per-user default.
  * A step whose agent is missing or cannot run here, or whose model it does not offer, is a warning that names the
  * substitution to add (decision 6); with `--agent`, or once a substitution maps it, the same problem is an error.
  * A path in a subflow is prefixed with its flow id.
@@ -455,12 +455,13 @@ export function checkRunner(
       push(warnings, { code: "model_unlisted", path, message: `${id} lists no models over ACP and takes its model through ${config[id].modelArg}, so "${model}" was not checked.` });
     else if (model !== undefined && !found.models)
       push(errors, { code: "no_model_option", path, message: `${id} offers no model option, so "${model}" cannot be set. Give ${id} a modelArg in agents.json.` });
-    if ((node.runtimeMode ?? runtimeMode) !== "approval-required") continue;
+    const mode = node.runtimeMode ?? runtimeMode;
     const modePath = at(node.runtimeMode ? `nodes[${i}].runtimeMode` : `nodes[${i}]`);
-    const asking = config[id].modes?.["approval-required"];
-    if (!asking) push(errors, { code: "no_asking_mode", path: modePath, message: `${id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced.` });
-    else if (!found.options?.find((o) => o.id === asking.option)?.values.includes(asking.value))
-      push(errors, { code: "asking_mode_unoffered", path: modePath, message: `${id} does not offer ${asking.option}=${asking.value}, so approval-required cannot be enforced.` });
+    const wanted = config[id].modes?.[mode];
+    if (!wanted && mode === "approval-required")
+      push(errors, { code: "no_asking_mode", path: modePath, message: `${id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced.` });
+    else if (wanted && !found.options?.find((o) => o.id === wanted.option)?.values.includes(wanted.value))
+      push(errors, { code: mode === "approval-required" ? "asking_mode_unoffered" : "mode_unoffered", path: modePath, message: `${id} does not offer ${wanted.option}=${wanted.value}, so ${mode} cannot be enforced.` });
   }
   return { errors, warnings };
 }
