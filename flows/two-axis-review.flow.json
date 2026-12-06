@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "two-axis-review",
   "name": "Two-axis code review",
-  "version": 2,
+  "version": 3,
   "description": "Reviews a change on standards and spec: the PR given in `pr`, read with gh, or else the local diff against `base`. Also runs inside PR review and the implement chain.",
   "inputs": [
     {
@@ -80,7 +80,7 @@
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5"
       },
-      "prompt": "Below are claims from the Standards reviewer of a change in this repo. READ ONLY.\n\nThe change (the command that read it, then its output; if it ends with a `[cut: ...]` line, read the whole change from the file that line names):\n\n{{nodes.change.message}}\n\nThis checkout may not hold the change, for example when it is a pull request: take the changed lines from the change above and the code around them from this checkout.\n\nFor every claim, open the cited file and line and the cited rule, and mark it CONFIRMED (quote the code and the rule), WRONG (say why), or UNVERIFIABLE. Drop nothing silently. Do not add new findings and do not judge the ticket; keep to the Standards axis.\n\nReturn the checked list, confirmed findings first, in the reviewer's own severity order.",
+      "prompt": "Below are claims from the Standards reviewer of a change in this repo. READ ONLY.\n\nThe change (the command that read it, then its output; if it ends with a `[cut: ...]` line, read the whole change from the file that line names):\n\n{{nodes.change.message}}\n\nDo not read the change any other way; only open the untracked files it lists (`??` lines) and the code around the changed lines. This checkout may not hold the change, for example when it is a pull request: take the changed lines from the change above, never from this checkout, and only the code around them from this checkout.\n\nFor every claim, open the cited file and line and the cited rule, and mark it CONFIRMED (quote the code and the rule), WRONG (say why), or UNVERIFIABLE. Drop nothing silently. Do not add new findings and do not judge the ticket; keep to the Standards axis.\n\nReturn the checked list, confirmed findings first, in the reviewer's own severity order.",
       "exits": [
         {
           "id": "done",
@@ -100,7 +100,7 @@
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5"
       },
-      "prompt": "Below are claims from the Spec reviewer of a change in this repo, judged against: {{input.ticket}} (when that is empty, the PR description is the spec). READ ONLY.\n\nThe change (the command that read it, then its output; if it ends with a `[cut: ...]` line, read the whole change from the file that line names):\n\n{{nodes.change.message}}\n\nThis checkout may not hold the change, for example when it is a pull request: take the changed lines from the change above and the code around them from this checkout.\n\nFor every claim, open the cited code and the acceptance criterion, and mark it CONFIRMED (with evidence), WRONG (say why), or UNVERIFIABLE. Do not add style findings; keep to the Spec axis.\n\nReturn the checked list in the reviewer's own order.",
+      "prompt": "Below are claims from the Spec reviewer of a change in this repo, judged against: {{input.ticket}} (when that is empty, the PR description is the spec). READ ONLY.\n\nThe change (the command that read it, then its output; if it ends with a `[cut: ...]` line, read the whole change from the file that line names):\n\n{{nodes.change.message}}\n\nDo not read the change any other way; only open the untracked files it lists (`??` lines) and the code around the changed lines. This checkout may not hold the change, for example when it is a pull request: take the changed lines from the change above, never from this checkout, and only the code around them from this checkout.\n\nFor every claim, open the cited code and the acceptance criterion, and mark it CONFIRMED (with evidence), WRONG (say why), or UNVERIFIABLE. Do not add style findings; keep to the Spec axis.\n\nReturn the checked list in the reviewer's own order.",
       "exits": [
         {
           "id": "done",
@@ -149,7 +149,7 @@
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5"
       },
-      "prompt": "Below is the merged two-axis review of a change in this repo. READ ONLY: never edit files, commit, push, comment, or change anything on GitHub or Azure.\n\nThe change (the command that read it, then its output; if it ends with a `[cut: ...]` line, read the whole change from the file that line names):\n\n{{nodes.change.message}}\n\nThis checkout may not hold the change, for example when it is a pull request: take the changed lines from the change above and the code around them from this checkout.\n\nBefore it is presented, verify every finding from both axes against the actual code, not just the diff:\n- Read the referenced file and lines and the surrounding code, callers, and related tests.\n- Check that the cited standard really exists and says what the finding claims.\n- Mark each finding CONFIRMED, PLAUSIBLE (needs runtime or context to confirm), or REJECTED (false positive, with a one-line reason).\n\nThen write the final report: \"Standards\" then \"Spec\", each axis in its own order, never reranked or merged across axes. Give each finding its mark and evidence. End with a line per axis: confirmed, plausible and rejected counts. No em-dashes or en-dashes.\n\nChoose exit `clean` when neither axis has a CONFIRMED blocker or should-fix finding, otherwise `findings`.",
+      "prompt": "Below is the merged two-axis review of a change in this repo. READ ONLY: never edit files, commit, push, comment, or change anything on GitHub or Azure.\n\nThe change (the command that read it, then its output; if it ends with a `[cut: ...]` line, read the whole change from the file that line names):\n\n{{nodes.change.message}}\n\nDo not read the change any other way; only open the untracked files it lists (`??` lines) and the code around the changed lines. This checkout may not hold the change, for example when it is a pull request: take the changed lines from the change above, never from this checkout, and only the code around them from this checkout.\n\nBefore it is presented, verify every finding from both axes against the actual code around the changed lines:\n- Read the referenced file and lines in this checkout and the surrounding code, callers, and related tests.\n- Check that the cited standard really exists and says what the finding claims.\n- Mark each finding CONFIRMED, PLAUSIBLE (needs runtime or context to confirm), or REJECTED (false positive, with a one-line reason).\n\nThen write the final report: \"Standards\" then \"Spec\", each axis in its own order, never reranked or merged across axes. Give each finding its mark and evidence. End with a line per axis: confirmed, plausible and rejected counts. No em-dashes or en-dashes.\n\nChoose exit `clean` when neither axis has a CONFIRMED blocker or should-fix finding, otherwise `findings`.",
       "exits": [
         {
           "id": "clean",

@@ -55,3 +55,16 @@ test("no shipped step is told to choose between a PR and the local diff", () => 
     if (["check-standards", "check-spec", "verify-findings"].includes(n.id)) assert.match(n.prompt, /\{\{nodes\.change\.message\}\}/, n.id);
   }
 });
+
+// #92: a checker without this rule ran `git diff` on a clean clone of the PR.
+test("every shipped step that gets the read change is told not to read it any other way", () => {
+  const rule = "Do not read the change any other way; only open the untracked files it lists (`??` lines) and the code around the changed lines.";
+  const given: string[] = [];
+  for (const flow of loadLibrary(join(root, "flows")).values())
+    for (const n of flow.nodes) {
+      if (n.kind !== "agent" || !n.prompt.includes("{{nodes.change.message}}")) continue;
+      given.push(`${flow.id}/${n.id}`);
+      assert.ok(n.prompt.includes(rule), `${flow.id}/${n.id} carries the rule`);
+    }
+  assert.deepEqual(given.sort(), ["two-axis-review/check-spec", "two-axis-review/check-standards", "two-axis-review/verify-findings"]);
+});
