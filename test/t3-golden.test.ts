@@ -55,3 +55,19 @@ test("no shipped step is told to choose between a PR and the local diff", () => 
     if (["check-standards", "check-spec", "verify-findings"].includes(n.id)) assert.match(n.prompt, /\{\{nodes\.change\.message\}\}/, n.id);
   }
 });
+
+// #92: a checker without this rule ran `git diff` on a clean clone of the PR.
+// The checkers embed the change step's output; the two axes get it as their incoming message.
+test("every shipped step that reviews the read change is told not to read it any other way", () => {
+  const rule = "Do not read the change any other way: run no git or gh command that shows a diff, a commit or the pull request.";
+  const axes = ["two-axis-review/standards", "two-axis-review/spec"];
+  const given: string[] = [];
+  for (const flow of loadLibrary(join(root, "flows")).values())
+    for (const n of flow.nodes) {
+      const id = `${flow.id}/${n.id}`;
+      if (n.kind !== "agent" || !(n.prompt.includes("{{nodes.change.message}}") || axes.includes(id))) continue;
+      given.push(id);
+      assert.ok(n.prompt.includes(rule), `${id} carries the rule`);
+    }
+  assert.deepEqual(given.sort(), ["two-axis-review/check-spec", "two-axis-review/check-standards", "two-axis-review/spec", "two-axis-review/standards", "two-axis-review/verify-findings"]);
+});
