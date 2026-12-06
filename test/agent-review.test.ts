@@ -46,7 +46,7 @@ const repo = () => {
 
 const scope = (dir: string, call: string) => bash(dir, `${envBlock("SCOPE_LIB")}\n${call}`);
 
-test("docs_only is true when every changed file is markdown", () => {
+test("docs_only is true when every changed file is markdown outside AGENTS.md and docs/agents/", () => {
   const { dir, git, commit, base } = repo();
   git("checkout", "-qb", "pr");
   commit({ "README.md": "one\nTWO\nthree\n", "notes.md": "new\n" });

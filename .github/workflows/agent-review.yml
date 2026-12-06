@@ -12,7 +12,7 @@
 #         differs from main's copy, so a PR that edits it can't be agent-reviewed.
 #
 # Scope: docs/agents/review-rules.md (read from the default branch) sets what blocks. A PR that changes only
-# *.md files gets docs mode: only false claims, contradicted rules and wrong status block; wording
+# *.md files, none of them AGENTS.md or under docs/agents/, gets docs mode: only false claims, contradicted rules and wrong status block; wording
 # judgement calls are summary-only notes. From round 2 the fixed point is the SHA the last round
 # reviewed, and inline comments go only on lines changed since then or on an existing thread whose
 # reply doesn't hold.
