@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/adamTrz/agentflows/compare/v0.2.0...v0.2.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **web:** don't mention T3 when no T3 is configured ([#102](https://github.com/adamTrz/agentflows/issues/102)) ([c443dd1](https://github.com/adamTrz/agentflows/commit/c443dd1067f88ca2dbfbf5ca3229fe38aefd138f))
+
 ## [0.2.0](https://github.com/adamTrz/agentflows/compare/v0.1.0...v0.2.0) (2026-12-06)
 
 
