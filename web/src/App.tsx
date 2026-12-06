@@ -519,6 +519,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
     api.usage().then(setUsage, (e) => setError(e.message));
   }, []);
   const runs = (usage?.runs ?? []).filter((r) => allProjects || !settings?.project || inProject(r, settings.project));
+  const notes = usageNotes(!!settings?.t3Cli);
   const byFlow = [...Map.groupBy(runs, (r) => r.flowName)];
   const head = (
     <>
@@ -543,8 +544,8 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
           )}
         </div>
         {error && <p className="error">{error}</p>}
-        {usage && !usage.available && <p className="muted">{usageNotes(!!settings?.t3Cli).empty}</p>}
-        <p className="muted small">{usageNotes(!!settings?.t3Cli).about}</p>
+        {usage && !usage.available && <p className="muted">{notes.empty}</p>}
+        <p className="muted small">{notes.about}</p>
         <table className="runs usage">
           <thead>
             <tr>
@@ -608,6 +609,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
 function Editor({ initial, source, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
   const [flow, setFlow] = useState<Flow>(initial);
   const project = settings?.project ?? null;
+  const t3Cli = !!settings?.t3Cli;
   const [picked, setPicked] = useState<SaveTarget | null>(null);
   const target = picked ?? defaultTarget(project, source);
   const note = saveNote(source, target, project);
@@ -786,7 +788,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
               key={kind}
               className={`palette-item chip-${kind}`}
               draggable
-              title={kindHint(kind, !!settings?.t3Cli)}
+              title={kindHint(kind, t3Cli)}
               onDragStart={(e) => {
                 e.dataTransfer.setData("application/agentflows-kind", kind);
                 e.dataTransfer.effectAllowed = "move";
@@ -794,7 +796,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
               onDoubleClick={() => addNode(kind, rf.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }))}
             >
               <strong>{KIND_LABEL[kind]}</strong>
-              <span className="small">{kindHint(kind, !!settings?.t3Cli)}</span>
+              <span className="small">{kindHint(kind, t3Cli)}</span>
             </div>
           ))}
           <p className="muted small">Drag a block onto the canvas. Drag from an exit to a block to wire it. Select and press Backspace to delete.</p>
@@ -833,7 +835,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
-        <EditInspector t3Cli={!!settings?.t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+        <EditInspector t3Cli={t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
       {runDialog && <RunDialog flow={flow} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
