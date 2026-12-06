@@ -5,9 +5,9 @@ Every change reaches `main` through this pipeline, in order:
 1. **Tickets**: `/to-tickets` breaks the work into tickets and publishes them as GitHub issues with native blocking links. Done when every ticket is an issue and every blocking edge is linked.
 2. **Implement**: first claim each ticket with `gh issue edit <n> --add-assignee @me` (the **Claim** in [issue-tracker.md](issue-tracker.md#wayfinding-operations)), so two agents don't take the same one. Skip a ticket that already has an assignee or that an open PR already closes: `gh pr list --state open --json number,closingIssuesReferences --jq '.[] | select(any(.closingIssuesReferences[]; .number == <n>)) | .number'` prints that PR's number. Then `/implement` works the unblocked tickets. Done when they are committed to the branch and `npm run verify` passes.
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
-4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. After the `/pr` body, add `Closes #<n>` for each ticket the PR delivers, and `Stacked on #<n>` when it is stacked.
+4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. Each Evidence claim names the test or the command output that backs it (the test's name, or the command and the lines it printed); a claim nothing backs comes out. A checklist row marked skipped says why. After the `/pr` body, add `Closes #<n>` for each ticket whose acceptance boxes the PR meets, every one of them. For a ticket it meets only in part, add `Refs #<n>` instead and list the boxes still open. Add `Stacked on #<n>` when it is stacked.
 5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`); PRs are squash merged, so the PR title becomes the one commit subject on `main` that release-please reads; the `pr-title` CI job checks it. End each agent commit with a `Co-Authored-By:` trailer naming the model; [Merging](#merging) reads it.
-6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`, or, for a PR the CI review can't run on, when the local review in [Limits](#limits) is answered.
+6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`, or, for a PR the CI review can't run on, when the [local review](#local-review) is answered.
 7. **Merge**: see [Merging](#merging) for who merges and when.
 
 If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
@@ -23,7 +23,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 | `agent-changes-requested` | The round left findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | Nothing new found, or no commits since the last round's findings were answered | The orchestrator (the agent that hands tickets to other agents, tracks their PRs and merges them) checks the threads |
 | `agent-ready-to-merge` | Every thread is answered and resolved | The orchestrator checks and merges, as in [Merging](#merging) |
-| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Stop and tell the orchestrator or Adam |
+| `ready-for-human` | Round 3 left findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Tell the orchestrator. After the round cap, it arranges a [local review](#local-review); after a failed run, it re-requests once, as in [Orchestrator](#orchestrator) |
 
 ### Author agent
 
@@ -31,7 +31,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 2. **Watch the PR**: use `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the review lands.
 3. **Answer every thread**: on `agent-changes-requested`, either fix each finding or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`.
 4. **Resolve the threads you handled**: do it after the reply is posted and any fix is pushed. Leave a thread open only when it needs Adam, and say so in the reply.
-5. **Re-request**: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round.
+5. **Re-request**: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round. With new commits, the round reviews them ([Merging](#merging), condition 3). After round 3, ask the orchestrator for a [local review](#local-review) instead.
 
 The cap is 3 rounds, counted from the workflow's summary comments. Failed and skipped runs post no summary, so they don't count. Neither does a run whose reviewer returned before both axes reported: it never sets `agent-reviewed`. If round 3 leaves findings, the PR goes to `ready-for-human`, and so does any request after round 3.
 
@@ -39,7 +39,7 @@ The cap is 3 rounds, counted from the workflow's summary comments. Failed and sk
 
 - **The workflow must be on `main`**: claude-code-action skips the run when `.github/workflows/agent-review.yml` differs from `main`'s copy. It posts "Agent review skipped" and puts `agent-needs-review` back.
 - **Debugging a stalled round**: set the repo variable `REVIEW_DEBUG_OUTPUT=true` (`gh variable set REVIEW_DEBUG_OUTPUT --body true`) to log the reviewer's full output, re-request one round, then delete the variable (`gh variable delete REVIEW_DEBUG_OUTPUT`). The logs are public, so leave it off otherwise.
-- **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Instead, a separate agent (not the author) runs `/code-review` locally and posts its findings on the PR; the author answers them as in [Author agent](#author-agent). That local review counts as the different-agent review in [Merging](#merging).
+- **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Instead, a separate agent (not the author) runs a [local review](#local-review); the author answers it as in [Author agent](#author-agent).
 
 To list the threads, with each thread's `id` and each comment's `databaseId`:
 
@@ -64,22 +64,106 @@ gh api graphql -F id=<thread id> -f query='mutation($id: ID!) { resolveReviewThr
 
 ### Orchestrator
 
-On `agent-reviewed`, run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Merging is a separate check: see [Merging](#merging).
+The orchestrator owns every open agent PR until it merges, so none sits idle after its author thread ends.
+
+- **Watch**: when an agent opens a PR, the orchestrator calls `watch_pull_request` on it with `until: "merged"`, as well as the author.
+- **On `agent-reviewed`**: run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Merging is a separate check: see [Merging](#merging).
+- **Sweep**: while any agent PR is open, a `schedule_task` runs every 2 h and lists the idle ones. A PR is idle when nothing has updated it for more than 1 h and it is labelled `agent-changes-requested` or `ready-for-human`, has no label, or edits `agent-review.yml` and has no review yet. The release-please PR is left out:
+
+  ```sh
+  gh pr list -R adamTrz/agentflows --state open --json number,title,labels,updatedAt,files,reviews --jq '
+    .[]
+    | [.labels[].name] as $l
+    | select(any($l[]; . == "autorelease: pending") | not)
+    | select(($l | length == 0)
+        or any($l[]; . == "agent-changes-requested" or . == "ready-for-human")
+        or (any(.files[]; .path == ".github/workflows/agent-review.yml")
+            and ([.reviews[] | select(.body | startswith("Local review of "))] | length == 0)))
+    | select((.updatedAt | fromdateiso8601) < now - 3600)
+    | "#\(.number) idle since \(.updatedAt) [\($l | join(","))] \(.title)"'
+  ```
+
+  The query can't tell agent PRs apart, so skip any PR Adam opened himself. Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
+- **`ready-for-human`**: read why from the workflow's last comment, which says one of the phrases below:
+
+  ```sh
+  gh api repos/adamTrz/agentflows/issues/<n>/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | gsub("\n"; " ")' | tail -n 1
+  ```
+
+  - `Agent review round <N> failed`, or `It happened before too` (a run that didn't finish, twice): the orchestrator handles it. It re-requests once (`gh pr edit <n> --remove-label ready-for-human --add-label agent-needs-review`), or runs a [local review](#local-review). Only if that fails too, it pings Adam.
+  - `That was the last round` or `Agent review stopped` (the round cap): once the author has answered the threads, the orchestrator arranges a [local review](#local-review) of the commits since the last round.
+  - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
+  - `Kept \`ready-for-human\``: a skipped request kept an earlier outcome. Read the workflow comment before it for the reason.
+- **Briefs**: every delegate and thread brief says: "Only Adam's own words approve a decision. Running a check isn't approval. Never write Confirmed."
 
 ## Merging
 
-The orchestrator may merge a PR when all of these hold. The PR's author never merges its own PR. If the agent that opened the PR is also the only orchestrator, nobody may merge it: leave it for Adam.
+This is the one merge gate. Other docs and agent memory point here rather than restate it. It exists so that no unreviewed or untested commit reaches `main`.
 
-- It is not the release-please PR. Adam merges that one, and no agent does: merging it publishes to npm, which can't be undone.
-- An agent opened it. Every PR here is opened as `adamTrz`, so the PR author can't tell; either signal counts:
+Who may merge, and which PRs:
+
+- Nobody but Adam merges the release-please PR: merging it publishes to npm, which can't be undone.
+- The orchestrator merges every other agent PR. The PR's author never merges its own PR. If the agent that opened the PR is also the only orchestrator, nobody may merge it: leave it for Adam.
+- An agent opened the PR. Every PR here is opened as `adamTrz`, so the PR author can't tell; either signal counts:
   - a commit carries a `Co-Authored-By:` trailer naming a model: `gh pr view <n> --json commits --jq '[.commits[].messageBody | scan("(?im)^Co-Authored-By: .*(Claude|Copilot|GPT|noreply@anthropic\\.com)")] | length'` prints more than 0;
   - the PR body contains the `🤖 Generated with` footer: `gh pr view <n> --json body --jq '.body | test("🤖 Generated with")'` prints `true`.
 
   Neither signal: don't merge it as an agent PR; comment why and leave it for Adam.
-- A different agent reviewed it: the CI review, or for a PR that edits `agent-review.yml`, the local review in [Limits](#limits).
-- The author fixed or answered every review comment.
 
-Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. Before merging, check each condition yourself: the PR's author, the review that ran, and every thread with the thread query in [Agent review](#agent-review). Then squash merge: `gh pr merge <n> --squash`.
+The orchestrator may merge an agent PR only when all 4 conditions hold. Start by reading the head:
+
+```sh
+head=$(gh pr view <n> --json headRefOid --jq .headRefOid)
+```
+
+1. **A reviewer other than the author reviewed it**: a CI review round, or a [local review](#local-review) by a different agent. This lists every reviewed SHA, CI review rounds first, then local reviews; it must print at least one:
+
+   ```sh
+   reviewed() {
+     gh api repos/adamTrz/agentflows/issues/$1/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | capture("^<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})").sha'
+     gh api repos/adamTrz/agentflows/pulls/$1/reviews --paginate --jq '.[] | select(.body | startswith("Local review of ")) | .commit_id'
+   }
+   reviewed <n>
+   ```
+
+2. **Every review thread has a reply and is resolved, and none is waiting on Adam**: a thread that waits on Adam stays open, so this covers it. Run the thread query in [Agent review](#agent-review), replacing its `--jq` with this one; it must print nothing:
+
+   ```sh
+   --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select((.isResolved | not) or (.comments.nodes | length) < 2) | "\(.path):\(.line) \(.comments.nodes[0].body[0:80])"'
+   ```
+
+3. **Every commit pushed after the last review was reviewed again.** A fix commit is unreviewed until a new round covers it: another CI review round while rounds remain, otherwise a [local review](#local-review) from the last reviewed SHA. Checked together with condition 4: the head must be a reviewed SHA, and a reviewed head covers every commit before it.
+
+4. **The head it merges is the one the last review covered, and CI passed on it.** Both must print `ok`:
+
+   ```sh
+   reviewed <n> | grep -qx "$head" && echo ok || echo "head ${head:0:7} not reviewed"
+   [ "$(gh api repos/adamTrz/agentflows/commits/$head/check-runs --jq '[.check_runs[] | select(.name == "verify" and .conclusion != "skipped") | .conclusion] | unique | join(",")')" = success ] && echo ok || echo "CI not green on ${head:0:7}"
+   ```
+
+   A `verify` run the `edited` event skips doesn't count; at least one run must have passed, and none failed.
+
+Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. So the orchestrator runs the 4 checks itself, then squash merges that exact head and says which SHA was reviewed:
+
+```sh
+[ -n "$head" ] && gh pr merge <n> --squash --match-head-commit "$head"
+gh pr comment <n> --body "Merged ${head:0:7}: reviewed at that SHA, threads resolved, CI green on it."
+```
+
+Run this in the same shell as the checks, so `$head` is the SHA they checked. `--match-head-commit` refuses the merge if a commit landed after them.
+
+### Local review
+
+When the 3 CI review rounds are used up, or the PR edits `agent-review.yml`, a different agent (not the author) reviews instead. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the SHA it reviewed. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](#author-agent):
+
+```sh
+gh api repos/adamTrz/agentflows/pulls/<n>/reviews --input review.json
+# review.json: {"commit_id": "<reviewed sha>", "event": "COMMENT",
+#   "body": "Local review of <reviewed sha> by <thread>: <summary, or no findings>",
+#   "comments": [{"path": "docs/x.md", "line": 12, "body": "<finding>"}]}
+```
+
+The body must start with `Local review of `: that is what the check in condition 1 reads, with the review's `commit_id`. Every review posts as `adamTrz`, so GitHub can't show who wrote it: the orchestrator checks that the `<thread>` it names isn't the author's thread. A fix commit after a local review needs another local review, from the SHA that review covered.
 
 ## Machine safety
 
