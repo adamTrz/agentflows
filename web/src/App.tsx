@@ -22,7 +22,8 @@ import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
-import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
+import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
+import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 
@@ -262,7 +263,7 @@ function TopBar({ settings, onSettings, active }: { settings: Settings | null; o
         </a>
       </nav>
       <span className="muted small">
-        {settings ? (!settings.t3Cli ? "T3 not found: runs use the Flows runner" : settings.t3 ? `T3 workflows: ${settings.t3Detail}` : `T3 not connected: ${settings.t3Detail}`) : ""}
+        {hostStatus(settings)}
       </span>
       <span className="spacer" />
       <ProjectPicker settings={settings} onSettings={onSettings} />
@@ -542,11 +543,8 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
           )}
         </div>
         {error && <p className="error">{error}</p>}
-        {usage && !usage.available && <p className="muted">No usage yet: it comes from T3's own records and from runs on the Flows runner with real agents.</p>}
-        <p className="muted small">
-          T3 runs and runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. On T3, Claude reports tokens but not context size and Copilot
-          reports context size but not tokens. On the runner, every agent reports tokens and only Claude reports cost (the others show n/a); context size is not read yet. Tokens in counts every request of a turn, cached ones included.
-        </p>
+        {usage && !usage.available && <p className="muted">{usageNotes(!!settings?.t3Cli).empty}</p>}
+        <p className="muted small">{usageNotes(!!settings?.t3Cli).about}</p>
         <table className="runs usage">
           <thead>
             <tr>
@@ -788,7 +786,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
               key={kind}
               className={`palette-item chip-${kind}`}
               draggable
-              title={KIND_HINT[kind]}
+              title={kindHint(kind, !!settings?.t3Cli)}
               onDragStart={(e) => {
                 e.dataTransfer.setData("application/agentflows-kind", kind);
                 e.dataTransfer.effectAllowed = "move";
@@ -796,7 +794,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
               onDoubleClick={() => addNode(kind, rf.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }))}
             >
               <strong>{KIND_LABEL[kind]}</strong>
-              <span className="small">{KIND_HINT[kind]}</span>
+              <span className="small">{kindHint(kind, !!settings?.t3Cli)}</span>
             </div>
           ))}
           <p className="muted small">Drag a block onto the canvas. Drag from an exit to a block to wire it. Select and press Backspace to delete.</p>
@@ -835,7 +833,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
-        <EditInspector flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+        <EditInspector t3Cli={!!settings?.t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
       {runDialog && <RunDialog flow={flow} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
@@ -852,6 +850,7 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
   const [pick] = useState(() => (rerunOf ? rerunPick(settings, rerunOf) : { mode: defaultMode(settings), agent: "", model: "" }));
   const [mode, setMode] = useState<RunSource>(pick.mode);
+  const modes = startModes(settings);
   const [agent, setAgent] = useState(pick.agent);
   const model = agent && agent === pick.agent ? pick.model : "";
   const [error, setError] = useState("");
@@ -883,14 +882,13 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
           </label>
         ))}
         <div className="mode">
-          {settings?.t3Cli && (
-            <label title={settings.t3Detail}>
-              <input type="radio" checked={mode === "t3"} disabled={!settings.t3} onChange={() => setMode("t3")} /> Run in T3 {settings.t3 ? "" : "(not connected)"}
-            </label>
-          )}
-          <label title="Real agents over ACP, without T3">
-            <input type="radio" checked={mode === "runner"} disabled={!!settings?.agentsError} onChange={() => setMode("runner")} /> Run on the Flows runner
-          </label>
+          {modes
+            .filter((m) => m.mode !== "sim")
+            .map((m) => (
+              <label key={m.mode} title={m.title}>
+                <input type="radio" checked={mode === m.mode} disabled={m.disabled} onChange={() => setMode(m.mode)} /> {m.label}
+              </label>
+            ))}
           {mode === "runner" && (
             <label className="field">
               <span className="field-label">Agent</span>
@@ -909,9 +907,13 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
           {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
           {unanswered && <span className="field-hint">Pick an agent for at least one model to start.</span>}
           {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
-          <label>
-            <input type="radio" checked={mode === "sim"} onChange={() => setMode("sim")} /> Simulate (scripted agents, real commands)
-          </label>
+          {modes
+            .filter((m) => m.mode === "sim")
+            .map((m) => (
+              <label key={m.mode}>
+                <input type="radio" checked={mode === m.mode} disabled={m.disabled} onChange={() => setMode(m.mode)} /> {m.label}
+              </label>
+            ))}
         </div>
         {error && <div className="error">{error}</div>}
         <div className="dialog-buttons">

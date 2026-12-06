@@ -15,16 +15,6 @@ export const KIND_LABEL: Record<NodeKind, string> = {
   end: "End",
 };
 
-export const KIND_HINT: Record<NodeKind, string> = {
-  agent: "An agent works in a T3 thread and picks an exit",
-  human: "A person approves or decides",
-  command: "A shell command; exit code picks pass or fail",
-  condition: "Routes by visit count or message text; bounds loops",
-  join: "Waits for every incoming branch",
-  subflow: "Runs another flow; its endings are the exits",
-  end: "A named ending of the flow",
-};
-
 const STATUS_LABEL = { running: "Working", waiting: "Needs you", completed: "Done", failed: "Problem" } as const;
 
 function subtitle(d: FlowNodeData): string {
