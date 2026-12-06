@@ -81,7 +81,7 @@ const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fresh" }>):
 };
 
 /** Longer than any vite build of this page; a hung one is killed and serve keeps the page it has. */
-export const BUILD_TIMEOUT_MS = 120_000;
+const BUILD_TIMEOUT_MS = 120_000;
 
 /**
  * `vite build web`, run with this Node so it works without npm on PATH (as when the Copilot app starts serve).
@@ -91,6 +91,8 @@ export const BUILD_TIMEOUT_MS = 120_000;
 const viteBuild = async (root: string): Promise<void> => {
   const vite = join(root, "node_modules", "vite", "bin", "vite.js");
   if (!existsSync(vite)) throw new Error("vite is not installed; run npm ci");
+  // shortcut: a build killed with SIGKILL leaves web/.dist-building-<pid> behind; nothing sweeps it, and
+  // .gitignore spells the same pattern by hand, so rename both together.
   const out = join(root, "web", `.dist-building-${process.pid}`);
   const code = await new Promise<number | null>((done) =>
     spawn(process.execPath, [vite, "build", "web", "--outDir", out, "--emptyOutDir"], { cwd: root, stdio: ["ignore", 2, 2], timeout: BUILD_TIMEOUT_MS })
@@ -133,12 +135,12 @@ export const ensureWebBuild = async (
     error = (e as Error).message;
   }
   const after = check();
-  if (after.kind === "fresh") return after;
+  if (after.kind === "fresh" || after.kind === "packaged") return after;
   warn(
     [
       "",
       "!! agentflows: web/dist does not match this checkout's source, and the rebuild failed.",
-      `!! ${error || (after.kind === "packaged" ? "" : staleReason(after))}`,
+      `!! ${error || staleReason(after)}`,
       "!! The page serve sends may not work with this server. Run: npm run build:web",
       "",
     ].join("\n"),

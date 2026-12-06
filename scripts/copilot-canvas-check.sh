@@ -285,11 +285,16 @@ else
     "$AGENTFLOWS_NODE" "$REPO/src/cli.ts" "$PORT" "$DATA" "$EXT_DIR/config.json"
   printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$EXT_DIR/config.json"
 fi
-# Always rebuild: a web/dist from before a pull can send a page that doesn't match this checkout's server (#77).
-say "Building the canvas pages (npm run build:web)…"
-if ! (cd "$REPO" && PATH="$(dirname "$AGENTFLOWS_NODE"):$PATH" npm run --silent build:web); then
-  warn "build:web failed, so serve would send a stale or missing page. Fix the build and run the wizard again."
-  printf '| %s | %s | %s |\n' "Extension config" "skip" "build:web failed; stopped" >> "$RESULTS_FILE"
+# Rebuild a web/dist that doesn't match this checkout (#77): one from before a pull can send a page that
+# doesn't match the server. ensureWebBuild is serve's own check: it builds beside web/dist and swaps it in,
+# so a serve that is already running never answers from an emptied folder, and it prints the failure itself.
+say "Checking the canvas pages against this checkout's source…"
+if ! (cd "$REPO" && "$AGENTFLOWS_NODE" --input-type=module -e '
+  const { ensureWebBuild } = await import("./src/server/web-build.ts");
+  const s = await ensureWebBuild(process.cwd());
+  process.exit(s.kind === "fresh" || s.kind === "packaged" ? 0 : 1);'); then
+  warn "The web/dist rebuild failed, so serve would send a stale or missing page. Fix the build and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "web/dist rebuild failed; stopped" >> "$RESULTS_FILE"
   exit 1
 fi
 
