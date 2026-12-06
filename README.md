@@ -4,7 +4,7 @@ Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condi
 
 ```mermaid
 flowchart LR
-  ticket([Ticket]) --> implement[Agent: implement]
+  ticket>Input: ticket] --> implement[Agent: implement]
   implement --> verify[/Command: npm test/]
   verify -- fail --> implement
   verify -- pass --> review[Agent: review]
@@ -17,7 +17,7 @@ flowchart LR
 Each box is a step: an agent, a command or a human question. Each arrow is one of the step's exits, so a failed check or a "changes" answer loops back to the agent.
 
 - Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
-- Flows: `flows/implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents).
+- Flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents).
 
 ## Quick start
 
