@@ -16,9 +16,9 @@ If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
 
 The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. The reviewer is Callstack Apex by default. The repo variable `REVIEW_PROVIDER=claude` switches it to Claude Sonnet 5.5; `scripts/setup-agent-review.sh` sets it up. It posts each finding as an inline comment from `claude[bot]`, then the workflow posts a summary comment as `github-actions[bot]` and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round.
 
-[review-rules.md](review-rules.md) sets what the reviewer may block on; the workflow reads it from the base branch. Each finding is either blocking (an inline comment, or a summary line when it has no line to go on) or a note (summary only, under `### Notes`). Only blocking findings count toward `agent-changes-requested`.
+[review-rules.md](review-rules.md) sets what the reviewer may block on; the workflow reads it from `main`. Each finding is either blocking (an inline comment, or a summary line when it has no line to go on) or a note (summary only, under `### Notes`). Only blocking findings count toward `agent-changes-requested`.
 
-- **Docs-only PRs** (every changed file ends in `.md`): only Spec wrong or missing findings and Standards hard violations block: false claims, contradicted rules, wrong status. Judgement calls on wording are notes.
+- **Docs-only PRs** (every changed file ends in `.md`, and none is `AGENTS.md` or under `docs/agents/`): only Spec wrong or missing findings and Standards hard violations block: false claims, contradicted rules, wrong status. Judgement calls on wording are notes.
 - **Round 2 on**: the reviewer's fixed point is the SHA the last round reviewed, not the base branch. It comments inline only on lines changed since then, or again on an existing thread whose reply or fix doesn't hold, and raises no new judgement calls on unchanged lines. After a rebase, a force-push that drops that SHA, or a merge into the branch, the round reviews the whole PR again.
 
 | Label | Meaning | Next move |

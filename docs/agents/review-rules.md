@@ -1,6 +1,6 @@
 # Agent review rules
 
-The CI reviewer (`.github/workflows/agent-review.yml`) reads this file from the base branch at the start of each round, so a PR can't change the rules its own review uses. The workflow tells the reviewer two things about the round: whether it is **docs-only** and whether it is **incremental**. Every finding is either **blocking** or a **note**.
+The CI reviewer (`.github/workflows/agent-review.yml`) reads this file from the default branch (`main`) at the start of each round, so neither a PR nor a PR it is stacked on can change the rules its review uses. The workflow tells the reviewer two things about the round: whether it is **docs-only** and whether it is **incremental**. Every finding is either **blocking** or a **note**.
 
 - **Blocking**: posted as an inline comment (or in the summary when it has no line it may go on) and counted in `findings`. Any blocking finding sets `agent-changes-requested`, or `ready-for-human` on the last round.
 - **Note**: a summary-only line under `### Notes`, counted in `notes`. Notes never get an inline comment and never block: a round with only notes sets `agent-reviewed`.
@@ -18,7 +18,7 @@ The CI reviewer (`.github/workflows/agent-review.yml`) reads this file from the 
 
 ## Docs-only rounds
 
-A round is docs-only when every file the PR changes ends in `.md`.
+A round is docs-only when every file the PR changes ends in `.md`, and none of them is `AGENTS.md` or under `docs/agents/`. Those files steer agents and reviews, so a PR touching them gets a full review.
 
 - Spec · wrong, Spec · missing and Standards · hard violation are blocking.
 - Every judgement call is a note.

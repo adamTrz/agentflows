@@ -11,7 +11,7 @@
 #         A skipped run puts agent-needs-review back. claude-code-action skips when this file
 #         differs from main's copy, so a PR that edits it can't be agent-reviewed.
 #
-# Scope: docs/agents/review-rules.md (read from the base branch) sets what blocks. A PR that changes only
+# Scope: docs/agents/review-rules.md (read from the default branch) sets what blocks. A PR that changes only
 # *.md files gets docs mode: only false claims, contradicted rules and wrong status block; wording
 # judgement calls are summary-only notes. From round 2 the fixed point is the SHA the last round
 # reviewed, and inline comments go only on lines changed since then or on an existing thread whose
@@ -80,12 +80,13 @@ jobs:
         }
       # Shared by the scope step and test/agent-review.test.ts (eval "$SCOPE_LIB"). Runs in the PR checkout.
       SCOPE_LIB: |
-        # docs_only BASE HEAD succeeds when the PR changes files and every one is markdown.
+        # docs_only BASE HEAD succeeds when the PR changes files and every one is markdown, except the
+        # files that steer agents and reviews (AGENTS.md, docs/agents/): those always get a full review.
         # --no-renames lists both sides of a rename, so a .ts file renamed to .md still counts as code.
         docs_only() {
           local files
           files=$(git diff --name-only --no-renames "$1...$2") || return 2
-          [ -n "$files" ] && ! grep -qviE '\.md$' <<<"$files"
+          [ -n "$files" ] && ! grep -qviE '\.md$' <<<"$files" && ! grep -qE '^(AGENTS\.md|docs/agents/)' <<<"$files"
         }
         # review_from BASE LAST HEAD prints this round's fixed point: LAST, the SHA the previous round
         # reviewed, when it is still an ancestor of HEAD and no merge came in since; otherwise BASE.
@@ -204,6 +205,7 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         env:
           BASE: origin/${{ github.event.pull_request.base.ref }}
+          RULES_FROM: origin/${{ github.event.repository.default_branch }}
           LAST_SHA: ${{ steps.gate.outputs.last_sha }}
         run: |
           set -euo pipefail
@@ -212,10 +214,10 @@ jobs:
           if docs_only "$BASE" HEAD; then docs_only=true; else docs_only=false; fi
           from=$(review_from "$BASE" "$LAST_SHA" HEAD)
           changed_lines "$from" HEAD > .agent-review/changed-lines.txt
-          # The rules come from the base branch, so a PR can't loosen its own review. Only the PR that
-          # adds the file, which can't be agent-reviewed anyway, falls back to its own copy.
-          if ! git show "$BASE:docs/agents/review-rules.md" > .agent-review/rules.md; then
-            echo "::error::docs/agents/review-rules.md is missing on $BASE, so this round has no rules to apply."
+          # The rules come from the default branch, not the PR or its base, so neither a PR nor the PR it
+          # is stacked on can loosen its review. A missing file fails the step (ready-for-human).
+          if ! git show "$RULES_FROM:docs/agents/review-rules.md" > .agent-review/rules.md; then
+            echo "::error::docs/agents/review-rules.md is missing on $RULES_FROM, so this round has no rules to apply."
             exit 1
           fi
           if [ "$from" = "$BASE" ]; then incremental=false; else incremental=true; fi
@@ -300,7 +302,7 @@ jobs:
             --max-turns 60
             --permission-mode default
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Agent,Task,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
-            --json-schema '{"type":"object","properties":{"complete":{"type":"boolean"},"findings":{"type":"integer","minimum":0},"notes":{"type":"integer","minimum":0},"summary":{"type":"string"}},"required":["complete","findings","summary"]}'
+            --json-schema '{"type":"object","properties":{"complete":{"type":"boolean"},"findings":{"type":"integer","minimum":0},"notes":{"type":"integer","minimum":0},"summary":{"type":"string"}},"required":["complete","findings","notes","summary"]}'
 
       - name: Post the summary and set the outcome label
         # Runs after a failed or timed-out review too, so the PR never stays in agent-reviewing.

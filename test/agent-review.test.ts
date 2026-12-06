@@ -3,7 +3,7 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -58,6 +58,16 @@ test("docs_only is false when any changed file is not markdown", () => {
   git("checkout", "-qb", "pr");
   commit({ "README.md": "one\nTWO\nthree\n", "app.ts": "export const a = 2;\n" });
   assert.notEqual(scope(dir, `docs_only ${base} HEAD`).status, 0);
+});
+
+test("docs_only is false when the PR touches AGENTS.md or docs/agents/, which steer reviews", () => {
+  for (const path of ["AGENTS.md", "docs/agents/review-rules.md"]) {
+    const { dir, git, commit, base } = repo();
+    git("checkout", "-qb", "pr");
+    mkdirSync(join(dir, "docs/agents"), { recursive: true });
+    commit({ [path]: "loosened\n" });
+    assert.notEqual(scope(dir, `docs_only ${base} HEAD`).status, 0, path);
+  }
 });
 
 test("docs_only counts a code file renamed to markdown as code", () => {
