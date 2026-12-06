@@ -1,6 +1,6 @@
 # Flows
 
-Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on Claude Code or Copilot with the built-in Flows runner, or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.
+Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.
 
 - Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 - Flows: `flows/implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents).
@@ -14,7 +14,9 @@ npx agentflows-studio serve          # editor and run canvas on http://127.0.0.1
 npm i -g agentflows-studio           # or install it, then run `agentflows <command>`
 ```
 
-Try a flow in the simulator first. Agents answer from the package's `sims/`, commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
+The examples below use `agentflows`; without a global install, run `npx agentflows-studio <command>` instead.
+
+Try a flow in the simulator first. Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
 
 ```sh
 agentflows sim two-axis-review --input project=$PWD
@@ -25,7 +27,7 @@ agentflows sim two-axis-review --input project=$PWD
 `agentflows start` runs a flow on the Flows runner, with no T3 needed. Install the agents yourself:
 
 - **Claude Code** through its ACP adapter, `claude-agent-acp`, tested with version 0.113.0: `npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`.
-- **Copilot** through `copilot --acp`, which is built in.
+- **Copilot** through `copilot --acp`, which is built into the Copilot CLI.
 
 Then:
 
@@ -36,11 +38,11 @@ agentflows start two-axis-review --input project=$PWD
 agentflows start two-axis-review --input project=$PWD --agent claude   # every step on one agent
 ```
 
-`start` waits until the run ends or pauses; Ctrl-C cancels it. Runs show on the canvas in `agentflows serve`.
+`start` waits until the run ends or pauses; Ctrl-C cancels it. Runs show on the canvas in `agentflows serve` started with the same data folder.
 
 `agents.json` in the data folder can override each agent's command; `--agents id,...` limits a command to some of them. A flow written for an agent or model you lack runs once `substitutions.json` in the data folder maps it, for example `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`: the key is the flow's `<instanceId>/<model>`, the value an agent and, optionally, its model. The map applies to every flow; `check --runner` names the line to add, and each step records the substitution, any options it dropped and the model that ran.
 
-Everything it writes (`config.json`, `flows/`, `runs/`, `agents.json`, `substitutions.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
+Everything agentflows writes (`config.json`, `flows/`, `runs/`, `agents.json`, `substitutions.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
 
 ## Use it in your repo
 
