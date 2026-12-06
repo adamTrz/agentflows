@@ -214,6 +214,8 @@ jobs:
           if docs_only "$BASE" HEAD; then docs_only=true; else docs_only=false; fi
           from=$(review_from "$BASE" "$LAST_SHA" HEAD)
           changed_lines "$from" HEAD > .agent-review/changed-lines.txt
+          # Lines added or changed since the fixed point; a small round skips the sub-agents.
+          changed=$(awk '{ n = split($0, p, ":"); split(p[n], r, "-"); s += r[2] - r[1] + 1 } END { print s + 0 }' .agent-review/changed-lines.txt)
           # The rules come from the default branch, not the PR or its base, so neither a PR nor the PR it
           # is stacked on can loosen its review. A missing file fails the step (ready-for-human).
           if ! git show "$RULES_FROM:docs/agents/review-rules.md" > .agent-review/rules.md; then
@@ -228,6 +230,7 @@ jobs:
             echo "docs_only=$docs_only"
             echo "from=$from"
             echo "incremental=$incremental"
+            echo "changed=$changed"
           } >> "$GITHUB_OUTPUT"
 
       - name: Save earlier review threads for the reviewer
@@ -284,7 +287,7 @@ jobs:
 
             - Fixed point: `${{ steps.scope.outputs.from }}`. HEAD is the PR head, ${{ github.event.pull_request.head.sha }}. The whole PR is `origin/${{ github.event.pull_request.base.ref }}...HEAD`.
             - Repo instructions are in AGENTS.md (the repo has no CLAUDE.md). The issue tracker is GitHub through `gh`, see docs/agents/issue-tracker.md.
-            - Spec: the issues the PR body closes or links. Read the body with `gh pr view ${{ github.event.pull_request.number }} --json title,body`, then each issue with `gh issue view <n> --comments`. If there is none, skip the Spec axis and say so in the summary.
+            - Spec: the issues the PR body closes or links. Read the body with `gh pr view ${{ github.event.pull_request.number }} --json title,body`, then each issue with `gh issue view <n> --json title,body,comments` (plain `--comments` prints nothing for an issue with no comments). If there is none, skip the Spec axis and say so in the summary.
             - Earlier rounds: `.agent-review/threads.json` holds the existing review threads with their replies. Don't raise a finding that already has a thread. Raise it again only when the reply or fix doesn't hold, and say why. The previous round reviewed `${{ steps.gate.outputs.last_sha }}` (empty on round 1).
             - Mode for this round: docs-only `${{ steps.scope.outputs.docs_only }}`, incremental `${{ steps.scope.outputs.incremental }}`.
 
@@ -300,7 +303,7 @@ jobs:
             - Collect every finding first, then post all the inline comments together at the end, in one message of parallel tool calls.
             - Keep the last 10 turns for posting and the structured output. By turn 50, stop investigating, post what you have, and return. Name any finding you couldn't confirm in the summary as unconfirmed.
 
-            Wait for both axes. Start the Standards and Spec sub-agents in the foreground (`run_in_background: false`), or do both axes yourself. Never return before both reports are in, or before the Standards report when you skipped Spec on purpose.
+            Wait for both axes. This round changes ${{ steps.scope.outputs.changed }} line(s). When that is 50 or fewer, or docs-only is true, do both axes yourself in this conversation and start no sub-agents. Otherwise start the Standards and Spec sub-agents in the foreground (`run_in_background: false`). A sub-agent still running when you return is lost, so if one ends up in the background, wait for its result before you return. Never return before both reports are in, or before the Standards report when you skipped Spec on purpose.
 
             Return structured output: `complete` is true only when the Standards report and the Spec report (or your deliberate skip of Spec) are both in; otherwise false. `findings` is the number of blocking findings, inline or summary-only. `notes` is the number of summary-only notes. `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
           claude_args: |
