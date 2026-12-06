@@ -56,7 +56,7 @@ flowchart LR
 
 `agentflows start` runs a flow on the Flows runner, with no T3 needed. Install the agents yourself:
 
-- **Claude Code** through its ACP adapter, `claude-agent-acp`, tested with version 0.113.0: `npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`.
+- **Claude Code** through its ACP adapter, `claude-agent-acp`: `npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`.
 - **Copilot** through `copilot --acp`, which is built into the Copilot CLI.
 
 Then:
@@ -109,11 +109,9 @@ agentflows sim <flow> [--input k=v ...]
 agentflows answer <run> <step> <choice> [reason]
 agentflows serve [--port 4747]
 agentflows wait <run> [--port 4747]
-agentflows compile <flow> [--out file] [--force]
-agentflows install <flow> [--force] [--port 4747]
 ```
 
-`--root <folder>` sets the data folder; `install` and `wait` use the running server's. `--project <folder>` picks the repo. `agentflows --help` has the details.
+`--root <folder>` sets the data folder; `install` and `wait` use the running server's. `--project <folder>` picks the repo. `agentflows --help` lists every command, including `compile` and `install` for T3, with the details.
 
 ## Run it from a checkout
 
