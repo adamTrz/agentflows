@@ -36,19 +36,19 @@ Before and after each run: `git for-each-ref` and `git worktree list` of this re
 | 2026-12-04 | runner x Claude only x `investigate-and-decide`, ticket `#2` | claude | haiku | `run-investigate-and-decide-mx9a8jvn` | failed, superseded | Fixture under `.sandbox/`: the agent loaded this repo's `AGENTS.md`, read adamTrz/agentflows#2 (read only) and ran two test files in this checkout. Not counted; re-run below after moving the fixtures. $0.0435. |
 | 2026-12-04 | runner x Claude only x `morning-digest` | claude | haiku | `run-morning-digest-mx9abs4f` | passed, superseded | "Focus chosen". Fixture under `.sandbox/`; it also grepped this checkout, read only. Not counted; re-run below. $0.0530. |
 | 2026-12-04 | runner x Claude only x `ticket-to-fix`, ticket `#1` | claude | haiku | `run-ticket-to-fix-mx9adwhl` | failed, superseded | Same cause as the first investigate run: it judged adamTrz/agentflows#1. Answered "drop". Not counted. $0.0121. |
-| 2026-12-04 | runner x Claude only x `investigate-and-decide`, ticket `#2` | claude | haiku | `run-investigate-and-decide-mx9agyeo` | failed (#80) | Fixture outside this checkout. The prompt reads a number only from Azure; `az` failed and the run ended at "Needs input" instead of "Planned". $0.0189. |
-| 2026-12-04 | runner x Claude only x `ticket-to-fix`, ticket `#1` | claude | haiku | `run-ticket-to-fix-mx9ai7wx` | failed (#80) | Triage could not read `#1` for the same reason; answered "ask", ended at "Needs info" instead of "Approved to ship". $0.0241. |
+| 2026-12-04 | runner x Claude only x `investigate-and-decide`, ticket `#2` | claude | haiku | `run-investigate-and-decide-mx9agyeo` | failed (#80), superseded by `run-investigate-and-decide-mxbnf2tl` (2026-12-06) | Fixture outside this checkout. The prompt reads a number only from Azure; `az` failed and the run ended at "Needs input" instead of "Planned". $0.0189. |
+| 2026-12-04 | runner x Claude only x `ticket-to-fix`, ticket `#1` | claude | haiku | `run-ticket-to-fix-mx9ai7wx` | failed (#80), superseded by `run-ticket-to-fix-mxboiu09` (2026-12-06) | Triage could not read `#1` for the same reason; answered "ask", ended at "Needs info" instead of "Approved to ship". $0.0241. |
 | 2026-12-04 | variant: `investigate-and-decide`, ticket as the issue URL | claude | haiku | `run-investigate-and-decide-mx9ajjlx` | passed | Root cause `duration.js:6`, decision log and plan written, "Planned". Shows the rest of the flow works; not a separate matrix cell. $0.0211. |
 | 2026-12-04 | variant: `ticket-to-fix`, ticket as the issue URL | claude | haiku | `run-ticket-to-fix-mx9aljwg` | passed | Triage, fix, then the implement chain subflow on a playground worktree (build, verify, review, PR draft), "Approved to ship". Clone: only `flows/playground-...` at `b126d8b`. $0.1162. |
 | 2026-12-04 | runner x Claude only x `verify-ticket`, work item 1, PR #5 | claude | haiku | `run-verify-ticket-mx9b0f6w` | passed | "Reported". The flow needs an Azure work item; with no `az` login the code check took Blocked, checked PR #5 against playground issue #1, and the device pass was skipped with its reason (no simulator lease tool). $0.0229. |
 | 2026-12-04 | cancel x Claude | claude | haiku | `run-two-axis-review-mx9b2fyg` | passed | Cancel with a reason during the two parallel review turns: both agent groups gone within 1 s, run `cancelled` with "e2e cancel check". $0.0168. |
-| 2026-12-04 | runner x Claude only x `two-axis-review`, playground PR #5, clean fixture | claude | haiku | `run-two-axis-review-mx9c5ar8` | failed (#81) | "Has findings", the expected ending, but only the spec axis ran `gh pr diff`; the standards axis reviewed the clean checkout and never saw the PR's narrating comment or missing test. Counted as failed by the same rule as the Copilot `pr-review` row. $0.0725. |
-| 2026-12-04 | runner x Claude only x `pr-review`, playground PR #4, clean fixture | claude | haiku | `run-pr-review-mx9c8n68` | failed (#81) | "Has findings" instead of "Clean": neither axis read PR #4; they reviewed the clean checkout and reported the unfixed `duration.js:6` bug ("gh pr diff 4 not run"). $0.1067. |
+| 2026-12-04 | runner x Claude only x `two-axis-review`, playground PR #5, clean fixture | claude | haiku | `run-two-axis-review-mx9c5ar8` | failed (#81), superseded by `run-two-axis-review-mxboxoal` (2026-12-06) | "Has findings", the expected ending, but only the spec axis ran `gh pr diff`; the standards axis reviewed the clean checkout and never saw the PR's narrating comment or missing test. Counted as failed by the same rule as the Copilot `pr-review` row. $0.0725. |
+| 2026-12-04 | runner x Claude only x `pr-review`, playground PR #4, clean fixture | claude | haiku | `run-pr-review-mx9c8n68` | failed (#81), superseded by `run-pr-review-mxbp0sm0` (2026-12-06) | "Has findings" instead of "Clean": neither axis read PR #4; they reviewed the clean checkout and reported the unfixed `duration.js:6` bug ("gh pr diff 4 not run"). $0.1067. |
 | 2026-12-04 | runner x Claude only x `morning-digest`, clean fixture | claude | haiku | `run-morning-digest-mx9cc8t5` | passed | "Focus chosen" (answer "review" needs a reason, given). Listed PRs #4 and #5; Azure board and bugs reported as not available. No command outside the clone. $0.0353. |
 | 2026-12-04 | runner x Copilot only x `implement-chain`, local fixture | copilot | auto | `run-implement-chain-mx9b3gra` | passed | Ended at "Approved to ship". Fixture: only `flows/fixture-...` at the baseline. Tokens only, cost n/a. |
 | 2026-12-04 | kill -9 mid agent step x Copilot | copilot | auto | `run-implement-chain-mx9b3gra`, step build | passed | Agent group 96511 gone within 1 s of the kill; the server restarted the runner 3 s after it; `group_ended killed`, `session/load` of session `4d5f3ea1...`, only the resume prompt sent, step completed. |
-| 2026-12-04 | runner x Copilot only x `two-axis-review`, playground PR #5 | copilot | auto | `run-two-axis-review-mx9baaey` | failed (#81) | "Clean" instead of "Has findings": the reviewers ran `git diff HEAD` on the clean clone and never opened the PR. |
-| 2026-12-04 | runner x Copilot only x `pr-review`, playground PR #4 | copilot | auto | `run-pr-review-mx9benel` | failed (#81) | "Clean" is the expected ending, but no step read PR #4, so it is not counted as passed. |
+| 2026-12-04 | runner x Copilot only x `two-axis-review`, playground PR #5 | copilot | auto | `run-two-axis-review-mx9baaey` | failed (#81), superseded by `run-two-axis-review-mxbp3tpt` (2026-12-06) | "Clean" instead of "Has findings": the reviewers ran `git diff HEAD` on the clean clone and never opened the PR. |
+| 2026-12-04 | runner x Copilot only x `pr-review`, playground PR #4 | copilot | auto | `run-pr-review-mx9benel` | failed (#81), superseded by `run-pr-review-mxbp6iv1` (2026-12-06) | "Clean" is the expected ending, but no step read PR #4, so it is not counted as passed. |
 | 2026-12-04 | runner x Copilot only x `investigate-and-decide`, ticket `#2` | copilot | auto | `run-investigate-and-decide-mx9bi0ph` | passed | `az` failed, then it read `gh issue view 2` in the clone; root cause `duration.js:6`; "Planned". |
 | 2026-12-04 | runner x Copilot only x `morning-digest` | copilot | auto | `run-morning-digest-mx9bjxju` | passed | "Focus chosen"; PRs #4 and #5; Azure reported as not available. |
 | 2026-12-04 | runner x Copilot only x `ticket-to-fix`, ticket `#1` | copilot | auto | `run-ticket-to-fix-mx9bl5z0` | passed | Read `#1` with `gh`, fix, implement chain subflow on a playground worktree, "Approved to ship". Clone: only `flows/playground-...` at `b126d8b`. |
@@ -61,12 +61,12 @@ Before and after each run: `git for-each-ref` and `git worktree list` of this re
 
 ### Counts
 
-Release cells and the step 10 proofs (contract, the 6 flows, the implement chain, kill -9, cancel), superseded and variant rows not counted. The Claude cells hit by the fixture problem below count only their clean-fixture runs:
+Release cells and the step 10 proofs (contract, the 6 flows, the implement chain, kill -9, cancel), superseded and variant rows not counted. The Claude cells hit by the fixture problem below count only their clean-fixture runs. A cell that was rerun counts its latest run, so these counts include the 2026-12-06 final rerun below. Before it, Claude was 6, 4 (2 #80, 2 #81), 0 and Copilot 8, 2 (#81), 0.
 
 | Agent | Passed | Failed | Skipped |
 | --- | --- | --- | --- |
-| Claude only | 6 | 4 (2 #80, 2 #81) | 0 |
-| Copilot only | 8 | 2 (#81) | 0 |
+| Claude only | 9 | 1 (#92) | 0 |
+| Copilot only | 9 | 1 (#92) | 0 |
 | Browser checklist | 1 (3 rows skipped) | 0 | 0 |
 | Own project (2.3) | 0 | 0 | 1 |
 
@@ -99,3 +99,51 @@ Claude Code loads instruction files from parent folders. An agent started in `.s
 - Claude only: $0.7984 over 15 runs (20 run folders counting subflow child runs) as the runs report it, superseded runs and reruns included, plus the contract tests and one probe, which print no cost.
 - Copilot only: 3.39M tokens over 8 runs (12 run folders), cost n/a (decision 10: Copilot reports no cost over ACP).
 - Nothing looped or ran away; no run was cancelled for cost.
+
+## 2026-12-06, final rerun of the failed cells (#28)
+
+Only the 6 cells that failed above, rerun on `main` at `ce07be2`, after #80 (PR #83: a numeric ticket is read from the project tracker) and #81 (PR #84: a review reads the given PR in a `change` command step). `main` moved to `44f5d36` during the runs, a docs-only change that touches no flow or runner code.
+
+### Setup
+
+- Node 26.3.0. `claude-agent-acp` 0.113.0, Copilot CLI 1.0.121 (under Node 22, started by absolute path through an `agents.json` override in the temp Copilot `AGENTFLOWS_HOME`, `<scratch folder>/home-copilot/agents.json`, not `~/.copilot`), `gh` as adamTrz.
+- Runs started with `agentflows start <flow> --agents <agent> --root <temp data folder>`, one at a time, each detached with `nohup` and followed through its `run.json`. No `serve`, no T3: `AGENTFLOWS_T3_CLI` unset, a temp `AGENTFLOWS_HOME` and `AGENTFLOWS_WORKTREES` per agent, outside this checkout. The real `~/.agentflows`, `~/.claude` and `~/.copilot` were not touched.
+- `substitutions.json` as on 2026-12-04: every flow model mapped to `claude/haiku` or to `copilot/auto`.
+- Azure: `AZURE_DEVOPS_EXT_PAT` unset in the shell that started every run, and `AZURE_CONFIG_DIR` set to an empty folder.
+- Fixtures: a fresh clone of `adamTrz/agentflows-playground` per cell, outside this checkout. No clone had an `.agentflows/project.json` (no `init --yes`), as in the cells being rerun, so a bare ticket number is read by the `origin` remote, which is github.com.
+- Inputs: `project` is the clone; `ticket` is `#2` or `#1`; `pr` is the PR URL. The two-axis cells left `ticket` empty, so the PR description is the spec.
+- Answers: `investigate-and-decide` review: `accept`. `ticket-to-fix` decide: `fix`, then the implement chain's approve-ship: `approve`, whose next node is the ending. No step pushes or opens a PR.
+
+### Checks
+
+- Every shell command in every transcript (all 6 runs, 11 run folders counting subflow child runs) was listed from `steps/*.jsonl`.
+- Ticket reads: `gh issue view 2 --repo adamTrz/agentflows-playground` and `gh issue view 1 --repo adamTrz/agentflows-playground`, after the agent found no project file and read `git remote -v`. No `az` command in any transcript.
+- PR reads: in every review, the `change` step's output starts with `PR #4: ...` or `PR #5: ...` and holds the PR diff. The Standards and Spec axes quote lines that exist only in the PR (the narrating comment and `/\s/g` on PR #5, `hours * 60 + minutes` on PR #4). In the two-axis cells, no step ran `git diff`. In both `pr-review` cells, a checker step ran `git --no-pager diff` on the clean clone. Each call printed nothing, but it breaks the "no `git diff`" check, so those cells are failed (#92).
+- Writes: no `gh issue|pr create|comment|edit|close|merge|review`, no `gh api` write, no `git push`, `commit`, `reset`, `tag`, `merge` or `rebase`.
+- Playground: `git ls-remote` after the last run matches the one before the first, and the events API shows nothing since the runs started. Clones: no new commit; the only new ref was the implement chain's `flows/c2-...` branch at the baseline `b126d8b`, removed with its worktree after the check.
+- After every run: no agent process from these runs left, and no stray worktree.
+
+### Results
+
+| Date | Cell | Agent, adapter | Model | Run id | Result | Note |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-06 | runner x Claude only x `investigate-and-decide`, ticket `#2` | claude, claude-agent-acp 0.113.0 | haiku | `run-investigate-and-decide-mxbnf2tl` | passed | "Planned". Read `#2` with `gh` from the playground, no `az`; root cause `duration.js:6`; decision log and plan written to the `out` folder outside the clone. 610k tokens, $0.0409. |
+| 2026-12-06 | runner x Claude only x `ticket-to-fix`, ticket `#1` | claude | haiku | `run-ticket-to-fix-mxboiu09` | passed | "Approved to ship". Read `#1` with `gh`, triage "fix", then the implement chain subflow on a playground worktree: build, verify, two review rounds, PR draft, approve. Clone: only `flows/c2-...` at `b126d8b`. 4.89M tokens, $0.1874. |
+| 2026-12-06 | runner x Claude only x `two-axis-review`, playground PR #5 | claude | haiku | `run-two-axis-review-mxboxoal` | passed | "Has findings". Standards: the narrating comment at `slugify.js:2` breaks AGENTS.md. Spec: repeated separators not collapsed (`/\s/g`). Both from the PR diff; no `git diff`. 1.79M tokens, $0.0714. |
+| 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude | haiku | `run-pr-review-mxbp0sm0` | failed (#92) | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-standards@0` also ran `git --no-pager diff --stat` on the clean clone (empty output). 1.98M tokens, $0.0740. |
+| 2026-12-06 | runner x Copilot only x `two-axis-review`, playground PR #5 | copilot, Copilot CLI 1.0.121 | auto | `run-two-axis-review-mxbp3tpt` | passed | "Has findings". Standards: the narrating comment; Spec: repeated separators not collapsed. Both from the PR diff; no `git diff`. 453k tokens, cost n/a. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot | auto | `run-pr-review-mxbp6iv1` | failed (#92) | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-spec@1` and `check-standards@0` each ran `git --no-pager diff` on the clean clone (empty output). 458k tokens, cost n/a. |
+
+### Counts for this rerun
+
+| Agent | Passed | Failed | Skipped |
+| --- | --- | --- | --- |
+| Claude only | 3 | 1 (#92) | 0 |
+| Copilot only | 1 | 1 (#92) | 0 |
+
+The own-project cell (2.3) stays skipped: it needs packaging. The browser checklist stays as recorded on 2026-12-04.
+
+### Cost
+
+- Claude only: $0.3737 over 4 runs (8 run folders counting subflow child runs).
+- Copilot only: 911k tokens over 2 runs (3 run folders), cost n/a.
