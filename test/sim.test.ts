@@ -216,6 +216,12 @@ test("two-axis-review stops when the change cannot be read, and never hands a sh
     [{ pr: "--repo=evil/x" }, []],
     [{ base: "--output=outfile.txt" }, []],
     [{ base: "HEAD'; touch pwned.txt; '" }, ["git --no-pager diff --no-ext-diff HEAD'; touch pwned.txt; ' --"]],
+    // grep -x matches line by line, so a second line must not carry an option past the check (#94).
+    [{ pr: "--repo=evil/x\n5" }, []],
+    [{ pr: "5\n--repo=evil/x" }, []],
+    [{ pr: "5\r--repo=evil/x" }, []],
+    [{ base: "HEAD\n--output=outfile.txt" }, []],
+    [{ base: "HEAD\r--output=outfile.txt" }, []],
   ] as const) {
     tools.clear();
     const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
@@ -225,6 +231,35 @@ test("two-axis-review stops when the change cannot be read, and never hands a sh
     assert.deepEqual(tools.calls(), read, JSON.stringify(input));
   }
   assert.ok(!existsSync(join(sample, "pwned.txt")) && !existsSync(join(sample, "outfile.txt")));
+});
+
+test("implement chain: a hostile base makes no worktree and runs nothing in the project (#94)", async () => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
+  const worktrees = () => execFileSync("git", ["worktree", "list"], { cwd: sample }).toString();
+  const before = worktrees();
+  // Values git refuses as a ref stop at the worktree step; a leading dash or a second line stops before it.
+  for (const [base, steps] of [
+    ["$(touch pwned.txt)", ["worktree"]],
+    ["`touch pwned.txt`", ["worktree"]],
+    ["HEAD; touch pwned.txt", ["worktree"]],
+    ["HEAD'; touch pwned.txt; '", ["worktree"]],
+    ['HEAD"; touch pwned.txt; "', ["worktree"]],
+    ["HEAD\ntouch pwned.txt", []],
+    ["HEAD\rtouch pwned.txt", []],
+    ["--orphan=pwned", []],
+    [" -b pwned", []],
+    ["  ", []],
+  ] as const) {
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+    const detail = await simulate("implement-chain", library, { project: sample, ticket: "TICKET.md", base }, script, runsDir, "r");
+    assert.equal(detail.run.status, "stopped", JSON.stringify(base));
+    assert.deepEqual(detail.steps.map((s) => s.name), steps, JSON.stringify(base));
+    assert.match(String(detail.run.detail), steps.length ? /could not create a worktree/ : /base is not a ref/, JSON.stringify(base));
+  }
+  assert.ok(!existsSync(join(sample, "pwned.txt")) && !existsSync(join(process.env.AGENTFLOWS_WORKTREES!, "pwned.txt")));
+  assert.equal(worktrees(), before);
+  assert.doesNotMatch(execFileSync("git", ["branch", "--list"], { cwd: sample }).toString(), /pwned/);
 });
 
 test("two-axis-review marks a long change as cut and names the file that holds all of it (#81)", async (t) => {

@@ -29,8 +29,12 @@ const render = (template, ctx, message) =>
       return undefined;
     })();
     if (value === undefined) return whole;
-    return sh ? `'${String(value).replace(/'/g, "'\\''")}'` : value;
+    return sh ? shQuote(value) : value;
   });
+
+// One single-quoted shell word: nothing inside it expands. Defined after render, because the runner
+// compile swaps out everything from runShell up to render.
+const shQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 
 const exitsOf = (flow, node) => {
   switch (node.kind) {
@@ -216,13 +220,16 @@ const makeBody = (flow, defs) =>
     if (flow.worktree && !ctx.worktree && input.project) {
       // Starts from the fetched remote default branch so a stale checkout does not leak in; an explicit base wins.
       // .env is gitignored, so git does not carry it; without it a private registry install fails.
-      const base = input.base && input.base !== "HEAD" ? JSON.stringify(input.base) : '"$(git fetch -q origin 2>/dev/null && git rev-parse -q --verify origin/HEAD >/dev/null && echo origin/HEAD || echo HEAD)"';
+      // The base reaches the shell as one single-quoted word after `--`, so it never runs or reads as an option.
+      if (input.base && input.base !== "HEAD" && (/^\s*-/.test(input.base) || !input.base.trim() || /[\r\n]/.test(input.base)))
+        return yield* stop(`base is not a ref: ${JSON.stringify(input.base)}`);
+      const base = input.base && input.base !== "HEAD" ? shQuote(input.base) : '"$(git fetch -q origin 2>/dev/null && git rev-parse -q --verify origin/HEAD >/dev/null && echo origin/HEAD || echo HEAD)"';
       const made = yield* step(
         "worktree",
         { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },
         Effect.promise(() =>
           runShell(
-            `dir="\${AGENTFLOWS_WORKTREES:-$HOME/.agentflows/worktrees}/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-$$" && git worktree add -q -b "flows/$(basename "$dir")" "$dir" ${base} && { for f in .env .env.local; do [ -f "$f" ] && cp "$f" "$dir/"; done; echo "$dir"; }`,
+            `dir="\${AGENTFLOWS_WORKTREES:-$HOME/.agentflows/worktrees}/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-$$" && git worktree add -q -b "flows/$(basename "$dir")" -- "$dir" ${base} && { for f in .env .env.local; do [ -f "$f" ] && cp "$f" "$dir/"; done; echo "$dir"; }`,
             input.project,
           ),
         ),
