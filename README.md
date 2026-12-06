@@ -2,6 +2,20 @@
 
 Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.
 
+```mermaid
+flowchart LR
+  ticket([Ticket]) --> implement[Agent: implement]
+  implement --> verify[/Command: npm test/]
+  verify -- fail --> implement
+  verify -- pass --> review[Agent: review]
+  review -- findings --> implement
+  review -- clean --> ship{Human: ship it?}
+  ship -- changes --> implement
+  ship -- approve --> pr([PR opened])
+```
+
+Each box is a step: an agent, a command or a human question. Each arrow is one of the step's exits, so a failed check or a "changes" answer loops back to the agent.
+
 - Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 - Flows: `flows/implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents).
 
@@ -20,6 +34,22 @@ Try a flow in the simulator first. Agents answer from `<flow>.sim.json` (the pro
 
 ```sh
 agentflows sim two-axis-review --input project=$PWD
+```
+
+That runs the built-in `two-axis-review` flow: two reviews of your local diff in parallel, each claim checked, then one verified report.
+
+```mermaid
+flowchart LR
+  change[/Command: read the change/] --> standards[Agent: standards review]
+  change --> spec[Agent: spec review]
+  standards --> checkStandards[Agent: check claims]
+  spec --> checkSpec[Agent: check claims]
+  checkStandards --> merge((Join))
+  checkSpec --> merge
+  merge --> report[Agent: merge reports]
+  report --> verify[Agent: verify findings]
+  verify -- clean --> clean([Clean])
+  verify -- findings --> findings([Findings])
 ```
 
 ## Run flows on real agents
