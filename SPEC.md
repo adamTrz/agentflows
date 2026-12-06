@@ -1,6 +1,6 @@
 # Flows: specification
 
-Status: prototype built; all three live runs on an isolated T3 build completed (the progress log is kept outside this repo). This spec describes the working version a later session should build, starting from this prototype. Decisions and their reasons are in DECISIONS.md; research is in `research/notes-*.md`.
+Status: prototype built; all three live runs on an isolated T3 build completed (the progress log is kept outside this repo). This spec describes the working version a later session should build, starting from this prototype. Decisions and their reasons are in DECISIONS.md; research is in `research/notes-*.md` (not tracked) and `docs/research/`.
 
 ## 1. Goal
 

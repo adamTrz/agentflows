@@ -2,7 +2,7 @@
 
 **Question.** Can the Pages site (#90) host a live demo where a visitor builds a flow in the real editor and runs it with simulated agents, all in the browser, with no `serve` and no install?
 
-**Answer: yes, with one new piece.** The editor, validation and the graph walker already run in the browser, or are plain JS. The sim *runner* does not. It is a detached Node process that keeps its journal and its answers in files and runs commands with `/bin/sh`. The demo needs a small in-browser run host and a fake API in place of `fetch`. **Effort: M.**
+**Answer: yes, with one new piece.** The editor, validation and the interpreter (`src/runtime/interpreter.ts`) already run in the browser, or are plain JS. The sim *runner* does not. It is a detached Node process that keeps its journal and its answers in files and runs commands with `/bin/sh`. The demo needs a **demo host** (a small in-browser stand-in for the runner's `src/runner/host.ts`) and a fake API in place of `fetch`. The rest of this note uses "demo host" for the new piece and `host.ts` for the runner's. **Effort: M.**
 
 Sources: this repo at `main` (`9793bad`). Read only; nothing was built or run.
 
@@ -41,7 +41,7 @@ The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSourc
 - `src/server/run-source.ts`: **not** in today's bundle: its three `web/src` imports are `import type` (`web/src/api.ts:5`, `web/src/Inspector.tsx:10`, `web/src/transcript.ts:3`), so Vite erases them. Its only import is `../model/run.ts` (`:3`), so adding it pulls in nothing Node-only. The demo would be the first to bundle it. `createRunSource` (`:51`) is the existing adapter seam, and its answer check (`:73-82`) can be reused as is.
 - `effect` (the runner's only runtime dependency, `package.json`) runs in the browser.
 
-**The walker.** `src/runtime/interpreter.ts` is plain JS that uses only the globals `T3`, `Effect`, `Schema` and `Option` (`:1-8`). Two parts touch Node:
+**The interpreter.** `src/runtime/interpreter.ts` is plain JS that uses only the globals `T3`, `Effect`, `Schema` and `Option` (`:1-8`). Two parts touch Node:
 - Command nodes call `runShell` → `exec` (`:13-19`, `:136-149`). In the runner build, `runShell` is swapped for `spawn("/bin/sh")` with process groups (`src/runtime/runner-shell.js:9-48`).
 - `flow.worktree` runs `git worktree add` through `runShell` (`:220-243`). Only `implement-chain` sets it (`flows/implement-chain.flow.json:35`).
 
@@ -70,8 +70,8 @@ What the fake API holds:
 
 - **Flow library.** Built-in flows from `import.meta.glob("../../flows/*.flow.json", { eager: true })`. Saves go to `localStorage` as source `"personal"`, and a saved flow shadows the built-in with the same id, the same layering `loadLibrary` does on disk (`src/compiler/compile.ts:57-82`, id clashes at `:72-79`; the `Library` class at `:46-51` is portable, `loadLibrary` is the part that reads `fs`). `save` runs `validateFlow` and then `checkReadiness`, as the route does (`src/server/server.ts:568-576`). `invalid` is always `[]`.
 - **Sim scripts.** From `import.meta.glob("../../sims/*.sim.json")`. There are 7 scripts for the 8 built-in flows; `live-smoke` has none. **Fallback:** for an agent node with no script entry, answer with its first exit and a stock message, so a flow the visitor builds runs to the end.
-- **Runs.** Kept in memory, or in `sessionStorage` if a reload should keep them. An in-browser `RunAdapter` (`src/server/run-source.ts:25-43`) is wrapped by the existing `createRunSource`, so the answer check and the run views come free. `getDetail`'s extra fields can be stubbed: `flows` from the library, `produced: []`, `retry: null`, `retryOf: null`, `retries: []` (`src/server/server.ts:309-320`). `summarizeRun` needs moving out of `server.ts` into a shared module, or a copy.
-- **Run host.** This is the real work. The browser needs a `T3` object (`workflow`, `step`, `agent`, `ask`, `invoke`, `title`, `stop`), which is today's `makeHost` (`src/runner/host.ts:311-477`), plus `runDefinition` (`:532-596`), with:
+- **Runs.** Kept in memory, or in `sessionStorage` if a reload should keep them. A memory-backed implementation of the existing `RunAdapter` interface (`src/server/run-source.ts:25-43`), fed by the demo host, is wrapped by the existing `createRunSource`, so the answer check and the run views come free. `getDetail`'s extra fields can be stubbed: `flows` from the library, `produced: []`, `retry: null`, `retryOf: null`, `retries: []` (`src/server/server.ts:309-320`). `summarizeRun` needs moving out of `server.ts` into a shared module, or a copy.
+- **Demo host.** This is the real work. The browser needs a `T3` object (`workflow`, `step`, `agent`, `ask`, `invoke`, `title`, `stop`), which is today's `makeHost` (`src/runner/host.ts:311-477`), plus `runDefinition` (`:532-596`), with:
   - the journal as an in-memory event list, reusing `apply` (`:81-101`) to fold events into a `RunDetail`, and notifying subscribers in place of SSE
   - `ask` waiting on an in-memory promise that `answer` resolves, in place of the file poll
   - cancel as an `AbortController`, or a `Deferred` raced with the body as `cancelRequest` is
@@ -83,7 +83,7 @@ What the fake API holds:
   - **(a) Recommended: a separate small demo host**, about 200-300 lines, that loads the interpreter text with Vite `?raw` and evaluates it with `new Function("T3","Effect","Schema","Option","runShell", ...)`. The compiled header (`compile.ts:124-128`) is `PREFIX`, `ORDER` and `FLOWS` built from the library. Doing that in the browser means taking the pure part of `compileFlow` out of its `fs` and `crypto` imports. The `runShell` it binds is the demo host's own canned function; `src/runtime/runner-shell.js` is Node-only (`spawn`, process groups) and can't be reused.
   - **(b)** Change `host.ts` so the journal, answers, cancel and slots sit behind a storage interface that has a file version and a memory version. That gives one code path but touches the runner core that real-agent runs depend on. The demo needs none of resume, locks, slots, worktrees or permissions.
 
-  With (a), add a test that runs each `sims/*.sim.json` through `simulate` (`src/sim/run.ts:61-76`) and through the demo host, and compares the step names, exits and endings. That catches drift between the two hosts.
+  With (a), add a test that runs each `sims/*.sim.json` through `simulate` (`src/sim/run.ts:61-76`) and through the demo host, and compares the step names, exits and endings. That catches drift between the demo host and `host.ts`. **Precondition:** the Node sim runs commands for real while the demo host cans them, so a `command` node can exit differently (`implement-chain` and `two-axis-review` have them). Wire `SimScript.commands` into the Node sim first (Risk 2), so both answer commands from the script. Until then, the test can only assert on flows with no `command` nodes.
 
 ## 4. What the demo hides or disables
 
@@ -105,8 +105,8 @@ Most of it falls out of the fake `settings`: `{ t3: false, t3Cli: false, agents:
 
 ## Risks
 
-1. **Two run hosts drift.** The demo shows how a run behaves, so a gap between the demo host and `host.ts` misleads visitors. The parity test in §3 reduces this.
-2. **Canned command results.** The demo can't show a real `fail` → fix loop unless a sim script scripts it. `SimScript.commands` needs wiring, ideally in the Node sim too, so both hosts read it the same way.
+1. **The demo host drifts from `host.ts`.** The demo shows how a run behaves, so a gap between the two misleads visitors. The parity test in §3 reduces this.
+2. **Canned command results.** The demo can't show a real `fail` → fix loop unless a sim script scripts it. `SimScript.commands` needs wiring in the Node sim as well as the demo host. Both must read it the same way before the parity test in §3 can pass on flows with `command` nodes.
 3. **Visitor-built flows** run on the fallback answer (always the first exit). That's honest, but it can't show branching unless the editor lets visitors pick exits for the demo.
 4. **The library layering moves to the browser** (personal shadows built-in). The rules live in `loadLibrary` (`compile.ts:57-82`) and `src/home.ts:203` `flowLayers`, so a copy can drift.
 5. **`new Function` / Blob import:** this fails under a strict CSP. GitHub Pages sets none, so it only matters if the demo is hosted elsewhere.
