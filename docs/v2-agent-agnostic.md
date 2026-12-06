@@ -183,7 +183,7 @@ Rejected: silent fallback (the user would not know a review ran on another model
 | Token usage | read from T3's `statev2.sqlite` (`server.ts:273`), tokens Claude only, context Copilot only | from ACP per step: tokens for both, context for both, cost for Claude (verified) | none; better than today |
 | Linked PRs | T3 table `projection_thread_pull_requests` (`server.ts:294`) | PR URLs from "Produced:" lines and from messages (existing code path) | "PRs found in step output" |
 | Cancel | `t3 workflow cancel` | runner cancel (section 2, item 5) | none |
-| Install in T3 | button | hidden when no T3 CLI is configured; Run uses the runner | Settings: "T3 not found: runs use the Flows runner" |
+| Install in T3 | button | hidden when no T3 CLI is configured; Run uses the runner | header: "Runs use the Flows runner", or "Runs use the simulator" when the agent config does not load (no T3 wording, #76) |
 | Run listing | `t3 workflow list` plus `.runs/` | `.runs/` only (code exists for sim runs) | engine tag on each run |
 | Run inputs for "About" | T3's database | `run.json` `input` (already written by the sim) | none |
 | Open an agent's thread | T3 thread | transcript from `steps/<name>.jsonl` in the inspector, plus a copyable resume command | "Transcript (Flows)" |

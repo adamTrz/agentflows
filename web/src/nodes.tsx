@@ -2,6 +2,7 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { ModelSelection, NodeKind } from "../../src/model/flow.ts";
 import { isQueued, QUEUED } from "../../src/model/run.ts";
 import type { FlowNodeData, StartNodeData } from "./graph.ts";
+import { threadWord } from "./hostText.ts";
 import { ModelIcon } from "./modelIcons.tsx";
 import { effortOf, modelName } from "./models.ts";
 
@@ -15,23 +16,13 @@ export const KIND_LABEL: Record<NodeKind, string> = {
   end: "End",
 };
 
-export const KIND_HINT: Record<NodeKind, string> = {
-  agent: "An agent works in a T3 thread and picks an exit",
-  human: "A person approves or decides",
-  command: "A shell command; exit code picks pass or fail",
-  condition: "Routes by visit count or message text; bounds loops",
-  join: "Waits for every incoming branch",
-  subflow: "Runs another flow; its endings are the exits",
-  end: "A named ending of the flow",
-};
-
 const STATUS_LABEL = { running: "Working", waiting: "Needs you", completed: "Done", failed: "Problem" } as const;
 
 function subtitle(d: FlowNodeData): string {
   const n = d.node;
   switch (n.kind) {
     case "agent":
-      return [n.interactionMode === "plan" ? "plan mode" : null, n.continueThreadOf ? "same thread" : null]
+      return [n.interactionMode === "plan" ? "plan mode" : null, n.continueThreadOf ? `same ${threadWord(d.t3Cli)}` : null]
         .filter(Boolean)
         .join(" · ");
     case "human":

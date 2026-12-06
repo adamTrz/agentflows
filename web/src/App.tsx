@@ -9,7 +9,7 @@ import {
   type EdgeChange,
   type NodeChange,
 } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, FlowNode, FlowSource, NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
@@ -22,7 +22,8 @@ import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
-import { KIND_HINT, KIND_LABEL, nodeTypes } from "./nodes.tsx";
+import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
+import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 
@@ -262,7 +263,7 @@ function TopBar({ settings, onSettings, active }: { settings: Settings | null; o
         </a>
       </nav>
       <span className="muted small">
-        {settings ? (!settings.t3Cli ? "T3 not found: runs use the Flows runner" : settings.t3 ? `T3 workflows: ${settings.t3Detail}` : `T3 not connected: ${settings.t3Detail}`) : ""}
+        {hostStatus(settings)}
       </span>
       <span className="spacer" />
       <ProjectPicker settings={settings} onSettings={onSettings} />
@@ -518,6 +519,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
     api.usage().then(setUsage, (e) => setError(e.message));
   }, []);
   const runs = (usage?.runs ?? []).filter((r) => allProjects || !settings?.project || inProject(r, settings.project));
+  const notes = usageNotes(!!settings?.t3Cli);
   const byFlow = [...Map.groupBy(runs, (r) => r.flowName)];
   const head = (
     <>
@@ -542,11 +544,8 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
           )}
         </div>
         {error && <p className="error">{error}</p>}
-        {usage && !usage.available && <p className="muted">No usage yet: it comes from T3's own records and from runs on the Flows runner with real agents.</p>}
-        <p className="muted small">
-          T3 runs and runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. On T3, Claude reports tokens but not context size and Copilot
-          reports context size but not tokens. On the runner, every agent reports tokens and only Claude reports cost (the others show n/a); context size is not read yet. Tokens in counts every request of a turn, cached ones included.
-        </p>
+        {usage && !usage.available && <p className="muted">{notes.empty}</p>}
+        <p className="muted small">{notes.about}</p>
         <table className="runs usage">
           <thead>
             <tr>
@@ -610,6 +609,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
 function Editor({ initial, source, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
   const [flow, setFlow] = useState<Flow>(initial);
   const project = settings?.project ?? null;
+  const t3Cli = !!settings?.t3Cli;
   const [picked, setPicked] = useState<SaveTarget | null>(null);
   const target = picked ?? defaultTarget(project, source);
   const note = saveNote(source, target, project);
@@ -641,7 +641,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
     }
     return m;
   }, [issues, flow]);
-  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected }), [flow, lib, issuesByNode, selected]);
+  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected, t3Cli }), [flow, lib, issuesByNode, selected, t3Cli]);
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
@@ -788,7 +788,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
               key={kind}
               className={`palette-item chip-${kind}`}
               draggable
-              title={KIND_HINT[kind]}
+              title={kindHint(kind, t3Cli)}
               onDragStart={(e) => {
                 e.dataTransfer.setData("application/agentflows-kind", kind);
                 e.dataTransfer.effectAllowed = "move";
@@ -796,7 +796,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
               onDoubleClick={() => addNode(kind, rf.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }))}
             >
               <strong>{KIND_LABEL[kind]}</strong>
-              <span className="small">{KIND_HINT[kind]}</span>
+              <span className="small">{kindHint(kind, t3Cli)}</span>
             </div>
           ))}
           <p className="muted small">Drag a block onto the canvas. Drag from an exit to a block to wire it. Select and press Backspace to delete.</p>
@@ -835,7 +835,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
-        <EditInspector flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+        <EditInspector t3Cli={t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
       {runDialog && <RunDialog flow={flow} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
@@ -852,6 +852,7 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
   const [pick] = useState(() => (rerunOf ? rerunPick(settings, rerunOf) : { mode: defaultMode(settings), agent: "", model: "" }));
   const [mode, setMode] = useState<RunSource>(pick.mode);
+  const modes = startModes(settings);
   const [agent, setAgent] = useState(pick.agent);
   const model = agent && agent === pick.agent ? pick.model : "";
   const [error, setError] = useState("");
@@ -862,6 +863,29 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
   const unanswered = !!asking && !Object.keys(substitutionsBody(question, picks)).length;
   // A failed start may have changed what the store maps, so the skill note is read again after each.
   const [tries, setTries] = useState(0);
+  // Shown under the runner choice: its agent and model, and the questions and errors that block a start.
+  const runnerFields = (
+    <>
+      {mode === "runner" && (
+        <label className="field">
+          <span className="field-label">Agent</span>
+          <select value={agent} onChange={(e) => setAgent(e.target.value)}>
+            <option value="">Each step on the agent its model names</option>
+            {settings?.agents.map((a) => (
+              <option key={a} value={a}>
+                Every step on {a}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
+      {mode === "runner" && <SkillNotes flowId={flow.id} agent={agent} project={shared ?? input.project ?? null} refresh={tries} />}
+      {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
+      {unanswered && <span className="field-hint">Pick an agent for at least one model to start.</span>}
+      {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
+    </>
+  );
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
@@ -883,35 +907,14 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
           </label>
         ))}
         <div className="mode">
-          {settings?.t3Cli && (
-            <label title={settings.t3Detail}>
-              <input type="radio" checked={mode === "t3"} disabled={!settings.t3} onChange={() => setMode("t3")} /> Run in T3 {settings.t3 ? "" : "(not connected)"}
-            </label>
-          )}
-          <label title="Real agents over ACP, without T3">
-            <input type="radio" checked={mode === "runner"} disabled={!!settings?.agentsError} onChange={() => setMode("runner")} /> Run on the Flows runner
-          </label>
-          {mode === "runner" && (
-            <label className="field">
-              <span className="field-label">Agent</span>
-              <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-                <option value="">Each step on the agent its model names</option>
-                {settings?.agents.map((a) => (
-                  <option key={a} value={a}>
-                    Every step on {a}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
-          {mode === "runner" && <SkillNotes flowId={flow.id} agent={agent} project={shared ?? input.project ?? null} refresh={tries} />}
-          {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
-          {unanswered && <span className="field-hint">Pick an agent for at least one model to start.</span>}
-          {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
-          <label>
-            <input type="radio" checked={mode === "sim"} onChange={() => setMode("sim")} /> Simulate (scripted agents, real commands)
-          </label>
+          {modes.map((m) => (
+            <Fragment key={m.mode}>
+              <label title={m.title}>
+                <input type="radio" checked={mode === m.mode} disabled={m.disabled} onChange={() => setMode(m.mode)} /> {m.label}
+              </label>
+              {m.mode === "runner" && runnerFields}
+            </Fragment>
+          ))}
         </div>
         {error && <div className="error">{error}</div>}
         <div className="dialog-buttons">
@@ -950,6 +953,7 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
 }
 
 function RunView({ runId, library: activeLibrary, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
+  const t3Cli = !!settings?.t3Cli;
   const [detail, setDetail] = useState<RunView>();
   const [implementing, setImplementing] = useState(false);
   const [rerunning, setRerunning] = useState(false);
@@ -961,12 +965,12 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
   const runFlows = JSON.stringify(detail?.flows ?? {});
   const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
   const flow = detail ? library.get(detail.flowId) : undefined;
-  const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected }) : { nodes: [], edges: [] }), [flow, detail, library, selected]);
+  const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected, t3Cli }) : { nodes: [], edges: [] }), [flow, detail, library, selected, t3Cli]);
   const [laidOut, setLaidOut] = useState<Flow>();
   useEffect(() => {
     if (flow && flow.nodes.some((n) => !n.position)) autoLayout(flow, library).then(setLaidOut);
   }, [flow]);
-  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected }) : { nodes, edges }), [laidOut, nodes, edges]);
+  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : { nodes, edges }), [laidOut, nodes, edges, t3Cli]);
   const runs = useMemo(() => (flow ? nodeRuns(flow, detail) : new Map()), [flow, detail]);
   const active = [...runs].find(([, r]) => r.status === "waiting")?.[0] ?? [...runs].find(([, r]) => r.status === "running")?.[0];
   const focus = (view: { fitView: typeof rf.fitView }) =>
