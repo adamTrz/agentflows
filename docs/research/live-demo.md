@@ -4,11 +4,11 @@
 
 **Answer: yes, with one new piece.** The editor, validation and the graph walker already run in the browser, or are plain JS. The sim *runner* does not. It is a detached Node process that keeps its journal and its answers in files and runs commands with `/bin/sh`. The demo needs a small in-browser run host and a fake API in place of `fetch`. **Effort: M.**
 
-Sources: this repo at `04c84fb`. Read only; nothing was built or run.
+Sources: this repo at `main` (`9793bad`). Read only; nothing was built or run.
 
 ## 1. The `/api/*` calls `web/` makes
 
-The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSource` (`web/src/api.ts:61-65`) and two direct `/api/file` URLs (`web/src/outputs.ts:4`, `web/src/Inspector.tsx:394`).
+The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSource` (`web/src/api.ts:61-65`) and two direct `/api/file` URLs (`web/src/outputs.ts:4`, `web/src/Inspector.tsx:397`, `:407-414`).
 
 | Call | Route | Server code | Demo |
 |---|---|---|---|
@@ -18,7 +18,7 @@ The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSourc
 | `flows` | `GET /api/flows` | `src/server/server.ts:557-563` | **Needed.** Built-in `flows/*.flow.json` plus the visitor's saved ones. |
 | `save` | `PUT /api/flows/:id?to=` | `src/server/server.ts:565-577` | **Needed.** `validateFlow`, then write to browser storage, then `checkReadiness`. |
 | `readiness` | `POST /api/flows/:id/readiness` | `src/server/server.ts:579` | **Needed.** Just `checkReadiness(body, library)`. |
-| `runnerNotes` | `POST /api/flows/:id/runner-notes` | `src/server/server.ts:580-593` | Not called. It only runs in runner mode (`web/src/App.tsx:909`). |
+| `runnerNotes` | `POST /api/flows/:id/runner-notes` | `src/server/server.ts:580-593` | Not called. It only runs in runner mode (`SkillNotes`, `web/src/App.tsx:883`). |
 | `compiled` | `GET /api/flows/:id/compiled` | `src/server/server.ts:595` | Optional. Return 404, or compile in the browser (§3). |
 | `install` | `POST /api/flows/:id/install` | `src/server/server.ts:596-605` | Hidden. The button shows only with `t3Cli` (`web/src/App.tsx:761`). |
 | `start` | `POST /api/flows/:id/runs` | `src/server/server.ts:606-718`, sim branch `:707-717` | **Needed**, sim mode only. |
@@ -59,7 +59,7 @@ The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSourc
 - `src/server/server.ts`: `node:http`, `node:sqlite`, `child_process` (`:3-8`). `summarizeRun` (`:64-90`) is pure but sits in this Node module.
 
 **Two gaps that matter for the demo's design:**
-1. **Sim runs still run real commands.** The Start dialog says so: "Simulate (scripted agents, real commands)" (`web/src/App.tsx:913`). `SimScript.commands` is declared for canned results (`src/sim/run.ts:15-16`), but nothing reads it. `grep` finds no other use.
+1. **Sim runs still run real commands.** The Start dialog says so: "Simulate (scripted agents, real commands)" (`web/src/hostText.ts:21`). `SimScript.commands` is declared for canned results (`src/sim/run.ts:15-16`), but nothing reads it. `grep` finds no other use.
 2. **A new flow has no sim script.** `simBackend` throws `sim script has no answer for agent "<id>"` (`src/sim/run.ts:32`). The server falls back to `{ agents: {} }` when no file exists (`src/server/server.ts:707-709`). So a flow the visitor builds would pause at its first agent node.
 
 ## 3. The seam
@@ -88,11 +88,11 @@ What the fake API holds:
 ## 4. What the demo hides or disables
 
 Most of it falls out of the fake `settings`: `{ t3: false, t3Cli: false, agents: [], agentsError: "<demo message>", workflowsDir: null, project: "/demo", projects: [], ... }`.
-- **T3 run and Install:** hidden when `t3Cli` is false (`web/src/App.tsx:761`, `:886-890`). The status line reads "T3 not found" (`:265`), which needs demo text.
-- **Real agents (runner mode):** the radio is disabled when `agentsError` is set (`web/src/App.tsx:892`), and `defaultMode` then picks `"sim"` (`web/src/engine.ts:8`). The demo should hide the radio and the agent-config error (`:911`) instead.
-- **Project folders:** the `ProjectPicker` (`web/src/App.tsx:99-150`, used at `:268` and `:753`) and the per-project Defaults dialog (`:155-200`) need a demo flag to hide them. Flows that template `{{input.project}}` need a fake path, because `agent()` refuses a step with no `project` (`src/runner/host.ts:329`).
-- **The "real commands" label** (`web/src/App.tsx:913`) should read "commands are not run".
-- **Output links and transcripts:** hide `/api/file` links (`web/src/Inspector.tsx:394`) and the transcript tab for demo runs.
+- **T3 run and Install:** hidden when `t3Cli` is false (Install `web/src/App.tsx:761`, the T3 radio `web/src/hostText.ts:19`). The header already reads "Runs use the simulator" with the fake settings (`web/src/hostText.ts:10-14`), so it needs no demo text.
+- **Real agents (runner mode):** the radio is disabled when `agentsError` is set (`web/src/hostText.ts:20`), and `defaultMode` then picks `"sim"` (`web/src/engine.ts:8`). The demo should hide the radio and the agent-config error (`web/src/App.tsx:886`) instead.
+- **Project folders:** the `ProjectPicker` (`web/src/App.tsx:100-153`, used at `:269` and `:753`) and the per-project Defaults dialog (`:155-218`) need a demo flag to hide them. Flows that template `{{input.project}}` need a fake path, because `agent()` refuses a step with no `project` (`src/runner/host.ts:329`).
+- **The "real commands" label** (`web/src/hostText.ts:21`) should read "commands are not run".
+- **Output links and transcripts:** hide `/api/file` links (`web/src/Inspector.tsx:397-414`) and the transcript tab (`:591-593`) for demo runs.
 - **Usage page:** hide it, or show it empty.
 - **Save target:** hide the project/personal choice (`web/src/layers.ts`). Everything saves to browser storage.
 
