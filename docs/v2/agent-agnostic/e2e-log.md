@@ -132,7 +132,7 @@ Only the 6 cells that failed above, rerun on `main` at `ce07be2`, after #80 (PR 
 | 2026-12-06 | runner x Claude only x `two-axis-review`, playground PR #5 | claude | haiku | `run-two-axis-review-mxboxoal` | passed | "Has findings". Standards: the narrating comment at `slugify.js:2` breaks AGENTS.md. Spec: repeated separators not collapsed (`/\s/g`). Both from the PR diff; no `git diff`. 1.79M tokens, $0.0714. |
 | 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude | haiku | `run-pr-review-mxbp0sm0` | failed (#92), superseded by `run-pr-review-mxbpw8gs` | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-standards@0` also ran `git --no-pager diff --stat` on the clean clone (empty output). 1.98M tokens, $0.0740. |
 | 2026-12-06 | runner x Copilot only x `two-axis-review`, playground PR #5 | copilot, Copilot CLI 1.0.121 | auto | `run-two-axis-review-mxbp3tpt` | passed | "Has findings". Standards: the narrating comment; Spec: repeated separators not collapsed. Both from the PR diff; no `git diff`. 453k tokens, cost n/a. |
-| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot | auto | `run-pr-review-mxbp6iv1` | failed (#92), superseded by `run-pr-review-mxbpmo2o` | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-spec@1` and `check-standards@0` each ran `git --no-pager diff` on the clean clone (empty output). 458k tokens, cost n/a. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot | auto | `run-pr-review-mxbp6iv1` | failed (#92), superseded by `run-pr-review-mxbq57ls` | "Clean", the expected ending, and both axes judged the PR #4 diff. `check-spec@1` and `check-standards@0` each ran `git --no-pager diff` on the clean clone (empty output). 458k tokens, cost n/a. |
 
 ### Counts for this rerun
 
@@ -150,7 +150,7 @@ The own-project cell (2.3) stays skipped: it needs packaging. The browser checkl
 
 ## 2026-12-06 #92 rerun
 
-The two `pr-review` cells that failed for #92, rerun on the branch of PR #96, which gives the `two-axis-review` checker steps the same rule as the axes: no git or gh command that shows a diff, a commit or the pull request. The setup is the same as the final rerun above: one run at a time, a fresh playground clone outside this checkout, a temp `AGENTFLOWS_HOME` and `AGENTFLOWS_WORKTREES`, `AZURE_CONFIG_DIR` set to an empty folder, `AZURE_DEVOPS_EXT_PAT` and `AGENTFLOWS_T3_CLI` unset, and `substitutions.json` mapping every flow model to `claude/haiku` or `copilot/auto`. Details are in the body of PR #96.
+The two `pr-review` cells that failed for #92, rerun on the branch of PR #96 and, for Copilot, once more on `main` at `29c7070` after it merged. PR #96 gives the `two-axis-review` checker steps the same rule as the axes: no git or gh command that shows a diff, a commit or the pull request. The setup is the same as the final rerun above: one run at a time, a fresh playground clone outside this checkout, a temp `AGENTFLOWS_HOME` and `AGENTFLOWS_WORKTREES`, `AZURE_CONFIG_DIR` set to an empty folder, `AZURE_DEVOPS_EXT_PAT` and `AGENTFLOWS_T3_CLI` unset, and `substitutions.json` mapping every flow model to `claude/haiku` or `copilot/auto`. Details of the branch runs are in the body of PR #96. The `main` run used the Node 22 `copilot` by absolute path through `agents.json` in its own temp `AGENTFLOWS_HOME`.
 
 ### Checks
 
@@ -165,7 +165,8 @@ The two `pr-review` cells that failed for #92, rerun on the branch of PR #96, wh
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude, claude-agent-acp 0.113.0 | haiku | `run-pr-review-mxbpjfsd` | passed, superseded | "Clean", on `ebea506`. The prompt wording changed after review, so the cell was rerun on the final wording below. $0.0692. |
 | 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude, claude-agent-acp 0.113.0 | haiku | `run-pr-review-mxbpw8gs` | passed | "Clean", on `62c3cc7`, the final wording. No `git diff` or `gh pr` call; `check-spec@1` ran an inline `node -e` that copies the PR's `parseDuration` from the change and writes nothing. $0.0699. |
-| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbpmo2o` | passed | "Clean", on `ebea506`. File views and globs on the clone, plus one `gh issue view 2`. 487k tokens in, 14k out, cost n/a. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbpmo2o` | passed, superseded | "Clean", on `ebea506`, before the final wording; rerun on `main` below. File views and globs on the clone, plus one `gh issue view 2`. 487k tokens in, 14k out, cost n/a. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbq57ls` | passed | "Clean", on `main` at `29c7070` (the #96 final wording). The `change` step read PR #4. The only shell calls were `git remote get-url origin` and `gh issue view 2 --repo adamTrz/agentflows-playground`; the rest were file views, globs and searches on the clone. No `git diff`, no `gh pr`, no writes. 572k tokens in, 13k out, cost n/a. |
 
 ### Counts
 
