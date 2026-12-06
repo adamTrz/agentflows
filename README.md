@@ -68,7 +68,7 @@ agentflows start two-axis-review --input project=$PWD
 agentflows start two-axis-review --input project=$PWD --agent claude   # every step on one agent
 ```
 
-`start` waits until the run ends or pauses; Ctrl-C cancels it. Runs show on the canvas in `agentflows serve` started with the same data folder.
+`start` blocks until the run ends, or pauses after a failed step. A Human step keeps it waiting until you answer, on the canvas or with `agentflows answer <run> <step> <choice>` from another terminal; Ctrl-C cancels the run. Runs show on the canvas in `agentflows serve` started with the same data folder.
 
 `agents.json` in the data folder can override each agent's command; `--agents id,...` limits a command to some of them. A flow written for an agent or model you lack runs once `substitutions.json` in the data folder maps it, for example `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`: the key is the flow's `<instanceId>/<model>`, the value an agent and, optionally, its model. The map applies to every flow; `check --runner` names the line to add, and each step records the substitution, any options it dropped and the model that ran.
 
