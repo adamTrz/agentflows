@@ -68,7 +68,7 @@ The client goes through `call()` in `web/src/api.ts:32-39`, plus one `EventSourc
 
 What the fake API holds:
 
-- **Flow library.** Built-in flows from `import.meta.glob("../../flows/*.flow.json", { eager: true })`. Saves go to `localStorage` as source `"personal"`, and a saved flow shadows the built-in with the same id, the same layering `Library` does on disk (`src/compiler/compile.ts:46-66`). `save` runs `validateFlow` and then `checkReadiness`, as the route does (`src/server/server.ts:568-576`). `invalid` is always `[]`.
+- **Flow library.** Built-in flows from `import.meta.glob("../../flows/*.flow.json", { eager: true })`. Saves go to `localStorage` as source `"personal"`, and a saved flow shadows the built-in with the same id, the same layering `loadLibrary` does on disk (`src/compiler/compile.ts:57-82`, id clashes at `:72-79`; the `Library` class at `:46-51` is portable, `loadLibrary` is the part that reads `fs`). `save` runs `validateFlow` and then `checkReadiness`, as the route does (`src/server/server.ts:568-576`). `invalid` is always `[]`.
 - **Sim scripts.** From `import.meta.glob("../../sims/*.sim.json")`. There are 7 scripts for the 8 built-in flows; `live-smoke` has none. **Fallback:** for an agent node with no script entry, answer with its first exit and a stock message, so a flow the visitor builds runs to the end.
 - **Runs.** Kept in memory, or in `sessionStorage` if a reload should keep them. An in-browser `RunAdapter` (`src/server/run-source.ts:25-43`) is wrapped by the existing `createRunSource`, so the answer check and the run views come free. `getDetail`'s extra fields can be stubbed: `flows` from the library, `produced: []`, `retry: null`, `retryOf: null`, `retries: []` (`src/server/server.ts:309-320`). `summarizeRun` needs moving out of `server.ts` into a shared module, or a copy.
 - **Run host.** This is the real work. The browser needs a `T3` object (`workflow`, `step`, `agent`, `ask`, `invoke`, `title`, `stop`), which is today's `makeHost` (`src/runner/host.ts:311-477`), plus `runDefinition` (`:532-596`), with:
@@ -94,7 +94,7 @@ Most of it falls out of the fake `settings`: `{ t3: false, t3Cli: false, agents:
 - **The "real commands" label** (`web/src/hostText.ts:21`) should read "commands are not run".
 - **Output links and transcripts:** hide everything built on `fileUrl` (6 call sites: `web/src/Inspector.tsx:298`, `:397`, `:407-414`) and the transcript tab (`:591-593`) for demo runs.
 - **Usage page:** hide it, or show it empty.
-- **Save target:** hide the project/personal choice (`web/src/layers.ts`). Everything saves to browser storage.
+- **Save target:** hide the project/personal choice, `TargetPicker` (`web/src/App.tsx:331`, rendered at `:392` and `:757`). `defaultTarget` (`web/src/layers.ts:13`) picks the default from `project`. Everything saves to browser storage.
 
 ## Effort: M
 
@@ -108,6 +108,6 @@ Most of it falls out of the fake `settings`: `{ t3: false, t3Cli: false, agents:
 1. **Two run hosts drift.** The demo shows how a run behaves, so a gap between the demo host and `host.ts` misleads visitors. The parity test in §3 reduces this.
 2. **Canned command results.** The demo can't show a real `fail` → fix loop unless a sim script scripts it. `SimScript.commands` needs wiring, ideally in the Node sim too, so both hosts read it the same way.
 3. **Visitor-built flows** run on the fallback answer (always the first exit). That's honest, but it can't show branching unless the editor lets visitors pick exits for the demo.
-4. **The library layering moves to the browser** (personal shadows built-in). The rules live in `compile.ts:46-66` and `src/home.ts:203` `flowLayers`, so a copy can drift.
+4. **The library layering moves to the browser** (personal shadows built-in). The rules live in `loadLibrary` (`compile.ts:57-82`) and `src/home.ts:203` `flowLayers`, so a copy can drift.
 5. **`new Function` / Blob import:** this fails under a strict CSP. GitHub Pages sets none, so it only matters if the demo is hosted elsewhere.
 6. **Bundle size:** the web bundle has no `effect` today (no `web/src` file imports it). The demo build adds it, with the interpreter as a few KB of text. `elkjs` is already there (`web/src/layout.ts:1`).
