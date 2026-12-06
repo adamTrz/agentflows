@@ -28,7 +28,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 | `agent-changes-requested` | The round left blocking findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | No blocking findings (notes may remain), or no commits since the last round's findings were answered | The orchestrator (the agent that hands tickets to other agents, tracks their PRs and merges them) checks the threads |
 | `agent-ready-to-merge` | Every thread is answered and resolved | The orchestrator checks and merges, as in [Merging](#merging) |
-| `ready-for-human` | Round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Tell the orchestrator. After the round cap, it arranges a [local review](#local-review); after a failed run, it re-requests once, as in [Orchestrator](#orchestrator) |
+| `ready-for-human` | Round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Tell the orchestrator; it handles it as in [Orchestrator](#orchestrator) |
 
 ### Author agent
 
@@ -179,7 +179,7 @@ Run this in the same shell as the checks, so `$head` is the SHA they checked. `-
 
 ### Local review
 
-When the 3 CI review rounds are used up, or the PR edits `agent-review.yml`, a different agent (not the author) reviews instead. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the SHA it reviewed. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](#author-agent):
+A local review stands in for a CI round in three cases: the 3 rounds are used up, the PR edits `agent-review.yml`, or a CI run failed and the orchestrator chose it over a re-request. Every other line that mentions a local review links here. A different agent (not the author) runs it. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the SHA it reviewed. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](#author-agent):
 
 ```sh
 gh api repos/adamTrz/agentflows/pulls/<n>/reviews --input review.json
