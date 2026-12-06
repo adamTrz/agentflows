@@ -314,6 +314,9 @@ if serve_up; then
     for _ in $(seq 10); do serve_up || break; sleep 1; done
   else
     note "Kept it. Stage 5 checks where the run's journal lands."
+    # The page was just rebuilt from this checkout, but a serve started before a pull still runs the old server code (#77).
+    warn "That serve may predate your last pull: it keeps its old server code while the page was just rebuilt."
+    warn "If the canvas is blank or errors, record it as skip, stop that serve and run the wizard again."
   fi
 fi
 if ! serve_up; then
