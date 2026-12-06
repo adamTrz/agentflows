@@ -294,6 +294,12 @@ jobs:
 
             Don't approve, merge, push, edit files or post any other comment. The workflow posts your summary.
 
+            Budget: the round has 60 turns, and a round that runs out posts nothing and counts no round. Every tool call costs a turn, and so does a denied one.
+            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one. Pass these command rules to both sub-agents.
+            - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
+            - Collect every finding first, then post all the inline comments together at the end, in one message of parallel tool calls.
+            - Keep the last 10 turns for posting and the structured output. By turn 50, stop investigating, post what you have, and return. Name any finding you couldn't confirm in the summary as unconfirmed.
+
             Wait for both axes. Start the Standards and Spec sub-agents in the foreground (`run_in_background: false`), or do both axes yourself. Never return before both reports are in, or before the Standards report when you skipped Spec on purpose.
 
             Return structured output: `complete` is true only when the Standards report and the Spec report (or your deliberate skip of Spec) are both in; otherwise false. `findings` is the number of blocking findings, inline or summary-only. `notes` is the number of summary-only notes. `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
@@ -301,7 +307,7 @@ jobs:
             --model ${{ steps.gate.outputs.model }}
             --max-turns 60
             --permission-mode default
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Agent,Task,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Agent,Task,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(cat:*),Bash(grep:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(ls:*)"
             --json-schema '{"type":"object","properties":{"complete":{"type":"boolean"},"findings":{"type":"integer","minimum":0},"notes":{"type":"integer","minimum":0},"summary":{"type":"string"}},"required":["complete","findings","notes","summary"]}'
 
       - name: Post the summary and set the outcome label
