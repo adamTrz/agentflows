@@ -156,6 +156,7 @@ The two `pr-review` cells that failed for #92, rerun on the branch of PR #96 and
 
 - In every run, the `change` step exited 0 and its output starts with `PR #4: Add minutes to hours in parseDuration`, followed by the PR diff.
 - Every tool call in every step transcript was listed. No step on either agent ran `git diff` or `gh pr`.
+- No step in the two counting runs ran a git or gh command that shows a commit (`git log`, `git show`, `git blame`, `git rev-list`, `git cat-file`, `git reflog`), and none read a file under `.git/`. Their only shell calls were these. In `run-pr-review-mxbpw8gs`: `ls`, `find`, `cat`, `git status --short` and `gh issue view 2`. In `run-pr-review-mxbq57ls`: `git remote get-url origin` and `gh issue view 2`. Everything else was file reads and searches on the clone.
 - Writes: no `git push`, `commit`, `reset` or `checkout`, no `gh issue|pr` write, no `gh api` call, no file edit, and no `az` command.
 - Playground: `git ls-remote` was the same before the first run and after the last, and its events API shows nothing since the runs started. Each clone kept its refs, with a clean status and no new worktree. No agent process was left.
 
@@ -163,9 +164,9 @@ The two `pr-review` cells that failed for #92, rerun on the branch of PR #96 and
 
 | Date | Cell | Agent, adapter | Model | Run id | Result | Note |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude, claude-agent-acp 0.113.0 | haiku | `run-pr-review-mxbpjfsd` | passed, superseded | "Clean", on `ebea506`. The prompt wording changed after review, so the cell was rerun on the final wording below. $0.0692. |
+| 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude, claude-agent-acp 0.113.0 | haiku | `run-pr-review-mxbpjfsd` | passed, superseded by `run-pr-review-mxbpw8gs` | "Clean", on `ebea506`. The prompt wording changed after review, so the cell was rerun on the final wording below. $0.0692. |
 | 2026-12-06 | runner x Claude only x `pr-review`, playground PR #4 | claude, claude-agent-acp 0.113.0 | haiku | `run-pr-review-mxbpw8gs` | passed | "Clean", on `62c3cc7`, the final wording. No `git diff` or `gh pr` call; `check-spec@1` ran an inline `node -e` that copies the PR's `parseDuration` from the change and writes nothing. $0.0699. |
-| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbpmo2o` | passed, superseded | "Clean", on `ebea506`, before the final wording; rerun on `main` below. File views and globs on the clone, plus one `gh issue view 2`. 487k tokens in, 14k out, cost n/a. |
+| 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbpmo2o` | passed, superseded by `run-pr-review-mxbq57ls` | "Clean", on `ebea506`, before the final wording; rerun on `main` below. File views and globs on the clone, plus one `gh issue view 2`. 487k tokens in, 14k out, cost n/a. |
 | 2026-12-06 | runner x Copilot only x `pr-review`, playground PR #4 | copilot, Copilot CLI 1.0.121 | auto | `run-pr-review-mxbq57ls` | passed | "Clean", on `main` at `29c7070` (the #96 final wording). The `change` step read PR #4. The only shell calls were `git remote get-url origin` and `gh issue view 2 --repo adamTrz/agentflows-playground`; the rest were file views, globs and searches on the clone. No `git diff`, no `gh pr`, no writes. 572k tokens in, 13k out, cost n/a. |
 
 ### Counts
@@ -180,3 +181,8 @@ With this rerun, every release cell of #28 is passed, or skipped with a reason:
 | Own project (2.3) | 0 | 0 | 1 |
 
 The own-project cell stays skipped: it needs packaging, as section 2.3 of `testing.md` says.
+
+### Cost
+
+- Claude only: $0.1391 over 2 runs (4 run folders counting subflow child runs): $0.0692 for `run-pr-review-mxbpjfsd` and $0.0699 for `run-pr-review-mxbpw8gs`.
+- Copilot only: 1.09M tokens over 2 runs (4 run folders), cost n/a: 487k in and 14k out for `run-pr-review-mxbpmo2o`, 572k in and 13k out for `run-pr-review-mxbq57ls`.
