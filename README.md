@@ -30,26 +30,26 @@ npm i -g agentflows-studio           # or install it, then run `agentflows <comm
 
 The examples below use `agentflows`; without a global install, run `npx agentflows-studio <command>` instead.
 
-Try a flow in the simulator first. Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
+Try a flow in the simulator first, from a git checkout with at least one commit (the example reviews its uncommitted changes). Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
 
 ```sh
 agentflows sim two-axis-review --input project=$PWD
 ```
 
-That runs the built-in `two-axis-review` flow: two reviews of your local diff in parallel, each claim checked, then one verified report.
+That runs the built-in `two-axis-review` flow: two reviews of your local diff in parallel, each claim checked, then one verified report. Pass `--input pr=<number or link>` to review a PR instead, or `--input base=<ref>` to review a branch.
 
 ```mermaid
 flowchart LR
-  change[/Command: read the change/] --> standards[Agent: standards review]
-  change --> spec[Agent: spec review]
-  standards --> checkStandards[Agent: check claims]
-  spec --> checkSpec[Agent: check claims]
-  checkStandards --> merge((Join))
+  change[/Command: Read the change/] --> standards[Agent: Standards review]
+  change --> spec[Agent: Spec review]
+  standards --> checkStandards[Agent: Check standards claims]
+  spec --> checkSpec[Agent: Check spec claims]
+  checkStandards --> merge((Join: Both axes checked))
   checkSpec --> merge
-  merge --> report[Agent: merge reports]
-  report --> verify[Agent: verify findings]
+  merge --> report[Agent: Merge findings]
+  report --> verify[Agent: Verify against the codebase]
   verify -- clean --> clean([Clean])
-  verify -- findings --> findings([Findings])
+  verify -- findings --> findings([Has findings])
 ```
 
 ## Run flows on real agents
