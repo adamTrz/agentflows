@@ -27,7 +27,8 @@ export type ModeSetting = { option: string; value: string };
  * `model` is the step's resolved model: set through the command flag `modelArg` when the agent has one, else through the
  * session's model option. `options` are the flow's model options, mapped by meaning onto the session's. `substitution`
  * says which flow model this one stands in for. `modes` names, per runtime mode, the agent's own setting that goes with
- * it; only `approval-required` needs one, since the runner approves requests itself in the other modes.
+ * it, set at session start; only `approval-required` needs one. In the other modes the runner approves requests itself,
+ * so an agent that asks (Claude, Copilot) needs none, but a sandboxed one (Codex) needs a setting that lifts its sandbox.
  */
 export type AcpAgent = {
   id: string;
