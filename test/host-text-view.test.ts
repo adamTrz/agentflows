@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hostStatus, idHint, kindHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
+import { hostStatus, idHint, KIND_HINT, kindHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
 
 const noT3 = { t3: false, t3Cli: false, t3Detail: "t3 not on PATH", agents: ["claude"], agentsError: null };
 const t3Up = { ...noT3, t3: true, t3Cli: true, t3Detail: "~/.t3/workflows" };
 const t3Down = { ...noT3, t3Cli: true, t3Detail: "no answer" };
-const KINDS = ["agent", "human", "command", "condition", "join", "subflow", "end"] as const;
+// Every kind there is: KIND_HINT is a Record<NodeKind, string>, so its keys can't miss one.
+const KINDS = Object.keys(KIND_HINT) as (keyof typeof KIND_HINT)[];
 
 test("hostStatus without T3 names the engine new runs start on, not T3", () => {
   assert.equal(hostStatus(noT3), "Runs use the Flows runner");

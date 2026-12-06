@@ -641,7 +641,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
     }
     return m;
   }, [issues, flow]);
-  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected }), [flow, lib, issuesByNode, selected]);
+  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected, t3Cli }), [flow, lib, issuesByNode, selected, t3Cli]);
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
@@ -953,6 +953,7 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
 }
 
 function RunView({ runId, library: activeLibrary, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
+  const t3Cli = !!settings?.t3Cli;
   const [detail, setDetail] = useState<RunView>();
   const [implementing, setImplementing] = useState(false);
   const [rerunning, setRerunning] = useState(false);
@@ -964,12 +965,12 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
   const runFlows = JSON.stringify(detail?.flows ?? {});
   const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
   const flow = detail ? library.get(detail.flowId) : undefined;
-  const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected }) : { nodes: [], edges: [] }), [flow, detail, library, selected]);
+  const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected, t3Cli }) : { nodes: [], edges: [] }), [flow, detail, library, selected, t3Cli]);
   const [laidOut, setLaidOut] = useState<Flow>();
   useEffect(() => {
     if (flow && flow.nodes.some((n) => !n.position)) autoLayout(flow, library).then(setLaidOut);
   }, [flow]);
-  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected }) : { nodes, edges }), [laidOut, nodes, edges]);
+  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : { nodes, edges }), [laidOut, nodes, edges]);
   const runs = useMemo(() => (flow ? nodeRuns(flow, detail) : new Map()), [flow, detail]);
   const active = [...runs].find(([, r]) => r.status === "waiting")?.[0] ?? [...runs].find(([, r]) => r.status === "running")?.[0];
   const focus = (view: { fitView: typeof rf.fitView }) =>

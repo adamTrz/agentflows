@@ -22,7 +22,7 @@ export function startModes(s: HostSettings | null): { mode: RunSource; label: st
   ];
 }
 
-const KIND_HINT: Record<NodeKind, string> = {
+export const KIND_HINT: Record<NodeKind, string> = {
   agent: "An agent works in its own session and picks an exit",
   human: "A person approves or decides",
   command: "A shell command; exit code picks pass or fail",
