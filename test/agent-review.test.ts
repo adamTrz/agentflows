@@ -82,7 +82,7 @@ test("review_from uses the base on round 1", () => {
   const { dir, git, commit } = repo();
   git("checkout", "-qb", "pr");
   commit({ "README.md": "x\n" });
-  assert.equal(scope(dir, `review_from origin/main "" HEAD`).stdout.trim(), "origin/main");
+  assert.equal(scope(dir, `review_from main "" HEAD`).stdout.trim(), "main");
 });
 
 test("review_from uses the last reviewed SHA from round 2 on", () => {
@@ -113,6 +113,28 @@ test("changed_lines lists only the lines changed since the last reviewed SHA", (
   assert.deepEqual(result.stdout.trim().split("\n"), ["README.md:3-3", "README.md:5-6"]);
 });
 
+test("review_from falls back to the base when the base branch was merged in since the last review", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  const reviewed = commit({ "README.md": "x\n" });
+  git("checkout", "-q", "main");
+  commit({ "app.ts": "export const a = 3;\n" });
+  git("checkout", "-q", "pr");
+  git("merge", "-q", "--no-edit", "main");
+  assert.equal(scope(dir, `review_from main ${reviewed} HEAD`).stdout.trim(), "main");
+});
+
+test("changed_lines keeps the right path for an added line starting with '++ ', and for a path with spaces", () => {
+  const { dir, git, commit } = repo();
+  git("checkout", "-qb", "pr");
+  const reviewed = commit({ "notes.md": "a\nb\nc\n" });
+  // Two hunks: the "++ " line diffs as "+++ x", which must not rename the file for the second hunk.
+  commit({ "notes.md": "a\n++ x\nb\nC\n", "my notes.md": "x\n" });
+  const result = scope(dir, `changed_lines ${reviewed} HEAD`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split("\n"), ["my notes.md:1-1", "notes.md:2-2", "notes.md:4-4"]);
+});
+
 test("changed_lines leaves out pure deletions, which have no line on HEAD to comment on", () => {
   const { dir, git, commit } = repo();
   git("checkout", "-qb", "pr");
@@ -127,8 +149,8 @@ const outcome = (findings: number, round: number) => {
   return result.stdout.trim();
 };
 
-test("a round with no blocking findings sets agent-reviewed, even with notes and on round 1", () => {
-  // Notes aren't passed in at all: the finish step hands outcome_label only the blocking count.
+test("a round with no blocking findings sets agent-reviewed, on round 1 or the last", () => {
+  // The finish step hands outcome_label only the blocking count, so notes can't change the label.
   assert.equal(outcome(0, 1), "agent-reviewed");
   assert.equal(outcome(0, 3), "agent-reviewed");
 });

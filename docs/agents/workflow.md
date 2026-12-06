@@ -19,7 +19,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 [review-rules.md](review-rules.md) sets what the reviewer may block on; the workflow reads it from the base branch. Each finding is either blocking (an inline comment, or a summary line when it has no line to go on) or a note (summary only, under `### Notes`). Only blocking findings count toward `agent-changes-requested`.
 
 - **Docs-only PRs** (every changed file ends in `.md`): only Spec wrong or missing findings and Standards hard violations block: false claims, contradicted rules, wrong status. Judgement calls on wording are notes.
-- **Round 2 on**: the reviewer's fixed point is the SHA the last round reviewed, not the base branch. It comments inline only on lines changed since then, or again on an existing thread whose reply or fix doesn't hold, and raises no new judgement calls on unchanged lines. After a rebase or force-push that drops that SHA, the round reviews the whole PR again.
+- **Round 2 on**: the reviewer's fixed point is the SHA the last round reviewed, not the base branch. It comments inline only on lines changed since then, or again on an existing thread whose reply or fix doesn't hold, and raises no new judgement calls on unchanged lines. After a rebase, a force-push that drops that SHA, or a merge into the branch, the round reviews the whole PR again.
 
 | Label | Meaning | Next move |
 |---|---|---|

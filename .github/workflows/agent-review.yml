@@ -14,7 +14,8 @@
 # Scope: docs/agents/review-rules.md (read from the base branch) sets what blocks. A PR that changes only
 # *.md files gets docs mode: only false claims, contradicted rules and wrong status block; wording
 # judgement calls are summary-only notes. From round 2 the fixed point is the SHA the last round
-# reviewed, and inline comments go only on lines changed since then.
+# reviewed, and inline comments go only on lines changed since then or on an existing thread whose
+# reply doesn't hold.
 #
 # Reviewer: the repo variable REVIEW_PROVIDER picks it.
 #   apex (default, also when unset): Callstack Apex through its Anthropic-compatible gateway,
@@ -87,16 +88,22 @@ jobs:
           [ -n "$files" ] && ! grep -qviE '\.md$' <<<"$files"
         }
         # review_from BASE LAST HEAD prints this round's fixed point: LAST, the SHA the previous round
-        # reviewed, when it is still an ancestor of HEAD; otherwise BASE (round 1, or a rebase or
-        # force-push dropped LAST).
+        # reviewed, when it is still an ancestor of HEAD and no merge came in since; otherwise BASE.
+        # That covers round 1, a rebase or force-push that dropped LAST, and a merge from the base
+        # branch, whose commits LAST..HEAD would wrongly put in front of the reviewer.
         review_from() {
-          if [ -n "$2" ] && git merge-base --is-ancestor "$2" "$3" 2>/dev/null; then echo "$2"; else echo "$1"; fi
+          if [ -n "$2" ] && git merge-base --is-ancestor "$2" "$3" 2>/dev/null \
+            && [ -z "$(git rev-list --merges "$2..$3")" ]; then echo "$2"; else echo "$1"; fi
         }
-        # changed_lines FROM HEAD prints "path:start-end" for each line range HEAD added or changed since FROM.
+        # changed_lines FROM HEAD prints "path:start-end" for each line range HEAD added or changed since
+        # FROM's merge-base with HEAD. The path comes from a file's "+++ b/" header, which is only read
+        # before its first hunk, so an added line starting with "++ " can't pass for one.
         changed_lines() {
-          git diff -U0 --no-renames --no-color "$1..$2" | awk '
-            /^\+\+\+ / { path = substr($0, 7); next }
+          git -c core.quotePath=false diff -U0 --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "$1...$2" | awk '
+            /^diff --git / { header = 1; next }
+            header && /^\+\+\+ / { path = substr($0, 7); sub(/\t$/, "", path); next }
             /^@@ / {
+              header = 0
               split($3, side, ","); start = substr(side[1], 2) + 0
               count = (side[2] == "") ? 1 : side[2] + 0
               if (count > 0) print path ":" start "-" (start + count - 1)
@@ -207,11 +214,13 @@ jobs:
           changed_lines "$from" HEAD > .agent-review/changed-lines.txt
           # The rules come from the base branch, so a PR can't loosen its own review. Only the PR that
           # adds the file, which can't be agent-reviewed anyway, falls back to its own copy.
-          git show "$BASE:docs/agents/review-rules.md" > .agent-review/rules.md 2>/dev/null \
-            || cp docs/agents/review-rules.md .agent-review/rules.md
+          if ! git show "$BASE:docs/agents/review-rules.md" > .agent-review/rules.md; then
+            echo "::error::docs/agents/review-rules.md is missing on $BASE, so this round has no rules to apply."
+            exit 1
+          fi
           if [ "$from" = "$BASE" ]; then incremental=false; else incremental=true; fi
           if [ -n "$LAST_SHA" ] && [ "$incremental" = false ]; then
-            echo "::notice::${LAST_SHA:0:7} is no longer an ancestor of HEAD (rebase or force-push), so this round reviews the whole PR."
+            echo "::notice::${LAST_SHA:0:7} is no longer an ancestor of HEAD, or a merge came in since, so this round reviews the whole PR."
           fi
           {
             echo "docs_only=$docs_only"
@@ -277,7 +286,7 @@ jobs:
             - Earlier rounds: `.agent-review/threads.json` holds the existing review threads with their replies. Don't raise a finding that already has a thread. Raise it again only when the reply or fix doesn't hold, and say why. The previous round reviewed `${{ steps.gate.outputs.last_sha }}` (empty on round 1).
             - Mode for this round: docs-only `${{ steps.scope.outputs.docs_only }}`, incremental `${{ steps.scope.outputs.incremental }}`.
 
-            Read `.agent-review/rules.md` before the skill's report and apply it. It says which findings are blocking, which are summary-only notes, and, on an incremental round, where you may comment. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges this round's fixed point..HEAD added or changed.
+            Read `.agent-review/rules.md` before the skill runs, and tell both sub-agents to read it too. It says which findings are blocking, which are summary-only notes, and, on an incremental round, where you may comment. Once both reports are in, sort every finding by those rules yourself before posting anything: the sub-agents' labels don't decide it. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges added or changed since the fixed point.
 
             After the skill's report, post every blocking finding as its own inline comment with `mcp__github_inline_comment__create_inline_comment`, `confirmed: true`, on the line of the PR head it is about. Start each comment with its axis and kind, for example **Standards · hard violation** or **Spec · missing**. A blocking finding with no line you may comment on goes in the summary instead. Notes never get an inline comment.
 

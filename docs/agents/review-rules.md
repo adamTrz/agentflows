@@ -2,7 +2,7 @@
 
 The CI reviewer (`.github/workflows/agent-review.yml`) reads this file from the base branch at the start of each round, so a PR can't change the rules its own review uses. The workflow tells the reviewer two things about the round: whether it is **docs-only** and whether it is **incremental**. Every finding is either **blocking** or a **note**.
 
-- **Blocking**: posted as an inline comment (or in the summary when it has no line it may go on) and counted in `findings`. Any blocking finding sets `agent-changes-requested`.
+- **Blocking**: posted as an inline comment (or in the summary when it has no line it may go on) and counted in `findings`. Any blocking finding sets `agent-changes-requested`, or `ready-for-human` on the last round.
 - **Note**: a summary-only line under `### Notes`, counted in `notes`. Notes never get an inline comment and never block: a round with only notes sets `agent-reviewed`.
 
 ## Kinds of finding
@@ -31,7 +31,7 @@ Every finding is blocking, judgement calls included.
 
 ## Incremental rounds
 
-From round 2 on, the workflow marks the round incremental. The skill's fixed point is then the SHA the last round reviewed, so it sees only the commits since then. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges those commits added or changed.
+From round 2 on, the workflow marks the round incremental. The skill's fixed point is then the SHA the last round reviewed, so it sees only the commits since then. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges those commits added or changed. The sub-agents see only that diff, so the reviewer applies these rules to their findings before posting.
 
 - Post inline comments only on lines in `changed-lines.txt`.
 - Read the existing threads in `.agent-review/threads.json`. When a reply or a fix doesn't hold, raise it again as a new inline comment on that thread's line, even when the line is unchanged, and start the comment with `Re: thread on <path>:<line>`. If the thread has no line any more, put it in the summary.
@@ -39,4 +39,4 @@ From round 2 on, the workflow marks the round incremental. The skill's fixed poi
 - A new hard violation or Spec finding on an unchanged line counts only when this round's commits caused it, for example a fix that now contradicts an unchanged line. It goes in the summary as blocking. Otherwise leave it: round 1 already had its chance.
 - Before reporting **Spec · missing**, check the whole PR (`git diff origin/<base>...HEAD`). Work done before the last round isn't missing.
 
-When the last reviewed SHA is no longer an ancestor of HEAD (a rebase or force-push), the workflow falls back to the base branch as the fixed point and the round is not incremental. The usual rules apply.
+When the last reviewed SHA is no longer an ancestor of HEAD (a rebase or force-push), or a merge came in since (such as merging the base branch in), the workflow falls back to the base branch as the fixed point and the round is not incremental. The usual rules apply.
