@@ -9,7 +9,7 @@ import {
   type EdgeChange,
   type NodeChange,
 } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, FlowNode, FlowSource, NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
@@ -863,6 +863,29 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
   const unanswered = !!asking && !Object.keys(substitutionsBody(question, picks)).length;
   // A failed start may have changed what the store maps, so the skill note is read again after each.
   const [tries, setTries] = useState(0);
+  // Shown under the runner choice: its agent and model, and the questions and errors that block a start.
+  const runnerFields = (
+    <>
+      {mode === "runner" && (
+        <label className="field">
+          <span className="field-label">Agent</span>
+          <select value={agent} onChange={(e) => setAgent(e.target.value)}>
+            <option value="">Each step on the agent its model names</option>
+            {settings?.agents.map((a) => (
+              <option key={a} value={a}>
+                Every step on {a}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
+      {mode === "runner" && <SkillNotes flowId={flow.id} agent={agent} project={shared ?? input.project ?? null} refresh={tries} />}
+      {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
+      {unanswered && <span className="field-hint">Pick an agent for at least one model to start.</span>}
+      {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
+    </>
+  );
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
@@ -884,38 +907,14 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
           </label>
         ))}
         <div className="mode">
-          {modes
-            .filter((m) => m.mode !== "sim")
-            .map((m) => (
-              <label key={m.mode} title={m.title}>
+          {modes.map((m) => (
+            <Fragment key={m.mode}>
+              <label title={m.title}>
                 <input type="radio" checked={mode === m.mode} disabled={m.disabled} onChange={() => setMode(m.mode)} /> {m.label}
               </label>
-            ))}
-          {mode === "runner" && (
-            <label className="field">
-              <span className="field-label">Agent</span>
-              <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-                <option value="">Each step on the agent its model names</option>
-                {settings?.agents.map((a) => (
-                  <option key={a} value={a}>
-                    Every step on {a}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
-          {mode === "runner" && <SkillNotes flowId={flow.id} agent={agent} project={shared ?? input.project ?? null} refresh={tries} />}
-          {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
-          {unanswered && <span className="field-hint">Pick an agent for at least one model to start.</span>}
-          {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
-          {modes
-            .filter((m) => m.mode === "sim")
-            .map((m) => (
-              <label key={m.mode}>
-                <input type="radio" checked={mode === m.mode} disabled={m.disabled} onChange={() => setMode(m.mode)} /> {m.label}
-              </label>
-            ))}
+              {m.mode === "runner" && runnerFields}
+            </Fragment>
+          ))}
         </div>
         {error && <div className="error">{error}</div>}
         <div className="dialog-buttons">

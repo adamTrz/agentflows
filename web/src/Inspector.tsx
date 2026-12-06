@@ -9,7 +9,7 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
-import { idHint, kindHint, timeoutHint } from "./hostText.ts";
+import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
 
 const MODELS = [
@@ -158,9 +158,9 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
               <option value="plan">Plan mode</option>
             </select>
           </Field>
-          <Field label="Continue thread of" hint="Reuse an agent node's thread (itself: keep context on loops)">
+          <Field label={`Continue ${threadWord(t3Cli)} of`} hint={`Reuse an agent node's ${threadWord(t3Cli)} (itself: keep context on loops)`}>
             <select value={n.continueThreadOf ?? ""} onChange={(e) => update({ continueThreadOf: e.target.value || undefined })}>
-              <option value="">New thread</option>
+              <option value="">New {threadWord(t3Cli)}</option>
               {flow.nodes
                 .filter((x) => x.kind === "agent")
                 .map((x) => (

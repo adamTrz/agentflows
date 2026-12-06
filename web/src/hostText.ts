@@ -1,19 +1,20 @@
 // Text that names T3 only when T3 is configured (its CLI is set), so the page reads as a standalone tool without it (#76).
 // Runs whose source is "t3" keep their T3 labels: those runs really are on T3.
 import type { NodeKind } from "../../src/model/flow.ts";
-import { defaultMode } from "./engine.ts";
+import type { RunSource } from "../../src/model/run.ts";
+import { defaultMode, type EngineSettings } from "./engine.ts";
 
-type HostSettings = { t3: boolean; t3Cli: boolean; t3Detail: string; agents: string[]; agentsError: string | null };
+type HostSettings = EngineSettings & { t3Detail: string };
 
-/** The header's status: T3's state when its CLI is set, else the engine runs use. */
+/** The header's status: T3's state when its CLI is set, else the engine new runs start on. */
 export function hostStatus(s: HostSettings | null): string {
   if (!s) return "";
   if (s.t3Cli) return s.t3 ? `T3 workflows: ${s.t3Detail}` : `T3 not connected: ${s.t3Detail}`;
-  return defaultMode(s) === "sim" ? "Runs are simulated: the agent config does not load" : "Runs use the Flows runner";
+  return defaultMode(s) === "sim" ? "Runs use the simulator" : "Runs use the Flows runner";
 }
 
 /** The Start dialog's engine choices, in order. T3 is offered only when its CLI is set, and disabled while it does not answer. */
-export function startModes(s: HostSettings | null): { mode: "t3" | "runner" | "sim"; label: string; title?: string; disabled: boolean }[] {
+export function startModes(s: HostSettings | null): { mode: RunSource; label: string; title?: string; disabled: boolean }[] {
   return [
     ...(s?.t3Cli ? [{ mode: "t3" as const, label: `Run in T3${s.t3 ? "" : " (not connected)"}`, title: s.t3Detail, disabled: !s.t3 }] : []),
     { mode: "runner", label: "Run on the Flows runner", title: s?.t3Cli ? "Real agents over ACP, without T3" : "Real agents over ACP", disabled: !!s?.agentsError },
@@ -33,6 +34,9 @@ const KIND_HINT: Record<NodeKind, string> = {
 
 /** A block's one-line hint on the palette and in the inspector. */
 export const kindHint = (kind: NodeKind, t3Cli: boolean): string => (kind === "agent" && t3Cli ? "An agent works in a T3 thread and picks an exit" : KIND_HINT[kind]);
+
+/** The agent inspector's word for a step's conversation: T3 calls it a thread, the runner's agents a session. */
+export const threadWord = (t3Cli: boolean) => (t3Cli ? "thread" : "session");
 
 /** The inspector's hints for a step's id and a command's timeout. */
 export const idHint = (t3Cli: boolean) => (t3Cli ? "Step name in T3; renaming rewires edges" : "Step name; renaming rewires edges");
