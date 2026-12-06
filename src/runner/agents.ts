@@ -295,7 +295,8 @@ async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeou
   const stop = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
   let info: Detection["info"];
   try {
-    const session = await acpBackend(agent).open(
+    // Without modes: a probe has no prompt to protect, so it neither raises the agent's mode nor fails on one (#114).
+    const session = await acpBackend({ ...agent, modes: undefined }).open(
       {
         runId: "check",
         step: "check",

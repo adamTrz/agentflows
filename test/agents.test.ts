@@ -457,8 +457,10 @@ test("every runtime mode applies the agent's mode for it at session start, and f
     assert.equal(out.code, 0, out.out);
     const mode = readLines(join(s.runDir, "steps", "a.jsonl")).find((l) => l.kind === "mode");
     assert.deepEqual([mode.runtimeMode, mode.set, mode.agentMode], ["full-access", FULL["full-access"], { mode: "auto" }]);
+    // The log holds the check before the run and the step; only the step sets the mode, before its prompt.
     const log = s.lines();
-    assert.ok(log.findIndex((l) => l.mode === "auto") > -1 && log.findIndex((l) => l.mode === "auto") < log.findIndex((l) => "text" in l), "the mode is set before the prompt");
+    assert.equal(log.filter((l) => l.mode === "auto").length, 1, "the check before the run sets no mode");
+    assert.ok(log.findIndex((l) => l.mode === "auto") < log.findIndex((l) => "text" in l), "the mode is set before the prompt");
     // A runtime mode the agent has no setting for keeps the agent's default, as Claude and Copilot do outside approval-required.
     const plain = setup([SUBMIT], {}, { modes: FAKE_MODES });
     try {
@@ -651,9 +653,12 @@ test("detection records the models and options an agent offers, and runner readi
     const noAsk = { fake: { ...fake, modes: { "approval-required": { option: "mode", value: "never" } } } };
     assert.deepEqual(checkRunner(asking, noAsk, detected).errors.map((i) => [i.code, i.path]), [["asking_mode_unoffered", "nodes[0].runtimeMode"]]);
     // Any other runtime mode with a setting needs that setting offered; one with none keeps the agent's default.
+    // Detection sets no mode, so an unoffered setting is this error, not an agent that cannot run here.
     const full = { fake: { ...fake, modes: { "full-access": { option: "mode", value: "never" } } } };
-    assert.deepEqual(checkRunner(flow("m2"), full, detected).errors.map((i) => [i.code, i.path, i.message]), [["mode_unoffered", "nodes[0]", "fake does not offer mode=never, so full-access cannot be enforced."]]);
-    assert.deepEqual(checkRunner(flow("m2"), full, detected, "auto").errors, []);
+    const fullDetected = await detectAgents(full);
+    assert.equal(fullDetected.fake.problem, undefined);
+    assert.deepEqual(checkRunner(flow("m2"), full, fullDetected).errors.map((i) => [i.code, i.path, i.message]), [["mode_unoffered", "nodes[0]", "fake does not offer mode=never, so full-access cannot be enforced."]]);
+    assert.deepEqual(checkRunner(flow("m2"), full, fullDetected, "auto").errors, []);
     // An agent with no model option takes its model as a command flag (Copilot), so the model is not checked.
     s.agents({ modelArg: "--model" });
     writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ log: s.log, sessions: [SUBMIT] }));
