@@ -117,6 +117,17 @@ test("serve warns loudly when the rebuild fails, and still starts", async () => 
   assert.match(text, /Run: npm run build:web/);
 });
 
+test("a stamped file it can't read warns instead of rejecting", async () => {
+  const root = checkout();
+  fakeBuild(root);
+  rmSync(join(root, "src", "model", "run.ts"));
+  mkdirSync(join(root, "src", "model", "run.ts"));
+  const warnings: string[] = [];
+  const state = await ensureWebBuild(root, { build: () => {}, warn: (m) => warnings.push(m) });
+  assert.equal(state.kind, "unreadable");
+  assert.match(warnings.join("\n"), /!! web\/dist can't be checked against the source \(EISDIR/);
+});
+
 test("a build that exits cleanly but leaves web/dist stale still warns", async () => {
   const root = checkout();
   const warnings: string[] = [];

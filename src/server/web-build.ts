@@ -17,7 +17,8 @@ export type WebBuildState =
   | { kind: "packaged" }
   | { kind: "fresh" }
   | { kind: "missing" | "unstamped" }
-  | { kind: "stale"; missing: string[] };
+  | { kind: "stale"; missing: string[] }
+  | { kind: "unreadable"; error: string };
 
 const digest = (root: string, files: string[]): { hash: string; missing: string[] } => {
   const all = createHash("sha256");
@@ -74,6 +75,8 @@ const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fresh" }>):
       return "web/dist has no source stamp, so it may predate the source";
     case "stale":
       return `web/dist was built from other source${s.missing.length ? ` (gone since: ${s.missing.join(", ")})` : ""}`;
+    case "unreadable":
+      return `web/dist can't be checked against the source (${s.error})`;
   }
 };
 
@@ -112,7 +115,15 @@ export const ensureWebBuild = async (
   root: string,
   { build = viteBuild, warn = (m: string) => console.error(m) }: { build?: (root: string) => Promise<void> | void; warn?: (m: string) => void } = {},
 ): Promise<WebBuildState> => {
-  const before = webBuildState(root);
+  // A file the check can't read (EACCES, EISDIR, ...) must not reject: serve calls this in the background.
+  const check = (): WebBuildState => {
+    try {
+      return webBuildState(root);
+    } catch (e) {
+      return { kind: "unreadable", error: (e as Error).message };
+    }
+  };
+  const before = check();
   if (before.kind === "packaged" || before.kind === "fresh") return before;
   warn(`agentflows: ${staleReason(before)}; rebuilding it with vite…`);
   let error = "";
@@ -121,7 +132,7 @@ export const ensureWebBuild = async (
   } catch (e) {
     error = (e as Error).message;
   }
-  const after = webBuildState(root);
+  const after = check();
   if (after.kind === "fresh") return after;
   warn(
     [

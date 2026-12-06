@@ -965,7 +965,9 @@ export function startServer(opts: ServerOptions) {
     const rebuildWeb = opts.rebuildWeb;
     server.once("listening", () => {
       webRebuilding = true;
-      rebuildWeb().finally(() => (webRebuilding = false));
+      rebuildWeb()
+        .catch((e) => console.error(`agentflows: the web/dist check failed: ${(e as Error).message}`))
+        .finally(() => (webRebuilding = false));
     });
   }
   server.listen(opts.port, "127.0.0.1");
