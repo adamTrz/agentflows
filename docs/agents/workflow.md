@@ -2,7 +2,7 @@
 
 Every change reaches `main` through this pipeline, in order:
 
-1. **Tickets**: `/to-tickets` breaks the work into tickets and publishes them as GitHub issues with native blocking links. Done when every ticket is an issue and every blocking edge is linked.
+1. **Tickets**: `/to-tickets` breaks the work into tickets and publishes them as GitHub issues with native blocking links. Every new issue gets a milestone and goes on the "agentflows roadmap" project: `gh issue create ... --milestone "<name>" --project "agentflows roadmap"`. The open milestones are "v2 polish", "Docs & site" and "v3: more agents". Work-process (dev-loop) tickets and parked ideas get no milestone, but they still go on the project. Done when every ticket is an issue on the project, and every blocking edge is linked.
 2. **Implement**: first claim each ticket with `gh issue edit <n> --add-assignee @me` (the **Claim** in [issue-tracker.md](issue-tracker.md#wayfinding-operations)), so two agents don't take the same one. Skip a ticket that already has an assignee or that an open PR already closes: `gh pr list --state open --json number,closingIssuesReferences --jq '.[] | select(any(.closingIssuesReferences[]; .number == <n>)) | .number'` prints that PR's number. Then `/implement` works the unblocked tickets. Done when they are committed to the branch and `npm run verify` passes.
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. Each Evidence claim names the test or the command output that backs it (the test's name, or the command and the lines it printed); a claim nothing backs comes out. A checklist row marked skipped says why. After the `/pr` body, add `Closes #<n>` for each ticket whose acceptance boxes the PR meets, every one of them. For a ticket it meets only in part, add `Refs #<n>` instead and list the boxes still open. Add `Stacked on #<n>` when it is stacked.
@@ -88,7 +88,16 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
     | "#\(.number) idle since \(.updatedAt) [\($l | join(","))] \(.title)"'
   ```
 
-  The query can't tell agent PRs apart, so skip any PR Adam opened himself. Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
+  The same sweep flags open issues that aren't on the project, and lists the ones with no milestone. The orchestrator fixes each issue that is neither a dev-loop ticket nor a parked idea:
+
+  ```sh
+  gh issue list -R adamTrz/agentflows --state open --limit 500 --json number,title,projectItems --jq '
+    .[] | select(any(.projectItems[]; .title == "agentflows roadmap") | not) | "#\(.number) not on the project: \(.title)"'
+  gh issue list -R adamTrz/agentflows --state open --limit 500 --json number,title,milestone --jq '
+    .[] | select(.milestone == null) | "#\(.number) no milestone: \(.title)"'
+  ```
+
+  For the PRs, the query can't tell agent PRs apart, so skip any PR Adam opened himself. Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
 - **`ready-for-human`**: read why from the workflow's last comment, which says one of the phrases below:
 
   ```sh
@@ -99,6 +108,11 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
   - `That was the last round` or `Agent review stopped` (the round cap): once the author has answered the threads, the orchestrator arranges a [local review](#local-review) of the commits since the last round.
   - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
   - `Kept \`ready-for-human\``: a skipped request kept an earlier outcome. Read the workflow comment before it for the reason.
+- **Milestones**: a milestone is a release step. When every issue in one is closed, the orchestrator tells Adam, and Adam cuts the release by merging the release-please PR. Agents never merge it. This prints the milestones with no open issue left:
+
+  ```sh
+  gh api repos/adamTrz/agentflows/milestones --jq '.[] | select(.open_issues == 0 and .closed_issues > 0) | .title'
+  ```
 - **Briefs**: every delegate and thread brief says: "Only Adam's own words approve a decision. Running a check isn't approval. Never write Confirmed."
 
 ## Merging
