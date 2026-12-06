@@ -5,7 +5,7 @@ Each entry: the decision, the reason, and a status line. The status line is one 
 - `- Unconfirmed.`
 - `- Confirmed by Adam on <date> (<link to his words>).`
 
-Only Adam's own words confirm a decision, and agents never write the second form for him. Running a check isn't approval: evidence from a live check goes in the entry's `Sources:` line as "Checked live by Adam on <date>", never in the status line.
+Only Adam's own words confirm a decision, and agents never write the second form for him. Running a check isn't approval: evidence from a live check goes in the entry's `Sources:` line as "Checked live by <who ran it> on <date> (<link to the results>)", never in the status line. Write "by Adam" only when the linked results say he ran it; otherwise name the thread that did.
 
 ## D1. Throwaway fixture repo gets one local baseline commit
 - Decision: `scripts/make-sample-repo.sh` creates `.sandbox/sample-repo` (gitignored) with a single local "fixture baseline" commit, copied from the template in `test/fixtures/playground/` plus a `TICKET.md` made from seed issue 1. `scripts/seed-playground.ts` pushes the same template, with the issues and PRs in `test/fixtures/playground-seed/`, to the GitHub playground.

@@ -73,17 +73,17 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
 
 - **Watch**: when an agent opens a PR, the orchestrator calls `watch_pull_request` on it with `until: "merged"`, as well as the author.
 - **On `agent-reviewed`**: run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Merging is a separate check: see [Merging](#merging).
-- **Sweep**: while any agent PR is open, a `schedule_task` runs every 2 h and lists the idle ones. A PR is idle when nothing has updated it for more than 1 h and it is labelled `agent-changes-requested` or `ready-for-human`, has no label, or edits `agent-review.yml` and has no review yet. The release-please PR is left out:
+- **Sweep**: while any agent PR is open, a `schedule_task` runs every 2 h and lists the idle ones (`schedule_task` is T3 Code's scheduling tool on the orchestrator's host, not repo code). A PR is idle when nothing has updated it for more than 1 h and it is labelled `agent-changes-requested` or `ready-for-human`, has no label, or edits `agent-review.yml` and has no local review of its head yet. The release-please PR is left out:
 
   ```sh
-  gh pr list -R adamTrz/agentflows --state open --json number,title,labels,updatedAt,files,reviews --jq '
+  gh pr list -R adamTrz/agentflows --state open --json number,title,labels,updatedAt,files,reviews,headRefOid --jq '
     .[]
     | [.labels[].name] as $l
     | select(any($l[]; . == "autorelease: pending") | not)
     | select(($l | length == 0)
         or any($l[]; . == "agent-changes-requested" or . == "ready-for-human")
         or (any(.files[]; .path == ".github/workflows/agent-review.yml")
-            and ([.reviews[] | select(.body | startswith("Local review of "))] | length == 0)))
+            and (.headRefOid as $h | [.reviews[] | select(((.body // "") | startswith("Local review of ")) and .commit.oid == $h)] | length == 0)))
     | select((.updatedAt | fromdateiso8601) < now - 3600)
     | "#\(.number) idle since \(.updatedAt) [\($l | join(","))] \(.title)"'
   ```
@@ -97,14 +97,19 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
     .[] | select(.milestone == null) | "#\(.number) no milestone: \(.title)"'
   ```
 
-  For the PRs, the query can't tell agent PRs apart, so skip any PR Adam opened himself. Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
+  The PR query lists every open PR, agent or not: run the agent-PR test in [Merging](#merging) on each one, and skip a PR with neither signal. Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
 - **`ready-for-human`**: read why from the workflow's last comment, which says one of the phrases below:
 
   ```sh
   gh api repos/adamTrz/agentflows/issues/<n>/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | gsub("\n"; " ")' | tail -n 1
   ```
 
-  - `Agent review round <N> failed`, or `It happened before too` (a run that didn't finish, twice): the orchestrator handles it. It re-requests once (`gh pr edit <n> --remove-label ready-for-human --add-label agent-needs-review`), or runs a [local review](#local-review). Only if that fails too, it pings Adam.
+  - `Agent review round <N> failed`: count the failures, since the comment alone doesn't say whether the orchestrator already re-requested. On 1, it re-requests (`gh pr edit <n> --remove-label ready-for-human --add-label agent-needs-review`), or runs a [local review](#local-review). On 2 or more, it pings Adam:
+
+    ```sh
+    gh api repos/adamTrz/agentflows/issues/<n>/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | test("^Agent review round \\S+ failed"))) | .id' | wc -l
+    ```
+  - `It happened before too` (a run that didn't finish, twice): the workflow already retried once, so the orchestrator runs a [local review](#local-review), or pings Adam.
   - `That was the last round` or `Agent review stopped` (the round cap): once the author has answered the threads, the orchestrator arranges a [local review](#local-review) of the commits since the last round.
   - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
   - `Kept \`ready-for-human\``: a skipped request kept an earlier outcome. Read the workflow comment before it for the reason.
@@ -135,12 +140,12 @@ The orchestrator may merge an agent PR only when all 4 conditions hold. Start by
 head=$(gh pr view <n> --json headRefOid --jq .headRefOid)
 ```
 
-1. **A reviewer other than the author reviewed it**: a CI review round, or a [local review](#local-review) by a different agent. This lists every reviewed SHA, CI review rounds first, then local reviews; it must print at least one:
+1. **A reviewer other than the author reviewed it**: a CI review round, or a [local review](#local-review) by a different agent. A CI round can't be faked: only the workflow posts as `github-actions[bot]`. A local review can't be machine-checked, since every review posts as `adamTrz`: the orchestrator checks that the thread it names isn't the one it gave the ticket to, and names that thread in the merge comment. This lists every reviewed SHA, CI review rounds first, then local reviews; it must print at least one:
 
    ```sh
    reviewed() {
      gh api repos/adamTrz/agentflows/issues/$1/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | capture("^<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})").sha'
-     gh api repos/adamTrz/agentflows/pulls/$1/reviews --paginate --jq '.[] | select(.body | startswith("Local review of ")) | .commit_id'
+     gh api repos/adamTrz/agentflows/pulls/$1/reviews --paginate --jq '.[] | select((.body // "") | startswith("Local review of ")) | .commit_id'
    }
    reviewed <n>
    ```
@@ -165,8 +170,9 @@ head=$(gh pr view <n> --json headRefOid --jq .headRefOid)
 Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. So the orchestrator runs the 4 checks itself, then squash merges that exact head and says which SHA was reviewed:
 
 ```sh
-[ -n "$head" ] && gh pr merge <n> --squash --match-head-commit "$head"
-gh pr comment <n> --body "Merged ${head:0:7}: reviewed at that SHA, threads resolved, CI green on it."
+if [ -n "$head" ] && gh pr merge <n> --squash --match-head-commit "$head"; then
+  gh pr comment <n> --body "Merged ${head:0:7}: reviewed at that SHA (by <reviewer>), threads resolved, CI green on it."
+fi
 ```
 
 Run this in the same shell as the checks, so `$head` is the SHA they checked. `--match-head-commit` refuses the merge if a commit landed after them.
