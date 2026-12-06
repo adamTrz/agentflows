@@ -18,6 +18,7 @@
   "files": [
     "dist",
     "web/dist",
+    "!web/dist/.source-stamp.json",
     "flows",
     "sims",
     "scripts/notifier.applescript"

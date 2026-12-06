@@ -9,7 +9,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 export const STAMP_FILE = ".source-stamp.json";
 
 /** Files that change the page without being bundled: the dependency versions and the build config. */
-const ALWAYS = ["package-lock.json", "web/vite.config.ts"];
+const UNBUNDLED_INPUTS = ["package-lock.json", "web/vite.config.ts"];
 
 type Stamp = { files: string[]; hash: string };
 
@@ -33,7 +33,7 @@ const digest = (root: string, files: string[]): { hash: string; missing: string[
 
 /** The package-relative source files among a build's module ids: no virtual modules, no node_modules. */
 export const sourceFiles = (root: string, moduleIds: Iterable<string>): string[] => {
-  const files = new Set(ALWAYS);
+  const files = new Set(UNBUNDLED_INPUTS);
   for (const id of moduleIds) {
     const path = id.split("?")[0];
     if (id.startsWith("\0") || !isAbsolute(path)) continue;
@@ -66,17 +66,26 @@ export const webBuildState = (root: string): WebBuildState => {
   return { kind: "stale", missing: now.missing };
 };
 
-const why = (s: WebBuildState): string =>
-  s.kind === "missing" ? "web/dist has no build"
-  : s.kind === "unstamped" ? "web/dist has no source stamp, so it may predate the source"
-  : s.kind === "stale" ? `web/dist was built from other source${s.missing.length ? ` (gone since: ${s.missing.join(", ")})` : ""}`
-  : "";
+const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fresh" }>): string => {
+  switch (s.kind) {
+    case "missing":
+      return "web/dist has no build";
+    case "unstamped":
+      return "web/dist has no source stamp, so it may predate the source";
+    case "stale":
+      return `web/dist was built from other source${s.missing.length ? ` (gone since: ${s.missing.join(", ")})` : ""}`;
+  }
+};
 
 /** `vite build web`, run with this Node so it works without npm on PATH (as when the Copilot app starts serve). */
-export const viteBuild = (root: string): void => {
+const viteBuild = (root: string): void => {
   const vite = join(root, "node_modules", "vite", "bin", "vite.js");
   if (!existsSync(vite)) throw new Error("vite is not installed; run npm ci");
-  execFileSync(process.execPath, [vite, "build", "web"], { cwd: root, stdio: ["ignore", 2, 2] });
+  try {
+    execFileSync(process.execPath, [vite, "build", "web"], { cwd: root, stdio: ["ignore", 2, 2] });
+  } catch {
+    throw new Error("the vite build failed; its output is above");
+  }
 };
 
 /**
@@ -89,7 +98,7 @@ export const ensureWebBuild = (
 ): WebBuildState => {
   const before = webBuildState(root);
   if (before.kind === "packaged" || before.kind === "fresh") return before;
-  warn(`agentflows: ${why(before)}; rebuilding it (npm run build:web)…`);
+  warn(`agentflows: ${staleReason(before)}; rebuilding it with vite…`);
   let error = "";
   try {
     build(root);
@@ -102,7 +111,7 @@ export const ensureWebBuild = (
     [
       "",
       "!! agentflows: web/dist does not match this checkout's source, and the rebuild failed.",
-      `!! ${error || why(after)}`,
+      `!! ${error || (after.kind === "packaged" ? "" : staleReason(after))}`,
       "!! The page serve sends may not work with this server. Run: npm run build:web",
       "",
     ].join("\n"),

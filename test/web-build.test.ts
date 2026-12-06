@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ensureWebBuild, sourceFiles, webBuildState, writeStamp } from "../src/server/web-build.ts";
+import { packageDir } from "../src/home.ts";
+import { ensureWebBuild, sourceFiles, STAMP_FILE, webBuildState, writeStamp } from "../src/server/web-build.ts";
 
 /** A source checkout with web/src and the files a build stamps. */
 const checkout = () => {
@@ -70,9 +72,9 @@ test("web/dist is fresh after a build and stale once a bundled source file chang
 test("a web/dist built before stamps existed counts as stale", () => {
   const root = checkout();
   fakeBuild(root);
-  rmSync(join(root, "web", "dist", ".source-stamp.json"));
+  rmSync(join(root, "web", "dist", STAMP_FILE));
   assert.equal(webBuildState(root).kind, "unstamped");
-  writeFileSync(join(root, "web", "dist", ".source-stamp.json"), "not json");
+  writeFileSync(join(root, "web", "dist", STAMP_FILE), "not json");
   assert.equal(webBuildState(root).kind, "unstamped");
 });
 
@@ -86,7 +88,7 @@ test("serve rebuilds a stale web/dist on start, and leaves a fresh one alone", (
 
   assert.equal(ensureWebBuild(root, opts).kind, "fresh");
   assert.equal(builds, 1);
-  assert.match(warnings.join("\n"), /web\/dist was built from other source; rebuilding it/);
+  assert.match(warnings.join("\n"), /web\/dist was built from other source; rebuilding it with vite/);
 
   warnings.length = 0;
   assert.equal(ensureWebBuild(root, opts).kind, "fresh");
@@ -117,4 +119,18 @@ test("a build that exits cleanly but leaves web/dist stale still warns", () => {
   const warnings: string[] = [];
   assert.equal(ensureWebBuild(root, { build: () => {}, warn: (m) => warnings.push(m) }).kind, "missing");
   assert.match(warnings.join("\n"), /!! web\/dist has no build/);
+});
+
+test("the real vite build stamps the page's source files, including the server types it imports", () => {
+  // Into a temp folder, so the repo's own web/dist is left alone.
+  const out = mkdtempSync(join(tmpdir(), "t3f-web-dist-"));
+  const vite = join(packageDir, "node_modules", "vite", "bin", "vite.js");
+  execFileSync(process.execPath, [vite, "build", "web", "--outDir", out, "--emptyOutDir", "--logLevel", "error"], { cwd: packageDir });
+  const stamp = JSON.parse(readFileSync(join(out, STAMP_FILE), "utf8"));
+  for (const f of ["package-lock.json", "web/vite.config.ts", "web/index.html", "web/src/main.tsx", "src/model/run.ts"]) assert.ok(stamp.files.includes(f), f);
+  assert.ok(!stamp.files.some((f: string) => f.includes("node_modules")));
+
+  const again = mkdtempSync(join(tmpdir(), "t3f-web-dist-"));
+  writeStamp(packageDir, again, stamp.files);
+  assert.equal(JSON.parse(readFileSync(join(again, STAMP_FILE), "utf8")).hash, stamp.hash);
 });
