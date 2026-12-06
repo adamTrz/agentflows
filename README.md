@@ -125,6 +125,8 @@ scripts/serve-isolated.sh                     # same, wired to the isolated T3 b
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
+In a checkout, `serve` rebuilds `web/dist` on start when it no longer matches the source, such as after a pull, and warns loudly if that rebuild fails.
+
 ## Releases
 
 PRs are squash merged with a conventional-commit title (`feat: ...`, `fix: ...`), which becomes the commit on `main`; CI checks the title. release-please turns `feat:` and `fix:` commits into a release PR; merging it publishes to npm from `.github/workflows/release.yml`.

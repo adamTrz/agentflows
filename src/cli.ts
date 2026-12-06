@@ -18,7 +18,8 @@ import { simOf, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { checkProject, findProject, flowLayers, openHome, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { checkProject, findProject, flowLayers, openHome, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { ensureWebBuild } from "./server/web-build.ts";
 
 const USAGE = `agentflows <command>
 
@@ -257,6 +258,7 @@ try {
       break;
     case "serve": {
       const port = Number(values.port ?? 4747);
+      ensureWebBuild(packageDir);
       startServer({
         home: home(),
         projectFlag: values.project,

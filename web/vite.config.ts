@@ -1,9 +1,22 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { join } from "node:path";
+import { defineConfig, type Plugin } from "vite";
+import { sourceFiles, writeStamp } from "../src/server/web-build.ts";
+
+const root = join(import.meta.dirname, "..");
+
+/** Writes web/dist/.source-stamp.json, which serve checks on start to catch a stale build (#77). */
+const sourceStamp = (): Plugin => ({
+  name: "agentflows-source-stamp",
+  apply: "build",
+  writeBundle(options) {
+    writeStamp(root, options.dir ?? join(import.meta.dirname, "dist"), sourceFiles(root, this.getModuleIds()));
+  },
+});
 
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [react()],
+  plugins: [react(), sourceStamp()],
   server: { proxy: { "/api": "http://127.0.0.1:4747" } },
   build: { outDir: "dist", emptyOutDir: true },
 });

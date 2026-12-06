@@ -285,7 +285,13 @@ else
     "$AGENTFLOWS_NODE" "$REPO/src/cli.ts" "$PORT" "$DATA" "$EXT_DIR/config.json"
   printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$EXT_DIR/config.json"
 fi
-[[ -d "$REPO/web/dist" ]] || { say "Building the canvas pages (npm run build:web)…"; (cd "$REPO" && PATH="$(dirname "$AGENTFLOWS_NODE"):$PATH" npm run --silent build:web) || warn "build:web failed; the canvas will say so"; }
+# Always rebuild: a web/dist from before a pull can send a page that doesn't match this checkout's server (#77).
+say "Building the canvas pages (npm run build:web)…"
+if ! (cd "$REPO" && PATH="$(dirname "$AGENTFLOWS_NODE"):$PATH" npm run --silent build:web); then
+  warn "build:web failed, so serve would send a stale or missing page. Fix the build and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "build:web failed; stopped" >> "$RESULTS_FILE"
+  exit 1
+fi
 
 stage "Load the extension"
 say "Project scope: the app finds .github/extensions/agentflows when a session runs in this repo."

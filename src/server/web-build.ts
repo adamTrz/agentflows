@@ -1,0 +1,111 @@
+// Keeps a source checkout's web/dist in step with its source (#77). `vite build` writes a stamp into web/dist
+// naming every source file it bundled and their hash; `serve` checks the stamp on start and rebuilds when it
+// no longer matches. The npm package ships no web/src and a dist built from it, so it skips the check.
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
+
+export const STAMP_FILE = ".source-stamp.json";
+
+/** Files that change the page without being bundled: the dependency versions and the build config. */
+const ALWAYS = ["package-lock.json", "web/vite.config.ts"];
+
+type Stamp = { files: string[]; hash: string };
+
+export type WebBuildState =
+  | { kind: "packaged" }
+  | { kind: "fresh" }
+  | { kind: "missing" | "unstamped" }
+  | { kind: "stale"; missing: string[] };
+
+const digest = (root: string, files: string[]): { hash: string; missing: string[] } => {
+  const all = createHash("sha256");
+  const missing: string[] = [];
+  for (const f of files) {
+    const file = join(root, f);
+    const body = existsSync(file) ? readFileSync(file) : null;
+    if (!body) missing.push(f);
+    all.update(f).update("\0").update(body ?? "\u0000missing").update("\0");
+  }
+  return { hash: all.digest("hex"), missing };
+};
+
+/** The package-relative source files among a build's module ids: no virtual modules, no node_modules. */
+export const sourceFiles = (root: string, moduleIds: Iterable<string>): string[] => {
+  const files = new Set(ALWAYS);
+  for (const id of moduleIds) {
+    const path = id.split("?")[0];
+    if (id.startsWith("\0") || !isAbsolute(path)) continue;
+    const rel = relative(root, path);
+    if (rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes("node_modules")) continue;
+    files.add(rel.split(sep).join("/"));
+  }
+  return [...files].sort();
+};
+
+/** Called by the vite build once web/dist is written. */
+export const writeStamp = (root: string, distDir: string, files: string[]): void => {
+  const stamp: Stamp = { files, hash: digest(root, files).hash };
+  writeFileSync(join(distDir, STAMP_FILE), JSON.stringify(stamp, null, 2) + "\n");
+};
+
+export const webBuildState = (root: string): WebBuildState => {
+  if (!existsSync(join(root, "web", "src"))) return { kind: "packaged" };
+  const dist = join(root, "web", "dist");
+  if (!existsSync(join(dist, "index.html"))) return { kind: "missing" };
+  let stamp: Stamp;
+  try {
+    stamp = JSON.parse(readFileSync(join(dist, STAMP_FILE), "utf8"));
+    if (!Array.isArray(stamp.files) || typeof stamp.hash !== "string") throw new Error("bad stamp");
+  } catch {
+    return { kind: "unstamped" };
+  }
+  const now = digest(root, stamp.files);
+  if (now.hash === stamp.hash) return { kind: "fresh" };
+  return { kind: "stale", missing: now.missing };
+};
+
+const why = (s: WebBuildState): string =>
+  s.kind === "missing" ? "web/dist has no build"
+  : s.kind === "unstamped" ? "web/dist has no source stamp, so it may predate the source"
+  : s.kind === "stale" ? `web/dist was built from other source${s.missing.length ? ` (gone since: ${s.missing.join(", ")})` : ""}`
+  : "";
+
+/** `vite build web`, run with this Node so it works without npm on PATH (as when the Copilot app starts serve). */
+export const viteBuild = (root: string): void => {
+  const vite = join(root, "node_modules", "vite", "bin", "vite.js");
+  if (!existsSync(vite)) throw new Error("vite is not installed; run npm ci");
+  execFileSync(process.execPath, [vite, "build", "web"], { cwd: root, stdio: ["ignore", 2, 2] });
+};
+
+/**
+ * On a source checkout, rebuild web/dist when it doesn't match the source, and warn loudly when that fails,
+ * so serve never quietly sends a page built for another server. Returns the state it leaves web/dist in.
+ */
+export const ensureWebBuild = (
+  root: string,
+  { build = viteBuild, warn = (m: string) => console.error(m) }: { build?: (root: string) => void; warn?: (m: string) => void } = {},
+): WebBuildState => {
+  const before = webBuildState(root);
+  if (before.kind === "packaged" || before.kind === "fresh") return before;
+  warn(`agentflows: ${why(before)}; rebuilding it (npm run build:web)…`);
+  let error = "";
+  try {
+    build(root);
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  const after = webBuildState(root);
+  if (after.kind === "fresh") return after;
+  warn(
+    [
+      "",
+      "!! agentflows: web/dist does not match this checkout's source, and the rebuild failed.",
+      `!! ${error || why(after)}`,
+      "!! The page serve sends may not work with this server. Run: npm run build:web",
+      "",
+    ].join("\n"),
+  );
+  return after;
+};
