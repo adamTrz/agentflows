@@ -265,7 +265,7 @@ try {
         port,
         workflowsDir: process.env.T3CODE_WORKFLOWS ?? null,
         t3Cli: process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null,
-        rebuildWeb: process.env.AGENTFLOWS_NO_WEB_BUILD ? undefined : () => ensureWebBuild(packageDir),
+        rebuildWeb: process.env.AGENTFLOWS_NO_WEB_BUILD === "1" ? undefined : () => ensureWebBuild(packageDir),
       });
       console.log(`agentflows on http://127.0.0.1:${port}`);
       break;
