@@ -257,8 +257,8 @@ jobs:
       - name: Review
         id: claude
         if: steps.gate.outputs.run == 'true'
-        # A round that stalls fails at 30 minutes, leaving the
-        # job's other 10 of 40 for the finish step. Apex rounds on PR #68 took 15 minutes and hit 20.
+        # A round that stalls fails at 30 minutes, leaving the job's other 10 of 40 for the finish step.
+        # Apex rounds on PR #68 took 15 minutes and hit 20.
         timeout-minutes: 30
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Apex path: the gate put the gateway URL and model names in GITHUB_ENV, and Claude Code talks to
