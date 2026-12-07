@@ -1,0 +1,11 @@
+flowchart TD
+  change[/Command: Read the change/] --> standards[Agent: Standards review]
+  change --> spec[Agent: Spec review]
+  standards --> checkStandards[Agent: Check standards claims]
+  spec --> checkSpec[Agent: Check spec claims]
+  checkStandards --> merge((Join))
+  checkSpec --> merge
+  merge --> report[Agent: Merge findings]
+  report --> verify[Agent: Verify against the codebase]
+  verify -- clean --> clean([Clean])
+  verify -- findings --> findings([Has findings])

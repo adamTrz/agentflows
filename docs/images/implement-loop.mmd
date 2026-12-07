@@ -1,0 +1,9 @@
+flowchart TD
+  ticket>Input: ticket] --> implement[Agent: implement]
+  implement --> verify[/Command: npm test/]
+  verify -- fail --> implement
+  verify -- pass --> review[Agent: review]
+  review -- findings --> implement
+  review -- clean --> ship{Human: ship it?}
+  ship -- changes --> implement
+  ship -- approve --> pr([PR opened])
