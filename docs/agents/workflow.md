@@ -43,6 +43,7 @@ The cap is 3 rounds, counted from the workflow's summary comments. Failed and sk
 ### Limits
 
 - **The workflow must be on `main`**: the workflow skips the run when `.github/workflows/agent-review.yml` differs from `main`'s copy, so a PR can't review itself with its own edited reviewer. It posts "Agent review skipped" and puts `agent-needs-review` back.
+- **A recovered review counts as a round**: when the review action drops a review the reviewer already sent (the last model call failed with an API error, or the session ran past `--max-turns`), the workflow takes it back from the session's transcript and posts it as a normal round, with a note at the end of the summary saying so (#152). A run with no review to take back counts no round, and its `Agent review round <N> failed` comment says why. That includes a review recovered past `--max-turns`: it counts as a full round when it's complete and passes the full schema check (Adam, 2026-12-07: "ok", in reply to "yes, if it's complete and every field is filled in").
 - **Debugging a stalled round**: set the repo variable `REVIEW_DEBUG_OUTPUT=true` (`gh variable set REVIEW_DEBUG_OUTPUT --body true`) to log the reviewer's full output, re-request one round, then delete the variable (`gh variable delete REVIEW_DEBUG_OUTPUT`). The logs are public, so leave it off otherwise.
 - **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Instead, a separate agent (not the author) runs a [local review](#local-review); the author answers it as in [Author agent](#author-agent).
 
