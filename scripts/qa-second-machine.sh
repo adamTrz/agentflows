@@ -270,6 +270,16 @@ ts()   { date +%Y%m%d-%H%M%S; }
 rowkey() { local id="${1//./_}"; printf 'R_%s_%s' "$id" "$2"; }
 ver_label() { if [[ "$1" == new ]]; then printf '%s' "${NEW_LABEL:-main}"; else printf '0.3.1'; fi; }
 newrun() { printf 'qa-%s-%s' "${1//./-}" "$(date +%m%d-%H%M%S)"; }
+# read_t VAR: read a line, waiting up to 3 s. Returns 0 on a line, 2 on a
+# timeout, 1 when stdin is closed. bash 3.2 returns 1 for a timeout too, so
+# a quick 1 means closed and a slow 1 means timed out.
+read_t() {
+  local __t0=$SECONDS __rc
+  read -r -t 3 "$1"; __rc=$?
+  if (( __rc > 128 )); then return 2; fi
+  if (( __rc == 1 && SECONDS - __t0 >= 2 )); then return 2; fi
+  return "$__rc"
+}
 plain() { sed -e $'s/\033\\[[0-9;]*[A-Za-z]//g'; }
 
 # redact hides anything that looks like a token in command output.
@@ -277,8 +287,10 @@ redact() {
   perl -pe 'BEGIN { $| = 1 }
     s/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}/$1\[redacted]/g;
     s/\bsk-ant-[A-Za-z0-9_-]{8,}/sk-ant-[redacted]/g;
-    s/\b(ATATT|ATCTT|xox[abprs]-)[A-Za-z0-9_=-]{8,}/$1\[redacted]/g;
-    s/((?:^|\s)(?:Token|token|Authorization|Password|password):\s+)\S+/$1\[redacted]/g;'
+    s/\b(ATATT|ATCTT|ATBB|xox[abprs]-)[A-Za-z0-9_=-]{8,}/$1\[redacted]/g;
+    s/((?:^|\s|")(?:Token|token|Authorization|authorization|Password|password)"?:\s*"?(?:(?:Bearer|bearer|Basic|basic|token|Token)\s+)?)[^\s"]+/$1\[redacted]/g;
+    s/\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+\/=-]{8,}/$1\[redacted]/g;
+    s/(\bhttps?:\/\/[^\/\s:@]+:)[^\/\s@]+@/$1\[redacted]@/g;'
 }
 
 # readv VAR "Prompt" [default]: one visible line, Enter keeps the default.
@@ -389,7 +401,7 @@ ensure_serve() {
     pause "Press Enter once it's stopped."
   done
   local log; log="$LOG_DIR/serve-$(ver_label "$CUR_VER" | tr -c 'A-Za-z0-9.@\n' '-')-$(ts).log"
-  ( cd "$QA_DIR" && exec "${AFC[@]}" serve --port "$PORT" ) >"$log" 2>&1 &
+  ( cd "$QA_DIR" && exec "${AFC[@]}" serve --port "$PORT" ) > >(redact > "$log") 2>&1 &
   SERVE_PID=$!
   save SERVE_PID "$SERVE_PID"; save SERVE_KEY "$want"
   local i=0
@@ -445,12 +457,14 @@ watch_run() {
     if [[ -z "$BG_PID" || -n "$START_RC" ]] && [[ "$info" == missing* ]] && (( SECONDS - started > 30 )); then
       warn "no run $id on the canvas"; break
     fi
-    line=""; set +e; read -r -t 3 line; rc=$?; set -e
+    line=""; set +e; read_t line; rc=$?; set -e
     if (( rc == 1 )); then sleep 3; fi   # stdin closed: don't spin
     if [[ "$line" == q ]]; then warn "stopped watching; the run goes on"; break; fi
     if [[ -n "$line" ]]; then
+      set -f   # split what was typed, but don't expand * in it
       # shellcheck disable=SC2086 # "<step> <choice> [reason]" splits on purpose
       set -- $line
+      set +f
       local step="$1" choice="${2:-}"; shift 2 2>/dev/null || shift $#
       runc "answer-$(date +%H%M%S)" "$QA_DIR" af answer "$id" "$step" "$choice" ${1:+"$*"}
     fi
@@ -499,7 +513,9 @@ restore_config() { if [[ -n "${CFG_ASIDE:-}" ]]; then mv "$QA_HOME/config.json.q
 guard_playground() {
   local remote; remote=$(git -C "$PG_DIR" remote get-url origin 2>/dev/null || true)
   case "$remote" in
-    *github.com[:/]"$PLAYGROUND"|*github.com[:/]"$PLAYGROUND".git) return 0 ;;
+    https://github.com/"$PLAYGROUND"|https://github.com/"$PLAYGROUND".git) return 0 ;;
+    git@github.com:"$PLAYGROUND"|git@github.com:"$PLAYGROUND".git) return 0 ;;
+    ssh://git@github.com/"$PLAYGROUND"|ssh://git@github.com/"$PLAYGROUND".git) return 0 ;;
   esac
   warn "the playground clone's origin is '$remote', not $PLAYGROUND: refusing to write"; return 1
 }
@@ -821,7 +837,7 @@ sc_0_1() {
   while port_up; do warn "port $PORT is busy; stop what's serving there"; pause "Enter when stopped."; done
   local t0=$SECONDS log="$LOG_DIR/0.1-npx-serve.log" pid id
   printf '  %s$ npx -y agentflows-studio@0.3.1 serve --port %s  (background)%s\n' "$DIM" "$PORT" "$RESET"
-  ( cd "$PG_DIR" && exec npx -y agentflows-studio@0.3.1 serve --port "$PORT" ) >"$log" 2>&1 &
+  ( cd "$PG_DIR" && exec npx -y agentflows-studio@0.3.1 serve --port "$PORT" ) > >(redact > "$log") 2>&1 &
   pid=$!
   until port_up; do sleep 1; if ! kill -0 "$pid" 2>/dev/null || (( SECONDS - t0 > 600 )); then break; fi; done
   if port_up; then evid "npx serve up in $((SECONDS - t0))s"; else evid "npx serve didn't come up: $(tail -n 3 "$log" | tr '\n' ' ')"; fi
@@ -1063,7 +1079,7 @@ sc_B5() {
   say "Waiting for standards to be Working (Enter to kill the runner now)..."
   while :; do
     helper steps "$id" | grep -q 'standards:running' && break
-    set +e; read -r -t 3 line; local rc=$?; set -e
+    set +e; read_t line; local rc=$?; set -e
     (( rc == 0 )) && break; (( rc == 1 )) && sleep 3
   done
   runc kill-runner "$PG_DIR" pkill -f " run $id"
@@ -1140,13 +1156,19 @@ sc_B6() {
   [[ $CUR_VER == new ]] && check_no_runtime_mode
   [[ $agent == claude ]] && runc mcp-list "$PG_DIR" claude mcp list
   runc check "$PG_DIR" af check mcp-probe; evid "check: $(grep mcp-probe "$OUT" | head -n1)"
-  local a
+  # Claude runs all three probes; Copilot repeats one (the first you give).
+  local a ran=""
+  [[ $agent == copilot ]] && say "Copilot repeats one call: give one probe below, using a server set up for Copilot."
   readv a "A Jira key to read with the Atlassian MCP server (Enter to skip):" "$(get JIRA_KEY)"
-  [[ -n "$a" ]] && probe "$PG_DIR" "$agent" "Read Jira issue $a with the Atlassian MCP server and summarize it."
-  readv a "A Figma frame link to read with the Figma MCP server (Enter to skip):"
-  [[ -n "$a" ]] && probe "$PG_DIR" "$agent" "Read the Figma frame $a with the Figma MCP server and list its layers."
-  readv a "A server you don't have (Enter keeps Linear; '-' to skip):" "Linear"
-  [[ -n "$a" && "$a" != - ]] && probe "$PG_DIR" "$agent" "Read the $a issue ENG-1 with the $a MCP server."
+  if [[ -n "$a" ]]; then probe "$PG_DIR" "$agent" "Read Jira issue $a with the Atlassian MCP server and summarize it."; ran=1; fi
+  if [[ $agent == claude || -z "$ran" ]]; then
+    readv a "A Figma frame link to read with the Figma MCP server (Enter to skip):"
+    if [[ -n "$a" ]]; then probe "$PG_DIR" "$agent" "Read the Figma frame $a with the Figma MCP server and list its layers."; ran=1; fi
+  fi
+  if [[ $agent == claude || -z "$ran" ]]; then
+    readv a "A server you don't have (Enter keeps Linear; '-' to skip):" "Linear"
+    [[ -n "$a" && "$a" != - ]] && probe "$PG_DIR" "$agent" "Read the $a issue ENG-1 with the $a MCP server."
+  fi
   restore_config
   say "Judge: which servers did the ACP session see, compared with an interactive $agent session?"
   say "Did an expired MCP sign-in fail clearly or hang?"
@@ -1164,7 +1186,7 @@ sc_B7() {
   start_bg start "$PG_DIR" two-axis-review --input "project=$PG_DIR" --agent claude --run-id "$id"
   ROW_RUNS+=("$id")
   say "Leave every question unanswered. Watch for a macOS notification."
-  runc wait "$PG_DIR" af wait "$id"
+  runc wait "$PG_DIR" af wait "$id" --port "$PORT"
   evid "wait: $(grep -E '"(status|needsYou|stuck)"' "$OUT" | tr -d ' \n')"
   local wait_ok=""; grep -q '"needsYou": true' "$OUT" && wait_ok=1
   say "Cancelling the unattended run."
@@ -1314,7 +1336,8 @@ sc_C2() {
   [[ -f "$pj" ]] && { sed 's/^/    /' "$pj"; evid "project.json: $(tr -d ' \n' < "$pj")"; }
   code=$(grep -oE 'https://[^"]+' "$pj" 2>/dev/null | head -n1 || true)
   [[ -n "$code" ]] && open_url "$code"
-  say "Judge: does the code link open the repo (it's from an ${BB_CLONE%%:*} clone)?"
+  local clone; clone=$(get BB_CLONE)
+  say "Judge: does the code link open the repo (it's from an ${clone%%:*} clone)?"
   judge
 }
 
@@ -1424,11 +1447,22 @@ show_progress() {
   done
 }
 
+# redact_raw_logs: a start's raw output is redacted once it's reaped. Any
+# left over (a quit mid-run, a killed session) is redacted here and removed.
+redact_raw_logs() {
+  local raw
+  for raw in "$LOG_DIR"/*.raw; do
+    [[ -f "$raw" ]] || continue
+    redact < "$raw" > "${raw%.raw}" 2>/dev/null || true; rm -f "$raw"
+  done
+}
+
 on_exit() {
   restore_config 2>/dev/null || true
   if [[ -n "${BG_PID:-}" ]] && kill -0 "$BG_PID" 2>/dev/null; then
     note "a start is still running in the background (pid $BG_PID); its run goes on"
   fi
+  redact_raw_logs
   stop_serve >/dev/null 2>&1 || true
 }
 
@@ -1492,6 +1526,7 @@ fi
 export AGENTFLOWS_HOME="$QA_HOME"
 export AGENTFLOWS_WORKTREES="${AGENTFLOWS_WORKTREES:-$QA_HOME/worktrees}"
 mkdir -p "$LOG_DIR" "$QA_DIR"; chmod 700 "$STATE_DIR"
+redact_raw_logs
 [[ -e "$ENV_FILE" ]] || (umask 077 && : > "$ENV_FILE")
 write_helper
 NEW_LABEL=$(get NEW_LABEL)
@@ -1507,6 +1542,9 @@ esac
 if [[ -n "$redo" ]]; then
   local rid="${redo%@*}" rver=old
   [[ "$redo" == *@* && "${redo#*@}" != 0.3.1 ]] && rver=new
+  if [[ " $RESULT_ORDER " != *" $rid:$rver "* ]]; then
+    warn "no row '$redo' in the results table; --list shows the rows"; return 2
+  fi
   local k; k=$(rowkey "$rid" "$rver")
   save "${k}_st" ""; save "${k}_note" ""; save "${k}_run" ""
   note "cleared $rid ($(ver_label "$rver")); it runs again"
