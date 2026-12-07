@@ -1,6 +1,6 @@
 # Flows
 
-Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.
+Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot, Codex) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/implement-chain-run-dark.png">
@@ -42,6 +42,7 @@ That runs the built-in `two-axis-review` flow: two reviews of your local diff in
 
 - **Claude Code** through its ACP adapter, `claude-agent-acp`: `npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`.
 - **Copilot** through `copilot --acp`, which is built into the Copilot CLI.
+- **Codex** through its ACP adapter, `codex-acp`, which brings its own `codex`: `npm install -g @agentclientprotocol/codex-acp@2.13.0`.
 
 Then:
 

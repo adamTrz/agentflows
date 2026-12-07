@@ -18,6 +18,8 @@ const MODELS = [
   { label: "Claude Sonnet 5.5", value: "claudeAgent|claude-sonnet-5-5" },
   { label: "Copilot GPT-6.1 Terra, medium effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|medium" },
   { label: "Copilot GPT-6.1 Terra, high effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|high" },
+  { label: "Codex GPT-6.2 Sol, medium effort", value: "codex|gpt-6.2-sol|medium" },
+  { label: "Codex GPT-6.2 Sol, high effort", value: "codex|gpt-6.2-sol|high" },
 ];
 
 type Props = {

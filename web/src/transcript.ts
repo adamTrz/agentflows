@@ -91,6 +91,8 @@ export function resumeCommand(agent: string | null, sessionId: string | undefine
   if (!sessionId || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(sessionId)) return null;
   if (agent === "claude") return `claude --resume ${sessionId}`;
   if (agent === "copilot") return `copilot --resume ${sessionId}`;
+  // shortcut: that the ACP session id is the Codex thread id is not verified; check it in #116.
+  if (agent === "codex") return `codex resume ${sessionId}`;
   return null;
 }
 
