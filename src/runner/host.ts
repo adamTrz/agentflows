@@ -7,7 +7,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rena
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
-import { isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
 import { QUEUED, type AskRequest, type RunDetail, type RunStep } from "../model/run.ts";
 import { worktreesRoot } from "../home.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
@@ -570,7 +570,7 @@ export function runDefinition(
       dir,
       runsDir: opts.runsDir,
       backend: opts.backend,
-      runtimeMode: opts.runtimeMode ?? "full-access",
+      runtimeMode: opts.runtimeMode ?? DEFAULT_RUNTIME_MODE,
       emit,
       questions: new Set(),
     };

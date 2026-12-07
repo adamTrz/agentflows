@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "pr-review",
   "name": "PR review",
-  "version": 1,
+  "version": 2,
   "description": "Reviews one pull request. Read only, posts nothing.",
   "inputs": [
     {

@@ -63,9 +63,9 @@ type Flow = {
 | `subflow` | `flow` (another flow id) | the child flow's `end` node ids | runs another flow as a child run |
 | `end` | `description?` | none | ends the run with `{ ending, message }` |
 
-Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. A node without one takes `runtimeMode` from `config.json` when the run starts, else `full-access`. A value outside the four is an error, never an approval.
+Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. A node without one takes `runtimeMode` from `config.json` (when the run starts on the runner, when the flow is installed on T3), else `approval-required` (D14). A value outside the four is an error, never an approval. The Start dialog lists each agent step's mode and where it comes from.
 
-`continueThreadOf: <node>` continues that node's latest thread or session. Pointing a node at itself keeps context across loop visits (the implement chain's Build does this, so fixes land in the same conversation).
+`continueThreadOf: <node>` continues that node's latest thread or session. Pointing a node at itself keeps context across loop visits (the implement chain's Build does this, so fixes land in the same conversation); such a node may set its own model, modes and workspace, which apply on the first visit. A node that continues another node's thread may not.
 
 A correction loop is a wire back to an earlier node. Readiness requires every loop to pass through a condition or a human step.
 
@@ -176,7 +176,7 @@ Review, verify and digest prompts are read only on GitHub and Azure: they never 
 - The server binds to 127.0.0.1. It answers only loopback `Host` headers, and changes must be JSON from its own page (or carry no `Origin`). There is no auth token yet (#130), so anyone on the machine can answer questions and start runs.
 - `/api/file` serves only listed file types. `project.json` links that contain credentials are refused.
 - `command` nodes run with the user's rights. Treat flow files, including a project's `.agentflows/flows` and `sims`, as code (#129).
-- Agents run in the node's runtime mode, and the default is `full-access`. Read-only flows rely on their prompts; steps that read PR or ticket text should not get full access by default (#127). Agents get the server's whole environment today (#128).
+- Agents run in the node's runtime mode, and the default is `approval-required`, so a step that reads PR or ticket text asks before it acts (D14). Of the shipped flows only the implement chain's Build sets `full-access`, and it runs after a person approves the plan. Agents get the server's whole environment today (#128).
 - Flow runs started while developing Flows write only to the playground repo ([v2 decision 13](docs/v2/agent-agnostic/decisions.md#13-writes-to-external-systems-during-tests)).
 
 The open findings of the security audit are in the "Security" milestone.

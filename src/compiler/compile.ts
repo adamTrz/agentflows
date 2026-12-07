@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Flow, FlowSource } from "../model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow, type Issue } from "../model/validate.ts";
 
 const INTERPRETER = readFileSync(new URL("../runtime/interpreter.ts", import.meta.url), "utf8").split("// --- inline below ---\n")[1];
@@ -98,8 +98,12 @@ function bundleOrder(root: Flow, library: Map<string, Flow>): string[] {
   return order;
 }
 
-/** Compiles a ready flow and its subflows into one workflow file, for T3 (default) or the Flows runner. */
-export function compileFlow(flowId: string, library: Map<string, Flow>, engine: "t3" | "runner" = "t3"): { fileName: string; source: string; hash: string } {
+/**
+ * Compiles a ready flow and its subflows into one workflow file, for T3 (default) or the Flows runner. On T3, agent nodes
+ * that set no mode get `defaultMode`, since T3's own default is `full-access` (#127); the runner applies config.json's at
+ * start, so its file leaves the mode to the host.
+ */
+export function compileFlow(flowId: string, library: Map<string, Flow>, engine: "t3" | "runner" = "t3", defaultMode: RuntimeMode = DEFAULT_RUNTIME_MODE): { fileName: string; source: string; hash: string } {
   const broken = library instanceof Library ? library.invalid : [];
   const root = library.get(flowId);
   if (!root) {
@@ -127,6 +131,7 @@ export function compileFlow(flowId: string, library: Map<string, Flow>, engine: 
     `const PREFIX = ${JSON.stringify(workflowName(flowId))};`,
     `const ORDER = ${JSON.stringify(order)};`,
     `const FLOWS = ${JSON.stringify(flows, null, 2)};`,
+    `const DEFAULT_RUNTIME_MODE = ${engine === "t3" ? JSON.stringify(defaultMode) : "undefined"};`,
     engine === "t3" ? INTERPRETER : runnerInterpreterOf(),
   ].join("\n");
   const hash = hashOf(body);

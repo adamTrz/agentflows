@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "ticket-to-fix",
   "name": "Ticket to fix",
-  "version": 4,
+  "version": 5,
   "description": "Clear ticket in, fix out: quick triage, you choose fix or drop, then the implement chain.",
   "inputs": [
     {

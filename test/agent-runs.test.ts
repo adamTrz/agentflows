@@ -85,6 +85,8 @@ function setup(t: test.TestContext, then: "end" | "ask" | "sub" | "thread" = "en
   writeFileSync(scenario, JSON.stringify({ log, state: join(dir, "state.json"), continues: "load", models: ["m1", "m2"], sessions: [{ name: "pr", turns }] } satisfies Scenario));
   for (const f of flows(project, then)) writeFileSync(join(data, "flows", `${f.id}.flow.json`), JSON.stringify(f));
   writeFileSync(join(data, "agents.json"), JSON.stringify({ fake: { command: [process.execPath, FAKE, scenario], aliases: ["fakeInstance"] } }));
+  // The fake agent has no asking mode, so these runs opt out of the approval-required default (#127); the tests that set a mode write their own.
+  writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
   const pids = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).flatMap((l) => ("pid" in l ? [l.pid as number] : [])) : []);
   return { dir, data, runsDir, stops, pids };
 }

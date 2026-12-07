@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { compileFlow, loadLibrary } from "../src/compiler/compile.ts";
+import { agentStepModes } from "../src/model/flow.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -70,4 +71,14 @@ test("every shipped step that reviews the read change is told not to read it any
       assert.ok(n.prompt.includes(rule), `${id} carries the rule`);
     }
   assert.deepEqual(given.sort(), ["two-axis-review/check-spec", "two-axis-review/check-standards", "two-axis-review/spec", "two-axis-review/standards", "two-axis-review/verify-findings"]);
+});
+
+// #127: steps that read PR, ticket or board text ask before they act; only Build, after the plan is approved, opts into full access.
+test("every shipped agent step runs in approval-required by default, except Build, which runs after the plan approval", () => {
+  const library = loadLibrary(join(root, "flows"));
+  const modes = [...library.keys()].flatMap((id) => agentStepModes(id, library).filter((s) => s.flowId === id));
+  assert.deepEqual(modes.filter((s) => s.mode !== "approval-required").map((s) => [`${s.flowId}/${s.nodeId}`, s.mode, s.from]), [["implement-chain/build", "full-access", "node"]]);
+  const chain = library.get("implement-chain")!;
+  assert.ok(chain.edges.some((e) => e.from === "approve-plan" && e.exit === "implement" && e.to === "build"), "Build follows the plan approval");
+  assert.ok(modes.some((s) => s.flowId === "two-axis-review" && s.nodeId === "standards" && s.mode === "approval-required" && s.from === "default"));
 });

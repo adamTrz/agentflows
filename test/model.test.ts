@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isLaunchStep, nodeIdOfStep, type Flow } from "../src/model/flow.ts";
+import { agentStepModes, isLaunchStep, nodeIdOfStep, type Flow } from "../src/model/flow.ts";
 import { isActiveRun, isOpenRun, type RunStep, type RunView } from "../src/model/run.ts";
 import { nodeRuns } from "../web/src/graph.ts";
 
@@ -41,4 +41,28 @@ test("a permission question shows on its agent step's node, as waiting while ope
   assert.deepEqual([open.status, open.visits, open.steps.map((s) => s.name)], ["waiting", 1, ["fetch", "fetch/permission-1"]]);
   assert.equal(at([step("fetch", "agent", "running"), step("fetch/permission-1", "ask", "completed")]).status, "running", "answered: the agent runs on");
   assert.equal(at([step("fetch", "agent", "completed"), step("fetch/permission-1", "ask", "completed")]).status, "completed");
+});
+
+test("agentStepModes lists each agent step's mode, subflows included, and where it comes from", () => {
+  const agent = (id: string, more: object = {}) => ({ id, kind: "agent" as const, name: id.toUpperCase(), prompt: "p", exits: [{ id: "done", name: "Done" }], ...more });
+  const flow = (id: string, nodes: Flow["nodes"]): Flow => ({ format: "agentflows/v1", id, name: id, version: 1, inputs: [], project: "/p", start: [nodes[0].id], nodes, edges: [] });
+  const child = flow("child", [agent("c")]);
+  const root = flow("root", [
+    agent("a"),
+    agent("b", { runtimeMode: "full-access" }),
+    agent("loop", { continueThreadOf: "loop", runtimeMode: "auto" }),
+    agent("more", { continueThreadOf: "b" }),
+    { id: "sub", kind: "subflow", name: "Sub", flow: "child" },
+    { id: "sub2", kind: "subflow", name: "Sub again", flow: "child" },
+  ]);
+  const library = new Map([["root", root], ["child", child]]);
+  const rows = (mode?: "auto-accept-edits") => agentStepModes("root", library, mode).map((s) => [`${s.flowId}/${s.nodeId}`, s.mode, s.from]);
+  assert.deepEqual(rows(), [
+    ["root/a", "approval-required", "default"],
+    ["root/b", "full-access", "node"],
+    ["root/loop", "auto", "node"],
+    ["root/more", "full-access", "continued"],
+    ["child/c", "approval-required", "default"],
+  ]);
+  assert.deepEqual(rows("auto-accept-edits")[0], ["root/a", "auto-accept-edits", "default"], "config.json's default applies to steps that set none");
 });

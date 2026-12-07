@@ -177,7 +177,7 @@ try {
     }
     case "compile": {
       const lib = library();
-      const out = compileFlow(rest[0], lib);
+      const out = compileFlow(rest[0], lib, "t3", runtimeModeOf(home()));
       if (values.out) {
         if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
         const installed = existsSync(values.out) ? readFileSync(values.out, "utf8") : "";

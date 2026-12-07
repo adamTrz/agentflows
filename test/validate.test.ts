@@ -148,6 +148,9 @@ test("check covers the flow's default model and skips nodes that continue a thre
   assert.deepEqual(checkModels(flow, caches).errors.map((i) => [i.code, i.path]), [["unknown_model", "model"]]);
   // The continuing node keeps a's model; readiness already asks to remove its own.
   assert.ok(codes(flow).includes("thread_options_conflict"));
+  // A node that continues itself opens its thread on the first visit, so it may set its own mode there (#127).
+  const loop = base({ nodes: [{ ...agent("a"), continueThreadOf: "a", runtimeMode: "full-access" }] });
+  assert.ok(!codes(loop).includes("thread_options_conflict"));
 });
 
 test("a model that needs a newer provider is an error that says which version", () => {

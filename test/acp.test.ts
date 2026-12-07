@@ -584,12 +584,10 @@ test("a step waiting on a permission question longer than its timeout does not t
   assert.ok(cancelAt - resumedAt < 2000, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
 });
 
-test("a node with no runtimeMode takes the default from the user config.json; a node's own runtimeMode wins", async () => {
+test("a node with no runtimeMode asks before it acts when config.json sets none (#127); config.json's mode or the node's own wins", async () => {
   const home = openHome(mkdtempSync(join(tmpdir(), "t3f-home-")));
-  assert.equal(runtimeModeOf(home), "full-access", "no config.json is the default");
-  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "approval-required" }));
   const runtimeMode = runtimeModeOf(home);
-  assert.equal(runtimeMode, "approval-required");
+  assert.equal(runtimeMode, "approval-required", "no config.json is approval-required");
   prepareRun(home.runsDir, "r", () => ({ source: "// x\n", hash: "h" }), "w", {}, runtimeMode);
   assert.equal(JSON.parse(readFileSync(join(home.runsDir, "r", "start.json"), "utf8")).runtimeMode, "approval-required", "the run keeps the default it started with");
   const session = { name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] };
@@ -601,6 +599,9 @@ test("a node with no runtimeMode takes the default from the user config.json; a 
   assert.equal(asked.transcript.find((l) => l.kind === "session").runtimeModeFrom, "user config");
   const own = await runOneStep(session, { runtimeMode: "full-access" }, { runtimeMode });
   assert.deepEqual(own.detail.steps.map((s) => s.name), ["a"]);
+  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "full-access" }));
+  const opted = await runOneStep(session, {}, { runtimeMode: runtimeModeOf(home) });
+  assert.deepEqual(opted.detail.steps.map((s) => s.name), ["a"], "config.json's full-access approves without a question");
   writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "yolo" }));
   assert.throws(() => runtimeModeOf(home), /runtimeMode must be one of full-access, auto, auto-accept-edits, approval-required, not "yolo"/);
 });

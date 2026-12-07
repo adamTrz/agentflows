@@ -4,7 +4,7 @@ import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
-import { RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
 import { acpBackend, isModelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
 import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
@@ -388,7 +388,7 @@ export function checkRunner(
   library: Map<string, Flow>,
   config: AgentConfig,
   detected: Record<string, Detection>,
-  runtimeMode: RuntimeMode = "full-access",
+  runtimeMode: RuntimeMode = DEFAULT_RUNTIME_MODE,
   pick: Pick = {},
   subs: SubstitutionStore = NO_SUBSTITUTIONS,
 ): { errors: Issue[]; warnings: Issue[] } {

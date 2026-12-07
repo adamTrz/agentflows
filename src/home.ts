@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Layer } from "./compiler/compile.ts";
-import { isRuntimeMode, RUNTIME_MODES, type RuntimeMode } from "./model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, isRuntimeMode, RUNTIME_MODES, type RuntimeMode } from "./model/flow.ts";
 import type { ProjectDefaults } from "./server/server.ts";
 
 const findPackage = (dir: string): string => {
@@ -54,9 +54,9 @@ export function readConfig(home: Home, user = homedir()): Config & { projectDirs
   return { ...config, projectDirs: dirs.map((d) => expandTilde(d, user)) };
 }
 
-/** The default runtime mode for runner runs, `full-access` unless config.json names another; a typo is an error, not a silent default. */
+/** The runtime mode of agent nodes that set none, `approval-required` unless config.json names another (#127); a typo is an error, not a silent default. */
 export function runtimeModeOf(home: Home): RuntimeMode {
-  const mode = stored(home).runtimeMode ?? "full-access";
+  const mode = stored(home).runtimeMode ?? DEFAULT_RUNTIME_MODE;
   if (!isRuntimeMode(mode)) throw new Error(`${home.configFile}: runtimeMode must be one of ${RUNTIME_MODES.join(", ")}, not ${JSON.stringify(mode)}`);
   return mode;
 }

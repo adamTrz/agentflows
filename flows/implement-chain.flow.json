@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "implement-chain",
   "name": "Implement chain",
-  "version": 2,
+  "version": 3,
   "description": "Agreed ticket or plan in, reviewed code and draft PR text out. Asks before building and before any commit.",
   "inputs": [
     {
@@ -109,6 +109,7 @@
       "id": "build",
       "kind": "agent",
       "name": "Build",
+      "runtimeMode": "full-access",
       "continueThreadOf": "build",
       "prompt": "Implement the approved plan for ticket {{input.ticket}}.\n\nApproved plan:\n{{nodes.has-plan.message}}{{nodes.plan.message}}\n\nRules: change only what the ticket needs; add or update tests; this run already made a fresh worktree for you, so work only in it and never make another; install dependencies first if it has none; run `{{input.verify}}` before you finish. Never run git commit, git push, or open a PR. If the incoming message holds failing output or review findings, fix exactly those.",
       "exits": [
