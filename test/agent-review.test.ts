@@ -305,6 +305,78 @@ test("spec_issues prints nothing and succeeds for a body that links no issue", (
   assert.equal(listed.stdout, "");
 });
 
+// The recover step's jq program, run on transcripts shaped like the action's claude-execution-output.json.
+const recover = (messages: unknown[]) => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-recover-"));
+  const file = join(dir, "claude-execution-output.json");
+  writeFileSync(file, JSON.stringify(messages));
+  const result = spawnSync("jq", ["-c", envBlock("RECOVER_JQ"), file], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as { result: unknown; from: string | null; why: string; detail: string };
+};
+
+const review = { complete: true, findings: 1, notes: 0, comments: [{ path: "a.ts", line: 3, body: "**Standards · hard violation** x" }], summary: "### Standards\n- x" };
+const init = { type: "system", subtype: "init", model: "callstack/Apex" };
+const structuredCall = (id: string, input: unknown) => ({
+  type: "assistant",
+  message: { content: [{ type: "text", text: "Done." }, { type: "tool_use", id, name: "StructuredOutput", input }] },
+});
+const toolResult = (id: string, isError: boolean) => ({
+  type: "user",
+  message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: isError ? "does not match the schema" : "ok" }] },
+});
+// The #152 result: a "success" whose last model call failed, which the action drops whatever it holds.
+const apiErrorResult = (extra: Record<string, unknown> = {}) => ({
+  type: "result",
+  subtype: "success",
+  is_error: true,
+  num_turns: 46,
+  result: "API Error: 529\n  overloaded",
+  api_error_status: 529,
+  api_error_type: "overloaded_error",
+  ...extra,
+});
+
+test("recover takes back the structured_output the action dropped from an is_error result (#152)", () => {
+  const out = recover([init, structuredCall("t1", review), toolResult("t1", false), apiErrorResult({ structured_output: review })]);
+  assert.equal(out.from, "result");
+  assert.deepEqual(out.result, review);
+  assert.equal(out.why, "the reviewer's last model call failed with an API error (status 529, type `overloaded_error`)");
+  assert.equal(out.detail, "API Error: 529 overloaded");
+});
+
+test("recover falls back to the reviewer's last StructuredOutput call the CLI accepted", () => {
+  const first = { ...review, findings: 2 };
+  const refused = { ...review, findings: 9 };
+  const out = recover([init, structuredCall("t1", first), toolResult("t1", false), structuredCall("t2", refused), toolResult("t2", true), apiErrorResult()]);
+  assert.equal(out.from, "transcript");
+  assert.deepEqual(out.result, first);
+});
+
+test("recover returns no review when nothing the reviewer sent has the shape the finish job reads, and says why", () => {
+  const out = recover([init, structuredCall("t1", { complete: true, findings: "two" }), toolResult("t1", false), apiErrorResult({ structured_output: "not an object" })]);
+  assert.equal(out.from, null);
+  assert.equal(out.result, null);
+  assert.match(out.why, /^the reviewer's last model call failed with an API error/);
+});
+
+test("recover names the failure without letting result fields put markdown in the PR comment", () => {
+  assert.equal(recover([init]).why, "the session ended without a result");
+  assert.equal(recover([init, { type: "result", subtype: "error_max_turns", is_error: true }]).why, "the session ended with `error_max_turns`");
+  const prose = recover([init, { type: "result", subtype: "success", is_error: false, result: "Here is my review..." }]);
+  assert.equal(prose.why, "the reviewer finished without sending its review as structured output");
+  assert.equal(prose.detail, "", "only an API error's text goes to the log");
+  const hostile = recover([init, apiErrorResult({ api_error_status: null, api_error_type: "x`](http://evil) @adam", api_error_code: "c<b>" })]);
+  assert.equal(hostile.why, "the reviewer's last model call failed with an API error (type `xhttpeviladam`, code `cb`)");
+});
+
+test("a review the recover step took back reaches the finish job, which says so in the summary", () => {
+  assert.match(workflow, /result: \$\{\{ steps\.claude\.outputs\.structured_output \|\| steps\.recover\.outputs\.result \}\}/);
+  assert.match(workflow, /if: always\(\) && steps\.claude\.outcome == 'failure' && steps\.claude\.outputs\.structured_output == ''/);
+  assert.match(workflow, /RECOVERED: \$\{\{ needs\.review\.outputs\.recovered \}\}/);
+  assert.match(workflow, /_Recovered from the reviewer's transcript/);
+});
+
 test("the prompt's hard turn cap matches --max-turns, which sits well above the turns a round aims for (#122)", () => {
   const maxTurns = workflow.match(/--max-turns (\d+)/);
   assert.ok(maxTurns, "--max-turns not found in agent-review.yml");
