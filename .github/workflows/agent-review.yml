@@ -329,8 +329,11 @@ jobs:
           eval "$SCOPE_LIB"
           mkdir -p .agent-review
           gh pr view "$PR" -R "$REPO" --json title,body,closingIssuesReferences > .agent-review/pr.json
-          jq -r '"# PR #\(env.PR): \(.title)\n\n\(.body)"' .agent-review/pr.json > .agent-review/pr.md
-          issues=$( { jq -r '.closingIssuesReferences[].number' .agent-review/pr.json; jq -r '.body' .agent-review/pr.json | spec_issues; } \
+          jq -r '"# PR #\(env.PR): \(.title)\n\n\(.body // "")"' .agent-review/pr.json > .agent-review/pr.md
+          # Only this repo's issues: a closing reference can point at another repo's, which gh issue view -R
+          # "$REPO" would read as a same-numbered issue here.
+          issues=$( { jq -r '.closingIssuesReferences[] | select("\(.repository.owner.login)/\(.repository.name)" | ascii_downcase == (env.REPO | ascii_downcase)) | .number' .agent-review/pr.json
+            jq -r '.body // ""' .agent-review/pr.json | spec_issues; } \
             | grep -E '^[0-9]+$' | awk '!seen[$0]++' | head -n 5 || true)
           : > .agent-review/issues.md
           for n in $issues; do
@@ -399,7 +402,7 @@ jobs:
         # A round that stalls fails at 30 minutes, leaving the job's other 5 of 35 for its own cleanup.
         # The time limit is the real cap. --max-turns is set well above what a round needs, because the
         # action throws away a finished review whose num_turns passed it, and that, not a hang, was what
-        # failed most #122 rounds (61 to 95 turns, at 15 to 25 seconds a turn on Apex).
+        # failed most #122 rounds (61 to 95 turns, at 5 to 30 seconds a turn on Apex).
         timeout-minutes: 30
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Claude Code talks to the proxy with placeholder credentials; the proxy swaps in the key. On the
@@ -440,7 +443,7 @@ jobs:
 
             Don't approve, merge, push or edit files.
 
-            Budget: every response that calls tools costs a turn, and a turn takes 15 to 25 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is 100 turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
+            Budget: every response that calls tools costs a turn, and a turn takes 5 to 30 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is 100 turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
             - Batch: when calls don't depend on each other (reading several files, a few greps), make them all in one response. They run together, which saves time and turns.
             - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
