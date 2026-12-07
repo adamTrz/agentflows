@@ -1,0 +1,6 @@
+flowchart LR
+  diff[/Read diff/] --> standards[Standards] & spec[Spec]
+  standards --> cs[Check claims]
+  spec --> cp[Check claims]
+  cs & cp --> join((Join))
+  join --> verify[Verify] --> report([Report])

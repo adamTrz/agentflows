@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>README Diagram Options</title>
+<style>
+  /* Page chrome (not GitHub) */
+  :root { --page:#f6f8fa; --ink:#1f2328; --mute:#59636e; --rule:#d1d9e0; --chip:#ffffff; --acc:#5b5bd6; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --page:#010409; --ink:#f0f6fc; --mute:#9198a1; --rule:#3d444d; --chip:#151b23; --acc:#8b8bf0; } }
+  :root[data-theme="dark"] { --page:#010409; --ink:#f0f6fc; --mute:#9198a1; --rule:#3d444d; --chip:#151b23; --acc:#8b8bf0; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--page); color:var(--ink); font:14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+  header.top { padding:24px 16px 8px; max-width:1200px; }
+  header.top h1 { margin:0 0 4px; font-size:22px; letter-spacing:-.01em; }
+  header.top p { margin:0 0 12px; color:var(--mute); max-width:860px; }
+  .seg { display:inline-flex; border:1px solid var(--rule); border-radius:8px; overflow:hidden; background:var(--chip); }
+  .seg button { font:inherit; border:0; background:none; color:var(--ink); padding:5px 12px; cursor:pointer; }
+  .seg button[aria-pressed="true"] { background:var(--acc); color:#fff; }
+  .row { display:flex; gap:24px; overflow-x:auto; padding:16px 16px 48px; align-items:flex-start; }
+  .opt { flex:none; width:896px; max-width:calc(100vw - 32px); }
+  .opt-head { margin:0 0 10px; }
+  .opt-head h2 { font-size:17px; margin:0 0 2px; display:flex; gap:8px; align-items:baseline; }
+  .opt-head h2 b { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:6px; background:var(--acc); color:#fff; font-size:13px; }
+  .opt-head p { margin:0; color:var(--mute); font-size:13px; }
+  .opt-head p strong { color:var(--ink); font-weight:600; }
+  .frames { display:flex; flex-direction:column; gap:16px; }
+  body[data-show="light"] .gh.dark, body[data-show="dark"] .gh.light { display:none; }
+
+  /* GitHub README box, ~830px content column */
+  .gh { --bg:#ffffff; --fg:#1f2328; --muted:#59636e; --border:#d1d9e0; --codebg:#f6f8fa; --inl:rgba(129,139,151,.15); --link:#0969da;
+        background:var(--bg); color:var(--fg); border:1px solid var(--border); border-radius:6px; overflow:hidden; }
+  .gh.dark { --bg:#0d1117; --fg:#f0f6fc; --muted:#9198a1; --border:#3d444d; --codebg:#151b23; --inl:rgba(101,108,118,.2); --link:#4493f8; }
+  .gh .bar { border-bottom:1px solid var(--border); padding:8px 16px; font-size:14px; font-weight:600; display:flex; gap:8px; align-items:center; }
+  .gh .bar svg { fill:var(--muted); }
+  .gh .bar span.m { margin-left:auto; font-weight:400; color:var(--muted); font-size:12px; }
+  .md { padding:32px; width:896px; max-width:100%; font-size:16px; line-height:1.5; word-wrap:break-word; }
+  .md > *:first-child { margin-top:0 !important; }
+  .md h1 { font-size:2em; font-weight:600; padding-bottom:.3em; border-bottom:1px solid var(--border); margin:24px 0 16px; line-height:1.25; }
+  .md h2 { font-size:1.5em; font-weight:600; padding-bottom:.3em; border-bottom:1px solid var(--border); margin:24px 0 16px; line-height:1.25; }
+  .md p, .md ul, .md ol, .md pre { margin:0 0 16px; }
+  .md ul, .md ol { padding-left:2em; }
+  .md li + li { margin-top:.25em; }
+  .md a { color:var(--link); text-decoration:none; }
+  .md code { font:85% ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; background:var(--inl); padding:.2em .4em; border-radius:6px; }
+  .md pre { background:var(--codebg); border-radius:6px; padding:16px; overflow:auto; font:85%/1.45 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+  .md pre code { background:none; padding:0; font-size:100%; }
+  .md img { max-width:100%; vertical-align:middle; }
+  .md .center { text-align:center; }
+  .md .cap { color:var(--muted); font-size:14px; margin-top:-8px; }
+  .md .fig { margin:0 0 16px; }
+  .gh.light .d, .gh.dark .l { display:none; }
+  .ann { font:12px/1.4 ui-monospace, Menlo, monospace; color:#9a6700; background:#fff8c5; border:1px dashed #d4a72c; border-radius:6px; padding:6px 10px; margin:0 0 16px; }
+  .gh.dark .ann { color:#e3b341; background:#2e2a14; border-color:#8a6d1a; }
+</style>
+</head>
+<body data-show="both">
+<header class="top">
+  <h1>README diagram options</h1>
+  <p>Four ways to show flows at the top of the README. Each column shows the README's top section in GitHub's ~830px column, from the title down to the second flow. The images sit next to this file in <code>img/</code>, the same way the README would reference them. Scroll sideways to compare.</p>
+  <div class="seg" role="group" aria-label="GitHub theme">
+    <button data-v="both" aria-pressed="true">Light + dark</button><button data-v="light" aria-pressed="false">Light</button><button data-v="dark" aria-pressed="false">Dark</button>
+  </div>
+</header>
+
+<main class="row">
+
+<!-- ============ A ============ -->
+<section class="opt">
+  <div class="opt-head">
+    <h2><b>A</b>Slim Mermaid</h2>
+    <p><strong>Same inline Mermaid, with short labels and fewer words, so it reads at about 85% scale.</strong> Easiest to keep up (edit the text in README.md, nothing to build), follows GitHub's theme by itself, but it's still Mermaid's look, and npmjs shows it as a raw code block.</p>
+  </div>
+  <div class="frames" data-opt="A"></div>
+  <template id="tA">
+    <h1>Flows</h1>
+    <p>Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.</p>
+    <div class="fig center"><img class="l" src="img/a-implement-light.svg" width="830" alt=""><img class="d" src="img/a-implement-dark.svg" width="830" alt=""></div>
+    <p>Each box is a step: an agent, a command or a human question. Each arrow is one of the step's exits, so a failed check or a "changes" answer loops back to the agent.</p>
+    @BULLETS@
+    <h2>Quick start</h2>
+    @QUICK@
+    <div class="fig center"><img class="l" src="img/a-review-light.svg" width="830" alt=""><img class="d" src="img/a-review-dark.svg" width="830" alt=""></div>
+  </template>
+</section>
+
+<!-- ============ B ============ -->
+<section class="opt">
+  <div class="opt-head">
+    <h2><b>B</b>Editor cards</h2>
+    <p><strong>Hand-drawn SVGs that use the editor's own node look (kind colour strip, KIND label, name, exits), at full width, with light and dark files.</strong> Looks like the product and stays sharp, but each change means running <code>gen.mjs</code> again and keeping two files per diagram. npmjs has no dark mode and shows the light image.</p>
+  </div>
+  <div class="frames" data-opt="B"></div>
+  <template id="tB">
+    <h1>Flows</h1>
+    <p>Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.</p>
+    <div class="fig"><img class="l" src="img/b-implement-light.svg" width="830" alt="Implement, npm test, Review, Ship it?, PR opened; fail, findings and changes loop back to Implement"><img class="d" src="img/b-implement-dark.svg" width="830" alt=""></div>
+    <p>Each box is a step: an agent, a command or a human question. Each arrow is one of the step's exits, so a failed check or a "changes" answer loops back to the agent.</p>
+    @BULLETS@
+    <h2>Quick start</h2>
+    @QUICK@
+    <div class="fig"><img class="l" src="img/b-review-light.svg" width="830" alt="Read diff forks to Standards and Spec reviews, each claim set is checked, a join waits for both, then merge and verify ends Clean or Has findings"><img class="d" src="img/b-review-dark.svg" width="830" alt=""></div>
+  </template>
+</section>
+
+<!-- ============ C ============ -->
+<section class="opt">
+  <div class="opt-head">
+    <h2><b>C</b>Site hero + list</h2>
+    <p><strong>One animated hero in the site's moving-blocks style (prototype 4) under the intro; the second flow becomes a short numbered list.</strong> One SVG pair can serve both the site and the README, and the list reads well everywhere. The dashes move on GitHub (CSS inside the SVG) and stop when reduced motion is on. The cost is losing the picture of the fork and join.</p>
+  </div>
+  <div class="frames" data-opt="C"></div>
+  <template id="tC">
+    <h1>Flows</h1>
+    <p>Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.</p>
+    <div class="fig"><img class="l" src="img/c-hero-light.svg" width="830" alt="Implement, npm test, Review, Ship it?, PR opened; fail, findings and changes loop back to Implement"><img class="d" src="img/c-hero-dark.svg" width="830" alt=""></div>
+    <p>Each block is a step: an agent, a command or a human question. Each arrow is one of the step's exits, so a failed check or a "changes" answer loops back to the agent.</p>
+    @BULLETS@
+    <h2>Quick start</h2>
+    @QUICKNOFIG@
+    <p>That runs the built-in <code>two-axis-review</code> flow:</p>
+    <ol>
+      <li><strong>Command</strong> reads the change: your local diff, a PR (<code>--input pr=&lt;number or link&gt;</code>) or a branch (<code>--input base=&lt;ref&gt;</code>).</li>
+      <li>Two <strong>Agents</strong> review it in parallel, one for standards and one for spec.</li>
+      <li>Another agent checks each review's claims.</li>
+      <li>A <strong>Join</strong> waits for both. One agent merges the findings and verifies them against the codebase, and the flow ends at <em>Clean</em> or <em>Has findings</em>.</li>
+    </ol>
+  </template>
+</section>
+
+<!-- ============ D ============ -->
+<section class="opt">
+  <div class="opt-head">
+    <h2><b>D</b>The real canvas</h2>
+    <p><strong>No diagram: a still of the live run canvas (a real simulated <code>two-axis-review</code> run, cropped to the first half so the text stays readable).</strong> Shows the actual product and needs no drawing, but it goes stale when the UI changes, a crop can't show a whole loop, and a GIF later would add several MB. Plain image, so it looks the same on npmjs.</p>
+  </div>
+  <div class="frames" data-opt="D"></div>
+  <template id="tD">
+    <h1>Flows</h1>
+    <p>Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.</p>
+    <div class="fig"><img class="l" src="img/d-run-light.png" width="830" alt="The run canvas mid-flow: Read the change, Standards review, Spec review, Check standards claims and Both axes checked, each marked Done, with the taken exits in green"><img class="d" src="img/d-run-dark.png" width="830" alt=""></div>
+    <p class="cap">A simulated <code>two-axis-review</code> run on the canvas. Each step shows its status, and the exits it took are green.</p>
+    <p>Each box is a step: an agent, a command or a human question. Each exit wires to the next step, so a failed check or a "changes" answer can loop back to an agent.</p>
+    @BULLETS@
+    <h2>Quick start</h2>
+    @QUICKNOFIG@
+    <p>That runs the built-in <code>two-axis-review</code> flow shown above: two reviews of your local diff in parallel, each claim checked, then one verified report. Pass <code>--input pr=&lt;number or link&gt;</code> to review a PR instead, or <code>--input base=&lt;ref&gt;</code> to review a branch.</p>
+  </template>
+</section>
+
+</main>
+
+<template id="bullets">
+  <ul>
+    <li>Spec: <a href="#">SPEC.md</a>. Decisions: <a href="#">DECISIONS.md</a>.</li>
+    <li>Flows: <code>implement-chain</code>, <code>two-axis-review</code>, <code>verify-ticket</code>, <code>morning-digest</code>, <code>pr-review</code> (PR link required), <code>ticket-to-fix</code> (triage, then the implement chain as a subflow), <code>investigate-and-decide</code> (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus <code>live-smoke</code> (no agents).</li>
+  </ul>
+</template>
+<template id="quick">
+  <p>Needs Node 26. The package is <code>agentflows-studio</code>; its command is <code>agentflows</code>.</p>
+  <pre><code>npx agentflows-studio serve          # editor and run canvas on http://127.0.0.1:4747
+npm i -g agentflows-studio           # or install it, then run `agentflows &lt;command&gt;`</code></pre>
+  <p>Try a flow in the simulator first, from a git checkout with at least one commit (the example reviews its uncommitted changes). Agents answer from <code>&lt;flow&gt;.sim.json</code>, commands run for real, and Human steps wait for you on the canvas or <code>agentflows answer</code>:</p>
+  <pre><code>agentflows sim two-axis-review --input project=$PWD</code></pre>
+</template>
+<template id="quickfig">
+  <p>That runs the built-in <code>two-axis-review</code> flow: two reviews of your local diff in parallel, each claim checked, then one verified report. Pass <code>--input pr=&lt;number or link&gt;</code> to review a PR instead, or <code>--input base=&lt;ref&gt;</code> to review a branch.</p>
+</template>
+
+<script>
+  const icon = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M0 1.75A.75.75 0 0 1 .75 1h4.253c1.227 0 2.317.59 3 1.501A3.743 3.743 0 0 1 11.006 1h4.245a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75h-4.507a2.25 2.25 0 0 0-1.591.659l-.622.621a.75.75 0 0 1-1.06 0l-.622-.621A2.25 2.25 0 0 0 5.258 13H.75a.75.75 0 0 1-.75-.75Zm7.251 10.324.004-5.073-.002-2.253A2.25 2.25 0 0 0 5.003 2.5H1.5v9h3.757a3.75 3.75 0 0 1 1.994.574ZM8.755 4.75l-.004 7.322a3.752 3.752 0 0 1 1.992-.572H14.5v-9h-3.495a2.25 2.25 0 0 0-2.25 2.25Z"/></svg>';
+  const t = (id) => document.getElementById(id).innerHTML;
+  for (const frames of document.querySelectorAll(".frames")) {
+    const o = frames.dataset.opt;
+    const html = t("t" + o)
+      .replace("@BULLETS@", t("bullets"))
+      .replace("@QUICKNOFIG@", t("quick"))
+      .replace("@QUICK@", t("quick") + t("quickfig"));
+    for (const theme of ["light", "dark"]) {
+      frames.insertAdjacentHTML("beforeend",
+        `<div class="gh ${theme}"><div class="bar">${icon}README<span class="m">GitHub · ${theme}</span></div><article class="md">${html}</article></div>`);
+    }
+  }
+  const seg = document.querySelectorAll(".seg button");
+  const set = (v) => { document.body.dataset.show = v; seg.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v))); try { localStorage.setItem("rdo-show", v); } catch {} };
+  seg.forEach((b) => b.addEventListener("click", () => set(b.dataset.v)));
+  try { const v = localStorage.getItem("rdo-show"); if (v) set(v); } catch {}
+</script>
+</body>
+</html>

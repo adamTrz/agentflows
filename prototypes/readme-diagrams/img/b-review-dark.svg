@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="160" viewBox="0 0 830 160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1 L9 5 L0 9 z" fill="#5f5f69"/></marker></defs><path d="M119 86 C131 86 131 44 142 44" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M119 86 C131 86 131 128 142 128" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M261 44 H284" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M261 128 H284" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M403 44 C415 44 415 86 426 86" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M403 128 C415 128 415 86 426 86" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M545 86 H568" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M687 86 C699 86 699 44 710 44" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><path d="M687 86 C699 86 699 128 710 128" fill="none" stroke="#5f5f69" stroke-width="1.5" marker-end="url(#a)"/><g>
+  <rect x="1.5" y="48.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M1.5 56.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#2dd4bf" stroke-width="3"/>
+  <text x="13" y="69" font-size="10" font-weight="600" letter-spacing=".5" fill="#2dd4bf">COMMAND</text>
+  <text x="13" y="87" font-size="14" font-weight="600" fill="#ececee">Read diff</text>
+  <text x="13" y="103" font-size="11.5" fill="#8b8b94">pr or base</text>
+</g><g>
+  <rect x="143.5" y="6.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M143.5 14.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#4f8bff" stroke-width="3"/>
+  <text x="155" y="27" font-size="10" font-weight="600" letter-spacing=".5" fill="#4f8bff">AGENT</text>
+  <text x="155" y="45" font-size="14" font-weight="600" fill="#ececee">Standards</text>
+  <text x="155" y="61" font-size="11.5" fill="#8b8b94">review</text>
+</g><g>
+  <rect x="143.5" y="90.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M143.5 98.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#4f8bff" stroke-width="3"/>
+  <text x="155" y="111" font-size="10" font-weight="600" letter-spacing=".5" fill="#4f8bff">AGENT</text>
+  <text x="155" y="129" font-size="14" font-weight="600" fill="#ececee">Spec</text>
+  <text x="155" y="145" font-size="11.5" fill="#8b8b94">review</text>
+</g><g>
+  <rect x="285.5" y="6.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M285.5 14.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#4f8bff" stroke-width="3"/>
+  <text x="297" y="27" font-size="10" font-weight="600" letter-spacing=".5" fill="#4f8bff">AGENT</text>
+  <text x="297" y="45" font-size="14" font-weight="600" fill="#ececee">Check claims</text>
+  <text x="297" y="61" font-size="11.5" fill="#8b8b94">standards</text>
+</g><g>
+  <rect x="285.5" y="90.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M285.5 98.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#4f8bff" stroke-width="3"/>
+  <text x="297" y="111" font-size="10" font-weight="600" letter-spacing=".5" fill="#4f8bff">AGENT</text>
+  <text x="297" y="129" font-size="14" font-weight="600" fill="#ececee">Check claims</text>
+  <text x="297" y="145" font-size="11.5" fill="#8b8b94">spec</text>
+</g><g>
+  <rect x="427.5" y="48.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M427.5 56.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#94a3b8" stroke-width="3"/>
+  <text x="439" y="69" font-size="10" font-weight="600" letter-spacing=".5" fill="#94a3b8">JOIN</text>
+  <text x="439" y="87" font-size="14" font-weight="600" fill="#ececee">Both checked</text>
+  <text x="439" y="103" font-size="11.5" fill="#8b8b94">all branches in</text>
+</g><g>
+  <rect x="569.5" y="48.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M569.5 56.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#4f8bff" stroke-width="3"/>
+  <text x="581" y="69" font-size="10" font-weight="600" letter-spacing=".5" fill="#4f8bff">AGENT</text>
+  <text x="581" y="87" font-size="14" font-weight="600" fill="#ececee">Merge, verify</text>
+  <text x="581" y="103" font-size="11.5" fill="#8b8b94">against the code</text>
+</g><g>
+  <rect x="711.5" y="6.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M711.5 14.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#34c759" stroke-width="3"/>
+  <text x="723" y="27" font-size="10" font-weight="600" letter-spacing=".5" fill="#34c759">END</text>
+  <text x="723" y="45" font-size="14" font-weight="600" fill="#ececee">Clean</text>
+  <text x="723" y="61" font-size="11.5" fill="#8b8b94">ending</text>
+</g><g>
+  <rect x="711.5" y="90.5" width="117" height="63" rx="8" fill="#141417" stroke="#2a2a30"/>
+  <path d="M711.5 98.5 a8 8 0 0 1 8 -8 h101 a8 8 0 0 1 8 8" fill="none" stroke="#34c759" stroke-width="3"/>
+  <text x="723" y="111" font-size="10" font-weight="600" letter-spacing=".5" fill="#34c759">END</text>
+  <text x="723" y="129" font-size="14" font-weight="600" fill="#ececee">Has findings</text>
+  <text x="723" y="145" font-size="11.5" fill="#8b8b94">ending</text>
+</g></svg>

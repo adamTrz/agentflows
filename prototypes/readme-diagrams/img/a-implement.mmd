@@ -1,0 +1,8 @@
+flowchart LR
+  implement[Implement] --> test[/npm test/]
+  test -- fail --> implement
+  test -- pass --> review[Review]
+  review -- findings --> implement
+  review -- clean --> ship{Ship it?}
+  ship -- changes --> implement
+  ship -- approve --> pr([PR opened])

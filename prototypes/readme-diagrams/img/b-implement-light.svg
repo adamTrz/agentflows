@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="136" viewBox="0 0 830 136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1 L9 5 L0 9 z" fill="#a1a1aa"/></marker></defs><path d="M131 108 H175" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#a)"/><path d="M306 108 H350" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#a)"/><text x="328.5" y="101" font-size="10.5" text-anchor="middle" fill="#71717a">pass</text><path d="M481 108 H525" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#a)"/><text x="503.5" y="101" font-size="10.5" text-anchor="middle" fill="#71717a">clean</text><path d="M656 108 H700" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#a)"/><text x="678.5" y="101" font-size="10.5" text-anchor="middle" fill="#71717a">approve</text><path d="M241 70 V58 q0 -6 -6 -6 H107 q-6 0 -6 6 V69" fill="none" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#a)"/><text x="231" y="47" font-size="10.5" text-anchor="end" fill="#71717a">fail</text><path d="M416 70 V42 q0 -6 -6 -6 H92 q-6 0 -6 6 V69" fill="none" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#a)"/><text x="406" y="31" font-size="10.5" text-anchor="end" fill="#71717a">findings</text><path d="M591 70 V26 q0 -6 -6 -6 H77 q-6 0 -6 6 V69" fill="none" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#a)"/><text x="581" y="15" font-size="10.5" text-anchor="end" fill="#71717a">changes</text><g>
+  <rect x="1.5" y="70.5" width="129" height="63" rx="8" fill="#ffffff" stroke="#e4e4e7"/>
+  <path d="M1.5 78.5 a8 8 0 0 1 8 -8 h113 a8 8 0 0 1 8 8" fill="none" stroke="#2563eb" stroke-width="3"/>
+  <text x="13" y="91" font-size="10" font-weight="600" letter-spacing=".5" fill="#2563eb">AGENT</text>
+  <text x="13" y="109" font-size="14" font-weight="600" fill="#18181b">Implement</text>
+  <text x="13" y="125" font-size="11.5" fill="#71717a">ticket in</text>
+</g><g>
+  <rect x="176.5" y="70.5" width="129" height="63" rx="8" fill="#ffffff" stroke="#e4e4e7"/>
+  <path d="M176.5 78.5 a8 8 0 0 1 8 -8 h113 a8 8 0 0 1 8 8" fill="none" stroke="#0d9488" stroke-width="3"/>
+  <text x="188" y="91" font-size="10" font-weight="600" letter-spacing=".5" fill="#0d9488">COMMAND</text>
+  <text x="188" y="109" font-size="14" font-weight="600" fill="#18181b">npm test</text>
+  <text x="188" y="125" font-size="11.5" fill="#71717a">pass · fail</text>
+</g><g>
+  <rect x="351.5" y="70.5" width="129" height="63" rx="8" fill="#ffffff" stroke="#e4e4e7"/>
+  <path d="M351.5 78.5 a8 8 0 0 1 8 -8 h113 a8 8 0 0 1 8 8" fill="none" stroke="#2563eb" stroke-width="3"/>
+  <text x="363" y="91" font-size="10" font-weight="600" letter-spacing=".5" fill="#2563eb">AGENT</text>
+  <text x="363" y="109" font-size="14" font-weight="600" fill="#18181b">Review</text>
+  <text x="363" y="125" font-size="11.5" fill="#71717a">clean · findings</text>
+</g><g>
+  <rect x="526.5" y="70.5" width="129" height="63" rx="8" fill="#ffffff" stroke="#e4e4e7"/>
+  <path d="M526.5 78.5 a8 8 0 0 1 8 -8 h113 a8 8 0 0 1 8 8" fill="none" stroke="#db2777" stroke-width="3"/>
+  <text x="538" y="91" font-size="10" font-weight="600" letter-spacing=".5" fill="#db2777">HUMAN</text>
+  <text x="538" y="109" font-size="14" font-weight="600" fill="#18181b">Ship it?</text>
+  <text x="538" y="125" font-size="11.5" fill="#71717a">approve · changes</text>
+</g><g>
+  <rect x="701.5" y="70.5" width="129" height="63" rx="8" fill="#ffffff" stroke="#e4e4e7"/>
+  <path d="M701.5 78.5 a8 8 0 0 1 8 -8 h113 a8 8 0 0 1 8 8" fill="none" stroke="#16a34a" stroke-width="3"/>
+  <text x="713" y="91" font-size="10" font-weight="600" letter-spacing=".5" fill="#16a34a">END</text>
+  <text x="713" y="109" font-size="14" font-weight="600" fill="#18181b">PR opened</text>
+  <text x="713" y="125" font-size="11.5" fill="#71717a">ending</text>
+</g></svg>
