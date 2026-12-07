@@ -4,7 +4,7 @@ Status: prototype built; all three live runs on an isolated T3 build completed (
 
 ## 1. Goal
 
-Bring AgentEasel's Flows into T3 Code without a second app: a visual graph of Agent steps, Human steps (approval and decision), parallel branches with joins, conditions, correction loops, subflows and named endings, with a drag-and-drop editor and a live, read-only run canvas.
+Bring Flows into T3 Code without a second app: a visual graph of Agent steps, Human steps (approval and decision), parallel branches with joins, conditions, correction loops, subflows and named endings, with a drag-and-drop editor and a live, read-only run canvas.
 
 ## 2. Architecture
 
@@ -24,7 +24,7 @@ flows/*.flow.json  --(compile)-->  <T3 home>/workflows/flow-<id>.ts  --(T3 Workf
 - **UI:** a local server (`src/server/server.ts`) serves the editor and run canvas (`web/`, React 19 and @xyflow/react 12, elkjs for auto-arrange). It is opened in T3's Browser panel with `preview_open { target: { kind: "environment-port", port: 4747 } }` or a `t3.json` script with `previewUrl` and `autoOpenPreview`.
 - **Simulator:** the Flows runner (`src/runner/`, one detached process per run) runs the same generated file against its own `T3` host (real `effect` 4.1.5, the version T3 pins). Agents answer from `sims/<flow>.sim.json`; commands run for real; Human steps wait for an answer file or the canvas. It is used by tests, demos and flows that must not spend tokens.
 
-Why this shape and not a T3 fork or an Easel-style engine: DECISIONS.md D2 and D3.
+Why this shape and not a T3 fork or a separate engine: DECISIONS.md D2 and D3.
 
 ## 3. Flow model (format `agentflows/v1`)
 
@@ -63,7 +63,7 @@ Command steps: in T3 output `runShell` is `exec` with a fixed 30 minutes. For th
 
 Agent steps on the Flows runner: a run cancel sends the session `session/cancel` and marks the step cancelled; a result that lands after it is discarded and kept in the transcript, with its tokens. The node `timeout` (45 minutes without one) starts when the step gets its agent slot, covers correction prompts and pauses while a permission question from the step is open; when it runs out, the turn is cancelled and an accepted `submit_output` within a 10 second grace period still completes the step. A node with no `runtimeMode` takes `runtimeMode` from `config.json` in the user data folder when the run starts, `full-access` when unset. A value that is not one of the four modes is an error (in `check` and when the step starts), never an approval. `full-access`, `auto` and `auto-accept-edits` approve permission requests; `approval-required` turns each into a question `<step>/permission-<n>` (approve or deny, with the request text), answered like a Human step and shown on the step's node. ACP can only answer a request with one of the options the agent offers, so a deny with no reject option (or an approval with no allow option) cancels the turn, and the step fails naming the request. Other agent requests (files, terminals) are refused.
 
-Mapping to the brief: Agent steps (agent); Human approval and decision (human, any number of choices; Easel only had two fixed exits); parallel branches (one exit wired to several nodes, or several `start` nodes); joins (join); conditions (condition, by visit count or message regex); correction loops (a wire back to an earlier node, bounded by a condition or passing through a human node); subflows (subflow); named endings (end nodes).
+Mapping to the brief: Agent steps (agent); Human approval and decision (human, any number of choices); parallel branches (one exit wired to several nodes, or several `start` nodes); joins (join); conditions (condition, by visit count or message regex); correction loops (a wire back to an earlier node, bounded by a condition or passing through a human node); subflows (subflow); named endings (end nodes).
 
 ### 3.2 Messages and templates
 
@@ -80,7 +80,7 @@ Mapping to the brief: Agent steps (agent); Human approval and decision (human, a
 
 ## 4. Validation and readiness
 
-Two tiers, as in Easel (`src/model/validate.ts`). Each issue is `{ code, path, message }`; `path` points into the document (`nodes[3].prompt`) so the editor can focus the node.
+Two tiers (`src/model/validate.ts`). Each issue is `{ code, path, message }`; `path` points into the document (`nodes[3].prompt`) so the editor can focus the node.
 
 **Structural (save refused):** `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_model`, `invalid_duration`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
 
@@ -88,7 +88,7 @@ Two tiers, as in Easel (`src/model/validate.ts`). Each issue is `{ code, path, m
 
 The editor runs readiness on every change (badge "Ready" / "Not ready · N", issue dots on nodes, clickable list). The server re-checks before compile, install and run. The compiler refuses unready flows.
 
-**To add in the working version:** Easel's `continuation_worker_required`-style check for `continueThreadOf` (a path that reaches the node before the referenced node ran falls back to a new thread today), a warning when an `end` is reachable from inside a parallel branch (see 5.3), an estimate of agent steps per run (loop bounds times agents), and per-provider checks against `orchestrator_capabilities` (model offered, options valid).
+**To add in the working version:** a check for `continueThreadOf` (a path that reaches the node before the referenced node ran falls back to a new thread today), a warning when an `end` is reachable from inside a parallel branch (see 5.3), an estimate of agent steps per run (loop bounds times agents), and per-provider checks against `orchestrator_capabilities` (model offered, options valid).
 
 ## 5. Runner semantics
 
@@ -102,7 +102,7 @@ After a fork's branches return, any join whose distinct source nodes have all de
 
 ### 5.3 Endings
 
-The first `end` arrival in branch order is the run result `{ ending: <end node id>, message }`. In v1 reaching an end does not cancel sibling branches; they run to completion (Easel cancels them). The working version should race: use `Effect.raceAll` on "first end reached" against the branch set and interrupt the rest, which T3 turns into stopped agent turns.
+The first `end` arrival in branch order is the run result `{ ending: <end node id>, message }`. In v1 reaching an end does not cancel sibling branches; they run to completion. The working version should race: use `Effect.raceAll` on "first end reached" against the branch set and interrupt the rest, which T3 turns into stopped agent turns.
 
 ### 5.4 Loops and conditions
 
@@ -133,7 +133,7 @@ T3 replays runs by step name, so a changed body under the same version would cor
 
 ## 6. Editor and run canvas
 
-- **Stack:** React 19.3, @xyflow/react 12.12.1 (pan, zoom, handles, edge drawing, selection, delete, minimap), elkjs 0.12.1 (layered, left to right, orthogonal; options taken from Easel's MIT `flow-layout`; DFS model order so correction loops route backwards). Built with Vite 8.3. No other UI library.
+- **Stack:** React 19.3, @xyflow/react 12.12.1 (pan, zoom, handles, edge drawing, selection, delete, minimap), elkjs 0.12.1 (layered, left to right, orthogonal; DFS model order so correction loops route backwards). Built with Vite 8.3. No other UI library.
 - **Home:** flow cards, a "new flow" field, the run list (simulated and T3 runs) with live status.
 - **Editor:**
   - **Palette:** seven block kinds. Drag (HTML5 drag and drop) onto the canvas, or double-click to add at the centre.
@@ -146,7 +146,7 @@ T3 replays runs by step name, so a changed body under the same version would cor
   - **Inspector:** shows the run status and result ending, open questions with answer buttons (reason box, required-reason enforced), each visit's output, thread id and command output, and a subflow drill-down into its child run.
 - **Theming:** CSS variables named after T3's colour roles (`--background`, `--card`, `--primary`, `--chart-1..6`, ...), light and dark via `prefers-color-scheme` (T3's Browser panel follows the app appearance). The working version should read the active T3 theme (`t3 theme show` or `t3_theme_read`) on the server and inject it.
 
-**Next for the editor:** undo and redo, copy and paste, a model list from `orchestrator_capabilities`, prompt templates with autocomplete for `{{nodes.*}}`, edge labels, grouping subflows inline (Easel's expanded preview), keyboard wiring, and viewport culling past about 200 nodes.
+**Next for the editor:** undo and redo, copy and paste, a model list from `orchestrator_capabilities`, prompt templates with autocomplete for `{{nodes.*}}`, edge labels, grouping subflows inline (an expanded preview), keyboard wiring, and viewport culling past about 200 nodes.
 
 ## 7. T3 integration
 
@@ -183,7 +183,7 @@ Hard boundary in every review, verify and digest prompt: read only on GitHub and
 
 1. Enable Workflows (Labs) on Adam's real T3, or keep a separate T3 home? Default: separate home until Adam decides.
 2. Claim checks on Opus or on Terra? Default: Opus (D7).
-3. Should reaching an ending cancel parallel siblings (Easel does)? Default in v1: no; spec says yes for the working version.
+3. Should reaching an ending cancel parallel siblings? Default in v1: no; spec says yes for the working version.
 4. Should the implement chain commit and open a PR after approval (as a later step), or always stop at approval? Default: stop (D8).
 5. Where flows live: settled by `docs/per-project.md` (D-pp-4): built-in examples, personal flows in the data folder, and a project's `.agentflows/flows`.
 6. Device pass: run on a leased headless simulator (automation) or a visible one (logins that need a person)? Default: leased, with those items reported as skipped.

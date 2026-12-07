@@ -7,7 +7,7 @@ const elk = new ELK();
 export const nodeHeight = (exitCount: number) => 64 + Math.max(exitCount, 1) * 22;
 export const NODE_WIDTH = 240;
 
-// ELK options follow AgentEasel's flow-layout (MIT): layered, left to right, orthogonal wires.
+// ELK options: layered, left to right, orthogonal wires.
 const OPTIONS = {
   "elk.algorithm": "layered",
   "elk.direction": "RIGHT",
