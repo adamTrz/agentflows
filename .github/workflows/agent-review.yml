@@ -16,6 +16,8 @@
 # judgement calls are summary-only notes. From round 2 the fixed point is the SHA the last round
 # reviewed, and inline comments go only on lines changed since then or on an existing thread whose
 # reply doesn't hold.
+# The reviewer does both axes itself, in one conversation: Agent and Task are disallowed, because
+# rounds that started sub-agents hung until the step timeout (#122).
 #
 # Reviewer: the repo variable REVIEW_PROVIDER picks it.
 #   apex (default, also when unset): Callstack Apex through its Anthropic-compatible gateway,
@@ -214,8 +216,6 @@ jobs:
           if docs_only "$BASE" HEAD; then docs_only=true; else docs_only=false; fi
           from=$(review_from "$BASE" "$LAST_SHA" HEAD)
           changed_lines "$from" HEAD > .agent-review/changed-lines.txt
-          # Lines added or changed since the fixed point; a small round skips the sub-agents.
-          changed=$(awk '{ n = split($0, p, ":"); split(p[n], r, "-"); s += r[2] - r[1] + 1 } END { print s + 0 }' .agent-review/changed-lines.txt)
           # The rules come from the default branch, not the PR or its base, so neither a PR nor the PR it
           # is stacked on can loosen its review. A missing file fails the step (ready-for-human).
           if ! git show "$RULES_FROM:docs/agents/review-rules.md" > .agent-review/rules.md; then
@@ -230,7 +230,6 @@ jobs:
             echo "docs_only=$docs_only"
             echo "from=$from"
             echo "incremental=$incremental"
-            echo "changed=$changed"
           } >> "$GITHUB_OUTPUT"
 
       - name: Save earlier review threads for the reviewer
@@ -258,7 +257,7 @@ jobs:
       - name: Review
         id: claude
         if: steps.gate.outputs.run == 'true'
-        # A round that stalls (e.g. waiting on a background sub-agent) fails at 30 minutes, leaving the
+        # A round that stalls fails at 30 minutes, leaving the
         # job's other 10 of 40 for the finish step. Apex rounds on PR #68 took 15 minutes and hit 20.
         timeout-minutes: 30
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
@@ -291,26 +290,29 @@ jobs:
             - Earlier rounds: `.agent-review/threads.json` holds the existing review threads with their replies. Don't raise a finding that already has a thread. Raise it again only when the reply or fix doesn't hold, and say why. The previous round reviewed `${{ steps.gate.outputs.last_sha }}` (empty on round 1).
             - Mode for this round: docs-only `${{ steps.scope.outputs.docs_only }}`, incremental `${{ steps.scope.outputs.incremental }}`.
 
-            Read `.agent-review/rules.md` before the skill runs, and tell both sub-agents to read it too. It says which findings are blocking, which are summary-only notes, and, on an incremental round, where you may comment. Once both reports are in, sort every finding by those rules yourself before posting anything: the sub-agents' labels don't decide it. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges added or changed since the fixed point.
+            Do both axes yourself, in this conversation, one after the other: Standards, then Spec. This overrides the skill's sub-agent step: the Agent and Task tools are disabled in CI, so keep the skill's two-axis structure and its smell baseline, and write each axis's report yourself before moving to the next.
+
+            Read `.agent-review/rules.md` before the skill runs. It says which findings are blocking, which are summary-only notes, and, on an incremental round, where you may comment. Once both axes are done, sort every finding by those rules before posting anything. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges added or changed since the fixed point.
 
             After the skill's report, post every blocking finding as its own inline comment with `mcp__github_inline_comment__create_inline_comment`, `confirmed: true`, on the line of the PR head it is about. Start each comment with its axis and kind, for example **Standards · hard violation** or **Spec · missing**. A blocking finding with no line you may comment on goes in the summary instead. Notes never get an inline comment.
 
             Don't approve, merge, push, edit files or post any other comment. The workflow posts your summary.
 
             Budget: the round has 60 turns, and a round that runs out posts nothing and counts no round. Every tool call costs a turn, and so does a denied one.
-            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one. Pass these command rules to both sub-agents.
+            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
             - Collect every finding first, then post all the inline comments together at the end, in one message of parallel tool calls.
             - Keep the last 10 turns for posting and the structured output. By turn 50, stop investigating, post what you have, and return. Name any finding you couldn't confirm in the summary as unconfirmed.
 
-            Wait for both axes. This round changes ${{ steps.scope.outputs.changed }} line(s). When that is 50 or fewer, or docs-only is true, do both axes yourself in this conversation and start no sub-agents. Otherwise start the Standards and Spec sub-agents in the foreground (`run_in_background: false`). A sub-agent still running when you return is lost, so if one ends up in the background, wait for its result before you return. Never return before both reports are in, or before the Standards report when you skipped Spec on purpose.
+            Never return before both axes are done, or before Standards is done when you skipped Spec on purpose.
 
-            Return structured output: `complete` is true only when the Standards report and the Spec report (or your deliberate skip of Spec) are both in; otherwise false. `findings` is the number of blocking findings, inline or summary-only. `notes` is the number of summary-only notes. `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
+            Return structured output: `complete` is true only when you finished the Standards axis and the Spec axis (or deliberately skipped Spec); otherwise false. `findings` is the number of blocking findings, inline or summary-only. `notes` is the number of summary-only notes. `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
           claude_args: |
             --model ${{ steps.gate.outputs.model }}
             --max-turns 60
             --permission-mode default
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Agent,Task,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(cat:*),Bash(grep:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(ls:*)"
+            --disallowedTools "Agent,Task"
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(cat:*),Bash(grep:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(ls:*)"
             --json-schema '{"type":"object","properties":{"complete":{"type":"boolean"},"findings":{"type":"integer","minimum":0},"notes":{"type":"integer","minimum":0},"summary":{"type":"string"}},"required":["complete","findings","notes","summary"]}'
 
       - name: Post the summary and set the outcome label
