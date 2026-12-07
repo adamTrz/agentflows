@@ -354,7 +354,8 @@ export function makeHost(registry: Definition[]) {
             const { cwd, runtimeMode } = session;
             if (folders && !existsSync(cwd))
               throw new Error(`agent("${name}") works in ${cwd}, which no longer exists; a worktree idle for 7 days is swept, so start a new run.`);
-            const runtimeModeFrom = continued ? "continued session" : options.runtimeMode ? "node" : "user config";
+            // "default": the run's default, from config.json when the run started or else approval-required (#127).
+            const runtimeModeFrom = continued ? "continued session" : options.runtimeMode ? "node" : "default";
             const turnOf = continued ?? resumeId;
             const work = Effect.scoped(
               Effect.gen(function* () {

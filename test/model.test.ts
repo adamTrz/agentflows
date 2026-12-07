@@ -52,6 +52,7 @@ test("agentStepModes lists each agent step's mode, subflows included, and where 
     agent("b", { runtimeMode: "full-access" }),
     agent("loop", { continueThreadOf: "loop", runtimeMode: "auto" }),
     agent("more", { continueThreadOf: "b" }),
+    agent("most", { continueThreadOf: "more" }),
     { id: "sub", kind: "subflow", name: "Sub", flow: "child" },
     { id: "sub2", kind: "subflow", name: "Sub again", flow: "child" },
   ]);
@@ -62,6 +63,7 @@ test("agentStepModes lists each agent step's mode, subflows included, and where 
     ["root/b", "full-access", "node"],
     ["root/loop", "auto", "node"],
     ["root/more", "full-access", "continued"],
+    ["root/most", "full-access", "continued"],
     ["child/c", "approval-required", "default"],
   ]);
   assert.deepEqual(rows("auto-accept-edits")[0], ["root/a", "auto-accept-edits", "default"], "config.json's default applies to steps that set none");

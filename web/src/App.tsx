@@ -916,7 +916,7 @@ function RunDialog({ flow, library, settings, prefill, rerunOf, note, retryOf, o
             </Fragment>
           ))}
         </div>
-        {mode !== "sim" && <StepModes flow={flow} library={library} settings={settings} t3={mode === "t3"} />}
+        {mode !== "sim" && <StepModes flow={flow} library={library} settings={settings} />}
         {error && <div className="error">{error}</div>}
         <div className="dialog-buttons">
           <button className="ghost" onClick={onClose}>
@@ -954,12 +954,12 @@ function RunDialog({ flow, library, settings, prefill, rerunOf, note, retryOf, o
 }
 
 /** Each agent step's runtime mode for this start (#127), so a step that approves its own requests is never a surprise. */
-function StepModes({ flow, library, settings, t3 }: { flow: Flow; library: Map<string, Flow>; settings: Settings | null; t3: boolean }) {
+function StepModes({ flow, library, settings }: { flow: Flow; library: Map<string, Flow>; settings: Settings | null }) {
   if (settings?.runtimeModeError) return <div className="error small">{settings.runtimeModeError}</div>;
   if (!settings?.runtimeMode) return null;
   const steps = agentStepModes(flow.id, new Map(library).set(flow.id, flow), settings.runtimeMode);
   if (!steps.length) return null;
-  const from = { node: "set on the step", default: t3 ? "default, as of the last install" : "default from config.json", continued: "continues an earlier step's thread" };
+  const from = { node: "set on the step", default: settings.runtimeModeSet ? "default from config.json" : "built-in default", continued: "continues an earlier step's thread" };
   return (
     <div className="field">
       <span className="field-label">Agent steps run in</span>

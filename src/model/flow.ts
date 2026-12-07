@@ -151,9 +151,16 @@ export function agentStepModes(flowId: string, library: Map<string, Flow>, defau
     for (const node of flow.nodes) {
       if (node.kind === "subflow") visit(node.flow);
       if (node.kind !== "agent") continue;
-      const opener = node.continueThreadOf && node.continueThreadOf !== node.id ? flow.nodes.find((n): n is AgentNode => n.kind === "agent" && n.id === node.continueThreadOf) : undefined;
-      // A continued thread keeps the session its opener started, mode included.
-      const mode = opener ? { mode: own(opener).mode, from: "continued" as const } : own(node);
+      // A continued thread keeps the session its opener started, mode included; the opener is the first node up the chain
+      // that continues no other node (A <- B <- C runs C in A's mode).
+      let opener: AgentNode = node;
+      for (const visited = new Set([node.id]); opener.continueThreadOf && opener.continueThreadOf !== opener.id; ) {
+        const next = flow.nodes.find((n): n is AgentNode => n.kind === "agent" && n.id === opener.continueThreadOf);
+        if (!next || visited.has(next.id)) break;
+        visited.add(next.id);
+        opener = next;
+      }
+      const mode = opener !== node ? { mode: own(opener).mode, from: "continued" as const } : own(node);
       out.push({ flowId: id, nodeId: node.id, name: node.name, ...mode });
     }
   };

@@ -530,7 +530,8 @@ export function startServer(opts: ServerOptions) {
         } catch (e) {
           runtimeModeError = (e as Error).message;
         }
-        return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, runtimeMode, runtimeModeError, projects: projectSuggestions(), ...settingsOf(active) };
+        const runtimeModeSet = runtimeMode !== null && prefs().runtimeMode !== undefined;
+        return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, runtimeMode, runtimeModeSet, runtimeModeError, projects: projectSuggestions(), ...settingsOf(active) };
       },
     ],
     [
