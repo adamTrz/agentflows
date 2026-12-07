@@ -110,8 +110,6 @@ npm run screenshots:readme                    # regenerate the README's run canv
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
-In a checkout, `serve` rebuilds `web/dist` once it is listening when the build no longer matches the source, such as after a pull, and warns loudly if that rebuild fails. Pages show "Rebuilding" until it ends; `AGENTFLOWS_NO_WEB_BUILD=1` turns the rebuild off.
-
 ## Releases
 
 PRs are squash merged with a conventional-commit title (`feat: ...`, `fix: ...`), which becomes the commit on `main`; CI checks the title. release-please turns `feat:` and `fix:` commits into a release PR; merging it publishes to npm from `.github/workflows/release.yml`.

@@ -11,6 +11,6 @@
     "lib": ["es2024", "dom"],
     "types": ["node"]
   },
-  "include": ["src", "web/src", "web/vite.config.ts", "test", "scripts"],
+  "include": ["src", "web/src", "test", "scripts"],
   "exclude": ["src/runtime/interpreter.ts"]
 }

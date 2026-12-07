@@ -31,7 +31,7 @@ Project suggestions come from `projectDirs` in `config.json` (default `~/Documen
 
 ```json
 "bin": { "agentflows": "dist/src/cli.js" },
-"files": ["dist", "web/dist", "!web/dist/.source-stamp.json", "flows", "sims", "scripts/notifier.applescript"],
+"files": ["dist", "web/dist", "flows", "sims", "scripts/notifier.applescript"],
 "engines": { "node": ">=26" },
 "repository": { "type": "git", "url": "git+https://github.com/<owner>/<repo>.git" }
 ```
