@@ -1,6 +1,6 @@
 # Flows v2: agent agnostic
 
-Status: plan approved by Adam on 2026-12-02 (decisions in `decisions.md`; items still open are listed there). Step 1 is done and on main. Steps 2, 3 and 7a are in progress (#20, #21, #22); the rest are not started. Source spec: `docs/v2-agent-agnostic.md`. Testing: `testing.md`.
+Status: plan approved by Adam on 2026-12-02 (decisions in `decisions.md`; items still open are listed there). Every step shipped in 0.2.x (#28 closed); live results are in `e2e-log.md`. Source spec: `docs/v2-agent-agnostic.md`. Testing: `testing.md`.
 
 ## Problem statement
 

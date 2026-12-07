@@ -2,7 +2,7 @@
 
 Every change reaches `main` through this pipeline, in order:
 
-1. **Tickets**: `/to-tickets` breaks the work into tickets and publishes them as GitHub issues with native blocking links. Every new issue gets a milestone and goes on the "agentflows roadmap" project: `gh issue create ... --milestone "<name>" --project "agentflows roadmap"`. The open milestones are "v2 polish", "Docs & site" and "v3: more agents". Work-process (dev-loop) tickets and parked ideas get no milestone, but they still go on the project. Done when every ticket is an issue on the project, and every blocking edge is linked.
+1. **Tickets**: `/to-tickets` breaks the work into tickets and publishes them as GitHub issues with native blocking links. Every new issue gets a milestone and goes on the "agentflows roadmap" project: `gh issue create ... --milestone "<name>" --project "agentflows roadmap"`. The open milestones are "v2 polish", "Docs & site", "v3: more agents" and "Security". Work-process (dev-loop) tickets and parked ideas get no milestone, but they still go on the project. Done when every ticket is an issue on the project, and every blocking edge is linked.
 2. **Implement**: first claim each ticket with `gh issue edit <n> --add-assignee @me` (the **Claim** in [issue-tracker.md](issue-tracker.md#wayfinding-operations)), so two agents don't take the same one. Skip a ticket that already has an assignee or that an open PR already closes: `gh pr list --state open --json number,closingIssuesReferences --jq '.[] | select(any(.closingIssuesReferences[]; .number == <n>)) | .number'` prints that PR's number. Then `/implement` works the unblocked tickets. Done when they are committed to the branch and `npm run verify` passes.
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. Each Evidence claim names the test or the command output that backs it (the test's name, or the command and the lines it printed); a claim nothing backs comes out. A checklist row marked skipped says why. After the `/pr` body, add `Closes #<n>` for each ticket whose acceptance boxes the PR meets, every one of them. For a ticket it meets only in part, add `Refs #<n>` instead and list the boxes still open. Add `Stacked on #<n>` when it is stacked.
@@ -186,7 +186,7 @@ A one-way door is a change that users, their flow files or open runs build on, s
 | Door | Paths |
 |---|---|
 | The flow file format (`agentflows/v1`) | `src/model/flow.ts`, `src/model/validate.ts` |
-| The step-name contract (SPEC 3.3): renaming steps breaks the replay of open T3 runs | `src/runtime/interpreter.ts` |
+| The step-name contract (SPEC 3.3): renaming steps breaks the resume and replay of open runs | `src/runtime/interpreter.ts` |
 | The run-folder layout that resume reads (`start.json`, `log.jsonl`, `run.json`) | `src/model/run.ts`, `src/runner/runner.ts`, `src/runner/host.ts`, `src/runner/agents.ts` (the `start.json` agent fields), `src/server/runner-folders.ts` |
 | `.agentflows/project.json` | `src/home.ts` |
 | The CI workflows | `.github/workflows/` |

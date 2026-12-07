@@ -31,7 +31,7 @@ When the Implement chain inside a ticket-to-fix (or investigate-and-decide) run 
 ### Changes
 
 - `server.ts`: `runInputs()` also returns child runs' input (today root runs only). `getDetail` adds `retry: { input, worktree, worktreeExists }` to a parent detail when rule 1 holds, reading the worktree from the child's "worktree" step result.
-- `server.ts`: `POST /api/flows/:id/runs` accepts `retryOf`, stored in `.runs/retries.json` (runId to parent runId), so both pages can link.
+- `server.ts`: `POST /api/flows/:id/runs` accepts `retryOf`, stored in `<data>/runs/retries.json` (runId to parent runId), so both pages can link.
 - `App.tsx`: the Retry build button next to Run again, using the same `RunDialog` with `prefill`.
 - Sims: the same, from the sim run's child record.
 - Test: a sim ticket-to-fix run whose build fails, then a retry that starts at "build", reuses the worktree path and creates no new worktree.
@@ -51,7 +51,7 @@ Retrying any step other than Implement chain, retrying inside a running parent, 
 | Metro or other dev servers | agents start them on their own | no |
 | Simulator leases | `simlock` in the verify-ticket device step | only if the agent releases |
 | Android emulators | agents boot them outside simlock | no |
-| Logs in `.runs/` | server | kept on purpose, small |
+| Logs in `<data>/runs/` | server | kept on purpose, small |
 
 Nothing has piled up yet: `~/.agentflows/worktrees` does not exist and no `flows/*` branches exist.
 
@@ -81,7 +81,7 @@ A server job, not a flow step: a step cannot run after a run fails, gets stuck o
 
 ### Related bug
 
-The interpreter's `git worktree add` does not copy `.env`, which `mi-worktrees add` does. Without it `bun install` gets a 401 from the private registry, so Build in a flow worktree will fail on the mobile repo. Fix: copy `.env` (and any other untracked setup files the repo lists) from the main checkout into the new worktree. Small, and Retry build depends on Build working at all.
+Fixed: the worktree step now copies `.env` and `.env.local` (`src/runtime/interpreter.ts`). Before that, the interpreter's `git worktree add` did not copy `.env`, which `mi-worktrees add` does, so `bun install` got a 401 from the private registry and Build in a flow worktree failed on the mobile repo. Retry build depends on Build working at all.
 
 ## Open questions (defaults unconfirmed)
 

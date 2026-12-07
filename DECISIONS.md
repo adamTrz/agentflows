@@ -17,6 +17,7 @@ Only Adam's own words confirm a decision, and agents never write the second form
 - Reason: T3 has no plugin or panel API (research/notes-t3.md section 1), but it already ships a durable engine with agent steps in real threads, structured results (`returns` via `t3_submit_output`), human questions (`ask`), parallelism (`Effect.all`), subflows (`invoke`), journaling, restart-safe replay, pause/resume, a CLI and a mobile view (notes-t3.md section 2). Building on the engine means our "runner" is a few hundred lines of graph walker that the engine journals.
 - Rejected: forking T3 (fast-moving repo, a 15k-line engine to track; upstream asks for simple systems); a separate engine driving `t3_thread_*` over OAuth MCP (duplicates the engine); Claude Code's own Workflow tool (`t3_workflow_stop` belongs to it; Claude-only, per thread, not durable); MCP Apps as the main canvas (only below a tool call, needs a live session).
 - Cost: Workflows are Labs and off on Adam's install. Turning them on is Adam's call (Settings, Labs, Workflows). Until then live runs use a T3 server built from source with an isolated home in `research/t3home` (rule: never touch `~/.t3`).
+- Superseded in part by v2: T3 is optional, and runs use the built-in Flows runner by default ([v2 decisions](docs/v2/agent-agnostic/decisions.md), SPEC.md section 2).
 - Unconfirmed.
 
 ## D3. One generic graph walker embedded in each generated file, not structured code generation

@@ -1,6 +1,6 @@
 # Publishing Flows
 
-Proposal. Facts checked 2026-12-01. Sections 0 and 2 are implemented (`src/home.ts`, `tsconfig.build.json`); the rest is not.
+Proposal. Facts checked 2026-12-01. Sections 0, 2, 3 and 5 are implemented, and `agentflows-studio` 0.2.x is on npm; the per-user half of the wizard (section 4) is #44, and Homebrew (section 6, step 7) is not started.
 
 Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the command name `agentflows` (npm package `agentflows-studio`, see 5), and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions.
 
@@ -36,11 +36,11 @@ Project suggestions come from `projectDirs` in `config.json` (default `~/Documen
 "repository": { "type": "git", "url": "git+https://github.com/<owner>/<repo>.git" }
 ```
 
-The emit keeps the `src/` level because the server imports `web/src/outputs.ts`. Drop `"private": true`. `files` is an allowlist, so `research/` (5.1 GB), `.runs/`, `.sandbox/`, `.settings.json`, `node_modules`, `test/`, `docs/` and `scripts/` stay out by construction. Ship `flows/` as examples that `init` copies into the user root, and `sims/` so the simulator works on first run with no agent installed. Check with `npm pack --dry-run`. `effect` is the only runtime dependency.
+The emit keeps the `src/` level because the server imports `web/src/outputs.ts`. `files` is an allowlist, so `research/` (5.1 GB), `.runs/`, `.sandbox/`, `.settings.json`, `node_modules`, `test/`, `docs/` and `scripts/` stay out by construction. Ship `flows/` as the built-in layer (nothing is copied into the user root; `docs/per-project.md`), and `sims/` so the simulator works on first run with no agent installed. Check with `npm pack --dry-run`. `effect` is the only runtime dependency.
 
 ## 3. Versioning and releases
 
-- **App**: semver. 0.x until v2 lands, 1.0 when the runner works without T3.
+- **App**: semver. 0.x for now; v2 shipped as 0.2.x, with the runner working without T3.
 - **Flow format**: `"format": "agentflows/v1"` versions the file schema, independent of the app. A breaking schema change gets `v2` and a loader migration; old formats keep loading. Rename the prefix then (see 5), keeping the old one as an alias.
 - **Per-flow `version`**: the author's counter for one flow, unrelated to both.
 - **Changelog and automation**: release-please. Conventional commits produce a release PR with `CHANGELOG.md` and the version bump; merging tags and creates the GitHub Release; a job on that tag runs typecheck, tests, `build:web`, then `npm publish`. Changesets fits multi-package repos; this is one package.
@@ -50,7 +50,7 @@ The emit keeps the `src/` level because the server imports `web/src/outputs.ts`.
 
 Superseded for the per-project half by `docs/per-project.md`: project settings live in a committable `.agentflows/` folder, not `.flows.json`, and `init` is #33. The per-user half below (agents, engine, `init` on first `serve` without config) is #44.
 
-Runs on `init`, and on first `serve` without config. Builds on what the server stores today: `.settings.json` holds `project` and per-project `defaults` (`tickets: {kind: none|azure|github, url}`, `code: {url}`), with `code.url` already defaulting to the https git origin (`server.ts:375-416`).
+Runs on `init`, and on first `serve` without config. Per-project settings now live in `.agentflows/project.json` (tickets and code link, written by `agentflows init`), and the user's in `config.json` in the data folder.
 
 | Asks | Detects |
 |---|---|
@@ -80,7 +80,7 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 3. Done (2026-12-03): `agentflows-studio@0.1.0` published by hand from `e4edd6d`, tagged `v0.1.0`. The trusted publisher needs the package to exist first (`npm help trust`).
 4. Done (2026-12-03): trusted publisher added (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`), and GitHub Actions may create pull requests. Run `npm trust` from an interactive terminal: with its output captured, npm cannot show the 2FA sign-in and fails with EOTP.
 5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the release PR to publish from CI. Who may merge which PR is in [agents/workflow.md](agents/workflow.md#merging). Commit and PR title rules are in [agents/workflow.md](agents/workflow.md) step 5.
-6. Smoke test on a clean machine: `npx agentflows-studio serve` and a sim run (`init` once it exists).
+6. Smoke test on a clean machine: `npx agentflows-studio serve` and a sim run.
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
 
 If the publish job fails after release-please has tagged (red verify, npm outage), running the workflow again gives `release_created=false` and publishes nothing. Use "Re-run failed jobs" on the original run instead.

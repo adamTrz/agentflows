@@ -1,6 +1,6 @@
 # Flows v2: agent agnostic
 
-Status: spec. Decisions confirmed by Adam on 2026-12-02 (`v2/agent-agnostic/decisions.md`); the current plan and steps are in `v2/agent-agnostic/plan.md`, testing in `v2/agent-agnostic/testing.md`. Milestone 1 (runner core) is on main in `src/runner/`. Spike code and logs: `research/v2-spike/` on branch `origin/flows-v2` (not on main). Paths below that name `src/sim/fakeT3.ts` describe the code before milestone 1; that file is gone.
+Status: shipped in 0.2.x; kept as the v2 design record. [SPEC.md](../SPEC.md) describes the product as it is now, and its section numbers differ from the v1 spec cited below (`git show e642929:SPEC.md`). Decisions confirmed by Adam on 2026-12-02 (`v2/agent-agnostic/decisions.md`); the current plan and steps are in `v2/agent-agnostic/plan.md`, testing in `v2/agent-agnostic/testing.md`. Milestone 1 (runner core) is on main in `src/runner/`. Spike code and logs: `research/v2-spike/` on branch `origin/flows-v2` (not on main). Paths below that name `src/sim/fakeT3.ts` describe the code before milestone 1; that file is gone.
 
 ## 1. Goal
 
