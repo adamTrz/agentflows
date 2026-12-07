@@ -2,19 +2,12 @@
 
 Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.
 
-```mermaid
-flowchart LR
-  ticket>Input: ticket] --> implement[Agent: implement]
-  implement --> verify[/Command: npm test/]
-  verify -- fail --> implement
-  verify -- pass --> review[Agent: review]
-  review -- findings --> implement
-  review -- clean --> ship{Human: ship it?}
-  ship -- changes --> implement
-  ship -- approve --> pr([PR opened])
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/implement-chain-run-dark.png">
+  <img src="docs/img/implement-chain-run-light.png" width="830" alt="The run canvas after a simulated implement-chain run, wrapped into two rows. Top row: Flow input, Plan given?, Build and Verify. Bottom row: the Two-axis review subflow, Draft PR text, Approve commit, push and PR?, Review rounds, Fix attempts, Build is stuck, Plan, Implement it? and the Rejected, Approved to ship and Abandoned endings. Build, Verify and the review show Done ×2, and the exits the run took are green.">
+</picture>
 
-Each box is a step: an agent, a command or a human question. Each arrow is one of the step's exits, so a failed check or a "changes" answer loops back to the agent.
+A simulated `implement-chain` run on the canvas, wrapped into two rows at the dashed line. Each box is a step: an agent, a command, a condition or a human question. Each line is one of the step's exits, and the exits the run took are green, so the review's findings sent it back to Build once.
 
 - Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 - Flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents).
@@ -38,19 +31,10 @@ agentflows sim two-axis-review --input project=$PWD
 
 That runs the built-in `two-axis-review` flow: two reviews of your local diff in parallel, each claim checked, then one verified report. Pass `--input pr=<number or link>` to review a PR instead, or `--input base=<ref>` to review a branch.
 
-```mermaid
-flowchart LR
-  change[/Command: Read the change/] --> standards[Agent: Standards review]
-  change --> spec[Agent: Spec review]
-  standards --> checkStandards[Agent: Check standards claims]
-  spec --> checkSpec[Agent: Check spec claims]
-  checkStandards --> merge((Join: Both axes checked))
-  checkSpec --> merge
-  merge --> report[Agent: Merge findings]
-  report --> verify[Agent: Verify against the codebase]
-  verify -- clean --> clean([Clean])
-  verify -- findings --> findings([Has findings])
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/two-axis-review-run-dark.png">
+  <img src="docs/img/two-axis-review-run-light.png" width="830" alt="The run canvas after a simulated two-axis-review run, wrapped into two rows. Top row: Flow input, Read the change, then Standards review and Spec review in parallel, Check standards claims and Both axes checked. Bottom row: Check spec claims, Merge findings, Verify against the codebase and the Clean and Has findings endings. Every step is marked Done, and the exits taken, ending at Clean, are green.">
+</picture>
 
 ## Run flows on real agents
 
@@ -122,6 +106,7 @@ npm run build:web                             # editor and canvas into web/dist
 node src/cli.ts check --root .sandbox/home    # readiness of every flow
 npm run serve                                 # http://127.0.0.1:4747, data in .sandbox/home
 scripts/serve-isolated.sh                     # same, wired to the isolated T3 build in research/t3home
+npm run screenshots:readme                    # regenerate the README's run canvas screenshots in docs/img
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
