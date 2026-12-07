@@ -117,7 +117,7 @@ Severity follows the skill's scale (critical, high, medium, low, info). The thre
 - SSE streams ([:919-942](../../src/server/server.ts)) have no cap, and each one polls every 400 ms.
 - Condition `matches` regexes ([src/runtime/interpreter.ts:153](../../src/runtime/interpreter.ts)) run against up to 60k characters of agent output. A backtracking-prone regex in a flow could hang a run.
 
-All of these need local access or a flow author's own mistake. Fold them into the F3 ticket rather than filing them alone.
+All of these need local access or a flow author's own mistake. They are folded into the F3 ticket, #130, rather than filed alone.
 
 ### Checked and fine
 
