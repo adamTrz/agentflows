@@ -147,7 +147,8 @@ env:
   # transcript (claude-execution-output.json, an array of SDK messages) and prints
   # {result, from, why, detail}. The action drops structured_output whenever the result says is_error, which
   # Claude Code sets on a "success" result when the session's last model call came back as an API error (or a
-  # refusal), even after the reviewer has sent its review (#152). So result is the review the reviewer sent,
+  # refusal), even after the reviewer has sent its review (#152). It drops it too when num_turns passed
+  # --max-turns, which the CLI doesn't enforce (PR #156). So result is the review the reviewer sent,
   # from the result message or else from its last StructuredOutput call that wasn't refused, and only when it
   # has the shape the finish job reads; otherwise null. from says which ("result", "transcript" or null). why is
   # one line for the PR comment, made only of fixed words and sanitised API error fields. detail is an
@@ -167,6 +168,10 @@ env:
         from: $from,
         why: (if $r == null then "the session ended without a result"
           elif $r.subtype != "success" then "the session ended with `\($r.subtype | word)`"
+          elif $r.is_error != true and $from == "result" then
+            # The action's only throw for a clean result that has structured_output: num_turns > --max-turns,
+            # which the CLI doesn't enforce (PR #156: 127 turns against 100).
+            "the action rejected a finished review after \($r.num_turns | word) turns, over its --max-turns"
           elif $r.is_error != true then "the reviewer finished without sending its review as structured output"
           elif $r.stop_reason == "refusal" then "the model refused its last answer"
           else "the reviewer's last model call failed with an API error"

@@ -345,6 +345,14 @@ test("recover takes back the structured_output the action dropped from an is_err
   assert.equal(out.detail, "API Error: 529 overloaded");
 });
 
+test("recover takes back a finished review the action rejected for running past --max-turns (PR #156)", () => {
+  const out = recover([init, structuredCall("t1", review), toolResult("t1", false), { type: "result", subtype: "success", is_error: false, num_turns: 127, structured_output: review }]);
+  assert.equal(out.from, "result");
+  assert.deepEqual(out.result, review);
+  assert.equal(out.why, "the action rejected a finished review after 127 turns, over its --max-turns");
+  assert.equal(out.detail, "");
+});
+
 test("recover falls back to the reviewer's last StructuredOutput call the CLI accepted", () => {
   const first = { ...review, findings: 2 };
   const refused = { ...review, findings: 9 };
