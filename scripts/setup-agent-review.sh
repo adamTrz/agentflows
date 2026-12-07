@@ -239,7 +239,7 @@ add_reminder() {
 
 run_wizard() {
 
-TOTAL_STAGES=7
+TOTAL_STAGES=6
 
 banner "Agent review: CI setup for $REPO"
 
@@ -308,33 +308,6 @@ else
 fi
 
 # ── 3 ─────────────────────────────────────────────────────────────────────
-stage "Install the Claude GitHub App on $REPO"
-say "The review posts its inline comments as claude[bot] through this app."
-open_url "https://github.com/apps/claude/installations/new"
-step "Pick the adamTrz account. If it's already installed, choose Configure instead."
-step "Repository access: Only select repositories → agentflows."
-step "Click Install (or Save)."
-pause "Press Enter once the app is installed on agentflows"
-# /user/installations only answers tokens that belong to a GitHub App. gh's own login usually
-# isn't one, so on a 403 fall back to Adam reading the installed-apps page.
-if slugs=$(gh api /user/installations --jq '.installations[].app_slug' 2>/dev/null); then
-  if grep -qx claude <<<"$slugs"; then
-    say "${GREEN}✓${RESET} gh api /user/installations lists the claude app."
-  else
-    warn "gh api /user/installations doesn't list the claude app. Check the install, then re-run this stage."
-    SKIPPED+=("Claude GitHub App: not listed by gh api /user/installations")
-  fi
-else
-  note "gh's token can't list app installations (GitHub answers 403), so check by eye:"
-  open_url "https://github.com/settings/installations"
-  if confirm "Does 'Claude' appear there with access to agentflows?"; then
-    say "${GREEN}✓${RESET} Claude GitHub App confirmed on the installed-apps page."
-  else
-    SKIPPED+=("Claude GitHub App: not confirmed; install it from https://github.com/apps/claude")
-  fi
-fi
-
-# ── 4 ─────────────────────────────────────────────────────────────────────
 stage "Store the key and pick the reviewer"
 if [[ -n "$TOKEN" ]]; then
   before=$(secret_updated "$SECRET")
@@ -356,7 +329,7 @@ else
   warn "REVIEW_PROVIDER isn't $PROVIDER. Set it by hand: gh variable set REVIEW_PROVIDER -R $REPO --body $PROVIDER"
 fi
 
-# ── 5 ─────────────────────────────────────────────────────────────────────
+# ── 4 ─────────────────────────────────────────────────────────────────────
 stage "Optional: require resolved conversations before merging"
 say "Branch protection on main can block merging while any review thread is unresolved."
 note "Admins can still bypass it from the merge button."
@@ -387,7 +360,7 @@ else
   note "main doesn't require resolved conversations."
 fi
 
-# ── 6 ─────────────────────────────────────────────────────────────────────
+# ── 5 ─────────────────────────────────────────────────────────────────────
 stage "Remind yourself to rotate the credential"
 if [[ "$PROVIDER" == claude ]]; then
   due=$(date -v+11m +%Y-%m-%d 2>/dev/null || date -d '+11 months' +%Y-%m-%d)
@@ -406,10 +379,10 @@ else
   note "When the key changes, re-run this wizard and keep option 1."
 fi
 
-# ── 7 ─────────────────────────────────────────────────────────────────────
+# ── 6 ─────────────────────────────────────────────────────────────────────
 stage "Test the review on a real PR"
 say "This adds agent-needs-review to a PR, waits for the run and checks the result."
-note "The review action only runs when .github/workflows/$WORKFLOW matches main's copy, so the"
+note "The gate job only reviews a PR when .github/workflows/$WORKFLOW matches main's copy, so the"
 note "first live review works only after the workflow PR is merged, on a PR that doesn't edit it."
 # On a 404, gh still prints the error body, so go by the exit status.
 main_blob=$(gh api "repos/$REPO/contents/.github/workflows/$WORKFLOW?ref=main" --jq .sha 2>/dev/null) || main_blob=""
