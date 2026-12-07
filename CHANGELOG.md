@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/adamTrz/agentflows/compare/v0.2.1...v0.3.0) (2026-12-07)
+
+
+### Features
+
+* **runner:** apply an agent's mode for every runtime mode ([#119](https://github.com/adamTrz/agentflows/issues/119)) ([ac00db2](https://github.com/adamTrz/agentflows/commit/ac00db24333ecb1eac3dd9fd8583d2a1f0c9863b))
+
+
+### Bug Fixes
+
+* **agent-review:** review both axes inline, never through sub-agents ([#126](https://github.com/adamTrz/agentflows/issues/126)) ([e642929](https://github.com/adamTrz/agentflows/commit/e6429297d6bcd8e71a839ece3d72663b3992e887))
+* **serve:** rebuild a stale web/dist in a source checkout ([#105](https://github.com/adamTrz/agentflows/issues/105)) ([cd4afdd](https://github.com/adamTrz/agentflows/commit/cd4afdda5f48639986e48e24dc575f48eb5ad451))
+
 ## [0.2.1](https://github.com/adamTrz/agentflows/compare/v0.2.0...v0.2.1) (2026-12-06)
 
 
