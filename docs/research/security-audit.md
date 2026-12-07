@@ -156,17 +156,17 @@ All of these need local access or a flow author's own mistake. Fold them into th
 
 One per fix. Size: S is under half a day, M is about a day, L is several days or needs a design decision.
 
-| # | Title | Finding | Size |
-|---|---|---|---|
-| 1 | Default agent steps to `approval-required`; set `runtimeMode` on every review, verify and digest node in shipped flows; show the effective mode on Start | F1 | M |
-| 2 | Pass agents and command steps an env allowlist instead of the server's whole `process.env` | F1 | M |
-| 3 | Project trust: ask before using a project's flows and sims, record hashes, refuse silent shadowing of built-in or personal ids | F2 | L |
-| 4 | Per-launch API token for `/api/*` (page, SSE, CLI), plus body-size streaming and an SSE cap (F10) | F3, F10 | L |
-| 5 | Refuse raw `{{message}}`, `{{nodes.*}}` and `{{input.*}}` in `command`/`cwd` unless `\|sh` or `\|raw`; change `implement-chain` to `\|raw` | F4 | M |
-| 6 | Split the release workflow: build without `id-token`, publish the packed tgz from an `npm` environment with a reviewer, `--ignore-scripts`; npm "disallow tokens" | F5 | M |
-| 7 | Make the `.env` copy into worktrees opt-in per project, and remove `.env*` when sweeping | F6 | S |
-| 8 | Create the data folder, runs and worktrees root at 0700; `check` warns on a readable `agents.json` | F7 | S |
-| 9 | Validate T3 run ids before passing them to the `t3` CLI | F8 | S |
-| 10 | CSP on HTML responses; render remote images in agent markdown as links | F9 | S |
+| # | Title | Finding | Size | Issue |
+|---|---|---|---|---|
+| 1 | Default agent steps to `approval-required`; set `runtimeMode` on every review, verify and digest node in shipped flows; show the effective mode on Start | F1 | M | #127 |
+| 2 | Pass agents and command steps an env allowlist instead of the server's whole `process.env` | F1 | M | #128 |
+| 3 | Project trust: ask before using a project's flows and sims, record hashes, refuse silent shadowing of built-in or personal ids | F2 | L | #129 |
+| 4 | Per-launch API token for `/api/*` (page, SSE, CLI), plus body-size streaming and an SSE cap (F10) | F3, F10 | L | #130 |
+| 5 | Refuse raw `{{message}}`, `{{nodes.*}}` and `{{input.*}}` in `command`/`cwd` unless `\|sh` or `\|raw`; change `implement-chain` to `\|raw` | F4 | M | #131 |
+| 6 | Split the release workflow: build without `id-token`, publish the packed tgz from an `npm` environment with a reviewer, `--ignore-scripts`; npm "disallow tokens" | F5 | M | #132 |
+| 7 | Make the `.env` copy into worktrees opt-in per project, and remove `.env*` when sweeping | F6 | S | #133 |
+| 8 | Create the data folder, runs and worktrees root at 0700; `check` warns on a readable `agents.json` | F7 | S | #134 |
+| 9 | Validate T3 run ids before passing them to the `t3` CLI | F8 | S | #135 |
+| 10 | CSP on HTML responses; render remote images in agent markdown as links | F9 | S | #136 |
 
-Also: add the `git diff/show/log --output` point to #121. Don't file it separately.
+Filed in the Security milestone as #127–#136. The `git diff/show/log --output` point went to #121 as a comment, not a separate ticket.
