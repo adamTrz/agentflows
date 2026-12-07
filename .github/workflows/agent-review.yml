@@ -109,7 +109,8 @@ env:
     }
   # The model proxy (node -e "$PROXY_JS" UPSTREAM, the key on stdin). It listens on 127.0.0.1:8787 and
   # forwards to UPSTREAM, putting the key in place of whichever auth header the client sent
-  # (Authorization: Bearer, x-api-key); everything else passes through. test/agent-review.test.ts runs it.
+  # (Authorization: Bearer, x-api-key); everything else passes through. It refuses a request that
+  # resolves to any other host. test/agent-review.test.ts runs it.
   PROXY_JS: |
     const http = require("node:http"), https = require("node:https");
     const upstream = new URL(process.argv[1]);
@@ -123,6 +124,8 @@ env:
         if (headers.authorization) headers.authorization = `Bearer ${key}`;
         if (headers["x-api-key"]) headers["x-api-key"] = key;
         const url = new URL(upstream.pathname.replace(/\/$/, "") + req.url, upstream);
+        // A path like //evil.example/ resolves to another host; the key goes to UPSTREAM only.
+        if (url.origin !== upstream.origin) { res.writeHead(400).end("only the model's host"); return; }
         const out = client.request(url, { method: req.method, headers }, (up) => {
           res.writeHead(up.statusCode, up.headers);
           up.pipe(res);
@@ -135,6 +138,8 @@ env:
   # which makes git diff/log/show write a file, e.g. $GITHUB_ENV or a step's $GITHUB_OUTPUT. It checks
   # the arguments after the shell has parsed them, so quoting can't hide the option. git rejects
   # abbreviations of --output as ambiguous; --ou* covers them anyway.
+  # It only works while its directory comes first on PATH. Setting the action's allowed_non_write_users
+  # makes the action put /usr/bin first, so the real git wins and --output writes again: keep it unset.
   GIT_SHIM: |
     #!/bin/bash
     for arg in "$@"; do

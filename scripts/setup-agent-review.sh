@@ -382,7 +382,7 @@ fi
 # ── 6 ─────────────────────────────────────────────────────────────────────
 stage "Test the review on a real PR"
 say "This adds agent-needs-review to a PR, waits for the run and checks the result."
-note "The review action only runs when .github/workflows/$WORKFLOW matches main's copy, so the"
+note "The gate job only reviews a PR when .github/workflows/$WORKFLOW matches main's copy, so the"
 note "first live review works only after the workflow PR is merged, on a PR that doesn't edit it."
 # On a 404, gh still prints the error body, so go by the exit status.
 main_blob=$(gh api "repos/$REPO/contents/.github/workflows/$WORKFLOW?ref=main" --jq .sha 2>/dev/null) || main_blob=""

@@ -4,7 +4,7 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -216,6 +216,51 @@ test("the model proxy puts the key in place of each auth header the reviewer sen
     { url: "/gateway/v1/messages?beta=true", authorization: "Bearer the-real-key", apiKey: "the-real-key", body: "hello" },
     { url: "/gateway/v1/messages?beta=true", authorization: "Bearer the-real-key", apiKey: undefined, body: "hello" },
   ]);
+});
+
+test("the model proxy refuses a path that resolves to another host, so the key goes to the model's host only", async (t) => {
+  let hits = 0;
+  const upstream = createServer((_req, res) => {
+    hits++;
+    res.end("from upstream");
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+  const probe = createServer();
+  const port = await listen(probe);
+  await new Promise((resolve) => probe.close(resolve));
+
+  const proxy = spawn(process.execPath, ["-e", envBlock("PROXY_JS"), `http://127.0.0.1:${upstreamPort}`], {
+    env: { PATH: process.env.PATH, PROXY_PORT: String(port) },
+  });
+  t.after(() => proxy.kill());
+  proxy.stdin.end("the-real-key\n");
+  // A raw request keeps the path exactly as sent; fetch would normalise it.
+  const send = (path: string) =>
+    new Promise<number>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, path, headers: { authorization: "Bearer placeholder" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on("error", reject).end();
+    });
+  const retry = async (path: string) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await send(path);
+      } catch (error) {
+        if (i > 50) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+  };
+
+  for (const path of ["//evil.example/v1/messages", "http://evil.example/v1/messages"]) {
+    assert.equal(await retry(path), 400, path);
+  }
+  assert.equal(hits, 0);
+  assert.equal(await retry("/v1/messages"), 200);
+  assert.equal(hits, 1);
 });
 
 test("the reviewer's git refuses --output, which would write a file, however it is spelled", () => {
