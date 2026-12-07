@@ -67,8 +67,9 @@ async function chrome(onSpawn: (p: ChildProcess) => void): Promise<{ send: (meth
   const proc = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--hide-scrollbars", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   onSpawn(proc);
   const wsUrl = await new Promise<string>((resolve, reject) => {
-    proc.on("error", reject); // a missing binary rejects instead of crashing past the finally
     const timer = setTimeout(() => reject(new Error(`no DevTools port from ${CHROME}`)), 15000);
+    // A missing binary rejects instead of crashing past the finally; the timer goes with it.
+    proc.on("error", (e) => (clearTimeout(timer), reject(e)));
     let err = "";
     proc.stderr!.on("data", (d) => {
       err += d;
