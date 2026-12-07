@@ -98,7 +98,7 @@ test("launch_flow starts on serve's runner on real agents by default, and cancel
   assert.equal(named.runId, "run-demo-2");
   assert.deepEqual(log().filter((l) => l.path === "/api/flows/demo/runs")[1].body, { mode: "runner", input: { topic: "x" }, agent: "copilot", model: "gpt-5" });
   assert.deepEqual((await action(actions, "get_run").run({ runId: named.runId })).agents, ["copilot"]);
-  await assert.rejects(action(actions, "launch_flow").run({ flowId: "demo", input: { topic: "x" }, agent: "nobody" }), (e: ActionError) => e.code === "rejected" && /--agent nobody is not in the agent config \(claude, copilot\)/.test(e.message));
+  await assert.rejects(action(actions, "launch_flow").run({ flowId: "demo", input: { topic: "x" }, agent: "nobody" }), (e: ActionError) => e.code === "rejected" && /--agent nobody is not in the agent config \(claude, copilot, codex\)/.test(e.message));
 
   assert.deepEqual(await action(actions, "cancel_run").run({ runId: "run-demo-1", reason: "Wrong ticket." }), { ok: true, runId: "run-demo-1" });
   assert.deepEqual(log().find((l) => l.path === "/api/runs/run-demo-1/cancel")?.body, { reason: "Wrong ticket." });
