@@ -107,6 +107,13 @@ env:
           if (count > 0) print path ":" start "-" (start + count - 1)
         }'
     }
+    # spec_issues reads a PR body on stdin and prints the issue numbers it closes or refers to
+    # (Closes/Fixes/Resolves/Refs #N, any case), first mention first, at most 5. Only digits come out,
+    # so the untrusted body can't smuggle anything into the gh calls that read the issues.
+    spec_issues() {
+      grep -oiE '(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[: ]+#[0-9]+' \
+        | grep -oE '[0-9]+$' | awk '!seen[$0]++' | head -n 5 || true
+    }
   # The model proxy (node -e "$PROXY_JS" UPSTREAM, the key on stdin). It listens on 127.0.0.1:8787 and
   # forwards to UPSTREAM, putting the key in place of whichever auth header the client sent
   # (Authorization: Bearer, x-api-key); everything else passes through. It refuses a request that
@@ -293,6 +300,9 @@ jobs:
           if docs_only "$BASE" HEAD; then docs_only=true; else docs_only=false; fi
           from=$(review_from "$BASE" "$LAST_SHA" HEAD)
           changed_lines "$from" HEAD > .agent-review/changed-lines.txt
+          # The reviewer reads the diff from this file in one or two Read calls, rather than paging
+          # through truncated git diff output turn by turn.
+          git -c core.quotePath=false diff --no-color "$from...HEAD" > .agent-review/diff.patch
           # The rules come from the default branch, not the PR or its base, so neither a PR nor the PR it
           # is stacked on can loosen its review. A missing file fails the step (ready-for-human).
           if ! git show "$RULES_FROM:docs/agents/review-rules.md" > .agent-review/rules.md; then
@@ -309,12 +319,30 @@ jobs:
             echo "incremental=$incremental"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Save earlier review threads for the reviewer
+      - name: Save the PR, its issues and earlier review threads for the reviewer
+        # Each of these used to cost the reviewer a turn or more, and rounds that ran past --max-turns
+        # lost their whole review (#122). Reading them from files is one turn, or one parallel batch.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          eval "$SCOPE_LIB"
           mkdir -p .agent-review
+          gh pr view "$PR" -R "$REPO" --json title,body,closingIssuesReferences > .agent-review/pr.json
+          jq -r '"# PR #\(env.PR): \(.title)\n\n\(.body)"' .agent-review/pr.json > .agent-review/pr.md
+          issues=$( { jq -r '.closingIssuesReferences[].number' .agent-review/pr.json; jq -r '.body' .agent-review/pr.json | spec_issues; } \
+            | grep -E '^[0-9]+$' | awk '!seen[$0]++' | head -n 5 || true)
+          : > .agent-review/issues.md
+          for n in $issues; do
+            # shellcheck disable=SC2016 # jq, not shell
+            gh issue view "$n" -R "$REPO" --json number,title,state,body,comments --jq '
+              "# Issue #\(.number) (\(.state)): \(.title)\n\n\(.body)\n"
+              + ([.comments[] | "\n## Comment by \(.author.login)\n\n\(.body)\n"] | join(""))' \
+              >> .agent-review/issues.md || echo "# #$n could not be read as an issue (it may be a PR: \`gh pr view $n\`)" >> .agent-review/issues.md
+            printf '\n---\n\n' >> .agent-review/issues.md
+          done
+          [ -s .agent-review/issues.md ] || echo "No linked issue: the PR body closes or refers to none." > .agent-review/issues.md
+          rm .agent-review/pr.json
           # shellcheck disable=SC2016 # $owner etc. are GraphQL variables, not shell ones
           gh api graphql -F owner="${REPO%/*}" -F name="${REPO#*/}" -F pr="$PR" -f query='
             query($owner: String!, $name: String!, $pr: Int!) {
@@ -369,7 +397,9 @@ jobs:
       - name: Review
         id: claude
         # A round that stalls fails at 30 minutes, leaving the job's other 5 of 35 for its own cleanup.
-        # Apex rounds on PR #68 took 15 minutes and hit 20.
+        # The time limit is the real cap. --max-turns is set well above what a round needs, because the
+        # action throws away a finished review whose num_turns passed it, and that, not a hang, was what
+        # failed most #122 rounds (61 to 95 turns, at 15 to 25 seconds a turn on Apex).
         timeout-minutes: 30
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Claude Code talks to the proxy with placeholder credentials; the proxy swaps in the key. On the
@@ -397,7 +427,8 @@ jobs:
 
             - Fixed point: `${{ steps.scope.outputs.from }}`. HEAD is the PR head, ${{ github.event.pull_request.head.sha }}. The whole PR is `origin/${{ github.event.pull_request.base.ref }}...HEAD`.
             - Repo instructions are in AGENTS.md (the repo has no CLAUDE.md). The issue tracker is GitHub through `gh`, see docs/agents/issue-tracker.md.
-            - Spec: the issues the PR body closes or links. Read the body with `gh pr view ${{ github.event.pull_request.number }} --json title,body`, then each issue with `gh issue view <n> --json title,body,comments` (plain `--comments` prints nothing for an issue with no comments). If there is none, skip the Spec axis and say so in the summary.
+            - Already saved for you, so don't fetch them again: `.agent-review/pr.md` (the PR title and body), `.agent-review/issues.md` (the issues the body closes or refers to, with their comments), `.agent-review/diff.patch` (the full diff from the fixed point to HEAD) and `.agent-review/changed-lines.txt`. Read the first three in one response, as parallel Read calls, and page through a long diff with `offset` and `limit` rather than running `git diff` again.
+            - Spec: the issues in `.agent-review/issues.md`. If it says there is none, skip the Spec axis and say so in the summary.
             - Earlier rounds: `.agent-review/threads.json` holds the existing review threads with their replies. Don't raise a finding that already has a thread. Raise it again only when the reply or fix doesn't hold, and say why. The previous round reviewed `${{ needs.gate.outputs.last_sha }}` (empty on round 1).
             - Mode for this round: docs-only `${{ steps.scope.outputs.docs_only }}`, incremental `${{ steps.scope.outputs.incremental }}`.
 
@@ -409,17 +440,18 @@ jobs:
 
             Don't approve, merge, push or edit files.
 
-            Budget: the round has 60 turns, and a round that runs out posts nothing and counts no round. Every tool call costs a turn, and so does a denied one.
+            Budget: every response that calls tools costs a turn, and a turn takes 15 to 25 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is 100 turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
+            - Batch: when calls don't depend on each other (reading several files, a few greps), make them all in one response. They run together, which saves time and turns.
             - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
-            - Keep the last 5 turns for the structured output. By turn 55, stop investigating and return what you have. Name any finding you couldn't confirm in the summary as unconfirmed.
+            - By turn 40, stop investigating and return what you have. Name any finding you couldn't confirm in the summary as unconfirmed.
 
             Never return before both axes are done, or before Standards is done when you skipped Spec on purpose.
 
             Return structured output: `complete` is true only when you finished the Standards axis and the Spec axis (or deliberately skipped Spec); otherwise false. `findings` is the number of blocking findings, in `comments` or summary-only. `notes` is the number of summary-only notes. `comments` holds the inline findings (empty when there are none). `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
           claude_args: |
             --model ${{ needs.gate.outputs.model }}
-            --max-turns 60
+            --max-turns 100
             --permission-mode default
             --disallowedTools "Agent,Task"
             --allowedTools "Skill,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(cat:*),Bash(grep:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(ls:*)"
