@@ -119,7 +119,7 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
   ```sh
   gh api repos/adamTrz/agentflows/milestones --jq '.[] | select(.open_issues == 0 and .closed_issues > 0) | .title'
   ```
-- **Briefs**: every delegate and thread brief says: "Only Adam's own words approve a decision. Running a check isn't approval. Never write Confirmed. Write Agreed only with his exact quoted words, their date and where he wrote them (see DECISIONS.md)."
+- **Briefs**: every delegate and thread brief says: "Only Adam's own words approve a decision. Running a check isn't approval. Never write Confirmed. Write Agreed only with his exact quoted words, their date and where he wrote them, in reply to a question that named that decision (see DECISIONS.md)."
 
 ## Merging
 
