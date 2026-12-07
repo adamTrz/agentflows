@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.1](https://github.com/adamTrz/agentflows/compare/v0.3.0...v0.3.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **agent-review:** keep secrets and write access out of the reviewer's reach ([#138](https://github.com/adamTrz/agentflows/issues/138)) ([75094fa](https://github.com/adamTrz/agentflows/commit/75094fa36526160dce250f9ad27c59decf716926))
+* **agent-review:** read only this repo's closing issues, and no "null" for an empty body ([0393444](https://github.com/adamTrz/agentflows/commit/0393444ca557a85cfc3cd663d68eca53c8ffabbf))
+* **agent-review:** read only this repo's closing issues, and no null for an empty body ([#151](https://github.com/adamTrz/agentflows/issues/151)) ([0393444](https://github.com/adamTrz/agentflows/commit/0393444ca557a85cfc3cd663d68eca53c8ffabbf))
+* **agent-review:** stop discarding finished reviews at the turn cap ([#147](https://github.com/adamTrz/agentflows/issues/147)) ([6b47b0e](https://github.com/adamTrz/agentflows/commit/6b47b0ef8d2150a434f4d8f4fdf12ea956527fa0))
+* **release:** stage releases with npm stage publish for Adam to approve ([#148](https://github.com/adamTrz/agentflows/issues/148)) ([dd4f6e3](https://github.com/adamTrz/agentflows/commit/dd4f6e34e2c7f98f3faa8ed110d31a8b75c39d0b))
+
 ## [0.3.0](https://github.com/adamTrz/agentflows/compare/v0.2.1...v0.3.0) (2026-12-07)
 
 
