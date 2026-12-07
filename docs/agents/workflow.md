@@ -109,7 +109,7 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
     ```sh
     gh api repos/adamTrz/agentflows/issues/<n>/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | test("^Agent review round \\S+ failed"))) | .id' | wc -l
     ```
-  - `It happened before too` (a run that didn't finish, twice): the workflow already retried once, so the orchestrator runs a [local review](#local-review), or pings Adam.
+  - `It happened before too` (a run that didn't finish, twice): the workflow's own retry counts as the re-request, so the orchestrator runs a [local review](#local-review), and pings Adam only if none can run.
   - `That was the last round` or `Agent review stopped` (the round cap): once the author has answered the threads, the orchestrator arranges a [local review](#local-review) of the commits since the last round.
   - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
   - None of these, and the PR is [held at a one-way door](#one-way-doors): it waits on Adam to merge. Leave it.
@@ -234,12 +234,12 @@ Adam samples about 1 in 10 two-way merges; the rate is his call. After merging a
 
 ### Local review
 
-A local review stands in for a CI round in three cases: the 3 rounds are used up, the PR edits `agent-review.yml`, or a CI run failed and the orchestrator chose it over a re-request. Every other line that mentions a local review links here. A different agent (not the author) runs it. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the SHA it reviewed. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](#author-agent):
+A local review stands in for a CI round in three cases: the 3 rounds are used up, the PR edits `agent-review.yml`, or a CI run failed and the orchestrator chose it over a re-request. Every other line that mentions a local review links here. A different agent (not the author) runs it. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the head it reviewed, not to the fixed point. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](#author-agent):
 
 ```sh
 gh api repos/adamTrz/agentflows/pulls/<n>/reviews --input review.json
-# review.json: {"commit_id": "<reviewed sha>", "event": "COMMENT",
-#   "body": "Local review of <reviewed sha> by <thread>: <summary, or no findings>",
+# review.json: {"commit_id": "<head sha it reviewed>", "event": "COMMENT",
+#   "body": "Local review of <head sha it reviewed> by <thread>: <summary, or no findings>",
 #   "comments": [{"path": "docs/x.md", "line": 12, "body": "<finding>"}]}
 ```
 
