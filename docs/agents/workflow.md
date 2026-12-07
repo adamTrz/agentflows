@@ -127,7 +127,7 @@ This is the one merge gate. Other docs and agent memory point here rather than r
 
 Who may merge, and which PRs:
 
-- Nobody but Adam merges the release-please PR: merging it publishes to npm, which can't be undone.
+- Nobody but Adam merges the release-please PR: merging it tags the release and stages it on npm for Adam to approve, and a published version can't be undone.
 - Adam merges a PR that opens a [one-way door](#one-way-doors). The routing check there must print `two-way` on the head being merged.
 - The orchestrator merges every other agent PR. The PR's author never merges its own PR. If the agent that opened the PR is also the only orchestrator, nobody may merge it: leave it for Adam.
 - An agent opened the PR. Every PR here is opened as `adamTrz`, so the PR author can't tell; either signal counts:

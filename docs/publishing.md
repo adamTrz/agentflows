@@ -43,8 +43,8 @@ The emit keeps the `src/` level because the server imports `web/src/outputs.ts`.
 - **App**: semver. 0.x for now; v2 shipped as 0.2.x, with the runner working without T3.
 - **Flow format**: `"format": "agentflows/v1"` versions the file schema, independent of the app. A breaking schema change gets `v2` and a loader migration; old formats keep loading. Rename the prefix then (see 5), keeping the old one as an alias.
 - **Per-flow `version`**: the author's counter for one flow, unrelated to both.
-- **Changelog and automation**: release-please. Conventional commits produce a release PR with `CHANGELOG.md` and the version bump; merging tags and creates the GitHub Release; a job on that tag runs typecheck, tests, `build:web`, then `npm publish`. Changesets fits multi-package repos; this is one package.
-- **Provenance**: use npm trusted publishing from GitHub Actions (`id-token: write`, npm CLI 11.5.1+, GitHub-hosted runner, public repo). No stored token; provenance is automatic ([trusted publishers](https://docs.npmjs.com/trusted-publishers), [provenance](https://docs.npmjs.com/generating-provenance-statements)).
+- **Changelog and automation**: release-please. Conventional commits produce a release PR with `CHANGELOG.md` and the version bump; merging tags and creates the GitHub Release; a job on that tag runs typecheck, tests, `build:web`, then `npm stage publish`, and Adam approves the staged version (section 6, step 5). Changesets fits multi-package repos; this is one package.
+- **Provenance**: use npm trusted publishing from GitHub Actions (`id-token: write`, GitHub-hosted runner, public repo); staging needs npm CLI 11.15.0+ ([staged publishing](https://docs.npmjs.com/staged-publishing)), which the current Node 26.x bundles (26.14.0 ships 11.21.3; 26.0.0 shipped 11.12.1, too old), and the publish job checks it. No stored token; provenance is automatic ([trusted publishers](https://docs.npmjs.com/trusted-publishers), [provenance](https://docs.npmjs.com/generating-provenance-statements)).
 
 ## 4. Setup wizard: `<name> init`
 
@@ -78,9 +78,25 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 1. Done: split root (section 0), compile step, `files`/`bin`, rename. `init` waits for the per-project config plan.
 2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
 3. Done (2026-12-03): `agentflows-studio@0.1.0` published by hand from `e4edd6d`, tagged `v0.1.0`. The trusted publisher needs the package to exist first (`npm help trust`).
-4. Done (2026-12-03): trusted publisher added (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`), and GitHub Actions may create pull requests. Run `npm trust` from an interactive terminal: with its output captured, npm cannot show the 2FA sign-in and fails with EOTP.
-5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the release PR to publish from CI. Who may merge which PR is in [agents/workflow.md](agents/workflow.md#merging). Commit and PR title rules are in [agents/workflow.md](agents/workflow.md) step 5.
+4. Done (2026-12-03): trusted publisher added (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`), and GitHub Actions may create pull requests. Run `npm trust` from an interactive terminal: with its output captured, npm cannot show the 2FA sign-in and fails with EOTP. Since #107 the publisher should allow only `npm stage publish`: don't re-run this command with `--allow-publish` (see step 5).
+5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the release PR to release from CI. Who may merge which PR is in [agents/workflow.md](agents/workflow.md#merging). Commit and PR title rules are in [agents/workflow.md](agents/workflow.md) step 5.
+   **Approve the release.** The trusted publisher allows only `npm stage publish`, so CI stages the version and nothing goes public until Adam approves it with 2FA. Leave "Allow npm publish" unticked on the trusted publisher, as npm advises. After merging the release PR:
+
+   1. Open the Release run's summary. It shows the stage id, or, if it can't read one, the Staged Packages link and npm's staged lines.
+   2. Approve the staged version, either on npmjs.com (account settings → **Staged Packages**, https://www.npmjs.com/settings/adamtrz/staged-packages, then **Approve**) or from a terminal with `npm stage approve <stage-id>`. Either one asks for 2FA. The CLI needs npm 11.15.0+ and a login (`npm login`); OIDC tokens can't approve.
+   3. Check it is live: `npm view agentflows-studio version`.
+
+   To drop a bad staged version instead, use **Reject** or `npm stage reject <stage-id>`.
 6. Smoke test on a clean machine: `npx agentflows-studio serve` and a sim run.
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
 
-If the publish job fails after release-please has tagged (red verify, npm outage), running the workflow again gives `release_created=false` and publishes nothing. Use "Re-run failed jobs" on the original run instead.
+If the publish job fails after release-please has tagged (red verify, npm outage), running the workflow again gives `release_created=false` and publishes nothing. Use "Re-run failed jobs" on the original run instead. That runs the workflow file as it was at the release commit, so it can't pick up a fix to `release.yml` merged since. When the failure is in `release.yml` itself, no re-run helps: Adam stages the tagged version by hand from the tag and approves it as in step 5 (this release gets no provenance attestation):
+
+```sh
+git fetch --tags && git worktree add /tmp/af-release v<version> && cd /tmp/af-release
+npm ci && npm run verify
+npx -y npm@latest login                # if not logged in
+npx -y npm@latest stage publish        # prints "(staged with id <stage-id>)"
+npx -y npm@latest stage approve <stage-id>
+cd - && git worktree remove /tmp/af-release
+```
