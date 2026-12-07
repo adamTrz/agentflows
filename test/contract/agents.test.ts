@@ -136,7 +136,10 @@ for (const { id, model } of CELLS) {
     const transcript = readLines(join(runDir, "steps", "a.jsonl"));
     assert.ok(transcript.some((l) => l.kind === "session" && l.sessionId === step.threadId), "the transcript names the session");
     assert.ok(transcript.some((l) => l.kind === "model" && l.requested === model), "the transcript names the model asked for");
-    assert.ok(transcript.some((l) => l.kind === "mode"), "the transcript names the agent's own mode");
+    const mode = transcript.find((l) => l.kind === "mode");
+    assert.equal(mode?.runtimeMode, "full-access", "the transcript names the agent's own mode");
+    // #114: a runtime mode is applied only when the agent has a setting for it; Claude and Copilot have none for full-access, so they keep their default.
+    assert.deepEqual(mode?.set, config[id].modes?.["full-access"]);
     assert.ok(transcript.some((l) => l.kind === "submitted" && !l.misfit), "an accepted submit_output is in the transcript");
     assert.deepEqual(liveGroups(runDir), [], "agent processes left after the run");
   });
