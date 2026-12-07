@@ -289,3 +289,29 @@ test("the reviewer can't start sub-agents, whose rounds hung until the step time
   assert.ok(denied, "--disallowedTools not found in agent-review.yml");
   assert.deepEqual(denied[1].split(",").sort(), ["Agent", "Task"]);
 });
+
+test("spec_issues lists the issues a PR body closes or refers to, first mention first, digits only", () => {
+  const { dir } = repo();
+  const body = "Fixes #12 and closes #3.\nRefs #12, see also issue #99 and refs: #7\nCloses #8; `rm -rf /` #9\nprefixes#4 don't count";
+  const listed = spawnSync("bash", ["-c", `${envBlock("SCOPE_LIB")}\nspec_issues`], { cwd: dir, input: body, encoding: "utf8" });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(listed.stdout.trim().split("\n"), ["12", "3", "7", "8"]);
+});
+
+test("spec_issues prints nothing and succeeds for a body that links no issue", () => {
+  const { dir } = repo();
+  const listed = spawnSync("bash", ["-c", `set -euo pipefail\n${envBlock("SCOPE_LIB")}\nspec_issues`], { cwd: dir, input: "No issue here.", encoding: "utf8" });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(listed.stdout, "");
+});
+
+test("the prompt's hard turn cap matches --max-turns, which sits well above the turns a round aims for (#122)", () => {
+  const maxTurns = workflow.match(/--max-turns (\d+)/);
+  assert.ok(maxTurns, "--max-turns not found in agent-review.yml");
+  const cap = workflow.match(/The hard cap is (\d+) turns/);
+  assert.ok(cap, "the prompt doesn't state the hard cap");
+  assert.equal(cap[1], maxTurns[1]);
+  const stop = workflow.match(/By turn (\d+), stop investigating/);
+  assert.ok(stop, "the prompt doesn't say when to stop investigating");
+  assert.ok(Number(maxTurns[1]) >= 2 * Number(stop[1]), "a round that overruns its stop turn must still fit under --max-turns");
+});
