@@ -169,3 +169,13 @@ test("blocking findings set agent-changes-requested, or ready-for-human on the l
   assert.equal(outcome(1, 1), "agent-changes-requested");
   assert.equal(outcome(2, 3), "ready-for-human");
 });
+
+test("the reviewer can't start sub-agents, whose rounds hung until the step timeout (#122)", () => {
+  const args = workflow.match(/--allowedTools "([^"]*)"/);
+  assert.ok(args, "--allowedTools not found in agent-review.yml");
+  const allowed = args[1].split(",");
+  assert.ok(!allowed.includes("Agent") && !allowed.includes("Task"), `allowed: ${args[1]}`);
+  const denied = workflow.match(/--disallowedTools "([^"]*)"/);
+  assert.ok(denied, "--disallowedTools not found in agent-review.yml");
+  assert.deepEqual(denied[1].split(",").sort(), ["Agent", "Task"]);
+});
