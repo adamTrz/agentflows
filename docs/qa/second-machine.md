@@ -1,5 +1,7 @@
 # Manual QA: a second, clean machine
 
+**Run it with the wizard:** [`scripts/qa-second-machine.sh`](../../scripts/qa-second-machine.sh). It walks the setup checklist, runs each scenario's commands and keeps their output, asks you only what a person has to judge, and writes the results table and a gaps list to `~/af-qa/qa-wizard/`. Pick a setup (common, Claude, GHE or Bitbucket), skip any scenario, and quit and re-run to resume. `scripts/qa-second-machine.sh --help` lists the options. This page stays the reference for what each scenario checks.
+
 A manual test plan for `agentflows-studio` 0.3.1 (command `agentflows`) on a machine that has never had Flows on it. It covers three setups:
 
 - **A.** GitHub Enterprise (GHE), with GitHub Copilot as the agent.
@@ -11,7 +13,7 @@ What is and isn't built, as of 2026-12-07:
 - **GitHub Enterprise** support is agreed but not built. `init` only infers a tracker for `github.com` and Azure DevOps (`src/init.ts`, `trackerOf`). Flows reach GitHub through `gh` in command steps and prompts, so GHE works only where `gh` picks the right host by itself. The A scenarios check where that holds and where it breaks.
 - **Bitbucket** isn't supported. The C scenarios check what works anyway: the local diff review, the simulator, and agent steps that use the agent's own tools. They also check that the failures are clear, not silent. Record each gap in [Gaps](#4-gaps-to-turn-into-tickets).
 - **MCP servers:** agents use whatever MCP servers the user set up for them, such as Atlassian or Figma. Flows don't configure them. Scenario B6 checks this.
-- **PR #150** (open) makes agent steps with no `runtimeMode` ask before they act (`approval-required`), except implement-chain's Build. 0.3.1 is the "before" state: steps run `full-access` unless `config.json` says otherwise. The scenarios marked **[#150]** are run twice; see [Before and after #150](#before-and-after-150).
+- **PR #150** (merged into main, not yet released) makes agent steps with no `runtimeMode` ask before they act (`approval-required`), except implement-chain's Build. 0.3.1 is the "before" state: steps run `full-access` unless `config.json` says otherwise. The "after" state is main, or the first release after 0.3.1 once it's out. The scenarios marked **[#150]** are run twice; see [Before and after #150](#before-and-after-150).
 
 **Write limits.** Flows may write only to `adamTrz/agentflows-playground` on github.com. For GHE and Bitbucket, make your own throwaway repos (one on the GHE instance, one in a Bitbucket workspace) and point every scenario at those. The shipped flows are read-only on the host: none of them commits, pushes, comments or opens a PR. Even so, use only throwaway repos.
 
@@ -68,13 +70,13 @@ Do these once, and tick each one off.
 ### Before and after #150
 
 - **Before** is 0.3.1 as installed. Agent steps without a `runtimeMode` run `full-access`, unless `$AGENTFLOWS_HOME/config.json` sets one.
-- **After**: run #150 from a checkout, with the same data folder, so earlier runs stay visible:
+- **After**: #150 has merged, so run main from a checkout, with the same data folder, so earlier runs stay visible:
   ```sh
   git clone https://github.com/adamTrz/agentflows.git ~/qa/agentflows && cd ~/qa/agentflows
-  gh pr checkout 150 && npm ci && npm run build:web
-  alias af150="node $HOME/qa/agentflows/src/cli.ts"   # use af150 in place of agentflows
+  git checkout main && npm ci && npm run build:web
+  alias afmain="node $HOME/qa/agentflows/src/cli.ts"   # use afmain in place of agentflows
   ```
-  Stop the 0.3.1 `serve` and start `af150 serve` in its place. If #150 has merged and been released by then, `npm i -g agentflows-studio@latest` does the same thing; record the version.
+  Stop the 0.3.1 `serve` and start `afmain serve` in its place. Record the commit (`git rev-parse --short HEAD`). Once a release after 0.3.1 is out, install it instead (`npm i -g agentflows-studio@latest`) and record the version. The wizard does either for you.
 - Before running "after", check that `$AGENTFLOWS_HOME/config.json` has no `runtimeMode`. If it has one, that value wins over the new default.
 - **Expected after #150:** each agent step stops at questions named `<step>/permission-<n>`, shown on the step's node with Approve and Deny. `agentflows answer <run> <step>/permission-<n> approve` from the CLI works too. While a question is open, the agent's 45-minute timeout is paused. The Start dialog lists "Agent steps run in", with each step's mode and where the mode comes from.
 
@@ -414,27 +416,27 @@ Use the Bitbucket clone. Use `--agent claude` unless noted.
 
 Fill in one row per run. Status: **pass**, **fail**, **gap** (works as designed, but a missing feature), **blocked** (couldn't run it), or **skip**. Runs of a **[#150]** scenario get two rows.
 
-| # | Scenario | Agent | Version (0.3.1 / #150) | Status | Run id | Notes and gap ref |
+| # | Scenario | Agent | Version (0.3.1 / main) | Status | Run id | Notes and gap ref |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0.1 | npx serve and sim | — | 0.3.1 | | | |
 | 0.2 | agents and check | — | 0.3.1 | | | |
 | 0.3 | live-smoke | — | 0.3.1 | | | |
 | 0.4 | init on playground | — | 0.3.1 | | | |
 | B1 | local review | claude | 0.3.1 | | | |
-| B1 | local review | claude | #150 | | | |
+| B1 | local review | claude | main | | | |
 | B2 | PR review, playground | claude | 0.3.1 | | | |
 | B3 | substitution | claude | 0.3.1 | | | |
 | B4 | implement chain | claude | 0.3.1 | | | |
-| B4 | implement chain | claude | #150 | | | |
+| B4 | implement chain | claude | main | | | |
 | B5 | crash and resume | claude | 0.3.1 | | | |
 | B6 | own MCP server | claude | 0.3.1 | | | |
-| B6 | own MCP server | claude | #150 | | | |
+| B6 | own MCP server | claude | main | | | |
 | B6 | own MCP server | copilot | 0.3.1 | | | |
-| B7 | unattended, approval-required | claude | #150 | | | |
+| B7 | unattended, approval-required | claude | main | | | |
 | A1 | Copilot on GHE | copilot | 0.3.1 | | | |
 | A2 | init on GHE | — | 0.3.1 | | | |
 | A3 | local review | copilot | 0.3.1 | | | |
-| A3 | local review | copilot | #150 | | | |
+| A3 | local review | copilot | main | | | |
 | A4 | GHE PR review | copilot | 0.3.1 | | | |
 | A5 | GHE issue as ticket | copilot | 0.3.1 | | | |
 | A6 | morning digest | copilot | 0.3.1 | | | |
@@ -443,7 +445,7 @@ Fill in one row per run. Status: **pass**, **fail**, **gap** (works as designed,
 | C2 | init on Bitbucket | — | 0.3.1 | | | |
 | C3 | Bitbucket PR fails clearly | claude | 0.3.1 | | | |
 | C4 | Bitbucket PR via MCP | claude | 0.3.1 | | | |
-| C4 | Bitbucket PR via MCP | claude | #150 | | | |
+| C4 | Bitbucket PR via MCP | claude | main | | | |
 | C5 | Jira key as ticket | claude | 0.3.1 | | | |
 | C6 | morning digest | claude | 0.3.1 | | | |
 
