@@ -62,15 +62,23 @@ async function simulate(shot: Shot): Promise<string> {
 }
 
 // Minimal DevTools protocol client over Node's built-in WebSocket.
-async function chrome(): Promise<{ send: (method: string, params?: object) => Promise<any>; proc: ChildProcess }> {
+// onSpawn gets Chrome's process before the handshake, so the caller can kill it if that fails.
+async function chrome(onSpawn: (p: ChildProcess) => void): Promise<{ send: (method: string, params?: object) => Promise<any> }> {
   const proc = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--hide-scrollbars", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const wsUrl = await new Promise<string>((resolve) => {
+  onSpawn(proc);
+  const wsUrl = await new Promise<string>((resolve, reject) => {
+    proc.on("error", reject); // a missing binary rejects instead of crashing past the finally
+    const timer = setTimeout(() => reject(new Error(`no DevTools port from ${CHROME}`)), 15000);
     let err = "";
-    proc.stderr!.on("data", (d) => (err += d, /ws:\/\/\S+/.test(err) && resolve(/ws:\/\/\S+/.exec(err)![0])));
+    proc.stderr!.on("data", (d) => {
+      err += d;
+      const url = /ws:\/\/\S+/.exec(err)?.[0];
+      if (url) (clearTimeout(timer), resolve(url));
+    });
   });
   const targets = await (await fetch(`http://${new URL(wsUrl).host}/json/list`)).json();
   const ws = new WebSocket(targets.find((t: any) => t.type === "page").webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
+  await new Promise((resolve, reject) => (ws.addEventListener("open", resolve), ws.addEventListener("error", () => reject(new Error("DevTools WebSocket failed")))));
   let id = 0;
   const pending = new Map<number, (v: any) => void>();
   ws.addEventListener("message", (e) => {
@@ -78,7 +86,7 @@ async function chrome(): Promise<{ send: (method: string, params?: object) => Pr
     if (msg.id && pending.has(msg.id)) (pending.get(msg.id)!(msg.error ? Promise.reject(new Error(msg.error.message)) : msg.result), pending.delete(msg.id));
   });
   const send = (method: string, params = {}) => new Promise<any>((r) => (pending.set(++id, r), ws.send(JSON.stringify({ id, method, params }))));
-  return { send, proc };
+  return { send };
 }
 
 // Canvas only: no top bar, inspector or zoom controls, and every node at zoom 1.
@@ -149,8 +157,7 @@ try {
   const runs: [Shot, string][] = [];
   for (const shot of SHOTS) runs.push([shot, await simulate(shot)]);
   server = cli(["serve", "--port", String(PORT)]);
-  const { send, proc } = await chrome();
-  browser = proc;
+  const { send } = await chrome((p) => (browser = p));
   await sleep(1500);
   await send("Page.enable");
   for (const [shot, runId] of runs)
