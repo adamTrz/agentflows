@@ -27,7 +27,9 @@ export type ModeSetting = { option: string; value: string };
  * `model` is the step's resolved model: set through the command flag `modelArg` when the agent has one, else through the
  * session's model option. `options` are the flow's model options, mapped by meaning onto the session's. `substitution`
  * says which flow model this one stands in for. `modes` names, per runtime mode, the agent's own setting that goes with
- * it; only `approval-required` needs one, since the runner approves requests itself in the other modes.
+ * it, set at session start; only `approval-required` fails closed without one, any other mode with none keeps the agent's
+ * default. In those the runner approves requests itself, so an agent that asks (Claude, Copilot) needs none, while a
+ * sandboxed agent runs sandboxed anyway without a setting that lifts it (#114).
  */
 export type AcpAgent = {
   id: string;
@@ -98,11 +100,12 @@ const MISFIT = Symbol("model misfit");
 export const isModelMisfit = (e: unknown) => !!e && typeof e === "object" && MISFIT in e;
 
 /**
- * Sets the step's model, the flow's options mapped by meaning and, for approval-required, the agent's asking mode, then
+ * Sets the step's model, the flow's options mapped by meaning and the agent's mode for the runtime mode, then
  * journals what the agent reports: one "model" line per session, a step on the agent's default model included.
  * A missing model option fails the step, except on a resumed session, which keeps the model its first process set.
  * An option the session lacks, or one it refuses, is dropped and listed on that line.
- * approval-required fails closed: with no asking mode configured, or none the session offers, the step fails before its first prompt.
+ * The agent's mode fails closed: one configured that the session does not offer or confirm fails the step before its first prompt,
+ * and so does approval-required with none configured. Any other runtime mode with none keeps the agent's default.
  */
 async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runtimeMode: string; onUpdate: (u: { kind: string } & Record<string, unknown>) => void }, sessionId: string, configOptions: unknown) {
   let options = optionsOf(configOptions);
@@ -151,23 +154,24 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runt
     ...(dropped.length ? { dropped } : {}),
   };
   o.onUpdate(line);
-  const asking = agent.modes?.[o.runtimeMode];
-  if (o.runtimeMode === "approval-required") {
-    if (!asking) throw new Error(`${agent.id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced; the step did not start`);
-    const option = options.find((c) => c.id === asking.option);
-    if (!option || !valuesOf(option).includes(asking.value))
-      throw new Error(`${agent.id} does not offer ${asking.option}=${asking.value}${o.earlier ? " on the resumed session" : ""}, so approval-required cannot be enforced; the step did not start`);
-    // Fails closed unless the agent reports the asking value back: one that ignores the request would still decide itself.
-    const after = await setOption(rpc, sessionId, option, asking.value);
-    const now = after?.find((c) => c.id === asking.option)?.currentValue;
-    if (now !== asking.value)
+  const wanted = agent.modes?.[o.runtimeMode];
+  if (!wanted && o.runtimeMode === "approval-required")
+    throw new Error(`${agent.id} has no asking mode in agents.json (modes["approval-required"]), so approval-required cannot be enforced; the step did not start`);
+  if (wanted) {
+    const option = options.find((c) => c.id === wanted.option);
+    if (!option || !valuesOf(option).includes(wanted.value))
+      throw new Error(`${agent.id} does not offer ${wanted.option}=${wanted.value}${o.earlier ? " on the resumed session" : ""}, so ${o.runtimeMode} cannot be enforced; the step did not start`);
+    // Fails closed unless the agent reports the value back: one that ignores the request would keep its own default (#114).
+    const after = await setOption(rpc, sessionId, option, wanted.value);
+    const now = after?.find((c) => c.id === wanted.option)?.currentValue;
+    if (now !== wanted.value)
       throw new Error(
-        `${agent.id} did not confirm ${asking.option}=${asking.value} (it reports ${after ? `${asking.option}=${now ?? "nothing"}` : "no options"}), so approval-required cannot be enforced; the step did not start`,
+        `${agent.id} did not confirm ${wanted.option}=${wanted.value} (it reports ${after ? `${wanted.option}=${now ?? "nothing"}` : "no options"}), so ${o.runtimeMode} cannot be enforced; the step did not start`,
       );
     options = after!;
   }
-  const state = Object.fromEntries(options.filter((c) => c.id && (c.category === "mode" || c.category === "permissions" || c.id === asking?.option)).map((c) => [c.id, c.currentValue ?? null]));
-  o.onUpdate({ kind: "mode", agent: agent.id, runtimeMode: o.runtimeMode, ...(asking ? { set: asking } : {}), agentMode: state });
+  const state = Object.fromEntries(options.filter((c) => c.id && (c.category === "mode" || c.category === "permissions" || c.id === wanted?.option)).map((c) => [c.id, c.currentValue ?? null]));
+  o.onUpdate({ kind: "mode", agent: agent.id, runtimeMode: o.runtimeMode, ...(wanted ? { set: wanted } : {}), agentMode: state });
   return options;
 }
 

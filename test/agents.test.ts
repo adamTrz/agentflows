@@ -449,6 +449,47 @@ test("approval-required puts the agent in its asking mode before the first promp
   }
 });
 
+test("every runtime mode applies the agent's mode for it at session start, and fails closed when the agent does not offer or confirm it (#114)", async () => {
+  const FULL = { "full-access": { option: "mode", value: "auto" } };
+  const s = setup([SUBMIT], {}, { modes: FULL });
+  try {
+    const out = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
+    assert.equal(out.code, 0, out.out);
+    const mode = readLines(join(s.runDir, "steps", "a.jsonl")).find((l) => l.kind === "mode");
+    assert.deepEqual([mode.runtimeMode, mode.set, mode.agentMode], ["full-access", FULL["full-access"], { mode: "auto" }]);
+    // The log holds the check before the run and the step; only the step sets the mode, before its prompt.
+    const log = s.lines();
+    assert.equal(log.filter((l) => l.mode === "auto").length, 1, "the check before the run sets no mode");
+    assert.ok(log.findIndex((l) => l.mode === "auto") < log.findIndex((l) => "text" in l), "the mode is set before the prompt");
+    // A runtime mode the agent has no setting for keeps the agent's default, as Claude and Copilot do outside approval-required.
+    const plain = setup([SUBMIT], {}, { modes: FAKE_MODES });
+    try {
+      assert.equal((await cli(["start", "one", "--run-id", "r"], plain.data, plain.dir)).code, 0);
+      assert.deepEqual(plain.lines().filter((l) => "mode" in l), [], "no mode was set");
+      assert.equal(readLines(join(plain.runDir, "steps", "a.jsonl")).find((l) => l.kind === "mode").set, undefined);
+    } finally {
+      rmSync(plain.dir, { recursive: true, force: true });
+    }
+    for (const [more, why] of [
+      [{ modes: false }, /fake does not offer mode=auto, so full-access cannot be enforced; the step did not start/],
+      [{ setConfig: "no-options" }, /fake did not confirm mode=auto \(it reports no options\), so full-access cannot be enforced; the step did not start/],
+    ] as const) {
+      const t = setup([SUBMIT], more, { modes: FULL });
+      try {
+        const failed = await cli(["start", "one", "--run-id", "r"], t.data, t.dir);
+        assert.equal(failed.code, 1);
+        assert.match(failed.out, why);
+        assert.equal(t.lines().filter((l) => "text" in l).length, 0, "no prompt reached the agent");
+        await noneLeft(t.pids());
+      } finally {
+        rmSync(t.dir, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
 test("start runs a flow whose step continues another step's session, on the same agent and session (#26)", async () => {
   const s = setup([SUBMIT], { continues: "load" });
   try {
@@ -611,6 +652,13 @@ test("detection records the models and options an agent offers, and runner readi
     const asking = { ...flow("m2"), nodes: flow("m2").nodes.map((n) => (n.kind === "agent" ? { ...n, runtimeMode: "approval-required" as const } : n)) };
     const noAsk = { fake: { ...fake, modes: { "approval-required": { option: "mode", value: "never" } } } };
     assert.deepEqual(checkRunner(asking, noAsk, detected).errors.map((i) => [i.code, i.path]), [["asking_mode_unoffered", "nodes[0].runtimeMode"]]);
+    // Any other runtime mode with a setting needs that setting offered; one with none keeps the agent's default.
+    // Detection sets no mode, so an unoffered setting is this error, not an agent that cannot run here.
+    const full = { fake: { ...fake, modes: { "full-access": { option: "mode", value: "never" } } } };
+    const fullDetected = await detectAgents(full);
+    assert.equal(fullDetected.fake.problem, undefined);
+    assert.deepEqual(checkRunner(flow("m2"), full, fullDetected).errors.map((i) => [i.code, i.path, i.message]), [["mode_unoffered", "nodes[0]", "fake does not offer mode=never, so full-access cannot be enforced."]]);
+    assert.deepEqual(checkRunner(flow("m2"), full, fullDetected, "auto").errors, []);
     // An agent with no model option takes its model as a command flag (Copilot), so the model is not checked.
     s.agents({ modelArg: "--model" });
     writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ log: s.log, sessions: [SUBMIT] }));
