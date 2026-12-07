@@ -7,8 +7,8 @@ import { agentStepModes } from "../src/model/flow.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 
-// The hash covers the whole generated body, so a changed hash means changed T3 output, which `install` treats as a
-// changed flow. Update test/fixtures/t3-hashes.json only when that is the intent.
+// The hash covers the generated body except config.json's default-mode line, so a changed hash means changed flow
+// behavior on T3, which `install` treats as a changed flow. Update test/fixtures/t3-hashes.json only when that is the intent.
 test("T3 compile output of every shipped flow matches its golden hash", () => {
   const library = loadLibrary(join(root, "flows"));
   const golden: Record<string, string> = JSON.parse(readFileSync(join(root, "test/fixtures/t3-hashes.json"), "utf8"));
