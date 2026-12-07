@@ -49,8 +49,9 @@ jobs:
         # An explicit bash shell sets pipefail, so a failed stage isn't hidden by `tee`.
         shell: bash
         run: |
-          npm stage publish --provenance | tee stage.log
-          id=$(grep -oE 'staged with id [0-9a-f-]{36}' stage.log | awk '{print $4}' || true)
+          # Both streams go to the log, so the id is found whichever stream npm prints it on.
+          npm stage publish --provenance 2>&1 | tee stage.log
+          id=$(grep -oE 'staged with id [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' stage.log | grep -oE '[0-9a-f-]{36}$' | head -n 1 || true)
           version=$(node -p 'require("./package.json").version')
           {
             echo "## agentflows-studio@$version is staged on npm"
@@ -63,7 +64,11 @@ jobs:
               echo "- npmjs.com: https://www.npmjs.com/settings/adamtrz/staged-packages, then **Approve**"
               echo "- CLI: \`npm stage approve $id\`"
             else
-              echo "npm printed no stage id. Find the version under https://www.npmjs.com/settings/adamtrz/staged-packages, or run \`npm stage list agentflows-studio\`."
+              echo "The job couldn't read a stage id from npm's output. Find the version under https://www.npmjs.com/settings/adamtrz/staged-packages, or run \`npm stage list agentflows-studio\`. npm's staged lines:"
+              echo
+              echo '```'
+              grep -iE 'staged|staging' stage.log || echo '(none)'
+              echo '```'
             fi
             echo
             echo "It isn't public until it is approved."

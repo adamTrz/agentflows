@@ -82,7 +82,7 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 5. Done: release-please (`release-please-config.json`, `.release-please-manifest.json`), `.github/workflows/release.yml`, and `ci.yml` running `npm run verify`, a pack and a global install of the tarball on every PR and push to main. **Owner**: merge the release PR to release from CI. Who may merge which PR is in [agents/workflow.md](agents/workflow.md#merging). Commit and PR title rules are in [agents/workflow.md](agents/workflow.md) step 5.
    **Approve the release.** The trusted publisher allows only `npm stage publish`, so CI stages the version and nothing goes public until Adam approves it with 2FA. Leave "Allow npm publish" unticked on the trusted publisher, as npm advises. After merging the release PR:
 
-   1. Open the Release run's summary. It shows the stage id.
+   1. Open the Release run's summary. It shows the stage id, or, if it can't read one, the Staged Packages link and npm's staged lines.
    2. Approve the staged version, either on npmjs.com (account settings → **Staged Packages**, https://www.npmjs.com/settings/adamtrz/staged-packages, then **Approve**) or from a terminal with `npm stage approve <stage-id>`. Either one asks for 2FA. The CLI needs npm 11.15.0+ and a login (`npm login`); OIDC tokens can't approve.
    3. Check it is live: `npm view agentflows-studio version`.
 
@@ -90,4 +90,13 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 6. Smoke test on a clean machine: `npx agentflows-studio serve` and a sim run.
 7. Later, **owner**: create `homebrew-tap` repo; apply to homebrew-core once the thresholds are met.
 
-If the publish job fails after release-please has tagged (red verify, npm outage), running the workflow again gives `release_created=false` and publishes nothing. Use "Re-run failed jobs" on the original run instead. That runs the workflow file as it was at the release commit, so it can't pick up a fix to `release.yml` merged since.
+If the publish job fails after release-please has tagged (red verify, npm outage), running the workflow again gives `release_created=false` and publishes nothing. Use "Re-run failed jobs" on the original run instead. That runs the workflow file as it was at the release commit, so it can't pick up a fix to `release.yml` merged since. When the failure is in `release.yml` itself, no re-run helps: Adam stages the tagged version by hand from the tag and approves it as in step 5 (this release gets no provenance attestation):
+
+```sh
+git fetch --tags && git worktree add /tmp/af-release v<version> && cd /tmp/af-release
+npm ci && npm run verify
+npx -y npm@latest login                # if not logged in
+npx -y npm@latest stage publish        # prints "(staged with id <stage-id>)"
+npx -y npm@latest stage approve <stage-id>
+cd - && git worktree remove /tmp/af-release
+```
