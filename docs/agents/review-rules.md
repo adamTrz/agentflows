@@ -31,7 +31,7 @@ Every finding is blocking, judgement calls included.
 
 ## Incremental rounds
 
-From round 2 on, the workflow marks the round incremental. The skill's fixed point is then the SHA the last round reviewed, so it sees only the commits since then. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges those commits added or changed. The sub-agents see only that diff, so the reviewer applies these rules to their findings before posting.
+From round 2 on, the workflow marks the round incremental. The skill's fixed point is then the SHA the last round reviewed, so it sees only the commits since then. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges those commits added or changed. The reviewer sees only that diff and applies these rules to its findings before posting.
 
 - Post inline comments only on lines in `changed-lines.txt`.
 - Read the existing threads in `.agent-review/threads.json`. When a reply or a fix doesn't hold, raise it again as a new inline comment on that thread's line, even when the line is unchanged, and start the comment with `Re: thread on <path>:<line>`. If the thread has no line any more, put it in the summary.

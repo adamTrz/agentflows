@@ -1,6 +1,6 @@
 # Using agentflows in your own project
 
-#30 to #33 are implemented: #30, #31 and #32 in one PR, `init` (#33) in its own. Decisions D-pp-1 to D-pp-8 are Adam's (confirmed 2026-12-02); D-pp-6 was revised to fit PR #16 and reconfirmed the same day. Builds on `docs/publishing.md` (sections 0 and 4) and PR #16 (`publish-npm`), which splits the package from the user data folder. Tickets: #30, #31, #32, #33; all depend on #16 (#32 through #31). This plan describes the design as it stands on top of #16; once #16 merges, re-check the "Depends on PR #16" notes in #30 to #33, since `src/home.ts` may change in review.
+#30 to #33 are implemented: #30, #31 and #32 in one PR, `init` (#33) in its own. Decisions D-pp-1 to D-pp-8 are Adam's (confirmed 2026-12-02); D-pp-6 was revised to fit PR #16 and reconfirmed the same day. Builds on `docs/publishing.md` (sections 0 and 4) and PR #16 (`publish-npm`), which splits the package from the user data folder. Tickets: #30, #31, #32, #33; all depend on #16 (#32 through #31).
 
 ## 1. Goal
 
@@ -15,7 +15,7 @@ agentflows serve               # opens with my-app selected
 
 Flows run against that repo with no edits to the flows, and teammates who clone the repo get the same project settings and project flows.
 
-## 2. Today (main after #16)
+## 2. Before #30 (main after #16)
 
 - One user data folder: `--root`, then `AGENTFLOWS_HOME`, then `~/.agentflows` (`resolveHome` in `src/home.ts`). It holds `config.json`, `flows/` and `runs/`. Worktrees stay at `~/.agentflows/worktrees` (or `AGENTFLOWS_WORKTREES`) whatever `--root` is.
 - One global choice of project: `config.json` holds `project` (the last pick) and a `defaults[folder]` map (tickets, code link). `readConfig` and `writeConfig` in `src/home.ts` are the only readers and writers; `writeConfig` is a shallow merge.

@@ -1,6 +1,6 @@
 # Flows v2 agent agnostic: testing plan
 
-Status: approved by Adam on 2026-12-02 (decisions 12 to 14), updated after the review on PR #29. Nothing seeded or pushed yet; seeding the playground waits for Adam's OK on section 2.1.
+Status: approved by Adam on 2026-12-02 (decisions 12 to 14), updated after the review on PR #29. The playground is seeded with `scripts/seed-playground.ts`; live results are in `e2e-log.md`.
 
 ## 1. Layers
 

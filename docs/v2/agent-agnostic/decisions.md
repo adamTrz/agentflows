@@ -67,7 +67,7 @@ Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #
 - Question: default timeout for an agent step without one, and how many agent steps run at once?
 - Answer: 45 minutes and 3 agent steps across all runs (built in milestone 1). Editable in the user `config.json`, not a Settings screen, in v2 (`shortcut:` until someone asks for a screen). The clock starts when the step gets its agent slot, not while it is queued (wording aligned with the code on 2026-12-02; the intent, no clock while queued, is unchanged). Correction prompts count against the same clock (as T3 does, `workflowAgent.ts:370`). The clock pauses while a permission question from that step is open (Adam, 2026-12-03).
 - Who: Adam (2026-12-02).
-- Why: the slowest live agent step took 25 minutes under heavy load (`SPEC.md` section 11). Three covers the shipped fan-out of two reviews plus a claim check.
+- Why: the slowest live agent step took 25 minutes under heavy load (section 11 of the v1 `SPEC.md`, `git show e642929:SPEC.md`). Three covers the shipped fan-out of two reviews plus a claim check.
 - Turned down: no default timeout (keep the 30-minute "looks stuck" heuristic, `STUCK_MS` in `src/server/server.ts`); unlimited concurrency.
 
 ## 9. Skill readiness note (spec 9.7)
