@@ -4,7 +4,9 @@
 # Labels: agent-needs-review -> agent-reviewing -> agent-changes-requested (blocking findings)
 #                                                 or agent-reviewed (none; summary-only notes don't block)
 #         ready-for-human when round 3 leaves findings, a request comes after the cap,
-#         auth is missing, or the run fails.
+#         auth is missing, or the run fails. A run whose action dropped a finished review (the last model
+#         call errored after it) gets the review back from the transcript; one with no review to take back
+#         says why in its failure comment and counts no round (#152).
 #         An incomplete review (the reviewer returned before both axes reported) counts no round
 #         and never sets agent-reviewed: it puts agent-needs-review back, or ready-for-human
 #         when it repeats before a round completes.
@@ -52,6 +54,8 @@ env:
   PR: ${{ github.event.pull_request.number }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   MAX_ROUNDS: "3"
+  # The Review step's --max-turns; the recover step reads it too.
+  MAX_TURNS: "100"
   MARKER_AUTHOR: github-actions[bot]
   PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
   APEX_URL: https://api.callstack.ai
@@ -141,6 +145,50 @@ env:
         req.pipe(out);
       }).listen(Number(process.env.PROXY_PORT || 8787), "127.0.0.1");
     });
+  # Shared by the recover step and test/agent-review.test.ts (jq "$RECOVER_JQ" FILE). It reads the action's
+  # transcript (claude-execution-output.json, an array of SDK messages), given --arg max_turns, and prints
+  # {result, from, why, detail}. The action drops structured_output whenever the result says is_error, which
+  # Claude Code sets on a "success" result when the session's last model call came back as an API error (or a
+  # refusal), even after the reviewer has sent its review (#152). It drops it too when num_turns passed
+  # --max-turns, which the CLI doesn't enforce (PR #156). So result is the review the reviewer sent,
+  # from the result message or else from its last StructuredOutput call the CLI accepted, and only when it
+  # matches the full --json-schema; otherwise null. from says which ("result", "transcript" or null). why is
+  # one line for the PR comment, made only of fixed words and sanitised API error fields. detail is an
+  # errored result's text (the API error message), cut short, for the job log only.
+  RECOVER_JQ: |
+    # The --json-schema the Review step passes, checked in full: the finish job reads every field.
+    def count: type == "number" and . >= 0 and . == floor;
+    def review: type == "object" and (.complete | type) == "boolean" and (.findings | count) and (.notes | count)
+      and (.summary | type) == "string" and (.comments | type) == "array"
+      and all(.comments[]; type == "object" and (.path | type) == "string" and (.body | type) == "string"
+        and (.line | type) == "number" and .line >= 1 and .line == (.line | floor));
+    def word: tostring | gsub("[^A-Za-z0-9_.-]"; "") | .[0:40];
+    ($max_turns | tonumber? // null) as $max
+    | (map(select(.type == "result")) | last) as $r
+    # Only a call the CLI checked and accepted: one with a tool_result that isn't an error. A call with no
+    # tool_result at all never went through the schema check.
+    | [.[] | select(.type == "user") | .message.content | arrays | .[] | select(.type == "tool_result" and .is_error != true) | .tool_use_id] as $accepted
+    | ([.[] | select(.type == "assistant") | .message.content | arrays | .[]
+        | select(.type == "tool_use" and .name == "StructuredOutput" and (.id as $id | any($accepted[]; . == $id))) | .input]
+        | map(select(review)) | last) as $call
+    | (if ($r.structured_output | review) then "result" elif $call != null then "transcript" else null end) as $from
+    | {
+        result: (if $from == "result" then $r.structured_output elif $from == "transcript" then $call else null end),
+        from: $from,
+        why: (if $r == null then "the session ended without a result"
+          elif $r.subtype != "success" then "the session ended with `\($r.subtype | word)`"
+          elif $r.is_error != true and $max != null and ($r.num_turns | type) == "number" and $r.num_turns > $max then
+            # The action rejects a clean result whose num_turns passed --max-turns, which the CLI doesn't
+            # enforce (PR #156: 127 turns against 100), before it reads structured_output.
+            "the action rejected the result after \($r.num_turns | word) turns, over its --max-turns of \($max | word)"
+          elif $r.is_error != true then "the session finished without sending its review as structured output"
+          elif $r.stop_reason == "refusal" then "the model refused its last answer"
+          else "the last model call failed with an API error"
+            + ([($r.api_error_status | select(. != null) | "status \(word)"), ($r.api_error_type | select(. != null) | "type `\(word)`"),
+                ($r.api_error_code | select(. != null) | "code `\(word)`")] | if length > 0 then " (\(join(", ")))" else "" end)
+          end),
+        detail: (if $r.is_error == true then $r.result // "" | tostring | gsub("\\s+"; " ") | .[0:300] else "" end)
+      }
   # The reviewer's git (first on its PATH; the allowlist only matches a bare `git`). It refuses --output,
   # which makes git diff/log/show write a file, e.g. $GITHUB_ENV or a step's $GITHUB_OUTPUT. It checks
   # the arguments after the shell has parsed them, so quoting can't hide the option. git rejects
@@ -278,7 +326,10 @@ jobs:
       outcome: ${{ steps.claude.outcome }}
       # Empty when the action returned before running Claude.
       conclusion: ${{ steps.claude.outputs.conclusion }}
-      result: ${{ steps.claude.outputs.structured_output }}
+      # The action's structured_output, or else the review the recover step took back from the transcript.
+      result: ${{ steps.claude.outputs.structured_output || steps.recover.outputs.result }}
+      recovered: ${{ steps.recover.outputs.from }}
+      why: ${{ steps.recover.outputs.why }}
     steps:
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -443,7 +494,7 @@ jobs:
 
             Don't approve, merge, push or edit files.
 
-            Budget: every response that calls tools costs a turn, and a turn takes 5 to 30 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is 100 turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
+            Budget: every response that calls tools costs a turn, and a turn takes 5 to 30 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is ${{ env.MAX_TURNS }} turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
             - Batch: when calls don't depend on each other (reading several files, a few greps), make them all in one response. They run together, which saves time and turns.
             - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
@@ -454,11 +505,40 @@ jobs:
             Return structured output: `complete` is true only when you finished the Standards axis and the Spec axis (or deliberately skipped Spec); otherwise false. `findings` is the number of blocking findings, in `comments` or summary-only. `notes` is the number of summary-only notes. `comments` holds the inline findings (empty when there are none). `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
           claude_args: |
             --model ${{ needs.gate.outputs.model }}
-            --max-turns 100
+            --max-turns ${{ env.MAX_TURNS }}
             --permission-mode default
             --disallowedTools "Agent,Task"
             --allowedTools "Skill,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(cat:*),Bash(grep:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(ls:*)"
             --json-schema '{"type":"object","properties":{"complete":{"type":"boolean"},"findings":{"type":"integer","minimum":0},"notes":{"type":"integer","minimum":0},"comments":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"body":{"type":"string"}},"required":["path","line","body"]}},"summary":{"type":"string"}},"required":["complete","findings","notes","comments","summary"]}'
+
+      - name: Recover a review the action dropped
+        # The action throws away structured_output when the session's last model call failed, even after the
+        # reviewer sent its review (#152: 46 turns, $2.10, nothing posted). Its transcript is still on disk, so
+        # take the review back from it, or say why there is none. RECOVER_JQ in env describes the output.
+        id: recover
+        if: always() && steps.claude.outcome == 'failure' && steps.claude.outputs.structured_output == ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          file=${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}
+          if [ ! -s "$file" ] || ! out=$(jq -c --arg max_turns "$MAX_TURNS" "$RECOVER_JQ" "$file"); then
+            echo "why=the reviewer left no readable transcript (it may have timed out)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          why=$(jq -r '.why' <<<"$out")
+          from=$(jq -r '.from // empty' <<<"$out")
+          echo "Last result: $why. Error text: $(jq -r '.detail' <<<"$out")"
+          {
+            echo "why=$why"
+            echo "from=$from"
+            if [ -n "$from" ]; then echo "result=$(jq -c '.result' <<<"$out")"; fi
+          } >> "$GITHUB_OUTPUT"
+          if [ -n "$from" ]; then
+            echo "::warning::The action dropped the review ($why); recovered it from the $from."
+          else
+            echo "::error::No review to recover: $why."
+          fi
 
   finish:
     # Runs after a failed, timed-out or cancelled review too, so the PR never stays in agent-reviewing.
@@ -478,6 +558,9 @@ jobs:
           OUTCOME: ${{ needs.review.outputs.outcome || needs.review.result }}
           CONCLUSION: ${{ needs.review.outputs.conclusion }}
           RESULT: ${{ needs.review.outputs.result }}
+          # Set when the recover step took the review back from the transcript; WHY says what went wrong.
+          RECOVERED: ${{ needs.review.outputs.recovered }}
+          WHY: ${{ needs.review.outputs.why }}
           ROUND: ${{ needs.gate.outputs.round }}
           LAST_AT: ${{ needs.gate.outputs.last_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -493,13 +576,17 @@ jobs:
           fi
 
           findings=$(jq -r '.findings // empty' <<<"${RESULT:-null}" 2>/dev/null || true)
-          if [ "$OUTCOME" != "success" ] || ! [[ "$findings" =~ ^[0-9]+$ ]]; then
-            case "$OUTCOME" in
-              success) why="the reviewer returned no structured output" ;;
-              skipped) why="the review step didn't run" ;;
-              *) why="the review step ended in ${OUTCOME:-an unknown state}" ;;
-            esac
-            gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: $why. No round counted. Over to Adam. Log: $RUN_URL"
+          # A review the recover step took back counts like one the action returned.
+          if { [ "$OUTCOME" != "success" ] && [ -z "$RECOVERED" ]; } || ! [[ "$findings" =~ ^[0-9]+$ ]]; then
+            if [ -n "$WHY" ]; then why="no review to recover, $WHY"
+            else
+              case "$OUTCOME" in
+                success) why="the reviewer returned no structured output" ;;
+                skipped) why="the review step didn't run" ;;
+                *) why="the review step ended in ${OUTCOME:-an unknown state}" ;;
+              esac
+            fi
+            gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: $why. No round counted. Over to Adam; the author can ask the orchestrator for a re-request or a local review. Log: $RUN_URL"
             set_state ready-for-human
             exit 1
           fi
@@ -518,6 +605,10 @@ jobs:
           summary=$(jq -r '.summary' <<<"$RESULT")
           if [ -n "$unplaced" ]; then
             summary+=$'\n\n### Findings GitHub would not place inline\n'"$unplaced"
+          fi
+          if [ -n "$RECOVERED" ]; then
+            if [ "$RECOVERED" = result ]; then source="the session's result"; else source="the reviewer's last accepted StructuredOutput call"; fi
+            summary+=$'\n\n'"_Recovered from $source, which the review action didn't pass on: ${WHY:-an error after the review was sent}._"
           fi
           if ! jq -e '.complete == true' <<<"$RESULT" >/dev/null; then
             # No round marker, so this run counts no round and never sets agent-reviewed.
