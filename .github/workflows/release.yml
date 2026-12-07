@@ -1,7 +1,8 @@
 name: Release
 
-# release-please keeps a release PR open on main. Merging it tags the release and publishes to npm
-# through trusted publishing (OIDC), so no npm token is stored.
+# release-please keeps a release PR open on main. Merging it tags the release and stages it on npm
+# through trusted publishing (OIDC), so no npm token is stored. The trusted publisher allows only
+# `npm stage publish`: Adam approves the staged version with 2FA (docs/publishing.md, section 6).
 on:
   push:
     branches: [main]
@@ -36,4 +37,34 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm run verify
-      - run: npm publish
+      # `npm stage` needs npm 11.15.0 or later. The npm bundled with Node 26 has it; fail early if not.
+      - name: Check npm can stage
+        run: |
+          v=$(npm --version)
+          node -e 'const [a, b] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && b >= 15) ? 0 : 1)' "$v" \
+            || { echo "::error::npm $v has no 'npm stage'; it needs 11.15.0 or later"; exit 1; }
+      # The summary prints the stage id and where to approve it. adamtrz is the package's only
+      # maintainer; the job can't look the name up, since OIDC tokens can't run `npm whoami`.
+      - name: Stage on npm
+        # An explicit bash shell sets pipefail, so a failed stage isn't hidden by `tee`.
+        shell: bash
+        run: |
+          npm stage publish --provenance | tee stage.log
+          id=$(grep -oE 'staged with id [0-9a-f-]{36}' stage.log | awk '{print $4}' || true)
+          version=$(node -p 'require("./package.json").version')
+          {
+            echo "## agentflows-studio@$version is staged on npm"
+            echo
+            if [ -n "$id" ]; then
+              echo "Stage id: \`$id\`"
+              echo
+              echo "Approve it with 2FA, either way:"
+              echo
+              echo "- npmjs.com: https://www.npmjs.com/settings/adamtrz/staged-packages, then **Approve**"
+              echo "- CLI: \`npm stage approve $id\`"
+            else
+              echo "npm printed no stage id. Find the version under https://www.npmjs.com/settings/adamtrz/staged-packages, or run \`npm stage list agentflows-studio\`."
+            fi
+            echo
+            echo "It isn't public until it is approved."
+          } >> "$GITHUB_STEP_SUMMARY"
