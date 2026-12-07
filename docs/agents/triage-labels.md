@@ -10,7 +10,7 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
 
-On a PR, `ready-for-human` also means the agent review stopped and needs Adam. See [workflow.md](workflow.md#agent-review).
+On a PR, `ready-for-human` also means the agent review stopped and needs Adam, or the PR opens a one-way door that Adam merges. See [workflow.md](workflow.md#agent-review) and [One-way doors](workflow.md#one-way-doors).
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 

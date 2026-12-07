@@ -28,7 +28,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 | `agent-changes-requested` | The round left blocking findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | No blocking findings (notes may remain), or no commits since the last round's findings were answered | The orchestrator (the agent that hands tickets to other agents, tracks their PRs and merges them) checks the threads |
 | `agent-ready-to-merge` | Every thread is answered and resolved | The orchestrator checks and merges, as in [Merging](#merging) |
-| `ready-for-human` | Round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | Tell the orchestrator; it handles it as in [Orchestrator](#orchestrator) |
+| `ready-for-human` | Round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret; or the PR opens a [one-way door](#one-way-doors) | Tell the orchestrator; it handles it as in [Orchestrator](#orchestrator) |
 
 ### Author agent
 
@@ -72,7 +72,7 @@ gh api graphql -F id=<thread id> -f query='mutation($id: ID!) { resolveReviewThr
 The orchestrator owns every open agent PR until it merges, so none sits idle after its author thread ends.
 
 - **Watch**: when an agent opens a PR, the orchestrator calls `watch_pull_request` on it with `until: "merged"`, as well as the author.
-- **On `agent-reviewed`**: run the thread query above. Swap the label to `agent-ready-to-merge` only when every thread is resolved and has a reply after the review comment: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Otherwise send the open threads back to the author. Merging is a separate check: see [Merging](#merging).
+- **On `agent-reviewed`**: run the thread query above, and send any open thread back to the author. Then run the routing check in [One-way doors](#one-way-doors). Only a two-way PR whose every thread is resolved and has a reply after the review comment gets `agent-ready-to-merge`: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Merging is a separate check: see [Merging](#merging).
 - **Sweep**: while any agent PR is open, a `schedule_task` runs every 2 h and lists the idle ones (`schedule_task` is T3 Code's scheduling tool on the orchestrator's host, not repo code). A PR is idle when nothing has updated it for more than 1 h and it is labelled `agent-changes-requested` or `ready-for-human`, has no label, or edits `agent-review.yml` and has no local review of its head yet. The release-please PR is left out:
 
   ```sh
@@ -97,7 +97,7 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
     .[] | select(.milestone == null) | "#\(.number) no milestone: \(.title)"'
   ```
 
-  The PR query lists every open PR, agent or not: run the agent-PR test in [Merging](#merging) on each one, and skip a PR with neither signal. Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
+  The PR query lists every open PR, agent or not: run the agent-PR test in [Merging](#merging) on each one, and skip a PR with neither signal. Also skip a PR [held for Adam at a one-way door](#one-way-doors). Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
 - **`ready-for-human`**: read why from the workflow's last comment, which says one of the phrases below:
 
   ```sh
@@ -109,9 +109,10 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
     ```sh
     gh api repos/adamTrz/agentflows/issues/<n>/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | test("^Agent review round \\S+ failed"))) | .id' | wc -l
     ```
-  - `It happened before too` (a run that didn't finish, twice): the workflow already retried once, so the orchestrator runs a [local review](#local-review), or pings Adam.
+  - `It happened before too` (a run that didn't finish, twice): the workflow's own retry counts as the re-request, so the orchestrator runs a [local review](#local-review), and pings Adam only if none can run.
   - `That was the last round` or `Agent review stopped` (the round cap): once the author has answered the threads, the orchestrator arranges a [local review](#local-review) of the commits since the last round.
   - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
+  - None of these, and the PR is [held at a one-way door](#one-way-doors): it waits on Adam to merge. Leave it.
   - `Kept \`ready-for-human\``: a skipped request kept an earlier outcome. Read the workflow comment before it for the reason.
 - **Milestones**: a milestone is a release step. When every issue in one is closed, the orchestrator tells Adam, and Adam cuts the release by merging the release-please PR. Agents never merge it. This prints the milestones with no open issue left:
 
@@ -127,6 +128,7 @@ This is the one merge gate. Other docs and agent memory point here rather than r
 Who may merge, and which PRs:
 
 - Nobody but Adam merges the release-please PR: merging it publishes to npm, which can't be undone.
+- Adam merges a PR that opens a [one-way door](#one-way-doors). The routing check there must print `two-way` on the head being merged.
 - The orchestrator merges every other agent PR. The PR's author never merges its own PR. If the agent that opened the PR is also the only orchestrator, nobody may merge it: leave it for Adam.
 - An agent opened the PR. Every PR here is opened as `adamTrz`, so the PR author can't tell; either signal counts:
   - a commit carries a `Co-Authored-By:` trailer naming a model: `gh pr view <n> --json commits --jq '[.commits[].messageBody | scan("(?im)^Co-Authored-By: .*(Claude|Copilot|GPT|noreply@anthropic\\.com)")] | length'` prints more than 0;
@@ -177,14 +179,67 @@ fi
 
 Run this in the same shell as the checks, so `$head` is the SHA they checked. `--match-head-commit` refuses the merge if a commit landed after them.
 
+### One-way doors
+
+A one-way door is a change that users, their flow files or open runs build on, so a revert doesn't undo it. Adam merges those. Flows' one-way doors, with the paths that define them:
+
+| Door | Paths |
+|---|---|
+| The flow file format (`agentflows/v1`) | `src/model/flow.ts`, `src/model/validate.ts` |
+| The step-name contract (SPEC 3.3): renaming steps breaks the replay of open T3 runs | `src/runtime/interpreter.ts` |
+| The run-folder layout that resume reads (`start.json`, `log.jsonl`, `run.json`) | `src/model/run.ts`, `src/runner/runner.ts`, `src/runner/host.ts`, `src/runner/agents.ts` (the `start.json` agent fields), `src/server/runner-folders.ts` |
+| `.agentflows/project.json` | `src/home.ts` |
+| The CI workflows | `.github/workflows/` |
+| The npm package name and bin, and CLI flags | none listed: `package.json` and `src/cli.ts` change for other reasons too, so the author names these in Merge Danger |
+
+The listed files write the run folder or define its types. Readers such as `src/server/server.ts`, `agent-runs.ts` and `cleanup.ts` aren't listed: a layout change has to change a writer or a type first. The paths are whole files, so a PR that touches one goes to Adam even when it leaves the format alone; Adam narrows the list if that costs too much. A change elsewhere can still open a door. The author says so in the PR body's Merge Danger section, with `**Door:** one-way` and which door.
+
+The routing check reads the diff and the Door line in Merge Danger:
+
+```sh
+doors='^(src/model/(flow|validate|run)\.ts|src/runtime/interpreter\.ts|src/runner/(runner|host|agents)\.ts|src/server/runner-folders\.ts|src/home\.ts|\.github/workflows/)'
+files=$(gh pr diff <n> --name-only) || files='(diff unreadable)'
+paths=$(printf '%s\n' "$files" | grep -E "$doors|^\(diff unreadable\)$" | paste -sd, - | sed 's/,/, /g')
+door=$(gh pr view <n> --json body --jq .body | awk '/^## /{m = ($0 ~ /^## Merge Danger/)} m' | grep -m1 '\*\*Door:\*\*' | sed -E 's/^\*\*Door:\*\* *//')
+if [ -n "$paths" ] || printf '%s' "$door" | grep -qi 'one-way'; then
+  reason=${paths:-$(printf '%s' "$door" | sed -E 's/^[Oo]ne-way[:,.]? *//')}
+  echo "one-way: $reason"
+elif printf '%s' "$door" | grep -qi 'two-way'; then
+  echo "two-way"
+else
+  echo "no Door line: back to the author"
+fi
+```
+
+The orchestrator runs it on `agent-reviewed`, before the label swap, and again right before `gh pr merge`, since a later commit can open a door:
+
+- `two-way`: carry on as in [Orchestrator](#orchestrator) and [Merging](#merging).
+- `one-way`: in the same shell, so `$reason` is set, hold the PR for Adam and tell him which door. This works at both call sites, whichever label it has:
+
+  ```sh
+  gh pr edit <n> --remove-label agent-reviewed --remove-label agent-ready-to-merge --add-label ready-for-human
+  gh pr comment <n> --body "One-way door: $reason. Over to Adam to merge."
+  ```
+
+  The review and the thread answers still go on as usual; only the merge is Adam's.
+- `no Door line`: the body didn't go through `/pr`. `gh pr edit <n> --remove-label agent-reviewed --remove-label agent-ready-to-merge --add-label agent-changes-requested`, and tell the author to add the Merge Danger section.
+
+A PR is held at a one-way door when its newest `One-way door:` comment is newer than its last commit. This prints `true` for a held PR:
+
+```sh
+gh pr view <n> --json comments,commits --jq '([.comments[] | select(.body | startswith("One-way door:")) | .createdAt] | last) as $d | $d != null and $d > (.commits | last | .committedDate)'
+```
+
+Adam samples about 1 in 10 two-way merges; the rate is his call. After merging a two-way PR whose number ends in 0, the orchestrator labels it `adam-sample` (`gh label create adam-sample --description "Two-way merge sampled for Adam" --force; gh pr edit <n> --add-label adam-sample`) and names it in its next report to Adam. He finds them with `gh pr list --state merged --label adam-sample`.
+
 ### Local review
 
-A local review stands in for a CI round in three cases: the 3 rounds are used up, the PR edits `agent-review.yml`, or a CI run failed and the orchestrator chose it over a re-request. Every other line that mentions a local review links here. A different agent (not the author) runs it. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the SHA it reviewed. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](#author-agent):
+A local review stands in for a CI round in three cases: the 3 rounds are used up, the PR edits `agent-review.yml`, or a CI run failed and the orchestrator chose it over a re-request. Every other line that mentions a local review links here. A different agent (not the author) runs it. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the head it reviewed, not to the fixed point. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](#author-agent):
 
 ```sh
 gh api repos/adamTrz/agentflows/pulls/<n>/reviews --input review.json
-# review.json: {"commit_id": "<reviewed sha>", "event": "COMMENT",
-#   "body": "Local review of <reviewed sha> by <thread>: <summary, or no findings>",
+# review.json: {"commit_id": "<head sha it reviewed>", "event": "COMMENT",
+#   "body": "Local review of <head sha it reviewed> by <thread>: <summary, or no findings>",
 #   "comments": [{"path": "docs/x.md", "line": 12, "body": "<finding>"}]}
 ```
 
