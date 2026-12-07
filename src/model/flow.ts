@@ -131,6 +131,42 @@ export type RuntimeMode = (typeof RUNTIME_MODES)[number];
 /** The modes that approve every permission request; anything else asks a person. */
 export const APPROVING_MODES: readonly RuntimeMode[] = ["full-access", "auto", "auto-accept-edits"];
 export const isRuntimeMode = (v: unknown): v is RuntimeMode => RUNTIME_MODES.includes(v as RuntimeMode);
+/**
+ * The mode of an agent node that sets none, when config.json names no other (#127): agents read PR and ticket text that
+ * anyone can write, so they ask before they act unless the flow or the user opts into more.
+ */
+export const DEFAULT_RUNTIME_MODE: RuntimeMode = "approval-required";
+
+/** The mode each agent step of a flow, subflows included, runs in, and where it comes from; for the Start dialog. */
+export type StepMode = { flowId: string; nodeId: string; name: string; mode: RuntimeMode; from: "node" | "default" | "continued" };
+
+export function agentStepModes(flowId: string, library: Map<string, Flow>, defaultMode: RuntimeMode = DEFAULT_RUNTIME_MODE): StepMode[] {
+  const out: StepMode[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    const flow = library.get(id);
+    if (!flow || seen.has(id)) return;
+    seen.add(id);
+    const own = (n: AgentNode): Pick<StepMode, "mode" | "from"> => (n.runtimeMode ? { mode: n.runtimeMode, from: "node" } : { mode: defaultMode, from: "default" });
+    for (const node of flow.nodes) {
+      if (node.kind === "subflow") visit(node.flow);
+      if (node.kind !== "agent") continue;
+      // A continued thread keeps the session its opener started, mode included; the opener is the first node up the chain
+      // that continues no other node (A <- B <- C runs C in A's mode).
+      let opener: AgentNode = node;
+      for (const visited = new Set([node.id]); opener.continueThreadOf && opener.continueThreadOf !== opener.id; ) {
+        const next = flow.nodes.find((n): n is AgentNode => n.kind === "agent" && n.id === opener.continueThreadOf);
+        if (!next || visited.has(next.id)) break;
+        visited.add(next.id);
+        opener = next;
+      }
+      const mode = opener !== node ? { mode: own(opener).mode, from: "continued" as const } : own(node);
+      out.push({ flowId: id, nodeId: node.id, name: node.name, ...mode });
+    }
+  };
+  visit(flowId);
+  return out;
+}
 
 /** The node a journaled step name belongs to: `review@1.0#2` -> `review`, and T3's invoke launch `implement/start` -> `implement`. */
 export function nodeIdOfStep(stepName: string): string {

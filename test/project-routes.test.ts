@@ -123,6 +123,21 @@ test("saving a built-in flow as personal makes a copy in the data folder that wi
   assert.deepEqual(packageFlows(), before);
 });
 
+// #127: config.json's default mode is in the T3 file but not its hash, so changing it never forks a built-in flow.
+test("install after a config.json runtimeMode change rewrites the mode without raising the version or copying the built-in", async (t) => {
+  const workflowsDir = temp("wf");
+  const { call, home } = await serve(t, { projectFlag: repo(), workflowsDir });
+  const file = join(workflowsDir, "flow-investigate-and-decide.ts");
+  const first = await call<{ version: number; note: string }>("POST", "/api/flows/investigate-and-decide/install");
+  assert.equal(first.status, 200);
+  assert.match(readFileSync(file, "utf8"), /^const DEFAULT_RUNTIME_MODE = "approval-required";$/m);
+  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "full-access" }));
+  const again = await call<{ version: number; note: string }>("POST", "/api/flows/investigate-and-decide/install");
+  assert.deepEqual([again.status, again.data.version, again.data.note], [200, first.data.version, ""]);
+  assert.match(readFileSync(file, "utf8"), /^const DEFAULT_RUNTIME_MODE = "full-access";$/m);
+  assert.equal(existsSync(join(home.flowsDir, "investigate-and-decide.flow.json")), false, "no personal copy");
+});
+
 test("no save writes under the package: not to a project, not with no target, not when install raises a built-in's version", async (t) => {
   const root = repo();
   const workflowsDir = temp("wf");

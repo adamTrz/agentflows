@@ -1,6 +1,7 @@
 // The graph walker the compiler inlines into every generated workflow file, after a header that
-// defines FLOWS (flow id -> flow JSON), ORDER (children before parents) and PREFIX (workflow name
-// prefix). It runs inside T3's workflow loader: only the globals T3, Effect, Schema and Option exist,
+// defines FLOWS (flow id -> flow JSON), ORDER (children before parents), PREFIX (workflow name
+// prefix) and DEFAULT_RUNTIME_MODE (the mode of agent nodes that set none; undefined leaves it to
+// the host). It runs inside T3's workflow loader: only the globals T3, Effect, Schema and Option exist,
 // so it is plain JS and tsconfig excludes it from the type-check.
 // Everything with a side effect goes through a named T3 primitive, so a replay walks the same path.
 // --- inline below ---
@@ -105,7 +106,8 @@ const makeBody = (flow, defs) =>
               const model = node.model ?? flow.model;
               if (model) options.model = model;
               if (node.interactionMode) options.interactionMode = node.interactionMode;
-              if (node.runtimeMode) options.runtimeMode = node.runtimeMode;
+              const runtimeMode = node.runtimeMode ?? DEFAULT_RUNTIME_MODE;
+              if (runtimeMode) options.runtimeMode = runtimeMode;
               if (node.workspace) options.workspace = node.workspace;
               else if (ctx.worktree) options.workspace = { type: "existing_worktree", worktreePath: ctx.worktree };
               options.title = `${flow.name}: ${node.name}`;

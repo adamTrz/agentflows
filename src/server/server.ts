@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
-import { nodeIdOfStep, type Flow, type FlowSource } from "../model/flow.ts";
+import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, checkSkills, commandProblem, limitAgents, loadAgents, resolveOne, skillsHere, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
@@ -522,7 +522,16 @@ export function startServer(opts: ServerOptions) {
           agentsError = (e as Error).message;
           console.error(e);
         }
-        return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, projects: projectSuggestions(), ...settingsOf(active) };
+        // The mode of agent steps that set none (#127), for the Start dialog; a typo in config.json is shown, not thrown.
+        let runtimeMode: RuntimeMode | null = null;
+        let runtimeModeError: string | null = null;
+        try {
+          runtimeMode = runtimeModeOf(opts.home);
+        } catch (e) {
+          runtimeModeError = (e as Error).message;
+        }
+        const runtimeModeSet = runtimeMode !== null && prefs().runtimeMode !== undefined;
+        return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, runtimeMode, runtimeModeSet, runtimeModeError, projects: projectSuggestions(), ...settingsOf(active) };
       },
     ],
     [
@@ -594,7 +603,7 @@ export function startServer(opts: ServerOptions) {
         return { notes: checkSkills(m[1], lib, config, skillsHere(config, opts.userHome ?? homedir(), project), agent ? { agent } : {}, subs) };
       },
     ],
-    ["GET", /^\/api\/flows\/([a-z0-9-]+)\/compiled$/, (m) => compileFlow(m[1], library())],
+    ["GET", /^\/api\/flows\/([a-z0-9-]+)\/compiled$/, (m) => compileFlow(m[1], library(), "t3", runtimeModeOf(opts.home))],
     [
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/install$/,
@@ -829,7 +838,7 @@ export function startServer(opts: ServerOptions) {
 
   async function install(flowId: string, force = false, project = active) {
     const lib = libraryFor(project);
-    let compiled = compileFlow(flowId, lib);
+    let compiled = compileFlow(flowId, lib, "t3", runtimeModeOf(opts.home));
     const target = join(opts.workflowsDir!, compiled.fileName);
     const installed = existsSync(target) ? readFileSync(target, "utf8") : "";
     const replaced = refuseOtherProject(installed, flowId, lib, force, `force the install from the CLI (agentflows install ${flowId} --force)`);
@@ -845,7 +854,7 @@ export function startServer(opts: ServerOptions) {
       const builtIn = lib.sourceOf(flowId) === "built-in";
       flow.version += 1;
       const file = writeFlow(flow, lib.sourceOf(flowId) === "project" ? "project" : "personal", project);
-      compiled = compileFlow(flowId, libraryFor(project));
+      compiled = compileFlow(flowId, libraryFor(project), "t3", runtimeModeOf(opts.home));
       note = [note, "Raised the version because the flow changed; runs of the old version will show as retired.", builtIn ? `Saved your own copy at ${file}, so the built-in ${flowId} no longer applies; delete that file to go back to it.` : ""].filter(Boolean).join(" ");
     }
     mkdirSync(opts.workflowsDir!, { recursive: true });

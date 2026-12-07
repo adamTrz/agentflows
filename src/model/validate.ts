@@ -164,7 +164,8 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
           const other = byId.get(node.continueThreadOf);
           if (!other || other.kind !== "agent")
             add("invalid_thread_source", `${at}.continueThreadOf`, `"${node.continueThreadOf}" is not an agent node.`);
-          else if (node.model || node.interactionMode || node.workspace || node.runtimeMode)
+          // A node that continues itself opens its thread on the first visit, so its own options apply there.
+          else if (node.continueThreadOf !== node.id && (node.model || node.interactionMode || node.workspace || node.runtimeMode))
             add("thread_options_conflict", at, "A node that continues another agent node's conversation keeps that node's model, mode and workspace; remove them.");
         }
         break;

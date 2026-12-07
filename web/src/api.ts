@@ -1,5 +1,5 @@
 import type { InvalidFlow } from "../../src/compiler/compile.ts";
-import type { Flow, FlowSource } from "../../src/model/flow.ts";
+import type { Flow, FlowSource, RuntimeMode } from "../../src/model/flow.ts";
 import type { SaveTarget } from "./layers.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
@@ -26,7 +26,7 @@ export type Usage = {
 };
 export type Tracker = { kind: "none" | "azure" | "github"; url: string };
 export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
-export type Settings = { workflowsDir: string | null; t3: boolean; t3Cli: boolean; t3Detail: string; agents: string[]; agentsError: string | null; project: string | null; projectFile: string | null; projects: string[]; defaults: ProjectDefaults };
+export type Settings = { workflowsDir: string | null; t3: boolean; t3Cli: boolean; t3Detail: string; agents: string[]; agentsError: string | null; /** The mode of agent steps that set none; null when config.json names an unknown one. */ runtimeMode: RuntimeMode | null; /** Whether config.json names that mode, rather than the built-in default. */ runtimeModeSet: boolean; runtimeModeError: string | null; project: string | null; projectFile: string | null; projects: string[]; defaults: ProjectDefaults };
 export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; invalid: InvalidFlow[] };
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {

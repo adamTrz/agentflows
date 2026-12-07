@@ -45,6 +45,7 @@ Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #
 - Who: Adam (2026-12-02). Update 2026-12-03 (Adam): no Settings screen in v2; the default lives in `config.json`, per user. While a permission question is open, the agent timeout pauses (see decision 8).
 - Why: none of the 8 files in `flows/` sets `runtimeMode`; they run on Adam's T3 default (`full-access`) today, and every agent step runs shell (tests, gh, az, git). A stricter default would turn each step into a string of approval questions. A refusal on approval-required would stall the agent with no way to recover.
 - Turned down: (a) `auto-accept-edits` as the default (the first draft's recommendation); guessing approval-required from exit names like review or verify (fragile). (b) refuse every approval-required request.
+- Superseded in part: (a)'s `full-access` starting default is now `approval-required` ([D14](../../../DECISIONS.md#d14-agent-steps-ask-before-they-act-unless-the-flow-or-the-user-opts-into-more-127), #127).
 
 ## 6. Remembering model substitutions (spec 9.4)
 

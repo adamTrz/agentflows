@@ -584,12 +584,10 @@ test("a step waiting on a permission question longer than its timeout does not t
   assert.ok(cancelAt - resumedAt < 2000, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
 });
 
-test("a node with no runtimeMode takes the default from the user config.json; a node's own runtimeMode wins", async () => {
+test("a node with no runtimeMode asks before it acts when config.json sets none (#127); config.json's mode or the node's own wins", async () => {
   const home = openHome(mkdtempSync(join(tmpdir(), "t3f-home-")));
-  assert.equal(runtimeModeOf(home), "full-access", "no config.json is the default");
-  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "approval-required" }));
   const runtimeMode = runtimeModeOf(home);
-  assert.equal(runtimeMode, "approval-required");
+  assert.equal(runtimeMode, "approval-required", "no config.json is approval-required");
   prepareRun(home.runsDir, "r", () => ({ source: "// x\n", hash: "h" }), "w", {}, runtimeMode);
   assert.equal(JSON.parse(readFileSync(join(home.runsDir, "r", "start.json"), "utf8")).runtimeMode, "approval-required", "the run keeps the default it started with");
   const session = { name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] };
@@ -598,9 +596,12 @@ test("a node with no runtimeMode takes the default from the user config.json; a 
     during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "approve"),
   });
   assert.equal(asked.step.status, "completed", String(asked.step.detail));
-  assert.equal(asked.transcript.find((l) => l.kind === "session").runtimeModeFrom, "user config");
+  assert.equal(asked.transcript.find((l) => l.kind === "session").runtimeModeFrom, "default");
   const own = await runOneStep(session, { runtimeMode: "full-access" }, { runtimeMode });
   assert.deepEqual(own.detail.steps.map((s) => s.name), ["a"]);
+  writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "full-access" }));
+  const opted = await runOneStep(session, {}, { runtimeMode: runtimeModeOf(home) });
+  assert.deepEqual(opted.detail.steps.map((s) => s.name), ["a"], "config.json's full-access approves without a question");
   writeFileSync(home.configFile, JSON.stringify({ runtimeMode: "yolo" }));
   assert.throws(() => runtimeModeOf(home), /runtimeMode must be one of full-access, auto, auto-accept-edits, approval-required, not "yolo"/);
 });
@@ -643,7 +644,7 @@ test("approval-required from start.json holds through runRunner after a runner d
       assert.equal(detail.run.status, "completed", `${continues}: ${detail.run.detail}`);
       assert.deepEqual(readLines(log).filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }], "only the new question's answer reached the agent");
       const sessions = readLines(join(runsDir, "r", "steps", "a.jsonl")).filter((l) => l.kind === "session");
-      assert.deepEqual(sessions.map((l) => [l.runtimeMode, l.runtimeModeFrom]), sessions.map(() => ["approval-required", "user config"]));
+      assert.deepEqual(sessions.map((l) => [l.runtimeMode, l.runtimeModeFrom]), sessions.map(() => ["approval-required", "default"]));
       assert.equal(!!sessions.at(-1).resumed, continues === "resume", "resumed or redone as the agent offers");
       for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
       assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");

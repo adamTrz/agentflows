@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "verify-ticket",
   "name": "Verify a ticket",
-  "version": 1,
+  "version": 2,
   "description": "Checks a work item against its PR, in code and on a simulator. Read only.",
   "inputs": [
     {

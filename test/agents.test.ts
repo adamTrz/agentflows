@@ -49,6 +49,8 @@ function setup(sessions: SessionScript[], more: Partial<Scenario> = {}, entry: R
   writeFileSync(join(data, "flows", "one.flow.json"), JSON.stringify(oneStep(project, sessions[0].brief ?? "Do it.")));
   const agents = (e: Record<string, unknown>) => writeFileSync(join(data, "agents.json"), JSON.stringify({ fake: { command: [process.execPath, FAKE, scenario], aliases: ["fakeInstance"], ...e } }));
   agents(entry);
+  // The fake agent has no asking mode, so these runs opt out of the approval-required default (#127); the tests that set a mode write their own.
+  writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
   const runDir = join(data, "runs", "r");
   return { dir, data, log, agents, runDir, lines: () => readLines(log), pids: () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : [])) };
 }
@@ -250,6 +252,8 @@ test("two-axis-review runs with the agent config limited to claude: each agent s
   const scenario = join(dir, "scenario.json");
   writeFileSync(scenario, JSON.stringify({ log, models: ["default", "opus", "haiku"], sessions: flow.sessions } satisfies Scenario));
   writeFileSync(join(data, "agents.json"), JSON.stringify({ claude: { command: [process.execPath, FAKE, scenario] } }));
+  // The fake offers neither default asking mode, so this check opts out of approval-required (#127).
+  writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
   const pids = () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : []));
   const input = Object.entries({ project, ...flow.input }).flatMap(([k, v]) => ["--input", `${k}=${v}`]);
   try {
@@ -586,6 +590,9 @@ test("Ctrl-C during the check before the run closes the agent and starts no run"
   }
 });
 
+/** checkRunner with full-access as the default, for checks about models and agents rather than modes (#127). */
+const checkFull = (...[flow, config, detected, mode, ...rest]: Parameters<typeof checkRunner>) => checkRunner(flow, config, detected, mode ?? "full-access", ...rest);
+
 test("detection records the models and options an agent offers, and runner readiness flags a model it does not offer", async () => {
   const s = setup([SUBMIT]);
   try {
@@ -598,9 +605,9 @@ test("detection records the models and options an agent offers, and runner readi
       options: [{ id: "mode", category: "mode", values: ["auto", "ask"] }, { id: "model", category: "model", values: ["m1", "m2"] }],
     });
     const flow = (model: string) => oneStep(s.dir, "Do it.", { instanceId: "fakeInstance", model });
-    assert.deepEqual(checkRunner(flow("m2"), config, detected), { errors: [], warnings: [] });
+    assert.deepEqual(checkFull(flow("m2"), config, detected), { errors: [], warnings: [] });
     // A model the agent does not offer is a warning that names the substitution to add (decision 6), an error once mapped.
-    assert.deepEqual(checkRunner(flow("m3"), config, detected), {
+    assert.deepEqual(checkFull(flow("m3"), config, detected), {
       errors: [],
       warnings: [
         {
@@ -611,21 +618,21 @@ test("detection records the models and options an agent offers, and runner readi
       ],
     });
     const subs = (to: Record<string, string>) => ({ file: "s.json", map: Object.fromEntries(Object.entries(to).map(([k, v]) => [k, parseTarget(v)])) });
-    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "fake/m2" })), {
+    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "fake/m2" })), {
       errors: [],
       warnings: [{ code: "substituted", path: "nodes[0].model", message: `Runs on fake/m2 instead of "fakeInstance/m3", as s.json maps it.` }],
     });
-    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "fake/m9" })).errors, [
+    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "fake/m9" })).errors, [
       { code: "unknown_model", path: "nodes[0].model", message: `fake does not offer model "m9". It offers: m1, m2. Fix "fakeInstance/m3" in s.json.` },
     ]);
-    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "gone" })).errors.map((i) => i.message), [
+    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, {}, [], subs({ "fakeInstance/m3": "gone" })).errors.map((i) => i.message), [
       `s.json maps "fakeInstance/m3" to gone, but the agent config (fake) has no gone.`,
     ]);
     // --agent and --model resolve as start does: every step on that agent, with that model.
-    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake", model: "m2" }).errors, []);
-    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake" }).errors, []);
-    assert.deepEqual(checkRunner(flow("m3"), config, detected, undefined, { agent: "fake", model: "m9" }).errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0]"]]);
-    assert.throws(() => checkRunner(flow("m2"), config, detected, undefined, { model: "m2" }), /--model needs --agent/);
+    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake", model: "m2" }).errors, []);
+    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake" }).errors, []);
+    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake", model: "m9" }).errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0]"]]);
+    assert.throws(() => checkFull(flow("m2"), config, detected, undefined, { model: "m2" }), /--model needs --agent/);
     // A subflow's steps count, as start resolves them. A step that continues another step's session runs on that step's
     // agent, so only the opener counts; a step that continues its own session opens it on its first visit, so it counts.
     const child: Flow = { ...oneStep(s.dir, "Do it.", { instanceId: "nope", model: "m2" }), id: "child", name: "child" };
@@ -634,42 +641,42 @@ test("detection records the models and options an agent offers, and runner readi
       nodes: [{ id: "sub", kind: "subflow", name: "sub", flow: "child" }, { id: "end", kind: "end", name: "end" }],
       edges: [{ from: "sub", exit: "done", to: "end" }],
     };
-    assert.deepEqual(checkRunner(parent, config, detected, undefined, {}, [child]).warnings.map((i) => [i.code, i.path]), [["needs_substitution", "child: nodes[0].model"]]);
+    assert.deepEqual(checkFull(parent, config, detected, undefined, {}, [child]).warnings.map((i) => [i.code, i.path]), [["needs_substitution", "child: nodes[0].model"]]);
     const continued = flow("m2");
     continued.nodes.splice(1, 0, { id: "b", kind: "agent", name: "b", prompt: "More.", continueThreadOf: "a", exits: [{ id: "done", name: "Done" }] });
     continued.edges = [{ from: "a", exit: "done", to: "b" }, { from: "b", exit: "done", to: "end" }];
-    assert.deepEqual(checkRunner(continued, config, detected), { errors: [], warnings: [] });
+    assert.deepEqual(checkFull(continued, config, detected), { errors: [], warnings: [] });
     const { model: _, ...a } = flow("m2").nodes[0] as AgentNode;
     const loop: Flow = { ...flow("m2"), model: { instanceId: "fakeInstance", model: "m3" }, nodes: [{ ...a, continueThreadOf: "a" }, flow("m2").nodes[1]] };
-    assert.deepEqual(checkRunner(loop, config, detected).warnings.map((i) => [i.code, i.path]), [["needs_substitution", "model"]]);
+    assert.deepEqual(checkFull(loop, config, detected).warnings.map((i) => [i.code, i.path]), [["needs_substitution", "model"]]);
     const other = oneStep(s.dir, "Do it.", { instanceId: "elsewhere", model: "m2" });
-    assert.match(checkRunner(other, config, detected).warnings[0].message, /^No agent in the agent config \(fake\) answers to "elsewhere", so the run needs a substitution: .*"elsewhere\/m2": "fake\/m1"/);
+    assert.match(checkFull(other, config, detected).warnings[0].message, /^No agent in the agent config \(fake\) answers to "elsewhere", so the run needs a substitution: .*"elsewhere\/m2": "fake\/m1"/);
     // With no agent that can run here, there is nothing to map to.
-    assert.deepEqual(checkRunner(other, config, { fake: { problem: "gone" } }).errors.map((i) => i.code), ["agent_unknown"]);
+    assert.deepEqual(checkFull(other, config, { fake: { problem: "gone" } }).errors.map((i) => i.code), ["agent_unknown"]);
     // approval-required, as the per-user default or set on the step, needs the asking mode the agent offers.
-    assert.deepEqual(checkRunner(flow("m2"), config, detected, "approval-required").errors, []);
-    assert.deepEqual(checkRunner(flow("m2"), { fake }, detected, "approval-required").errors.map((i) => [i.code, i.path]), [["no_asking_mode", "nodes[0]"]]);
+    assert.deepEqual(checkFull(flow("m2"), config, detected, "approval-required").errors, []);
+    assert.deepEqual(checkFull(flow("m2"), { fake }, detected, "approval-required").errors.map((i) => [i.code, i.path]), [["no_asking_mode", "nodes[0]"]]);
     const asking = { ...flow("m2"), nodes: flow("m2").nodes.map((n) => (n.kind === "agent" ? { ...n, runtimeMode: "approval-required" as const } : n)) };
     const noAsk = { fake: { ...fake, modes: { "approval-required": { option: "mode", value: "never" } } } };
-    assert.deepEqual(checkRunner(asking, noAsk, detected).errors.map((i) => [i.code, i.path]), [["asking_mode_unoffered", "nodes[0].runtimeMode"]]);
+    assert.deepEqual(checkFull(asking, noAsk, detected).errors.map((i) => [i.code, i.path]), [["asking_mode_unoffered", "nodes[0].runtimeMode"]]);
     // Any other runtime mode with a setting needs that setting offered; one with none keeps the agent's default.
     // Detection sets no mode, so an unoffered setting is this error, not an agent that cannot run here.
     const full = { fake: { ...fake, modes: { "full-access": { option: "mode", value: "never" } } } };
     const fullDetected = await detectAgents(full);
     assert.equal(fullDetected.fake.problem, undefined);
-    assert.deepEqual(checkRunner(flow("m2"), full, fullDetected).errors.map((i) => [i.code, i.path, i.message]), [["mode_unoffered", "nodes[0]", "fake does not offer mode=never, so full-access cannot be enforced."]]);
-    assert.deepEqual(checkRunner(flow("m2"), full, fullDetected, "auto").errors, []);
+    assert.deepEqual(checkFull(flow("m2"), full, fullDetected, "full-access").errors.map((i) => [i.code, i.path, i.message]), [["mode_unoffered", "nodes[0]", "fake does not offer mode=never, so full-access cannot be enforced."]]);
+    assert.deepEqual(checkFull(flow("m2"), full, fullDetected, "auto").errors, []);
     // An agent with no model option takes its model as a command flag (Copilot), so the model is not checked.
     s.agents({ modelArg: "--model" });
     writeFileSync(join(s.dir, "scenario.json"), JSON.stringify({ log: s.log, sessions: [SUBMIT] }));
     const flagged = { fake: { ...fake, modelArg: "--model" } };
     const plain = await detectAgents(flagged);
     assert.equal(plain.fake.models, undefined);
-    assert.deepEqual(checkRunner(flow("anything"), flagged, plain), {
+    assert.deepEqual(checkFull(flow("anything"), flagged, plain), {
       errors: [],
       warnings: [{ code: "model_unlisted", path: "nodes[0].model", message: `fake lists no models over ACP and takes its model through --model, so "anything" was not checked.` }],
     });
-    assert.deepEqual(checkRunner(flow("anything"), { fake }, plain).errors.map((i) => i.code), ["no_model_option"]);
+    assert.deepEqual(checkFull(flow("anything"), { fake }, plain).errors.map((i) => i.code), ["no_model_option"]);
 
     // The same through the CLI, on the flow in the data folder (model m2).
     const ok = await cli(["check", "one", "--runner"], s.data, s.dir);
@@ -775,6 +782,8 @@ test("check --runner prints the skill note for the implement chain's PR draft st
   writeFileSync(scenario, JSON.stringify({ log: join(dir, "log.jsonl"), models: ["default", "claude-opus-5-5", "claude-fable-5-2"], sessions: [] } satisfies Scenario));
   // Both agents are the fake, so no real agent starts.
   writeFileSync(join(data, "agents.json"), JSON.stringify({ claude: { command: [process.execPath, FAKE, scenario] }, copilot: { command: [process.execPath, FAKE, scenario] } }));
+  // The fake offers neither default asking mode, so this check opts out of approval-required (#127).
+  writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
   try {
     const out = await cli(["check", "implement-chain", "--runner"], data, dir);
     assert.equal(out.code, 0, out.out);

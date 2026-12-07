@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "two-axis-review",
   "name": "Two-axis code review",
-  "version": 2,
+  "version": 3,
   "description": "Reviews a change on standards and spec: the PR given in `pr`, read with gh, or else the local diff against `base`. Also runs inside PR review and the implement chain.",
   "inputs": [
     {

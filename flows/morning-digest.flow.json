@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "morning-digest",
   "name": "Morning digest",
-  "version": 1,
+  "version": 2,
   "description": "PRs, board and bugs in one digest, then you pick the day's focus. Read only.",
   "inputs": [
     {

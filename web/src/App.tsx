@@ -10,7 +10,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Flow, FlowNode, FlowSource, NodeKind } from "../../src/model/flow.ts";
+import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
@@ -837,7 +837,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
         </div>
         <EditInspector t3Cli={t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
-      {runDialog && <RunDialog flow={flow} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
+      {runDialog && <RunDialog flow={flow} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
         <div className="toast" role="status" onClick={() => setToast("")}>
           {toast}
@@ -847,7 +847,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   );
 }
 
-function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
+function RunDialog({ flow, library, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; library: Map<string, Flow>; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
   const [pick] = useState(() => (rerunOf ? rerunPick(settings, rerunOf) : { mode: defaultMode(settings), agent: "", model: "" }));
@@ -916,6 +916,7 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
             </Fragment>
           ))}
         </div>
+        {mode !== "sim" && <StepModes flow={flow} library={library} settings={settings} />}
         {error && <div className="error">{error}</div>}
         <div className="dialog-buttons">
           <button className="ghost" onClick={onClose}>
@@ -948,6 +949,28 @@ function RunDialog({ flow, settings, prefill, rerunOf, note, retryOf, onClose, o
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Each agent step's runtime mode for this start (#127), so a step that approves its own requests is never a surprise. */
+function StepModes({ flow, library, settings }: { flow: Flow; library: Map<string, Flow>; settings: Settings | null }) {
+  if (settings?.runtimeModeError) return <div className="error small">{settings.runtimeModeError}</div>;
+  if (!settings?.runtimeMode) return null;
+  const steps = agentStepModes(flow.id, new Map(library).set(flow.id, flow), settings.runtimeMode);
+  if (!steps.length) return null;
+  const from = { node: "set on the step", default: settings.runtimeModeSet ? "default from config.json" : "built-in default", continued: "continues an earlier step's thread" };
+  return (
+    <div className="field">
+      <span className="field-label">Agent steps run in</span>
+      <ul className="step-modes small">
+        {steps.map((s) => (
+          <li key={`${s.flowId}/${s.nodeId}`}>
+            {s.flowId === flow.id ? s.name : `${library.get(s.flowId)?.name ?? s.flowId}: ${s.name}`} <code className={s.mode === "approval-required" ? "" : "warn"}>{s.mode}</code> <span className="muted">({from[s.from]})</span>
+          </li>
+        ))}
+      </ul>
+      <span className="field-hint">approval-required asks you on the step's node before the agent acts; the other modes approve every request.</span>
     </div>
   );
 }
@@ -1025,11 +1048,12 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         </button>
       </header>
       {rerunning && rerun && (
-        <RunDialog flow={flow} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={flow} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       {retrying && detail.retry && chain && (
         <RunDialog
           flow={chain}
+          library={library}
           settings={settings}
           prefill={detail.retry.input}
           rerunOf={detail}
@@ -1042,7 +1066,7 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         />
       )}
       {implementing && plan && chain && (
-        <RunDialog flow={chain} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={chain} library={library} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       <div className="body run">
         <div className="canvas">
