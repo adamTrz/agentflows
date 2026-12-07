@@ -39,6 +39,7 @@ async function simulate(shot: Shot): Promise<string> {
   const sim = cli(args);
   const done = new Promise((r) => sim.on("exit", r));
   let runId = "";
+  let status = "";
   const answered = new Set<string>();
   for (let ended = false; !ended; ) {
     await sleep(500);
@@ -51,9 +52,12 @@ async function simulate(shot: Shot): Promise<string> {
       answered.add(step);
       await new Promise((r) => cli(["answer", runId, step, shot.answers[step]]).on("exit", r));
     }
-    ended = !["running", "waiting", "starting"].includes(run.status);
+    status = run.status;
+    ended = status !== "running" && status !== "waiting";
   }
   await done;
+  // Only a finished run goes in the README.
+  if (status !== "completed") throw new Error(`${shot.flow}: run ${runId} ended ${status}, not completed`);
   return runId;
 }
 
@@ -139,11 +143,14 @@ async function screenshot(send: (m: string, p?: object) => Promise<any>, runId: 
   return Buffer.from(out.data, "base64");
 }
 
-const runs: [Shot, string][] = [];
-for (const shot of SHOTS) runs.push([shot, await simulate(shot)]);
-const server = cli(["serve", "--port", String(PORT)]);
-const { send, proc } = await chrome();
+let server: ChildProcess | undefined;
+let browser: ChildProcess | undefined;
 try {
+  const runs: [Shot, string][] = [];
+  for (const shot of SHOTS) runs.push([shot, await simulate(shot)]);
+  server = cli(["serve", "--port", String(PORT)]);
+  const { send, proc } = await chrome();
+  browser = proc;
   await sleep(1500);
   await send("Page.enable");
   for (const [shot, runId] of runs)
@@ -155,8 +162,8 @@ try {
       console.log(`wrote ${file}`);
     }
 } finally {
-  proc.kill();
-  server.kill();
+  browser?.kill();
+  server?.kill();
   await sleep(500);
   rmSync(tmp, { recursive: true, force: true });
 }
