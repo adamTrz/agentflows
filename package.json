@@ -32,6 +32,7 @@
     "dev:web": "vite web",
     "serve": "node src/cli.ts serve --root .sandbox/home",
     "typecheck": "tsc -p .",
+    "screenshots:readme": "npm run build:web && node scripts/readme-screenshots.ts",
     "verify": "npm run typecheck && npm test && npm run build:web",
     "prepare": "[ -d .githooks ] && git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
