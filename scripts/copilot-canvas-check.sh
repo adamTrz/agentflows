@@ -285,7 +285,18 @@ else
     "$AGENTFLOWS_NODE" "$REPO/src/cli.ts" "$PORT" "$DATA" "$EXT_DIR/config.json"
   printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$EXT_DIR/config.json"
 fi
-[[ -d "$REPO/web/dist" ]] || { say "Building the canvas pages (npm run build:web)…"; (cd "$REPO" && PATH="$(dirname "$AGENTFLOWS_NODE"):$PATH" npm run --silent build:web) || warn "build:web failed; the canvas will say so"; }
+# Rebuild a web/dist that doesn't match this checkout (#77): one from before a pull can send a page that
+# doesn't match the server. ensureWebBuild is serve's own check: it builds beside web/dist and swaps it in,
+# so a serve that is already running never answers from an emptied folder, and it prints the failure itself.
+say "Checking the canvas pages against this checkout's source…"
+if ! (cd "$REPO" && "$AGENTFLOWS_NODE" --input-type=module -e '
+  const { ensureWebBuild } = await import("./src/server/web-build.ts");
+  const s = await ensureWebBuild(process.cwd());
+  process.exit(s.kind === "fresh" || s.kind === "packaged" ? 0 : 1);'); then
+  warn "The web/dist rebuild failed, so serve would send a stale or missing page. Fix the build and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "web/dist rebuild failed; stopped" >> "$RESULTS_FILE"
+  exit 1
+fi
 
 stage "Load the extension"
 say "Project scope: the app finds .github/extensions/agentflows when a session runs in this repo."
@@ -308,6 +319,9 @@ if serve_up; then
     for _ in $(seq 10); do serve_up || break; sleep 1; done
   else
     note "Kept it. Stage 5 checks where the run's journal lands."
+    # The page was just rebuilt from this checkout, but a serve started before a pull still runs the old server code (#77).
+    warn "That serve may predate your last pull: it keeps its old server code while the page was just rebuilt."
+    warn "If the canvas is blank or errors, record it as skip, stop that serve and run the wizard again."
   fi
 fi
 if ! serve_up; then

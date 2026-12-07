@@ -39,6 +39,8 @@ export type ServerOptions = {
   userHome?: string;
   /** Posts a notification; tests pass a recorder. Defaults to a macOS notification. */
   notify?: (title: string, text: string, runId: string) => void;
+  /** Brings web/dist up to date once the port is bound (#77); pages wait on it with a short "rebuilding" page. */
+  rebuildWeb?: () => Promise<unknown>;
 };
 
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
@@ -876,6 +878,10 @@ export function startServer(opts: ServerOptions) {
         }
         return send(200, await route[2](url.pathname.match(route[1])!, body, req, res));
       }
+      if (webRebuilding) {
+        res.writeHead(503, { "content-type": "text/html", "retry-after": "1" });
+        return res.end('<meta http-equiv="refresh" content="1">Rebuilding the page for this checkout…');
+      }
       const file = join(webDist, url.pathname === "/" ? "index.html" : url.pathname);
       if (!file.startsWith(webDist) || !existsSync(file) || statSync(file).isDirectory()) {
         res.writeHead(existsSync(join(webDist, "index.html")) ? 200 : 503, { "content-type": "text/html" });
@@ -953,6 +959,17 @@ export function startServer(opts: ServerOptions) {
   resumeOrphans();
   setInterval(resumeOrphans, 5000).unref();
 
+  // Only once the port is ours: a serve that loses the port to another one never touches web/dist.
+  let webRebuilding = false;
+  if (opts.rebuildWeb) {
+    const rebuildWeb = opts.rebuildWeb;
+    server.once("listening", () => {
+      webRebuilding = true;
+      rebuildWeb()
+        .catch((e) => console.error(`agentflows: the web/dist check failed: ${(e as Error).message}`))
+        .finally(() => (webRebuilding = false));
+    });
+  }
   server.listen(opts.port, "127.0.0.1");
   watchOpenRuns();
   const rewatch = setInterval(() => {
