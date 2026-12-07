@@ -3,7 +3,8 @@
 Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks, then run it on the built-in Flows runner, with real agents (Claude Code, Copilot) or in the simulator, which spends no tokens. Each run shows live on a read-only canvas. T3 Code is optional: a flow can also compile to a T3 native workflow file.
 
 ```mermaid
-flowchart LR
+%%{init: {"themeVariables": {"fontSize": "18px"}}}%%
+flowchart TD
   ticket>Input: ticket] --> implement[Agent: implement]
   implement --> verify[/Command: npm test/]
   verify -- fail --> implement
@@ -39,12 +40,13 @@ agentflows sim two-axis-review --input project=$PWD
 That runs the built-in `two-axis-review` flow: two reviews of your local diff in parallel, each claim checked, then one verified report. Pass `--input pr=<number or link>` to review a PR instead, or `--input base=<ref>` to review a branch.
 
 ```mermaid
-flowchart LR
+%%{init: {"themeVariables": {"fontSize": "18px"}}}%%
+flowchart TD
   change[/Command: Read the change/] --> standards[Agent: Standards review]
   change --> spec[Agent: Spec review]
   standards --> checkStandards[Agent: Check standards claims]
   spec --> checkSpec[Agent: Check spec claims]
-  checkStandards --> merge((Join: Both axes checked))
+  checkStandards --> merge((Join))
   checkSpec --> merge
   merge --> report[Agent: Merge findings]
   report --> verify[Agent: Verify against the codebase]
