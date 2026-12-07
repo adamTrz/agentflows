@@ -161,10 +161,10 @@ test("the server starts a run on a named agent, lists it tagged, answers its que
   const s = setup(t, "ask");
   const { call, until } = await serve(t, s);
   const { data: settings } = await call<{ t3Cli: boolean; agents: string[]; agentsError: string | null }>("GET", "/api/settings");
-  assert.deepEqual([settings.t3Cli, settings.agents, settings.agentsError], [false, ["claude", "copilot", "fake"], null]);
+  assert.deepEqual([settings.t3Cli, settings.agents, settings.agentsError], [false, ["claude", "copilot", "codex", "fake"], null]);
   const bad = await call<{ error: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "nobody" });
   assert.equal(bad.status, 400);
-  assert.match(bad.data.error, /--agent nobody is not in the agent config \(claude, copilot, fake\)/);
+  assert.match(bad.data.error, /--agent nobody is not in the agent config \(claude, copilot, codex, fake\)/);
 
   const { data: started } = await call<{ runId: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "fake", model: "m2" });
   // The start returns once the run is on disk, so the canvas it opens finds it.

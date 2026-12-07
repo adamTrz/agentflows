@@ -202,7 +202,7 @@ test("--agents limits the agent config: a step whose agent is left out stops the
     assert.equal(out.code, 1);
     assert.match(out.out, /one: a step uses "fakeInstance\/m2", and no agent in the config \(claude\) answers to "fakeInstance"; map it in \S+substitutions\.json, for example {2}\{ "fakeInstance\/m2": "claude" \}, or pick one with --agent/);
     assert.ok(!existsSync(s.runDir));
-    assert.match((await cli(["start", "one", "--agents", "fake,codex"], s.data, s.dir)).out, /no agent codex in the agent config/);
+    assert.match((await cli(["start", "one", "--agents", "fake,gemini"], s.data, s.dir)).out, /no agent gemini in the agent config/);
     assert.match((await cli(["start", "one", "--agents", ""], s.data, s.dir)).out, /--agents needs at least one agent id/);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
