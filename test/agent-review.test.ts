@@ -2,23 +2,25 @@
 // They live in the workflow's env (SCOPE_LIB, LABEL_LIB), so these tests pull them out of the YAML and run them.
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 const workflow = readFileSync(new URL("../.github/workflows/agent-review.yml", import.meta.url), "utf8");
 
-/** The body of a `NAME: |` block under the job's env, unindented. */
+/** The body of a `NAME: |` block under the workflow's env, unindented. */
 const envBlock = (name: string) => {
   const lines = workflow.split("\n");
-  const start = lines.findIndex((line) => line === `      ${name}: |`);
+  const start = lines.findIndex((line) => line === `  ${name}: |`);
   assert.ok(start >= 0, `${name} not found in agent-review.yml`);
   const body: string[] = [];
   for (const line of lines.slice(start + 1)) {
-    if (line.trim() !== "" && !line.startsWith("        ")) break;
-    body.push(line.slice(8));
+    if (line.trim() !== "" && !line.startsWith("    ")) break;
+    body.push(line.slice(4));
   }
   return body.join("\n");
 };
@@ -168,6 +170,69 @@ test("a round with no blocking findings sets agent-reviewed, on round 1 or the l
 test("blocking findings set agent-changes-requested, or ready-for-human on the last round", () => {
   assert.equal(outcome(1, 1), "agent-changes-requested");
   assert.equal(outcome(2, 3), "ready-for-human");
+});
+
+const listen = (server: Server) =>
+  new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
+
+test("the model proxy puts the key in place of each auth header the reviewer sent, and passes the rest through", async (t) => {
+  const seen: { url?: string; authorization?: string; apiKey?: string; body: string }[] = [];
+  const upstream = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      seen.push({ url: req.url, authorization: req.headers.authorization, apiKey: req.headers["x-api-key"] as string | undefined, body });
+      res.writeHead(201, { "content-type": "text/plain" }).end("from upstream");
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+  const probe = createServer();
+  const port = await listen(probe);
+  await new Promise((resolve) => probe.close(resolve));
+
+  const proxy = spawn(process.execPath, ["-e", envBlock("PROXY_JS"), `http://127.0.0.1:${upstreamPort}/gateway/`], {
+    env: { PATH: process.env.PATH, PROXY_PORT: String(port) },
+  });
+  t.after(() => proxy.kill());
+  proxy.stdin.end("the-real-key\n");
+  const send = async (headers: Record<string, string>) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await fetch(`http://127.0.0.1:${port}/v1/messages?beta=true`, { method: "POST", headers, body: "hello" });
+      } catch (error) {
+        if (i > 50) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+  };
+
+  const apex = await send({ authorization: "Bearer placeholder", "x-api-key": "placeholder" });
+  assert.equal(apex.status, 201);
+  assert.equal(await apex.text(), "from upstream");
+  await (await send({ authorization: "Bearer placeholder" })).text();
+
+  assert.deepEqual(seen, [
+    { url: "/gateway/v1/messages?beta=true", authorization: "Bearer the-real-key", apiKey: "the-real-key", body: "hello" },
+    { url: "/gateway/v1/messages?beta=true", authorization: "Bearer the-real-key", apiKey: undefined, body: "hello" },
+  ]);
+});
+
+test("the reviewer's git refuses --output, which would write a file, however it is spelled", () => {
+  const { dir, commit } = repo();
+  commit({ "a.md": "one\n" });
+  commit({ "a.md": "two\n" });
+  const shim = join(dir, "..", `git-shim-${process.pid}`);
+  writeFileSync(shim, envBlock("GIT_SHIM"), { mode: 0o755 });
+  for (const args of [["diff", "--output=out.txt", "HEAD~1"], ["log", "--output", "out.txt"], ["show", "--output=out.txt"], ["diff", "--outp=out.txt"]]) {
+    const result = spawnSync(shim, args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, `git ${args.join(" ")} should be refused`);
+    assert.match(result.stderr, /not allowed in the review job/);
+    assert.equal(existsSync(join(dir, "out.txt")), false);
+  }
+  const diff = spawnSync(shim, ["diff", "HEAD~1", "--stat"], { cwd: dir, encoding: "utf8" });
+  assert.equal(diff.status, 0, diff.stderr);
+  assert.match(diff.stdout, /a\.md/);
 });
 
 test("the reviewer can't start sub-agents, whose rounds hung until the step timeout (#122)", () => {

@@ -8,8 +8,9 @@
 #         An incomplete review (the reviewer returned before both axes reported) counts no round
 #         and never sets agent-reviewed: it puts agent-needs-review back, or ready-for-human
 #         when it repeats before a round completes.
-#         A skipped run puts agent-needs-review back. claude-code-action skips when this file
-#         differs from main's copy, so a PR that edits it can't be agent-reviewed.
+#         A skipped run puts agent-needs-review back. The gate skips when this file differs from
+#         main's copy, so a PR can't review itself with its own edited reviewer, and a PR that edits
+#         it can't be agent-reviewed.
 #
 # Scope: docs/agents/review-rules.md (read from the default branch) sets what blocks. A PR that changes only
 # *.md files, none of them AGENTS.md or under docs/agents/, gets docs mode: only false claims, contradicted rules and wrong status block; wording
@@ -24,6 +25,14 @@
 #                                    secret APEX_API_KEY. Apex is Callstack's model, not Claude.
 #   claude:                          Claude Sonnet 5.5 on the subscription, secret CLAUDE_CODE_OAUTH_TOKEN.
 # Label edits made with GITHUB_TOKEN never trigger workflows, so this cannot loop on itself.
+#
+# Isolation: the reviewer reads untrusted text (the diff, issue comments), so its job holds nothing worth
+# stealing and can't post. Three jobs:
+#   gate    (write token)  claims the PR and decides whether a round runs.
+#   review  (read token)   runs the reviewer. The model key sits in a proxy that runs as root, so the
+#                          reviewer's processes get only a placeholder; no write token, no OIDC. A root-owned
+#                          git shim refuses --output, the one way the allowlisted commands could write a file.
+#   finish  (write token)  posts the reviewer's inline comments and summary and sets the label.
 name: Agent review
 
 on:
@@ -37,105 +46,153 @@ concurrency:
   # Queue, never cancel: a cancelled round could leave half its comments posted.
   cancel-in-progress: false
 
+# Shared by all three jobs. No secret and no token lives here: each job sets its own GH_TOKEN.
+env:
+  REPO: ${{ github.repository }}
+  PR: ${{ github.event.pull_request.number }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  MAX_ROUNDS: "3"
+  MARKER_AUTHOR: github-actions[bot]
+  PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
+  APEX_URL: https://api.callstack.ai
+  APEX_MODEL: callstack/Apex
+  CLAUDE_MODEL: claude-sonnet-5-5
+  # Shared by the gate and finish jobs (eval "$LABEL_LIB"). It lives here rather than in a
+  # repo script because a script would come from the PR head, which main's copy doesn't vouch for.
+  LABEL_LIB: |
+    # set_state LABEL makes LABEL the PR's only agent state label.
+    # It also clears ready-for-human, so a re-requested review starts from one clean state.
+    set_state() {
+      for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge ready-for-human; do
+        [ "$label" = "$1" ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" >/dev/null 2>&1 || true
+      done
+      gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$1" >/dev/null
+    }
+    # outcome_label FINDINGS ROUND prints the label a complete round sets. FINDINGS counts only
+    # blocking findings: summary-only notes (docs-mode judgement calls) never block.
+    outcome_label() {
+      if [ "$1" -eq 0 ]; then echo agent-reviewed
+      elif [ "$2" -ge "$MAX_ROUNDS" ]; then echo ready-for-human
+      else echo agent-changes-requested; fi
+    }
+  # Shared by the scope step and test/agent-review.test.ts (eval "$SCOPE_LIB"). Runs in the PR checkout.
+  SCOPE_LIB: |
+    # docs_only BASE HEAD succeeds when the PR changes files and every one is markdown, except the
+    # files that steer agents and reviews (AGENTS.md, docs/agents/): those always get a full review.
+    # --no-renames lists both sides of a rename, so a .ts file renamed to .md still counts as code.
+    docs_only() {
+      local files
+      files=$(git diff --name-only --no-renames "$1...$2") || return 2
+      [ -n "$files" ] && ! grep -qviE '\.md$' <<<"$files" && ! grep -qE '^(AGENTS\.md|docs/agents/)' <<<"$files"
+    }
+    # review_from BASE LAST HEAD prints this round's fixed point: LAST, the SHA the previous round
+    # reviewed, when it is still an ancestor of HEAD and no merge came in since; otherwise BASE.
+    # That covers round 1, a rebase or force-push that dropped LAST, and a merge from the base
+    # branch, whose commits LAST..HEAD would wrongly put in front of the reviewer.
+    review_from() {
+      if [ -n "$2" ] && git merge-base --is-ancestor "$2" "$3" 2>/dev/null \
+        && [ -z "$(git rev-list --merges "$2..$3")" ]; then echo "$2"; else echo "$1"; fi
+    }
+    # changed_lines FROM HEAD prints "path:start-end" for each line range HEAD added or changed since
+    # FROM's merge-base with HEAD. The path comes from a file's "+++ b/" header, which is only read
+    # before its first hunk, so an added line starting with "++ " can't pass for one.
+    changed_lines() {
+      git -c core.quotePath=false diff -U0 --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "$1...$2" | awk '
+        /^diff --git / { header = 1; next }
+        header && /^\+\+\+ / { path = substr($0, 7); sub(/\t$/, "", path); next }
+        /^@@ / {
+          header = 0
+          split($3, side, ","); start = substr(side[1], 2) + 0
+          count = (side[2] == "") ? 1 : side[2] + 0
+          if (count > 0) print path ":" start "-" (start + count - 1)
+        }'
+    }
+  # The model proxy (node -e "$PROXY_JS" UPSTREAM, the key on stdin). It listens on 127.0.0.1:8787 and
+  # forwards to UPSTREAM, putting the key in place of whichever auth header the client sent
+  # (Authorization: Bearer, x-api-key); everything else passes through. test/agent-review.test.ts runs it.
+  PROXY_JS: |
+    const http = require("node:http"), https = require("node:https");
+    const upstream = new URL(process.argv[1]);
+    const client = upstream.protocol === "https:" ? https : http;
+    let key = "";
+    process.stdin.on("data", (d) => (key += d)).on("end", () => {
+      key = key.trim();
+      if (!key) { console.error("no key on stdin"); process.exit(1); }
+      http.createServer((req, res) => {
+        const headers = { ...req.headers, host: upstream.host };
+        if (headers.authorization) headers.authorization = `Bearer ${key}`;
+        if (headers["x-api-key"]) headers["x-api-key"] = key;
+        const url = new URL(upstream.pathname.replace(/\/$/, "") + req.url, upstream);
+        const out = client.request(url, { method: req.method, headers }, (up) => {
+          res.writeHead(up.statusCode, up.headers);
+          up.pipe(res);
+        });
+        out.on("error", (e) => { if (!res.headersSent) res.writeHead(502); res.end(e.message); });
+        req.pipe(out);
+      }).listen(Number(process.env.PROXY_PORT || 8787), "127.0.0.1");
+    });
+  # The reviewer's git (first on its PATH; the allowlist only matches a bare `git`). It refuses --output,
+  # which makes git diff/log/show write a file, e.g. $GITHUB_ENV or a step's $GITHUB_OUTPUT. It checks
+  # the arguments after the shell has parsed them, so quoting can't hide the option. git rejects
+  # abbreviations of --output as ambiguous; --ou* covers them anyway.
+  GIT_SHIM: |
+    #!/bin/bash
+    for arg in "$@"; do
+      case "$arg" in --ou*) echo "git: $arg is not allowed in the review job" >&2; exit 1 ;; esac
+    done
+    exec /usr/bin/git "$@"
+
 jobs:
-  review:
+  gate:
     # Fork PRs get no secrets, so skip them outright.
     if: >-
       github.event.label.name == 'agent-needs-review' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     permissions:
-      contents: read
+      contents: read # compares this file with the default branch's copy
       pull-requests: write
       issues: write
-      id-token: write
-      actions: read # the gate reads this run's creation time
+      actions: read # reads this run's creation time
     env:
       GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      PR: ${{ github.event.pull_request.number }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      MAX_ROUNDS: "3"
-      MARKER_AUTHOR: github-actions[bot]
-      PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
-      APEX_URL: https://api.callstack.ai
-      APEX_MODEL: callstack/Apex
-      CLAUDE_MODEL: claude-sonnet-5-5
-      # Shared by the gate and finish steps (eval "$LABEL_LIB"). It lives here rather than in a
-      # repo script because a script would come from the PR head, which main's copy doesn't vouch for.
-      LABEL_LIB: |
-        # set_state LABEL makes LABEL the PR's only agent state label.
-        # It also clears ready-for-human, so a re-requested review starts from one clean state.
-        set_state() {
-          for label in agent-needs-review agent-reviewing agent-changes-requested agent-reviewed agent-ready-to-merge ready-for-human; do
-            [ "$label" = "$1" ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" >/dev/null 2>&1 || true
-          done
-          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$1" >/dev/null
-        }
-        # outcome_label FINDINGS ROUND prints the label a complete round sets. FINDINGS counts only
-        # blocking findings: summary-only notes (docs-mode judgement calls) never block.
-        outcome_label() {
-          if [ "$1" -eq 0 ]; then echo agent-reviewed
-          elif [ "$2" -ge "$MAX_ROUNDS" ]; then echo ready-for-human
-          else echo agent-changes-requested; fi
-        }
-      # Shared by the scope step and test/agent-review.test.ts (eval "$SCOPE_LIB"). Runs in the PR checkout.
-      SCOPE_LIB: |
-        # docs_only BASE HEAD succeeds when the PR changes files and every one is markdown, except the
-        # files that steer agents and reviews (AGENTS.md, docs/agents/): those always get a full review.
-        # --no-renames lists both sides of a rename, so a .ts file renamed to .md still counts as code.
-        docs_only() {
-          local files
-          files=$(git diff --name-only --no-renames "$1...$2") || return 2
-          [ -n "$files" ] && ! grep -qviE '\.md$' <<<"$files" && ! grep -qE '^(AGENTS\.md|docs/agents/)' <<<"$files"
-        }
-        # review_from BASE LAST HEAD prints this round's fixed point: LAST, the SHA the previous round
-        # reviewed, when it is still an ancestor of HEAD and no merge came in since; otherwise BASE.
-        # That covers round 1, a rebase or force-push that dropped LAST, and a merge from the base
-        # branch, whose commits LAST..HEAD would wrongly put in front of the reviewer.
-        review_from() {
-          if [ -n "$2" ] && git merge-base --is-ancestor "$2" "$3" 2>/dev/null \
-            && [ -z "$(git rev-list --merges "$2..$3")" ]; then echo "$2"; else echo "$1"; fi
-        }
-        # changed_lines FROM HEAD prints "path:start-end" for each line range HEAD added or changed since
-        # FROM's merge-base with HEAD. The path comes from a file's "+++ b/" header, which is only read
-        # before its first hunk, so an added line starting with "++ " can't pass for one.
-        changed_lines() {
-          git -c core.quotePath=false diff -U0 --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "$1...$2" | awk '
-            /^diff --git / { header = 1; next }
-            header && /^\+\+\+ / { path = substr($0, 7); sub(/\t$/, "", path); next }
-            /^@@ / {
-              header = 0
-              split($3, side, ","); start = substr(side[1], 2) + 0
-              count = (side[2] == "") ? 1 : side[2] + 0
-              if (count > 0) print path ":" start "-" (start + count - 1)
-            }'
-        }
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      round: ${{ steps.gate.outputs.round }}
+      last_sha: ${{ steps.gate.outputs.last_sha }}
+      last_at: ${{ steps.gate.outputs.last_at }}
+      model: ${{ steps.gate.outputs.model }}
     steps:
       - name: Claim the PR, apply the round cap and the no-new-commits skip
         id: gate
         env:
           HAS_APEX_KEY: ${{ secrets.APEX_API_KEY != '' }}
           HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           eval "$LABEL_LIB"
+
+          # A pull_request run uses the PR's copy of this file, so a PR that edits it would review
+          # itself with its own reviewer. Run only main's copy.
+          file=.github/workflows/agent-review.yml
+          ours=$(gh api "repos/$REPO/contents/$file?ref=$WORKFLOW_SHA" --jq .sha)
+          mains=$(gh api "repos/$REPO/contents/$file?ref=$DEFAULT_BRANCH" --jq .sha 2>/dev/null || true)
+          if [ "$ours" != "$mains" ]; then
+            gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: \`$file\` differs from \`$DEFAULT_BRANCH\`'s copy, so a PR that adds or edits it can't be agent-reviewed. No round counted, and \`agent-needs-review\` is back on. Log: $RUN_URL"
+            set_state agent-needs-review # GITHUB_TOKEN label edits don't retrigger, so no loop
+            echo "::warning::Review skipped: this workflow differs from $DEFAULT_BRANCH's copy; see the PR comment."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           set_state agent-reviewing
 
-          # The one place the provider is decided. Non-secret settings for the review step go to
-          # GITHUB_ENV; the two secrets stay in that step's own env.
           case "$PROVIDER" in
-            apex)
-              secret=APEX_API_KEY; has_auth=$HAS_APEX_KEY; model=$APEX_MODEL
-              {
-                echo "ANTHROPIC_BASE_URL=$APEX_URL"
-                echo "ANTHROPIC_MODEL=$APEX_MODEL"
-                # Subagents and background calls would otherwise ask the gateway for Claude model ids.
-                for tier in OPUS SONNET HAIKU; do echo "ANTHROPIC_DEFAULT_${tier}_MODEL=$APEX_MODEL"; done
-                echo "CLAUDE_CODE_SUBAGENT_MODEL=$APEX_MODEL"
-                echo "CLAUDE_CODE_ATTRIBUTION_HEADER=0"
-              } >> "$GITHUB_ENV" ;;
+            apex) secret=APEX_API_KEY; has_auth=$HAS_APEX_KEY; model=$APEX_MODEL ;;
             claude) secret=CLAUDE_CODE_OAUTH_TOKEN; has_auth=$HAS_CLAUDE_TOKEN; model=$CLAUDE_MODEL ;;
             *) secret=""; has_auth=false; model="" ;;
           esac
@@ -194,8 +251,24 @@ jobs:
             echo "model=$model"
           } >> "$GITHUB_OUTPUT"
 
+  review:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # Read-only on a public repo: this job's token reads nothing an anonymous visitor can't.
+    # No id-token, so the action can't mint the Claude app's write token either.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      outcome: ${{ steps.claude.outcome }}
+      # Empty when the action returned before running Claude.
+      conclusion: ${{ steps.claude.outputs.conclusion }}
+      result: ${{ steps.claude.outputs.structured_output }}
+    steps:
       - name: Check out the PR head
-        if: steps.gate.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -204,11 +277,10 @@ jobs:
 
       - name: Scope the round
         id: scope
-        if: steps.gate.outputs.run == 'true'
         env:
           BASE: origin/${{ github.event.pull_request.base.ref }}
           RULES_FROM: origin/${{ github.event.repository.default_branch }}
-          LAST_SHA: ${{ steps.gate.outputs.last_sha }}
+          LAST_SHA: ${{ needs.gate.outputs.last_sha }}
         run: |
           set -euo pipefail
           eval "$SCOPE_LIB"
@@ -233,7 +305,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Save earlier review threads for the reviewer
-        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p .agent-review
@@ -254,27 +327,60 @@ jobs:
               }
             }' --jq '.data.repository.pullRequest.reviewThreads.nodes' > .agent-review/threads.json
 
+      - name: Start the model proxy and the git shim
+        # The key reaches the root proxy on stdin, so it is in no process's environment or command line
+        # that the runner user can read. This step's own shell, which has KEY, exits before the review.
+        env:
+          KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$PROVIDER" in
+            apex)
+              upstream=$APEX_URL
+              {
+                echo "ANTHROPIC_MODEL=$APEX_MODEL"
+                # Subagents and background calls would otherwise ask the gateway for Claude model ids.
+                for tier in OPUS SONNET HAIKU; do echo "ANTHROPIC_DEFAULT_${tier}_MODEL=$APEX_MODEL"; done
+                echo "CLAUDE_CODE_SUBAGENT_MODEL=$APEX_MODEL"
+                echo "CLAUDE_CODE_ATTRIBUTION_HEADER=0"
+              } >> "$GITHUB_ENV" ;;
+            *) upstream=https://api.anthropic.com ;;
+          esac
+          # shellcheck disable=SC2024 # the log is meant to stay the runner's; the proxy logs only errors
+          printf '%s' "$KEY" | sudo -n "$(command -v node)" -e "$PROXY_JS" "$upstream" > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          bin=/opt/agent-review/bin
+          sudo install -d -o root -g root -m 755 "$bin"
+          printf '%s' "$GIT_SHIM" | sudo tee "$bin/git" >/dev/null
+          sudo chmod 755 "$bin/git"
+          echo "$bin" >> "$GITHUB_PATH"
+          for _ in $(seq 50); do
+            if curl -s -o /dev/null http://127.0.0.1:8787; then exit 0; fi
+            sleep 0.2
+          done
+          echo "::error::The model proxy didn't start."
+          cat "$RUNNER_TEMP/proxy.log"
+          exit 1
+
       - name: Review
         id: claude
-        if: steps.gate.outputs.run == 'true'
-        # A round that stalls fails at 30 minutes, leaving the job's other 10 of 40 for the finish step.
+        # A round that stalls fails at 30 minutes, leaving the job's other 5 of 35 for its own cleanup.
         # Apex rounds on PR #68 took 15 minutes and hit 20.
         timeout-minutes: 30
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
-        # Apex path: the gate put the gateway URL and model names in GITHUB_ENV, and Claude Code talks to
-        # the gateway with ANTHROPIC_AUTH_TOKEN (Authorization: Bearer). The action spawns Claude Code with
-        # this step's env. ANTHROPIC_API_KEY is only there because the action refuses to start without an
-        # API key or an OAuth token; Claude Code then also sends it as x-api-key, the same key. It goes
-        # through env, never the anthropic_api_key input: the action sends that input to api.anthropic.com
-        # to classify comments. Both are empty on the claude path.
+        # Claude Code talks to the proxy with placeholder credentials; the proxy swaps in the key. On the
+        # apex path it sends ANTHROPIC_AUTH_TOKEN as Authorization: Bearer and ANTHROPIC_API_KEY as
+        # x-api-key; on the claude path the placeholder OAuth token as Authorization: Bearer. The action
+        # refuses to start without one of them, which is why the placeholders are there at all.
+        # github_token is this job's read-only token, so the action skips its app-token exchange.
         # The repo variable REVIEW_DEBUG_OUTPUT=true turns on show_full_output, which logs every message
-        # so a timeout shows where the round stalled. Off by default: the logs are public, and masking
-        # only hides exact secret values, not whatever else the reviewer reads or prints.
+        # so a timeout shows where the round stalled. Off by default: the logs are public.
         env:
-          ANTHROPIC_AUTH_TOKEN: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
-          ANTHROPIC_API_KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || '' }}
+          ANTHROPIC_BASE_URL: http://127.0.0.1:8787
+          ANTHROPIC_AUTH_TOKEN: ${{ env.PROVIDER == 'apex' && 'placeholder' || '' }}
+          ANTHROPIC_API_KEY: ${{ env.PROVIDER == 'apex' && 'placeholder' || '' }}
         with:
-          claude_code_oauth_token: ${{ env.PROVIDER == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          github_token: ${{ github.token }}
+          claude_code_oauth_token: ${{ env.PROVIDER == 'claude' && 'placeholder' || '' }}
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
           show_full_output: ${{ vars.REVIEW_DEBUG_OUTPUT == 'true' }}
@@ -282,56 +388,65 @@ jobs:
             /mattpocock-skills:code-review ${{ steps.scope.outputs.from }}
 
             You are reviewing PR #${{ github.event.pull_request.number }} on ${{ github.repository }} unattended in CI.
-            This is review round ${{ steps.gate.outputs.round }} of ${{ env.MAX_ROUNDS }}. Nobody can answer questions, so never ask: decide and note the assumption in the summary.
+            This is review round ${{ needs.gate.outputs.round }} of ${{ env.MAX_ROUNDS }}. Nobody can answer questions, so never ask: decide and note the assumption in the summary.
 
             - Fixed point: `${{ steps.scope.outputs.from }}`. HEAD is the PR head, ${{ github.event.pull_request.head.sha }}. The whole PR is `origin/${{ github.event.pull_request.base.ref }}...HEAD`.
             - Repo instructions are in AGENTS.md (the repo has no CLAUDE.md). The issue tracker is GitHub through `gh`, see docs/agents/issue-tracker.md.
             - Spec: the issues the PR body closes or links. Read the body with `gh pr view ${{ github.event.pull_request.number }} --json title,body`, then each issue with `gh issue view <n> --json title,body,comments` (plain `--comments` prints nothing for an issue with no comments). If there is none, skip the Spec axis and say so in the summary.
-            - Earlier rounds: `.agent-review/threads.json` holds the existing review threads with their replies. Don't raise a finding that already has a thread. Raise it again only when the reply or fix doesn't hold, and say why. The previous round reviewed `${{ steps.gate.outputs.last_sha }}` (empty on round 1).
+            - Earlier rounds: `.agent-review/threads.json` holds the existing review threads with their replies. Don't raise a finding that already has a thread. Raise it again only when the reply or fix doesn't hold, and say why. The previous round reviewed `${{ needs.gate.outputs.last_sha }}` (empty on round 1).
             - Mode for this round: docs-only `${{ steps.scope.outputs.docs_only }}`, incremental `${{ steps.scope.outputs.incremental }}`.
 
             Do both axes yourself, in this conversation, one after the other: Standards, then Spec. This overrides the skill's sub-agent step: the Agent and Task tools are disabled in CI, so keep the skill's two-axis structure and its smell baseline, and write each axis's report yourself before moving to the next.
 
-            Read `.agent-review/rules.md` before the skill runs. It says which findings are blocking, which are summary-only notes, and, on an incremental round, where you may comment. Once both axes are done, sort every finding by those rules before posting anything. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges added or changed since the fixed point.
+            Read `.agent-review/rules.md` before the skill runs. It says which findings are blocking, which are summary-only notes, and, on an incremental round, where you may comment. Once both axes are done, sort every finding by those rules. `.agent-review/changed-lines.txt` lists the `path:start-end` ranges added or changed since the fixed point.
 
-            After the skill's report, post every blocking finding as its own inline comment with `mcp__github_inline_comment__create_inline_comment`, `confirmed: true`, on the line of the PR head it is about. Start each comment with its axis and kind, for example **Standards · hard violation** or **Spec · missing**. A blocking finding with no line you may comment on goes in the summary instead. Notes never get an inline comment.
+            You can't post anything: the workflow posts your structured output after you return. Put every blocking finding that has a line you may comment on in `comments`, with `path`, `line` (a line of the PR head) and `body`. Start each body with its axis and kind, for example **Standards · hard violation** or **Spec · missing**. A blocking finding with no line you may comment on goes in the summary instead. Notes never go in `comments`.
 
-            Don't approve, merge, push, edit files or post any other comment. The workflow posts your summary.
+            Don't approve, merge, push or edit files.
 
             Budget: the round has 60 turns, and a round that runs out posts nothing and counts no round. Every tool call costs a turn, and so does a denied one.
-            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
+            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr view/diff`, `gh issue view`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. One `gh issue view` per issue. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
-            - Collect every finding first, then post all the inline comments together at the end, in one message of parallel tool calls.
-            - Keep the last 10 turns for posting and the structured output. By turn 50, stop investigating, post what you have, and return. Name any finding you couldn't confirm in the summary as unconfirmed.
+            - Keep the last 5 turns for the structured output. By turn 55, stop investigating and return what you have. Name any finding you couldn't confirm in the summary as unconfirmed.
 
             Never return before both axes are done, or before Standards is done when you skipped Spec on purpose.
 
-            Return structured output: `complete` is true only when you finished the Standards axis and the Spec axis (or deliberately skipped Spec); otherwise false. `findings` is the number of blocking findings, inline or summary-only. `notes` is the number of summary-only notes. `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
+            Return structured output: `complete` is true only when you finished the Standards axis and the Spec axis (or deliberately skipped Spec); otherwise false. `findings` is the number of blocking findings, in `comments` or summary-only. `notes` is the number of summary-only notes. `comments` holds the inline findings (empty when there are none). `summary` is short markdown: a `### Standards` and a `### Spec` section listing the findings in one line each, then a `### Notes` section when there are notes (one line each, marked non-blocking), then the one-line totals from the skill.
           claude_args: |
-            --model ${{ steps.gate.outputs.model }}
+            --model ${{ needs.gate.outputs.model }}
             --max-turns 60
             --permission-mode default
             --disallowedTools "Agent,Task"
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(cat:*),Bash(grep:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(ls:*)"
-            --json-schema '{"type":"object","properties":{"complete":{"type":"boolean"},"findings":{"type":"integer","minimum":0},"notes":{"type":"integer","minimum":0},"summary":{"type":"string"}},"required":["complete","findings","notes","summary"]}'
+            --allowedTools "Skill,Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(cat:*),Bash(grep:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(ls:*)"
+            --json-schema '{"type":"object","properties":{"complete":{"type":"boolean"},"findings":{"type":"integer","minimum":0},"notes":{"type":"integer","minimum":0},"comments":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"body":{"type":"string"}},"required":["path","line","body"]}},"summary":{"type":"string"}},"required":["complete","findings","notes","comments","summary"]}'
 
-      - name: Post the summary and set the outcome label
-        # Runs after a failed or timed-out review too, so the PR never stays in agent-reviewing.
-        if: always() && steps.gate.outputs.run != 'false'
+  finish:
+    # Runs after a failed, timed-out or cancelled review too, so the PR never stays in agent-reviewing.
+    needs: [gate, review]
+    if: always() && needs.gate.result != 'skipped' && needs.gate.outputs.run != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Post the inline comments and summary, set the outcome label
         env:
-          OUTCOME: ${{ steps.claude.outcome }}
-          # Empty when the action returned before running Claude, e.g. its workflow-validation skip.
-          CONCLUSION: ${{ steps.claude.outputs.conclusion }}
-          RESULT: ${{ steps.claude.outputs.structured_output }}
-          ROUND: ${{ steps.gate.outputs.round }}
-          LAST_AT: ${{ steps.gate.outputs.last_at }}
+          # The review job's result when it ended before the review step reported (cancelled, timed out).
+          OUTCOME: ${{ needs.review.outputs.outcome || needs.review.result }}
+          CONCLUSION: ${{ needs.review.outputs.conclusion }}
+          RESULT: ${{ needs.review.outputs.result }}
+          ROUND: ${{ needs.gate.outputs.round }}
+          LAST_AT: ${{ needs.gate.outputs.last_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           eval "$LABEL_LIB"
 
           if [ "$OUTCOME" = "success" ] && [ -z "$CONCLUSION" ]; then
-            gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: the review action exited before running. Most likely its workflow validation: \`.github/workflows/agent-review.yml\` must match \`main\`'s copy, so a PR that adds or edits it can't be agent-reviewed. No round counted, and \`agent-needs-review\` is back on. Log: $RUN_URL"
+            gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: the review action exited before running Claude. No round counted, and \`agent-needs-review\` is back on. Log: $RUN_URL"
             set_state agent-needs-review # GITHUB_TOKEN label edits don't retrigger, so no loop
             echo "::warning::Review skipped before Claude ran; see the PR comment."
             exit 0
@@ -349,7 +464,21 @@ jobs:
             exit 1
           fi
 
+          # Inline comments first, on the reviewed commit. One GitHub refuses (a line outside the diff)
+          # goes in the summary instead, so no finding is lost.
+          unplaced=""
+          while IFS= read -r comment; do
+            [ -n "$comment" ] || continue
+            if ! jq -c --arg sha "$HEAD_SHA" '{commit_id: $sha, path, line, side: "RIGHT", body}' <<<"$comment" \
+              | gh api "repos/$REPO/pulls/$PR/comments" --input - >/dev/null 2>&1; then
+              unplaced+=$(jq -r '"\n- `\(.path):\(.line)` \(.body | gsub("\n"; " "))"' <<<"$comment")
+            fi
+          done < <(jq -c '.comments // [] | .[]' <<<"$RESULT")
+
           summary=$(jq -r '.summary' <<<"$RESULT")
+          if [ -n "$unplaced" ]; then
+            summary+=$'\n\n### Findings GitHub would not place inline\n'"$unplaced"
+          fi
           if ! jq -e '.complete == true' <<<"$RESULT" >/dev/null; then
             # No round marker, so this run counts no round and never sets agent-reviewed.
             # A repeat since the last counted round (or ever, before round 1) goes to Adam.

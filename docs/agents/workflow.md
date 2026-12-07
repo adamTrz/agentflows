@@ -14,7 +14,7 @@ If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
 
 ## Agent review
 
-The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. The reviewer is Callstack Apex by default. The repo variable `REVIEW_PROVIDER=claude` switches it to Claude Sonnet 5.5; `scripts/setup-agent-review.sh` sets it up. It posts each finding as an inline comment from `claude[bot]`, then the workflow posts a summary comment as `github-actions[bot]` and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round.
+The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. The reviewer is Callstack Apex by default. The repo variable `REVIEW_PROVIDER=claude` switches it to Claude Sonnet 5.5; `scripts/setup-agent-review.sh` sets it up. The reviewer runs in a job with a read-only token and can't post anything. A later job posts its findings as inline comments and a summary comment, both as `github-actions[bot]`, and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round.
 
 [review-rules.md](review-rules.md) sets what the reviewer may block on; the workflow reads it from `main`. Each finding is either blocking (an inline comment, or a summary line when it has no line to go on) or a note (summary only, under `### Notes`). Only blocking findings count toward `agent-changes-requested`.
 
@@ -42,7 +42,7 @@ The cap is 3 rounds, counted from the workflow's summary comments. Failed and sk
 
 ### Limits
 
-- **The workflow must be on `main`**: claude-code-action skips the run when `.github/workflows/agent-review.yml` differs from `main`'s copy. It posts "Agent review skipped" and puts `agent-needs-review` back.
+- **The workflow must be on `main`**: the workflow skips the run when `.github/workflows/agent-review.yml` differs from `main`'s copy, so a PR can't review itself with its own edited reviewer. It posts "Agent review skipped" and puts `agent-needs-review` back.
 - **Debugging a stalled round**: set the repo variable `REVIEW_DEBUG_OUTPUT=true` (`gh variable set REVIEW_DEBUG_OUTPUT --body true`) to log the reviewer's full output, re-request one round, then delete the variable (`gh variable delete REVIEW_DEBUG_OUTPUT`). The logs are public, so leave it off otherwise.
 - **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Instead, a separate agent (not the author) runs a [local review](#local-review); the author answers it as in [Author agent](#author-agent).
 
