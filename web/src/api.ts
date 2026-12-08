@@ -33,22 +33,38 @@ export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; 
 const TOKEN_KEY = "agentflows-token";
 let token: string | null = null;
 
+/** Moves a token in the address bar's fragment into `token` and sessionStorage, and drops it from the address bar. */
+function tokenFromHash() {
+  const m = /(^#|[?&])token=([A-Za-z0-9_-]+)&?/.exec(location.hash);
+  if (!m) return false;
+  token = m[2];
+  // Keeps the separator only when something follows: "#token=T&/run/x" becomes "#/run/x", "#/run/x?token=T" "#/run/x".
+  const rest = location.hash.slice(0, m.index) + (m[0].endsWith("&") ? m[1] : "") + location.hash.slice(m.index + m[0].length);
+  history.replaceState(null, "", location.pathname + location.search + rest);
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {}
+  return true;
+}
+
 /**
- * Takes the API token from the link `agentflows serve` printed (`/#token=…`, or `#/run/<id>?token=…`) into this tab's
- * sessionStorage, and drops it from the address bar. Call once, before the app reads the route.
+ * Takes the API token from the link `agentflows serve` printed (`/#token=…`, or `#/run/<id>?token=…`), else from this
+ * tab's sessionStorage. Call once, before the app reads the route. A new link pasted into an open tab changes only
+ * the fragment, so that reloads the page with the new token.
  */
 export function takeToken() {
-  const m = /(^#|[?&])token=([A-Za-z0-9_-]+)&?/.exec(location.hash);
-  if (m) {
-    token = m[2];
-    // Keeps the separator only when something follows: "#token=T&/run/x" becomes "#/run/x", "#/run/x?token=T" "#/run/x".
-    const rest = location.hash.slice(0, m.index) + (m[0].endsWith("&") ? m[1] : "") + location.hash.slice(m.index + m[0].length);
-    history.replaceState(null, "", location.pathname + location.search + rest);
-  }
-  try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token);
-    else token = sessionStorage.getItem(TOKEN_KEY);
-  } catch {}
+  if (!tokenFromHash())
+    try {
+      token = sessionStorage.getItem(TOKEN_KEY);
+    } catch {}
+  addEventListener("hashchange", () => tokenFromHash() && location.reload());
+}
+
+const lockedListeners = new Set<(message: string) => void>();
+/** Calls `listen` with the server's message whenever it refuses the page's token (a missing one, or one from an earlier serve). */
+export function onTokenRefused(listen: (message: string) => void) {
+  lockedListeners.add(listen);
+  return () => void lockedListeners.delete(listen);
 }
 
 /** Adds the token to a GET URL the page cannot send a header with: the event stream, and output files. */
@@ -60,6 +76,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   const headers: Record<string, string> = { ...(change ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) };
   const res = await fetch(url, { method, headers, body: change ? JSON.stringify(body ?? {}) : undefined });
   const data = await res.json();
+  if (res.status === 401 && data.auth === "token") lockedListeners.forEach((l) => l(data.error));
   if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined, question: data.question as Question | undefined });
   return data as T;
 }
