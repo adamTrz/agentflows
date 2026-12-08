@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { CHECKS_EXIT, fromCommit, fromPrChecks, type Gh, readChecks, renderChecks, repoOf, summarize, targetOf } from "../src/checks.ts";
+import { hostKind } from "../src/model/host.ts";
 
 // Recorded gh output, see test/fixtures/checks/README.md.
 const dir = new URL("fixtures/checks/", import.meta.url).pathname;
@@ -62,8 +63,8 @@ test("a commit's check runs and statuses: skipped runs pass, a run in progress i
 test("the target is a PR by number or link, else a branch or SHA; anything that could pass as a flag is refused", () => {
   assert.deepEqual(targetOf("12"), { kind: "pr", pr: "12" });
   assert.deepEqual(targetOf("#12"), { kind: "pr", pr: "12" });
-  assert.deepEqual(targetOf("https://github.com/o/r/pull/12"), { kind: "pr", pr: "https://github.com/o/r/pull/12" });
-  assert.deepEqual(targetOf("https://ghe.example.com/o/r/pull/12/checks"), { kind: "pr", pr: "https://ghe.example.com/o/r/pull/12/checks" });
+  assert.deepEqual(targetOf("https://github.com/o/r/pull/12"), { kind: "pr", pr: "https://github.com/o/r/pull/12", host: "github.com" });
+  assert.deepEqual(targetOf("https://GHE.example.com/o/r/pull/12/checks"), { kind: "pr", pr: "https://GHE.example.com/o/r/pull/12/checks", host: "ghe.example.com" });
   assert.deepEqual(targetOf("t3/some-branch"), { kind: "ref", ref: "t3/some-branch" });
   assert.deepEqual(targetOf("a1f0781f44e3f4b4d93d4007907236a37bccfb61"), { kind: "ref", ref: "a1f0781f44e3f4b4d93d4007907236a37bccfb61" });
   for (const bad of ["", "--repo=x", "-R", "a b", "a..b", "x\n12"]) assert.throws(() => targetOf(bad), /Not a PR number, PR link, branch or SHA/, JSON.stringify(bad));
@@ -76,6 +77,8 @@ test("the repo comes from the origin link on github.com or a GitHub Enterprise h
   assert.equal(repoOf("https://dev.azure.com/org/project/_git/repo"), null);
   assert.equal(repoOf("https://gitlab.com/group/repo"), null);
   assert.deepEqual(repoOf("https://acme.ghe.com/o/r"), { host: "acme.ghe.com", owner: "o", name: "r" });
+  // Any host the table doesn't list counts as GitHub Enterprise, unchecked: a self-hosted Gitea too.
+  assert.deepEqual([hostKind("acme.ghe.com"), hostKind("gitea.example.com")], ["github-enterprise", "github-enterprise"]);
   assert.equal(repoOf("https://org.visualstudio.com/proj/_git/repo"), null);
   assert.equal(repoOf(""), null);
 });
@@ -109,6 +112,15 @@ test("a PR with no checks configured is none; any other gh failure is an error",
   assert.deepEqual(await readChecks(targetOf("158"), ghe, none.gh), { state: "none", checks: [] });
   const missing = fakeGh({ "pr checks": { code: 1, stderr: "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)\n" } });
   await assert.rejects(readChecks(targetOf("99999"), ghe, missing.gh), /gh pr checks 99999 failed: GraphQL: Could not resolve/);
+});
+
+test("on a GitHub Enterprise host, only a login error says to run gh auth login, not a not-found", async () => {
+  const notFound = fakeGh({ "/check-runs": { code: 1, stderr: "gh: No commit found for the referenced branch (HTTP 422)\n" } });
+  await assert.rejects(readChecks(targetOf("nope"), ghe, notFound.gh), (e: Error) => /No commit found/.test(e.message) && !/gh auth login/.test(e.message));
+  const loggedOut = fakeGh({ "/check-runs": { code: 4, stderr: "To get started with GitHub CLI, please run:  gh auth login\n" } });
+  await assert.rejects(readChecks(targetOf("main"), ghe, loggedOut.gh), /\(is gh logged in to ghe\.example\.com\? gh auth login --hostname ghe\.example\.com\)$/);
+  const badToken = fakeGh({ "pr checks": { code: 1, stderr: "HTTP 401: Bad credentials\n" } });
+  await assert.rejects(readChecks(targetOf("https://ghe.example.com/team/app/pull/1"), null, badToken.gh), /gh auth login --hostname ghe\.example\.com\)$/);
 });
 
 test("a branch reads its head commit's check runs and status on the origin's host, read only", async () => {
@@ -154,7 +166,15 @@ test("on a GitHub Enterprise origin, checks reads that host and repo through gh,
   const link = await checks(["https://ghe.example.com/team/app/pull/111"]);
   assert.equal(link.code, CHECKS_EXIT.failing, link.stderr);
   const recorded = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(recorded.map((c) => [c.host, c.repo]), Array(4).fill(["ghe.example.com", "team/app"]), "every call names the GHE host and the origin's repo");
+  // The exact argv the CLI handed gh, so the contract is pinned, not the stub's own reading of it.
+  const api = ["api", "--hostname", "ghe.example.com", "-H", "Accept: application/vnd.github+json"];
+  const commit = "repos/team/app/commits/t3%2Fsome-branch";
+  assert.deepEqual(recorded.map((c) => c.args), [
+    ["pr", "checks", "111", "-R", "ghe.example.com/team/app", "--json", "name,state,bucket,link"],
+    [...api, "--paginate", "--jq", ".check_runs[] | {name, status, conclusion, html_url}", `${commit}/check-runs?per_page=100`],
+    [...api, "--jq", "{state, statuses: [.statuses[] | {context, state, target_url}]}", `${commit}/status?per_page=100`],
+    ["pr", "checks", "https://ghe.example.com/team/app/pull/111", "--json", "name,state,bucket,link"],
+  ]);
 
   const loggedOut = await checks(["111"], "github.com");
   assert.equal(loggedOut.code, CHECKS_EXIT.error);

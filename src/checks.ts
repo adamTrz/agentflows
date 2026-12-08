@@ -72,12 +72,13 @@ export function repoOf(origin: string): Repo | null {
   return { host: m[1].toLowerCase(), owner: m[2], name: m[3] };
 }
 
-/** What the target names: a PR by number or link, or a branch or SHA. */
-export type Target = { kind: "pr"; pr: string } | { kind: "ref"; ref: string };
+/** What the target names: a PR by number or by link (with the link's host), or a branch or SHA. */
+export type Target = { kind: "pr"; pr: string; host?: string } | { kind: "ref"; ref: string };
 export function targetOf(arg: string): Target {
   const value = arg.trim();
   if (/^#?\d+$/.test(value)) return { kind: "pr", pr: value.replace(/^#/, "") };
-  if (/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+(?:[/?#]\S*)?$/i.test(value)) return { kind: "pr", pr: value };
+  const link = /^https:\/\/([^/\s]+)\/[^/\s]+\/[^/\s]+\/pull\/\d+(?:[/?#]\S*)?$/i.exec(value);
+  if (link) return { kind: "pr", pr: value, host: link[1].toLowerCase() };
   if (!value || value.startsWith("-") || /[\s\x00-\x1f~^:?*[\\]|\.\.|@\{/.test(value)) throw new Error(`Not a PR number, PR link, branch or SHA: ${JSON.stringify(arg)}`);
   return { kind: "ref", ref: value };
 }
@@ -94,8 +95,9 @@ export const runGh: Gh = (args) =>
 
 const failed = (what: string, r: { stderr: string; stdout: string }, host?: string): never => {
   const text = (r.stderr || r.stdout).trim() || "no output";
-  // A GitHub Enterprise host needs its own gh login; say so when gh's error reads like a missing or wrong login.
-  const login = host && host !== "github.com" && /auth|log ?in|token|401|403/i.test(text) ? ` (is gh logged in to ${host}? gh auth login --hostname ${host})` : "";
+  // A GitHub Enterprise host needs its own gh login; say so when gh's error reads like a missing or wrong login
+  // (HTTP 401 or 403, bad credentials, not logged in, `gh auth`, a token), and not on other failures such as a 422 not found.
+  const login = host && host !== "github.com" && /\b40[13]\b|bad credentials|not logged in|\bauth\b|\btoken\b/i.test(text) ? ` (is gh logged in to ${host}? gh auth login --hostname ${host})` : "";
   throw new Error(`${what} failed: ${text}${login}`);
 };
 const jsonLines = (out: string) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
@@ -107,23 +109,23 @@ const NO_REPO = "No GitHub repo: the project's origin is not a GitHub repo link.
  */
 export async function readChecks(target: Target, repo: Repo | null, gh: Gh = runGh): Promise<ChecksResult> {
   if (target.kind === "pr") {
-    const link = target.pr.startsWith("https://");
-    if (!link && !repo) throw new Error(`${NO_REPO} or a PR link.`);
-    const where = link ? [] : ["-R", `${repo!.host}/${repo!.owner}/${repo!.name}`];
+    if (!target.host && !repo) throw new Error(`${NO_REPO} or a PR link.`);
+    const where = target.host ? [] : ["-R", `${repo!.host}/${repo!.owner}/${repo!.name}`];
     const r = await gh(["pr", "checks", target.pr, ...where, "--json", "name,state,bucket,link"]);
     if (r.code !== 0) {
       if (/no checks reported/i.test(r.stderr)) return summarize([]);
-      failed(`gh pr checks ${target.pr}`, r, link ? /^https:\/\/([^/]+)/.exec(target.pr)![1].toLowerCase() : repo!.host);
+      failed(`gh pr checks ${target.pr}`, r, target.host ?? repo!.host);
     }
     return summarize(fromPrChecks(JSON.parse(r.stdout || "[]")));
   }
   if (!repo) throw new Error(`${NO_REPO}.`);
-  const base = ["api", "--hostname", repo.host, "-H", "Accept: application/vnd.github+json"];
   const path = `repos/${repo.owner}/${repo.name}/commits/${encodeURIComponent(target.ref)}`;
-  const runs = await gh([...base, "--paginate", "--jq", ".check_runs[] | {name, status, conclusion, html_url}", `${path}/check-runs?per_page=100`]);
-  if (runs.code !== 0) failed(`reading the check runs of ${target.ref}`, runs, repo.host);
+  const api = async (what: string, args: string[]) => {
+    const r = await gh(["api", "--hostname", repo.host, "-H", "Accept: application/vnd.github+json", ...args]);
+    return r.code === 0 ? r.stdout : failed(`reading the ${what} of ${target.ref}`, r, repo.host);
+  };
+  const runs = await api("check runs", ["--paginate", "--jq", ".check_runs[] | {name, status, conclusion, html_url}", `${path}/check-runs?per_page=100`]);
   // shortcut: the combined status lists at most 100 contexts per page; paginate it if a repo ever posts more.
-  const status = await gh([...base, "--jq", "{state, statuses: [.statuses[] | {context, state, target_url}]}", `${path}/status?per_page=100`]);
-  if (status.code !== 0) failed(`reading the commit status of ${target.ref}`, status, repo.host);
-  return summarize(fromCommit(jsonLines(runs.stdout), JSON.parse(status.stdout)));
+  const status = await api("commit status", ["--jq", "{state, statuses: [.statuses[] | {context, state, target_url}]}", `${path}/status?per_page=100`]);
+  return summarize(fromCommit(jsonLines(runs), JSON.parse(status)));
 }
