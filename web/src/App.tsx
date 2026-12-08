@@ -12,11 +12,12 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
-import { hostKind } from "../../src/model/host.ts";
+import { hostLabel } from "../../src/model/host.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
-import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
+import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
+import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
@@ -67,6 +68,9 @@ export function App() {
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
+  // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
+  const [refusedBy, setRefusedBy] = useState<string | null>(null);
+  useEffect(() => onRefused(setRefusedBy), []);
   const reload = () => api.flows().then(setLib);
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
@@ -83,6 +87,11 @@ export function App() {
 
   return (
     <ReactFlowProvider>
+      {refusedBy && (
+        <div className="error server-refused" role="alert">
+          {refusedBy}
+        </div>
+      )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
       {route.view === "flow" && library.get(route.id) && (
@@ -193,7 +202,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
         <label className="field">
           <span className="field-label">Code host</span>
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
-          <span className="field-hint">{host ? `${{ github: "GitHub", "github-enterprise": `GitHub Enterprise (${host})`, azure: "Azure DevOps", other: host }[hostKind(host)]}. ` : ""}Filled in from the folder's origin remote.</span>
+          <span className="field-hint">{host ? `${hostLabel(host, d.tickets.kind === "github")}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
         {error && <div className="error">{error}</div>}
         {wrote && (
@@ -353,6 +362,9 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
+  const [createError, setCreateError] = useState<{ error: string; file?: string } | null>(null);
+  const newCleanId = cleanFlowId(newId);
+  const newHint = createHint(newId, lib);
   const [hideSims, setHideSims] = useState(() => {
     try {
       return localStorage.getItem("hideSims") === "1";
@@ -387,19 +399,41 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
             className="card new"
             onSubmit={async (e) => {
               e.preventDefault();
-              const id = newId.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-");
-              if (!id) return;
-              const flow: Flow = { format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] };
-              const saved = await api.save(flow, target);
-              onCreated(saved.flow, saved.source);
+              const id = cleanFlowId(newId);
+              if (createHint(id, lib)) return;
+              setCreateError(null);
+              const made = await createFlow(id, target, api.save);
+              if (!made.ok) return setCreateError(made);
+              onCreated(made.flow, made.source);
               go(`#/flow/${id}`);
             }}
           >
-            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => (setNewId(e.target.value), setCreateError(null))} />
+            {newCleanId && newCleanId !== newId && (
+              <span className="small muted">
+                Id: <code>{newCleanId}</code>
+              </span>
+            )}
             <TargetPicker target={target} onChange={setNewTarget} project={project} label="Save the new flow" />
-            <button type="submit" disabled={!newId.trim()}>
+            <button type="submit" disabled={!!newHint} aria-describedby={newHint ? "new-flow-hint" : undefined}>
               + New flow
             </button>
+            {newHint && (
+              <span id="new-flow-hint" className={`small ${newId.trim() ? "warning" : "muted"}`}>
+                {newHint}
+              </span>
+            )}
+            {createError && (
+              <span className="small error" role="alert">
+                {createError.error}
+                {createError.file && (
+                  <>
+                    {" "}
+                    <code>{createError.file}</code>
+                  </>
+                )}
+              </span>
+            )}
           </form>
         </div>
         {invalid.length > 0 && (

@@ -156,6 +156,10 @@ test("a broken personal file still holds its id against the project", () => {
   const lib = loadLibrary(flowLayers(h, root));
   assert.equal(lib.has("shared"), false);
   assert.deepEqual(lib.invalid.map((f) => [f.source, f.issues[0].code]), [["personal", "unreadable"], ["project", "shadows"]]);
+  // The refused project file comes last, but the owner a project save is told about is still the personal file (#129);
+  // any file with the id, the project one included, holds it against a new flow (#206).
+  assert.deepEqual(lib.ownerOf("shared"), { source: "personal", file: join(h.flowsDir, "shared.flow.json") });
+  assert.deepEqual(lib.holderOf("shared"), { source: "project", file: join(root, ".agentflows", "flows", "shared.flow.json") });
 });
 
 test("a subflow resolves across layers, and a project copy of a personal subflow does not replace it", () => {
