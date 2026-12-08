@@ -31,7 +31,7 @@ In `implement-chain`, a failed **Verify** goes to **Fix attempts**, a condition 
 
 Click **Build**:
 
-![The Build agent selected, with its settings in the inspector: name, id, prompt, model (Flow default), mode, "Continue session of: Build", and the exits Built and Blocked](assets/02-step-settings.png)
+![The Build agent selected, with its settings in the inspector: name, id, prompt, model (Flow default), mode, runtime mode (full-access) and workspace](assets/02-step-settings.png)
 
 - **Prompt:** what the agent is asked. `{{input.ticket}}` is a run input, and `{{nodes.plan.message}}` is the Plan step's output.
 - **Model:** which agent and model run the step. "Flow default" uses the flow's model. The model names its agent: Claude, Copilot or Codex.
@@ -39,9 +39,9 @@ Click **Build**:
 - **Continue session of:** reuse an earlier step's session. Build continues its own, so each fix lands in the same conversation.
 - **Exits:** the outcomes the agent may pick, each with a name and an id. The agent must finish with one of them and a message.
 
-A **Command** step has its command and a timeout. A failed or timed-out command takes `Fail`:
+A **Command** step has its command and a timeout. A failed or timed-out command takes `Fail`. Verify runs `{{input.verify|raw}}`: a template in a command must say `|raw` (run the value as shell code) or `|sh` (pass it as one quoted word):
 
-![The Verify command's settings: name, id, the command {{input.verify}}, a working folder, and a timeout](assets/02-command-settings.png)
+![The Verify command's settings: name, id, the command {{input.verify|raw}}, a working folder, and a timeout](assets/02-command-settings.png)
 
 You can edit a built-in flow, but saving it makes your own copy, in your personal flows or in the project. The built-in one stays as it was.
 

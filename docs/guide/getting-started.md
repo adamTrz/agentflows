@@ -19,14 +19,16 @@ T3 Code is optional. Without it, flows run on the built-in Flows runner or in th
 agentflows serve                      # http://127.0.0.1:4747
 ```
 
+`serve` runs `agentflows doctor` first: Node 26, the agents' commands on PATH, and a few other checks. It stops when no agent can start here, and each failure names its fix. To try the editor and the simulator before you install an agent, run `agentflows serve --skip-doctor`.
+
 Open <http://127.0.0.1:4747>. The home page lists the flows, and the runs under them.
 
-![The home page: eight built-in flow cards, a new-flow field set to save to project my-app, and two simulated runs in the Runs table, one ended Clean and one waiting with "Needs you: Approve commit, push and PR?"](assets/01-home.png)
+![The home page: nine built-in flow cards, a new-flow field set to save to project my-app, and two simulated runs in the Runs table, one ended Clean and one waiting with "Needs you: Approve commit, push and PR?"](assets/01-home.png)
 
 - **Flows:** each card names its layer. `built-in` flows ship with the package. Your own flows are `personal`, and flows committed in a repo are `project` ([Use Flows in your repo](your-repo.md)).
 - **Project** (top right): the repo runs work in. It lists the repos you ran `agentflows init` in, then the git repos in `~/Documents/GitHub` (set `projectDirs` in `config.json` for other folders), then "Other folder…".
 - **Runs:** every run with its status. `needs you` means a Human step waits for an answer. Click a run to open its canvas.
-- The header says where new runs go: "Runs use the Flows runner", or "Runs use the simulator" when `agents.json` doesn't load.
+- The header says where new runs go: "Runs use the Flows runner", or "Runs use the simulator" when `agents.json` is there but doesn't load.
 
 ## Try a flow without spending tokens
 

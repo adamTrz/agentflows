@@ -36,7 +36,7 @@ my-app/.agentflows/
 
 Save a new flow **To project** and it goes to `.agentflows/flows/`. Its card on the home page says `project`:
 
-![The home page with project my-app picked: the eight built-in flows, plus Fix and test marked project. The Runs table shows a Fix and test run on "runner · claude" that ended Fixed](assets/06-project-flows.png)
+![The home page with project my-app picked: the nine built-in flows, plus Fix and test marked project. The Runs table shows a Fix and test run on "runner · claude" that ended Fixed](assets/06-project-flows.png)
 
 Commit the file like any other code. A project flow can also have a `<flow>.sim.json` in `.agentflows/sims/`, so it can run in the simulator.
 
@@ -48,7 +48,7 @@ Flows come from three layers:
 2. **personal:** your own, in `<data folder>/flows`
 3. **project:** the repo's `.agentflows/flows`
 
-When two layers have a flow with the same id, the project wins over personal, and personal wins over built-in. The editor shows each flow's layer. Saving keeps a flow in its layer, a new flow saves to the project by default, and an edited built-in flow saves as your own copy.
+When your personal flows and the built-ins share an id, yours wins. A project flow can't take a built-in or personal id, so a cloned repo can't swap a flow you know for its own: `check`, the library and `sim` list such a file with both paths, and the flow you know stays. The same goes for a project sim script for a flow the project doesn't own. The editor shows each flow's layer. Saving keeps a flow in its layer, a new flow saves to the project by default, and an edited built-in flow saves as your own copy.
 
 If a flow file doesn't load, its card shows the file's path, and it hides that id in the lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it.
 
