@@ -15,10 +15,11 @@ import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
+import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { checkProject, findProject, flowLayers, openHome, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { checkProject, findProject, flowLayers, openHome, packageDir, projectFolder, projectRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
 
 const USAGE = `agentflows <command>
@@ -40,6 +41,10 @@ const USAGE = `agentflows <command>
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
                                   project's .agentflows/sims, else the package's sims/)
+  sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
+                                  order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json,
+                                  or --out. Will not replace an existing file unless --force. Replaying it with sim
+                                  reaches the same ending when Human steps get the same answers
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
                                   run a flow on real agents on the Flows runner and wait for it to end or
@@ -198,6 +203,17 @@ try {
       break;
     }
     case "sim": {
+      if (rest[0] === "save") {
+        if (!rest[1]) throw new Error("Which run? agentflows sim save <run> [--out file] [--force]");
+        const { flowId, script, skipped } = simFromRun(values.runs ?? home().runsDir, rest[1]);
+        const proj = project();
+        if (!values.out && !proj) throw new Error("No project here to save into; run from one, or pass --project <folder> or --out <file>.");
+        const file = values.out ?? join(projectFolder(projectRoot(proj!)), "sims", `${flowId}.sim.json`);
+        writeSimScript(file, script, values.force === true);
+        for (const s of skipped) console.log(`skipped ${s}: no answer to replay`);
+        console.log(`wrote ${file}`);
+        break;
+      }
       const scriptFile = simScriptFile(rest[0], project());
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
       const { runsDir } = home();
