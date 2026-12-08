@@ -186,6 +186,28 @@ fi
 
 Run this in the same shell as the checks, so `$head` is the SHA they checked. `--match-head-commit` refuses the merge if a commit landed after them.
 
+**Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR. Whether the merge above still goes through depends on the `main` ruleset's bypass list and the merging login. So the orchestrator works in this order, in the same shell, so `$head` is the SHA every step checked:
+
+1. **Check it may merge the PR at all.** Every check in this section passes: both checks under **An agent opened the PR** (**It is ours** and **An agent wrote it**), and all 4 conditions; the routing check in [One-way doors](#one-way-doors) prints `two-way` on `$head`; and it isn't the release-please PR. If any of these fails, it doesn't merge. Adam merges one-way doors and the release-please PR. A PR that isn't an agent PR goes to Adam with a comment saying why. A `no Door line` result goes back to the author, as [One-way doors](#one-way-doors) says.
+2. **Run the merge above.**
+3. **If `gh` refuses it, use `--admin` only when the refusal is the code-owner rule.** `gh` doesn't say which rule blocked a merge, and the ruleset also requires `pr-title`, which the 4 conditions don't check. So `code_owner_block` must succeed first: GitHub still wants a review, and every required check passed on `$head`. If it fails, don't merge; hand the PR to Adam. If it succeeds, run the same merge with `--admin`, keeping `--match-head-commit` and the merge comment:
+
+   ```sh
+   code_owner_block() {
+     [ "$(gh pr view <n> --json reviewDecision --jq .reviewDecision)" = REVIEW_REQUIRED ] || return 1
+     for check in verify pr-title; do
+       [ "$(gh api repos/adamTrz/agentflows/commits/$head/check-runs --jq "[.check_runs[] | select(.name == \"$check\" and .conclusion != \"skipped\") | .conclusion] | unique | join(\",\")")" = success ] || return 1
+     done
+   }
+   if code_owner_block && gh pr merge <n> --squash --admin --match-head-commit "$head"; then
+     gh pr comment <n> --body "Merged ${head:0:7} with --admin (code-owner rule): reviewed at that SHA (by <reviewer>), threads resolved, CI green on it."
+   fi
+   ```
+
+   `--admin` is for that refusal only, never for a PR that failed step 1.
+
+Why: CODEOWNERS guards outsiders' PRs; the gate above guards agent PRs. Adam chose the option "Agents may use --admin" on 2026-12-08, in chat with the chief of staff (as relayed in #247).
+
 ### One-way doors
 
 A one-way door is a change that users, their flow files or open runs build on, so a revert doesn't undo it. Adam merges those. Flows' one-way doors, with the paths that define them:
