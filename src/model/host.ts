@@ -28,12 +28,13 @@ const GHE_CLOUD = /\.ghe\.com$/i;
 
 /**
  * The settings page's name for a code host. A host the table only guesses is GitHub Enterprise is named that only when something
- * says it is GitHub: a `*.ghe.com` host, or a project whose ticket tracker is GitHub Issues. Otherwise it is just the host name.
+ * says it is GitHub: a `*.ghe.com` host, or `trackerIsGitHub`, set when the project's ticket tracker is GitHub Issues. Otherwise
+ * it is just the host name.
  */
-export function hostLabel(host: string, trackerKind?: string): string {
+export function hostLabel(host: string, trackerIsGitHub = false): string {
   const kind = hostKind(host);
   if (kind === "github") return "GitHub";
   if (kind === "azure") return "Azure DevOps";
-  if (kind === "github-enterprise" && (GHE_CLOUD.test(host) || trackerKind === "github")) return `GitHub Enterprise (${host})`;
+  if (kind === "github-enterprise" && (GHE_CLOUD.test(host) || trackerIsGitHub)) return `GitHub Enterprise (${host})`;
   return host;
 }

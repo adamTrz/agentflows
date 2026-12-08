@@ -190,7 +190,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
         <label className="field">
           <span className="field-label">Code host</span>
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
-          <span className="field-hint">{host ? `${hostLabel(host, d.tickets.kind)}. ` : ""}Filled in from the folder's origin remote.</span>
+          <span className="field-hint">{host ? `${hostLabel(host, d.tickets.kind === "github")}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
         {error && <div className="error">{error}</div>}
         {wrote && (

@@ -81,9 +81,9 @@ test("agentStepModes lists each agent step's mode, subflows included, and where 
 test("the settings page names a host GitHub Enterprise only when something says it is GitHub (#154)", () => {
   assert.equal(hostLabel("github.com"), "GitHub");
   assert.equal(hostLabel("acme.ghe.com"), "GitHub Enterprise (acme.ghe.com)");
-  assert.equal(hostLabel("ghe.example.com", "github"), "GitHub Enterprise (ghe.example.com)");
-  assert.equal(hostLabel("ghe.example.com", "none"), "ghe.example.com");
-  assert.equal(hostLabel("dev.azure.com", "github"), "Azure DevOps");
-  assert.equal(hostLabel("gitlab.com", "github"), "gitlab.com");
-  assert.equal(hostLabel("gitlab.example.com", "azure"), "gitlab.example.com");
+  assert.equal(hostLabel("ghe.example.com", true), "GitHub Enterprise (ghe.example.com)");
+  assert.equal(hostLabel("ghe.example.com", false), "ghe.example.com");
+  assert.equal(hostLabel("dev.azure.com", true), "Azure DevOps");
+  assert.equal(hostLabel("gitlab.com", true), "gitlab.com");
+  assert.equal(hostLabel("gitlab.example.com", false), "gitlab.example.com");
 });

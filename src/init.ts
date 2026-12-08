@@ -9,6 +9,9 @@ import { hostKind, isGitHubHost } from "./model/host.ts";
 const KINDS = ["none", "azure", "github"] as const;
 const CLI = { github: "gh", azure: "az" } as const;
 
+/** The lower-cased host of an https repo link, or "" when `code` is not one. trackerOf and detect both read the host through it. */
+const hostOf = (code: string) => /^https:\/\/([^/]+)\//i.exec(code)?.[1].toLowerCase() ?? "";
+
 export const onPath = (cmd: string, path = process.env.PATH) => which(cmd, path) !== undefined;
 
 /**
@@ -16,7 +19,7 @@ export const onPath = (cmd: string, path = process.env.PATH) => which(cmd, path)
  * and every host it counts as GitHub Enterprise imply GitHub Issues. For an Enterprise host that is a guess until `detect` confirms it.
  */
 export function trackerOf(code: string): (Tracker & { kind: keyof typeof CLI }) | null {
-  const host = /^https:\/\/([^/]+)\//i.exec(code)?.[1] ?? "";
+  const host = hostOf(code);
   if (isGitHubHost(host) && /^https:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(code)) return { kind: "github", url: code };
   const azure = hostKind(host) === "azure" ? /^(https:\/\/(?:dev\.azure\.com\/[^/]+|[^/]+\.visualstudio\.com)\/[^/]+)\/_git\//i.exec(code) : null;
   return azure ? { kind: "azure", url: azure[1] } : null;
@@ -43,7 +46,7 @@ export function detect(root: string, has: (cmd: string) => boolean = (cmd) => on
   const origin = originOf(root);
   const code = origin?.startsWith("https://") ? origin : "";
   const tracker = trackerOf(code);
-  const host = /^https:\/\/([^/]+)/i.exec(code)?.[1].toLowerCase() ?? "";
+  const host = hostOf(code);
   if (tracker?.kind === "github" && hostKind(host) === "github-enterprise") return { code, tracker, certain: loggedIn(host), host };
   return { code, tracker, certain: !!tracker && has(CLI[tracker.kind]) };
 }
