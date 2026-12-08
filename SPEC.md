@@ -169,7 +169,7 @@ These hold on every engine; they live in the inlined graph walker.
 | `morning-digest` | Gathers PRs, the board and bugs in parallel, writes a digest, and asks for the day's focus. |
 | `ticket-to-fix` | Triage, then a person picks fix or drop, then `implement-chain` as a subflow. |
 | `investigate-and-decide` | Investigates an unclear ticket, settles decisions one at a time, writes `decisions.md` and `plan.md`, and can hand over to `implement-chain`. |
-| `ci-gate` | Waits for a PR's or branch's CI with `agentflows checks --wait` (inputs `project`, `pr`, `timeout`, default `30m`) and ends Pass, Fail (failing, no checks, or CI not read) or Timeout. A flow drops it in as a subflow and wires the three endings. Read only; needs `agentflows` on PATH. |
+| `ci-gate` | Waits for a PR's or branch's CI with `agentflows checks --wait` (inputs `project`, `pr`, `timeout`, default `25m`) and ends Pass, Fail (failing, no checks, or CI not read) or Timeout. A flow drops it in as a subflow and wires the three endings; like any subflow it gets the parent's inputs by id, so the parent needs `project` and `pr` inputs. Read only; needs `agentflows` on PATH. T3 cuts a command step at 30 minutes, so on T3 a `timeout` of 30m or more ends Fail. |
 | `live-smoke` | Command steps only, to test the runner without agents. |
 
 Review, verify and digest prompts are read only on GitHub and Azure: they never post, comment, change state, push or create.

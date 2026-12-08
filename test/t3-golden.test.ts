@@ -107,6 +107,8 @@ test("ci-gate waits with agentflows checks --wait and ends pass, fail or timeout
   assert.deepEqual(gate.inputs.map((i) => i.id), ["project", "pr", "timeout"]);
   const commands = gate.nodes.filter((n) => n.kind === "command");
   assert.deepEqual(commands.map((n) => n.command), ["agentflows checks {{input.pr|sh}} --wait --timeout {{input.timeout|sh}}"]);
-  assert.equal(commands[0].timeout, "7 hours", "the step outlasts the 6h cap, so --timeout runs out first");
+  assert.equal(commands[0].timeout, "7 hours", "on the Flows runner the step outlasts the 6h cap, so --timeout runs out first");
+  // T3 cuts a command step at 30 minutes whatever its timeout, so the default wait must end before that.
+  assert.equal(gate.inputs.find((i) => i.id === "timeout")!.default, "25m");
   assert.ok(gate.nodes.every((n) => n.kind === "command" || n.kind === "condition" || n.kind === "end"), "no agent step");
 });

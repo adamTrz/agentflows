@@ -90,8 +90,9 @@ export function targetOf(arg: string): Target {
   return { kind: "ref", ref: value };
 }
 
-/** Runs gh with `args` and resolves with its exit code and output; it never rejects. An aborted `signal` kills gh. */
+/** Runs gh with `args` and resolves with its exit code and output; it never rejects. */
 export type Gh = (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+/** The real gh, as a `Gh` once `signal` is bound; an aborted `signal` kills gh. */
 export const runGh = (args: string[], signal?: AbortSignal): ReturnType<Gh> =>
   new Promise((resolve) => {
     execFile("gh", args, { maxBuffer: 16 * 1024 * 1024, signal }, (error, stdout, stderr) => {
@@ -147,7 +148,7 @@ export function durationMs(text: string): number | null {
   if (!m || !(m[1] || m[2] || m[3])) return null;
   return (Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * MINUTE + Number(m[3] ?? 0) * SECOND;
 }
-const shown = (ms: number) => (ms % MINUTE ? `${ms / SECOND}s` : ms % (60 * MINUTE) ? `${ms / MINUTE}m` : `${ms / (60 * MINUTE)}h`);
+const durationText = (ms: number) => (ms % MINUTE ? `${ms / SECOND}s` : ms % (60 * MINUTE) ? `${ms / MINUTE}m` : `${ms / (60 * MINUTE)}h`);
 
 /** The `--wait`, `--timeout` and `--interval` flags as numbers, or null without `--wait`. Throws on a flag that cannot be used. */
 export function waitOptions(flags: { wait?: boolean; timeout?: string; interval?: string }): { timeoutMs: number; intervalMs: number } | null {
@@ -155,13 +156,13 @@ export function waitOptions(flags: { wait?: boolean; timeout?: string; interval?
     if (flags.timeout !== undefined || flags.interval !== undefined) throw new Error("--timeout and --interval only go with --wait.");
     return null;
   }
-  if (flags.timeout === undefined) throw new Error(`--wait needs --timeout <duration>, such as 30m or 2h, at most ${shown(WAIT.maxTimeoutMs)}.`);
+  if (flags.timeout === undefined) throw new Error(`--wait needs --timeout <duration>, such as 30m or 2h, at most ${durationText(WAIT.maxTimeoutMs)}.`);
   const timeoutMs = durationMs(flags.timeout);
   if (!timeoutMs) throw new Error(`--timeout ${JSON.stringify(flags.timeout)} is not a duration; write it like 90s, 30m, 2h or 1h30m.`);
-  if (timeoutMs > WAIT.maxTimeoutMs) throw new Error(`--timeout ${flags.timeout} is over the cap of ${shown(WAIT.maxTimeoutMs)}.`);
+  if (timeoutMs > WAIT.maxTimeoutMs) throw new Error(`--timeout ${flags.timeout} is over the cap of ${durationText(WAIT.maxTimeoutMs)}.`);
   const intervalMs = flags.interval === undefined ? WAIT.defaultIntervalMs : durationMs(flags.interval);
   if (!intervalMs) throw new Error(`--interval ${JSON.stringify(flags.interval)} is not a duration; write it like 30s or 1m.`);
-  if (intervalMs < WAIT.minIntervalMs) throw new Error(`--interval ${flags.interval} is under the floor of ${shown(WAIT.minIntervalMs)}.`);
+  if (intervalMs < WAIT.minIntervalMs) throw new Error(`--interval ${flags.interval} is under the floor of ${durationText(WAIT.minIntervalMs)}.`);
   return { timeoutMs, intervalMs };
 }
 

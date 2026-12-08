@@ -17,8 +17,8 @@
     },
     {
       "id": "timeout",
-      "description": "How long to wait while checks are pending, such as 30m or 2h (at most 6h)",
-      "default": "30m"
+      "description": "How long to wait while checks are pending, such as 20m or 2h (at most 6h). On T3 keep it under 30m: T3 cuts a command step at 30 minutes",
+      "default": "25m"
     }
   ],
   "project": "{{input.project}}",
@@ -32,7 +32,7 @@
       "name": "Wait for CI",
       "command": "agentflows checks {{input.pr|sh}} --wait --timeout {{input.timeout|sh}}",
       "timeout": "7 hours",
-      "notes": "Exits 0 passing, 1 failing, 3 none or error, 4 timeout. The step timeout is above the 6h cap, so --timeout always runs out first.",
+      "notes": "Exits 0 passing, 1 failing, 3 none or error, 4 timeout. On the Flows runner the step timeout is above the 6h cap, so --timeout runs out first. T3 keeps its own 30 minutes for a command step, so there a timeout of 30m or more ends Fail, not Timeout.",
       "position": {
         "x": 222,
         "y": 150

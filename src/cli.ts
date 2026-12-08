@@ -67,7 +67,7 @@ const USAGE = `agentflows <command>
                                   pending checks, and exits 4. --timeout is required, at most 6h (90s, 30m, 2h,
                                   1h30m); --interval defaults to 30s, at least 10s, and doubles (up to 5m) on a
                                   rate-limit reply. Ctrl-C or a cancelled run stops the wait at once (exit 130).
-                                  The ci-gate flow runs this as a subflow with pass, fail and timeout endings
+                                  The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
 ~/.agentflows). init, check, compile, sim, run and serve use it; install and wait talk to the running server,
