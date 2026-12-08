@@ -17,7 +17,8 @@ export type WaitResult = { state: ChecksState | "timeout"; checks: Check[] };
  * Exit codes, so a command step's `pass` and `fail` exits work without parsing the output. `error` (the host could not be read)
  * shares 3 with `none` on purpose (#155): a step routes "no CI" and "could not read CI" alike, and tells them apart by stdout,
  * which has a `checks: none` line only for none; on error stdout is empty and the reason is on stderr. `timeout` (#162) is `--wait`
- * running out while still pending, and `cancelled` is Ctrl-C or a cancelled run stopping the wait (128 + SIGINT, as shells do).
+ * running out while still pending, and `cancelled` is Ctrl-C or SIGTERM stopping the wait (128 + SIGINT, as shells do). A run cancel never gets here: the Flows
+ * runner SIGKILLs the step's process group.
  */
 export const CHECKS_EXIT = { passing: 0, failing: 1, pending: 2, none: 3, error: 3, timeout: 4, cancelled: 130 } as const satisfies Record<
   WaitResult["state"] | "error" | "cancelled",

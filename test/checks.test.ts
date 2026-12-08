@@ -297,9 +297,9 @@ test("checks --wait on a GitHub Enterprise origin: ends on the first settled rea
   chmodSync(join(bin, "gh"), 0o755);
   const calls = join(bin, "calls.jsonl");
   const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_GH_CALLS: calls, FAKE_GH_HOST: "ghe.example.com" };
-  const recorded = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-  const checks = (args: string[]) => {
-    const child = execFile(process.execPath, [join(repoRoot, "src", "cli.ts"), "checks", ...args, "--project", project], { env }, () => {});
+  const recorded = (file = calls) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const checks = (args: string[], callsFile = calls) => {
+    const child = execFile(process.execPath, [join(repoRoot, "src", "cli.ts"), "checks", ...args, "--project", project], { env: { ...env, FAKE_GH_CALLS: callsFile } }, () => {});
     let stdout = "";
     let stderr = "";
     child.stdout!.on("data", (d) => (stdout += d));
@@ -326,13 +326,14 @@ test("checks --wait on a GitHub Enterprise origin: ends on the first settled rea
   }
   assert.equal(recorded().length, 1, "a refused flag makes no gh call");
 
-  // Wait for the first read of the pending branch (its two gh calls), then Ctrl-C it in its sleep.
+  // Wait for the first read of the pending branch (its two gh calls, in a file of its own), then Ctrl-C it in its sleep.
+  const pendingCalls = join(bin, "pending-calls.jsonl");
   const watcher = watch(bin);
-  const run = checks(["t3/some-branch", "--wait", "--timeout", "30m", "--interval", "10s"]);
+  const run = checks(["t3/some-branch", "--wait", "--timeout", "30m", "--interval", "10s"], pendingCalls);
   await new Promise<void>((r) => {
     const look = () => {
       try {
-        if (recorded().length >= 3) (watcher.close(), r());
+        if (recorded(pendingCalls).length >= 2) (watcher.close(), r());
       } catch {} // a line still being written; the next change event reads it whole
     };
     watcher.on("change", look);
@@ -345,6 +346,6 @@ test("checks --wait on a GitHub Enterprise origin: ends on the first settled rea
   assert.equal(cancelled.code, CHECKS_EXIT.cancelled, cancelled.stderr);
   assert.equal(cancelled.stdout, "");
   assert.match(cancelled.stderr, /^checks: cancelled$/m);
-  assert.equal(recorded().length, 3, "no read after the cancel");
-  assert.ok(recorded().every((c) => c.host === "ghe.example.com" && c.repo === "team/app"), "every call reads the GHE host and the origin's repo");
+  assert.equal(recorded(pendingCalls).length, 2, "no read after the cancel");
+  assert.ok([...recorded(), ...recorded(pendingCalls)].every((c) => c.host === "ghe.example.com" && c.repo === "team/app"), "every call reads the GHE host and the origin's repo");
 });

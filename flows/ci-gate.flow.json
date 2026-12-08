@@ -32,7 +32,7 @@
       "name": "Wait for CI",
       "command": "agentflows checks {{input.pr|sh}} --wait --timeout {{input.timeout|sh}}",
       "timeout": "7 hours",
-      "notes": "Exits 0 passing, 1 failing, 3 none or error, 4 timeout. On the Flows runner the step timeout is above the 6h cap, so --timeout runs out first. T3 keeps its own 30 minutes for a command step, so there a timeout of 30m or more ends Fail, not Timeout.",
+      "notes": "Exits 0 passing, 1 failing, 3 none or error, 4 timeout. The Flows runner uses this step timeout in place of its 30-minute default, and 7 hours is over the 6h cap on --timeout, so --timeout always runs out first. T3 ignores a step timeout and cuts every command step at 30 minutes, so there a timeout input of 30m or more ends Fail, not Timeout.",
       "position": {
         "x": 222,
         "y": 150
