@@ -152,3 +152,23 @@ test("shortcuts don't fire while typing in a text field", () => {
   assert.equal(historyShortcut(key({ metaKey: true, target: { tagName: "BUTTON" } })), "undo");
   assert.equal(historyShortcut(key({ metaKey: true, target: null })), "undo");
 });
+
+test("an edit that moves the start and the nodes together (Auto-arrange) never merges with a drag", () => {
+  const f0 = flow();
+  const dragged = { ...f0, startPosition: { x: 5, y: 5 } };
+  assert.equal(editKey(f0, dragged), "move:start");
+  const arranged = { ...dragged, startPosition: { x: 0, y: 0 }, nodes: dragged.nodes.map((n) => ({ ...n, position: { x: 9, y: 9 } })) };
+  assert.equal(editKey(dragged, arranged), undefined);
+  const h = edit(edit(start(f0), dragged, 0), arranged, 100);
+  assert.equal(h.past.length, 2);
+});
+
+test("checkbox flips are their own steps, so flipping twice doesn't fold into a no-op", () => {
+  const f0 = flow();
+  const on = { ...f0, nodes: f0.nodes.map((n) => (n.id === "a" ? ({ ...n, continueThread: true } as unknown as FlowNode) : n)) };
+  const off = { ...on, nodes: on.nodes.map((n) => (n.id === "a" ? ({ ...n, continueThread: false } as unknown as FlowNode) : n)) };
+  assert.equal(editKey(f0, on), undefined);
+  const h = edit(edit(start(f0), on, 0), off, 100);
+  assert.equal(h.past.length, 2);
+  assert.equal(undo(h).present, on);
+});

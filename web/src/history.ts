@@ -17,7 +17,7 @@ export type History<T> = {
 
 export const start = <T>(present: T): History<T> => ({ past: [], present, future: [] });
 
-export const record = <T>(h: History<T>, next: T, opts: { key?: string; at: number; cap?: number } = { at: 0 }): History<T> => {
+export const record = <T>(h: History<T>, next: T, opts: { key?: string; at: number; cap?: number }): History<T> => {
   if (next === h.present) return h;
   const merge = opts.key !== undefined && opts.key === h.key && h.at !== undefined && opts.at - h.at < COALESCE_MS && h.past.length > 0;
   const past = merge ? h.past : [...h.past, h.present].slice(-(opts.cap ?? HISTORY_CAP));
@@ -37,23 +37,35 @@ export const redo = <T>(h: History<T>): History<T> =>
   canRedo(h) ? { past: [...h.past, h.present], present: h.future[0], future: h.future.slice(1) } : h;
 
 // The coalescing key for an edit: moves of the same nodes share one, and so do edits
-// to the same fields of one node or of the flow. Adds, deletes and wiring get none.
+// to the same fields of one node or of the flow. Adds, deletes, wiring, toggles and
+// edits that touch the flow and its nodes at once (Auto-arrange) get none.
 export const editKey = (prev: Flow, next: Flow): string | undefined => {
   if (prev.nodes.length !== next.nodes.length || prev.edges !== next.edges || prev.start !== next.start) return undefined;
   const flowKeys = changedKeys(prev, next).filter((k) => k !== "nodes");
-  if (flowKeys.length) return flowKeys.includes("startPosition") && flowKeys.length === 1 ? "move:start" : `flow:${flowKeys.join(",")}`;
-  const changed = next.nodes.flatMap((n, i) => (n === prev.nodes[i] ? [] : [{ id: n.id, keys: prev.nodes[i].id === n.id ? changedKeys(prev.nodes[i], n) : ["id"] }]));
-  if (!changed.length) return undefined;
-  if (changed.every((c) => c.keys.length === 1 && c.keys[0] === "position")) return `move:${changed.map((c) => c.id).join(",")}`;
-  if (changed.length === 1 && !changed[0].keys.includes("id")) return `node:${changed[0].id}:${changed[0].keys.join(",")}`;
-  return undefined;
+  if (!flowKeys.length) return nodesKey(prev, next);
+  if (prev.nodes !== next.nodes) return undefined;
+  if (flowKeys.length === 1 && flowKeys[0] === "startPosition") return "move:start";
+  return isToggle(prev, next, flowKeys) ? undefined : `flow:${flowKeys.join(",")}`;
 };
 
-const changedKeys = (a: object, b: object): string[] => {
-  const x = a as Record<string, unknown>;
-  const y = b as Record<string, unknown>;
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => x[k] !== y[k]).sort();
+const nodesKey = (prev: Flow, next: Flow): string | undefined => {
+  const changed = next.nodes.flatMap((n, i) => (n === prev.nodes[i] ? [] : [{ before: prev.nodes[i], after: n }]));
+  if (!changed.length || changed.some((c) => c.before.id !== c.after.id)) return undefined;
+  const keys = changed.map((c) => changedKeys(c.before, c.after));
+  if (keys.every((k) => k.length === 1 && k[0] === "position")) return `move:${changed.map((c) => c.after.id).join(",")}`;
+  if (changed.length !== 1 || isToggle(changed[0].before, changed[0].after, keys[0])) return undefined;
+  return `node:${changed[0].after.id}:${keys[0].join(",")}`;
 };
+
+const changedKeys = (before: object, after: object): string[] => {
+  const a = before as Record<string, unknown>;
+  const b = after as Record<string, unknown>;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).sort();
+};
+
+// A checkbox flip: merging two of them could fold an edit and its reversal into a no-op step.
+const isToggle = (before: object, after: object, keys: string[]) =>
+  keys.some((k) => typeof (before as Record<string, unknown>)[k] === "boolean" || typeof (after as Record<string, unknown>)[k] === "boolean");
 
 // Which history action a key press asks for. Text fields keep their own undo.
 export type KeyLike = { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; target: unknown };

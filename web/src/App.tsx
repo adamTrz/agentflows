@@ -38,7 +38,7 @@ const parseRoute = (): Route => {
   return { view: "home" };
 };
 
-const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl+";
 
 const PALETTE: NodeKind[] = ["agent", "human", "command", "condition", "join", "subflow", "end"];
 
@@ -638,14 +638,15 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   }, []);
 
   // Undo and redo keep the version the server last gave, so a save after an undo isn't stale.
-  const step = useCallback(
+  const undoRedo = useCallback(
     (dir: "undo" | "redo") => {
       const next = dir === "undo" ? history.undo(hist) : history.redo(hist);
       if (next === hist) return;
       setHist(history.replace(next, { ...next.present, version: hist.present.version }));
       setDirty(true);
+      if (selected && !next.present.nodes.some((n) => n.id === selected)) setSelected(null);
     },
-    [hist],
+    [hist, selected],
   );
 
   useEffect(() => {
@@ -654,17 +655,19 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
       const action = history.historyShortcut(e);
       if (!action) return;
       e.preventDefault();
-      step(action);
+      undoRedo(action);
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [runDialog, step]);
+  }, [runDialog, undoRedo]);
+
+  const fitSoon = () => setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250);
 
   // Lay out flows that were written by hand (no positions) once, on open. The layout is
   // the starting point, so it is not an undo step.
   useEffect(() => {
     if (initial.nodes.some((n) => !n.position))
-      autoLayout(initial, library).then((f) => (setHist((h) => history.start({ ...f, version: h.present.version })), setDirty(true), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)));
+      autoLayout(initial, library).then((f) => (setHist((h) => history.start({ ...f, version: h.present.version })), setDirty(true), fitSoon()));
   }, []);
 
   const issues: Issue[] = useMemo(() => checkReadiness(flow, lib), [flow, lib]);
@@ -799,14 +802,14 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           {issues.length ? `Not ready · ${issues.length}` : "Ready"}
         </button>
         <span className="spacer" />
-        <button className="ghost" onClick={() => step("undo")} disabled={!history.canUndo(hist)} title={`Undo (${MOD}Z)`} aria-label="Undo">
+        <button className="ghost" onClick={() => undoRedo("undo")} disabled={!history.canUndo(hist)} title={`Undo (${MOD}Z)`} aria-label="Undo">
           ↶ Undo
         </button>
-        <button className="ghost" onClick={() => step("redo")} disabled={!history.canRedo(hist)} title={`Redo (${MOD}⇧Z)`} aria-label="Redo">
+        <button className="ghost" onClick={() => undoRedo("redo")} disabled={!history.canRedo(hist)} title={`Redo (${MOD}⇧Z)`} aria-label="Redo">
           ↷ Redo
         </button>
         <ProjectPicker settings={settings} onSettings={onSettings} />
-        <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)))}>
+        <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), fitSoon()))}>
           Auto-arrange
         </button>
         <TargetPicker target={target} onChange={setPicked} project={project} label="Save to" source={source} />
