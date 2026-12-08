@@ -86,7 +86,7 @@ const feats = [
       <div>
         <div class="term"><code>npm i -g agentflows-studio</code></div>
         <div class="term"><code>agentflows serve</code></div>
-        <p class="note">Needs Node 26 and agentflows-studio 0.4.1 or later. Or skip the install: <code>npx agentflows-studio@latest serve</code>.</p>
+        <p class="note">Needs Node 26 and agentflows-studio 0.4.1 or later; until 0.4.1 is on npm, <a :href="withBase('/guide/getting-started#install')">run real agents from a checkout</a>. Or skip the install: <code>npx agentflows-studio@latest serve</code>.</p>
       </div>
     </section>
 
