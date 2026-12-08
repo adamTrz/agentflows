@@ -4,14 +4,14 @@ Screenshots and recordings for the user guide. Each image shows the demo repo `m
 
 ## Screenshots: `npm run docs:capture`
 
-[`scripts/docs-capture.ts`](../../../scripts/docs-capture.ts) rebuilds the canvas, then redoes every file below from scratch: a fresh data folder and demo repo in `/tmp/flows-demo`, the simulator for the simulated runs, and the fake ACP agent from the tests (`test/fixtures/fake-acp`) as Claude and Copilot. So every take matches and spends no tokens. Rerun it after a UI change. It needs Chrome (set `CHROME` when it isn't at the macOS default path).
+[`scripts/docs-capture.ts`](https://github.com/adamTrz/agentflows/blob/main/scripts/docs-capture.ts) rebuilds the canvas, then redoes every file below from scratch: a fresh data folder and demo repo in `/tmp/flows-demo`, the simulator for the simulated runs, and the fake ACP agent from the tests (`test/fixtures/fake-acp`) as Claude and Copilot. So every take matches and spends no tokens. Rerun it after a UI change. It needs Chrome (set `CHROME` when it isn't at the macOS default path).
 
 | Scene | Files |
 |---|---|
 | 1. First look | `01-home.png` |
 | 2. Tour of `implement-chain` | `02-editor.png`, `02-step-settings.png`, `02-command-settings.png` |
 | 3. A new flow | `03-new-flow.png` (empty), `03-not-ready.png` (one exit unwired), `03-new-flow-done.png` |
-| 4. Readiness | `04-check.png` (`agentflows check implement-chain --runner` against the agents here, without the T3 model-cache warnings `check` prints even when T3 is unset, #190), `04-substitution.png` (the Start dialog asks what to run a missing model on) |
+| 4. Readiness | `04-check.png` (`agentflows check implement-chain --runner` against the agents here, without the T3 model-cache warnings `check` prints even when T3 is unset, #190; no page embeds it, since `readiness.md` quotes `check` as text), `04-substitution.png` (the Start dialog asks what to run a missing model on) |
 | 5. Running a flow | `05-start-dialog.png`, `05-run-waiting.png` (a Human step waits), `05-run-done.png`, `05-transcript.png` |
 | 6. Flows in your repo | `06-project-flows.png` (the project's flow next to the built-ins) |
 
