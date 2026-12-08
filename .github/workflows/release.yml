@@ -5,7 +5,7 @@ name: Release
 # `npm stage publish`: Adam approves the staged version with 2FA (docs/publishing.md, section 6).
 #
 # Dependency code (install scripts, tests, the build) runs only in `build`, which can't mint the
-# OIDC token. `publish` holds `id-token: write`, waits for the `npm` environment's reviewer, and
+# OIDC token. `publish` holds `id-token: write`, waits for the `npm` environment's reviewer once one is set, and
 # only stages the tarball `build` packed; it runs no `npm ci` and no package scripts.
 on:
   push:
