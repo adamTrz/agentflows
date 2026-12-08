@@ -5,34 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { compileFlow, FlowIssues } from "../src/compiler/compile.ts";
-import { exitsOf, type AgentNode, type CommandNode, type Flow, type FlowNode } from "../src/model/flow.ts";
+import { exitsOf, type CommandNode, type Flow, type FlowNode } from "../src/model/flow.ts";
 import type { RunDetail, RunStep } from "../src/model/run.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
 import { answerQuestion } from "../src/runner/host.ts";
-import { simulate, type SimScript } from "../src/sim/run.ts";
+import { simulate } from "../src/sim/run.ts";
 import { failedAttemptSteps, nodeRuns, shownExitOfStep, toReactFlow } from "../web/src/graph.ts";
-
-const project = mkdtempSync(join(tmpdir(), "t3f-retry-project-"));
-
-const agentNode = (extra: Partial<AgentNode> = {}): AgentNode => ({ id: "try", kind: "agent", name: "Try", prompt: "Do it.", exits: [{ id: "done", name: "Done" }], ...extra });
-const ends: FlowNode[] = [
-  { id: "ok", kind: "end", name: "OK" },
-  { id: "gave-up", kind: "end", name: "Gave up" },
-];
-
-function flowOf(node: FlowNode, edges: Flow["edges"]): Flow {
-  // Only the endings something wires to, so every node is reachable.
-  const wired = ends.filter((end) => edges.some((e) => e.to === end.id));
-  return { format: "agentflows/v1", id: "retry-test", name: "Retry test", version: 1, inputs: [], project, start: [node.id], nodes: [node, ...wired], edges };
-}
-const toOk = { from: "try", exit: "done", to: "ok" };
-const toGaveUp = { from: "try", exit: "failed", to: "gave-up" };
-
-const run = (flow: Flow, script: SimScript, runsDir: string, runId: string) => simulate(flow.id, new Map([[flow.id, flow]]), {}, script, runsDir, runId);
-const stepsOf = (detail: RunDetail, node: string) => detail.steps.filter((s) => s.name === node || s.name.startsWith(`${node}/`));
-const byName = (detail: RunDetail) => new Map(detail.steps.map((s) => [s.name, s] as const));
-const fail = (error: string, delayMs = 5) => ({ exit: "done", message: "", fail: error, delayMs });
-const done = (message: string, delayMs = 5) => ({ exit: "done", message, delayMs });
+import { agentNode, byName, done, fail, flowOf, run, stepsOf, toGaveUp, toOk } from "./retry-flows.ts";
 
 test("an agent node with retries: N is tried up to N+1 times, each attempt journaled under its own name", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
