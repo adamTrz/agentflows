@@ -86,7 +86,8 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       add("invalid_duration", `${at}.${field}`, 'a duration reads like "2 hours" or "30 minutes".');
   };
   const retrying = (n: { retries?: unknown; retryDelay?: unknown }) => {
-    if (n.retries !== undefined && !(Number.isInteger(n.retries) && (n.retries as number) >= 0 && (n.retries as number) <= MAX_RETRIES))
+    const r = n.retries;
+    if (r !== undefined && !(typeof r === "number" && Number.isInteger(r) && r >= 0 && r <= MAX_RETRIES))
       add("invalid_retries", `${at}.retries`, `retries is a whole number from 0 to ${MAX_RETRIES}.`);
     duration(n.retryDelay, "retryDelay");
   };

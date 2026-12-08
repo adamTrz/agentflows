@@ -75,6 +75,24 @@ test("a wired failed exit is taken after the last failed attempt, with the error
   assert.ok(taken.has("try/failed"));
   assert.ok(!taken.has("try/done"));
   assert.equal(nodeRuns(flow, detail as never).get("try")!.visits, 1);
+  assert.equal(nodeRuns(flow, detail as never).get("try")!.status, "completed", "the failed exit handled the failure");
+});
+
+test("on the canvas, a retried attempt's failure and its open permission question do not mark the node as failed", () => {
+  const flow = flowOf(agentNode({ retries: 1 }), [toOk]);
+  const step = (name: string, status: RunStep["status"], kind: RunStep["kind"] = "agent", result: unknown = null): RunStep =>
+    ({ name, kind, status, attempts: 1, detail: null, threadId: null, result, startedAt: "2026-12-08T00:00:00Z", endedAt: null }) as RunStep;
+  const steps = [
+    step("try/outcome", "completed", "step", { ok: false, error: "x" }),
+    step("try/permission-1", "failed", "ask"),
+    step("try", "failed"),
+    step("try/attempt-2", "completed", "agent", { value: { exit: "done", message: "m" } }),
+  ];
+  const detail = { run: {}, steps } as never;
+  assert.equal(nodeRuns(flow, detail).get("try")!.status, "completed");
+  assert.equal(nodeRuns(flow, detail).get("try")!.visits, 1, "attempts and permission questions are not visits");
+  // Without the retry, the same failure is the node's.
+  assert.equal(nodeRuns(flow, { run: {}, steps: steps.slice(1, 3) } as never).get("try")!.status, "failed");
 });
 
 test("a wired failed exit with no retries takes one attempt; a success never takes it", async () => {

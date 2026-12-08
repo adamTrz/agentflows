@@ -511,8 +511,8 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
         <ol className="timeline">
           {detail.steps.filter((s) => !isLaunchStep(s.name)).map((s) => {
             const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
-            const visit = attemptOf(s.name).step.match(/#(\d+)$/)?.[1];
-            const attempt = attemptOf(s.name).attempt;
+            const { step: retried, attempt } = attemptOf(s.name);
+            const visit = retried.match(/#(\d+)$/)?.[1];
             const exit = node && exitOfStep(node, s);
             return (
               <li key={s.name}>

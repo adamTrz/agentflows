@@ -104,8 +104,12 @@ export const JOIN_EXIT = "output";
  */
 export const FAILED_EXIT: Exit = { id: "failed", name: "Failed" };
 
-/** Whether a failed attempt of this agent node can take the failed exit. */
-export const hasFailedExit = (node: AgentNode) => !node.exits.some((x) => x.id === FAILED_EXIT.id);
+/** Whether this agent node has the failed exit, which it lacks when it lists its own `failed`. */
+export const canTakeFailedExit = (node: AgentNode) => !node.exits.some((x) => x.id === FAILED_EXIT.id);
+
+/** Whether a failure of this agent node takes its failed exit instead of pausing the run. */
+export const failedExitWired = (flow: Flow, node: AgentNode) =>
+  canTakeFailedExit(node) && flow.edges.some((e) => e.from === node.id && e.exit === FAILED_EXIT.id);
 
 export const COMMAND_EXITS: Exit[] = [
   { id: "pass", name: "Pass" },
@@ -116,7 +120,7 @@ export const COMMAND_EXITS: Exit[] = [
 export function exitsOf(node: FlowNode, library?: Map<string, Flow>): Exit[] {
   switch (node.kind) {
     case "agent":
-      return hasFailedExit(node) ? [...node.exits, FAILED_EXIT] : node.exits;
+      return canTakeFailedExit(node) ? [...node.exits, FAILED_EXIT] : node.exits;
     case "human":
       return node.timeout ? [...node.choices, { id: "timeout", name: "No answer in time" }] : node.choices;
     case "command":
@@ -188,10 +192,19 @@ export function isAttemptStep(stepName: string): boolean {
   return /\/attempt-\d+$/.test(stepName);
 }
 
-/** Which attempt a step is (1 for the first) and the step it retries: `build#2/attempt-3` -> `build#2`, 3. */
+/**
+ * Which attempt a step is (1 for the first) and the step it retries: `build#2/attempt-3` -> `build#2`, 3. A permission
+ * question belongs to its attempt: `build/attempt-2/permission-1` -> `build`, 2.
+ */
 export function attemptOf(stepName: string): { step: string; attempt: number } {
-  const m = /^(.*)\/attempt-(\d+)$/.exec(stepName);
-  return m ? { step: m[1], attempt: Number(m[2]) } : { step: stepName, attempt: 1 };
+  const m = /^(.*)\/attempt-(\d+)$/.exec(stepName.replace(/\/permission-\d+$/, ""));
+  return m ? { step: m[1], attempt: Number(m[2]) } : { step: stepName.replace(/\/permission-\d+$/, ""), attempt: 1 };
+}
+
+/** The attempt an `<attempt>/outcome` step journals, and whether it failed; undefined for any other step. */
+export function outcomeOf(step: { name: string; status: string; result: unknown }): { attempt: string; failed: boolean } | undefined {
+  if (!step.name.endsWith("/outcome") || step.status !== "completed") return undefined;
+  return { attempt: step.name.slice(0, -"/outcome".length), failed: (step.result as { ok?: boolean } | null)?.ok === false };
 }
 
 /** The node a journaled step name belongs to: `review@1.0#2` -> `review`, and T3's invoke launch `implement/start` -> `implement`. */

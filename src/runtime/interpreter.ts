@@ -71,9 +71,14 @@ const failureText = (cause) => {
   return String(error instanceof Error ? error.message : error).slice(0, 4000);
 };
 
-// The pause before a retry, journaled as `<attempt>/wait` so a replay does not wait again.
-const retryWait = (attempt, node) =>
-  node.retryDelay ? step(`${attempt}/wait`, { returns: Schema.String }, Effect.as(Effect.sleep(node.retryDelay), node.retryDelay)) : Effect.void;
+// The name of a step's nth attempt, after the pause before a retry, which is journaled as `<attempt>/wait` so a replay
+// does not wait again.
+const nextAttempt = (name, n, node) => {
+  if (n === 1) return Effect.succeed(name);
+  const attempt = `${name}/attempt-${n}`;
+  if (!node.retryDelay) return Effect.succeed(attempt);
+  return Effect.as(step(`${attempt}/wait`, { returns: Schema.String }, Effect.as(Effect.sleep(node.retryDelay), node.retryDelay)), attempt);
+};
 
 const agentBrief = (flow, node, ctx, message) => {
   const exits = node.exits
@@ -139,8 +144,7 @@ const makeBody = (flow, defs) =>
             // attempt with no failed exit wired runs bare, as every attempt did before: its failure pauses the run, and a
             // resume runs it again. A node with neither runs exactly as it always has, under the same step names.
             for (let n = 1; ; n++) {
-              const attempt = n === 1 ? name : `${name}/attempt-${n}`;
-              if (n > 1) yield* retryWait(attempt, node);
+              const attempt = yield* nextAttempt(name, n, node);
               if (n === attempts && !failedExit) {
                 const done = yield* agent(attempt, options);
                 ctx.threads[node.id] = done.thread;
@@ -188,8 +192,7 @@ const makeBody = (flow, defs) =>
             // A non-zero exit code is retried (#74): attempts after the first are `<step>/attempt-<n>`; the last one's code picks the exit.
             const attempts = 1 + (node.retries ?? 0);
             for (let n = 1; ; n++) {
-              const attempt = n === 1 ? name : `${name}/attempt-${n}`;
-              if (n > 1) yield* retryWait(attempt, node);
+              const attempt = yield* nextAttempt(name, n, node);
               const result = yield* step(
                 attempt,
                 { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },

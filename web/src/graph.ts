@@ -1,5 +1,5 @@
 import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
-import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, outcomeOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
 
 export const START_ID = "__start";
@@ -38,20 +38,26 @@ export function exitOfStep(node: FlowNode, step: RunStep): string | undefined {
   }
 }
 
-/** Attempts a later attempt of the same step replaced (#74): their failure and their exit are not the node's. */
+/** Attempts a later attempt of the same step replaced (#74), with their permission questions: their failure and their exit are not the node's. */
 export function retriedSteps(steps: RunStep[]): Set<string> {
+  const attempts = steps.map((s) => ({ name: s.name, ...attemptOf(s.name) }));
   const last = new Map<string, number>();
-  for (const s of steps) {
-    const a = attemptOf(s.name);
-    last.set(a.step, Math.max(last.get(a.step) ?? 0, a.attempt));
-  }
-  return new Set(steps.filter((s) => attemptOf(s.name).attempt < last.get(attemptOf(s.name).step)!).map((s) => s.name));
+  for (const a of attempts) last.set(a.step, Math.max(last.get(a.step) ?? 0, a.attempt));
+  return new Set(attempts.filter((a) => a.attempt < last.get(a.step)!).map((a) => a.name));
+}
+
+/** Failed attempts the run went on from through the node's failed exit, with their permission questions. */
+function failedIntoExit(steps: RunStep[], retried: Set<string>): Set<string> {
+  const handled = new Set(steps.flatMap((s) => (outcomeOf(s)?.failed && !retried.has(outcomeOf(s)!.attempt) ? [outcomeOf(s)!.attempt] : [])));
+  return new Set(steps.filter((s) => handled.has(s.name.replace(/\/permission-\d+$/, ""))).map((s) => s.name));
 }
 
 export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, NodeRun> {
   const runs = new Map<string, NodeRun>();
   if (!detail) return runs;
   const retried = retriedSteps(detail.steps);
+  // A failure that a retry or the failed exit handled does not make the node a problem.
+  const handled = new Set([...retried, ...failedIntoExit(detail.steps, retried)]);
   for (const step of detail.steps) {
     if (isLaunchStep(step.name)) continue;
     const id = nodeIdOfStep(step.name);
@@ -62,7 +68,7 @@ export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, N
     entry.visits = entry.steps.filter((s) => !isPermissionStep(s.name) && !isAttemptStep(s.name)).length;
     // A live visit wins over finished ones, so a node running in a loop shows as running; an open question makes it waiting.
     const live = entry.steps.filter((s) => s.status === "running");
-    entry.status = live.some((s) => s.kind === "ask") ? "waiting" : live.length ? "running" : entry.steps.some((s) => s.status === "failed" && !retried.has(s.name)) ? "failed" : "completed";
+    entry.status = live.some((s) => s.kind === "ask") ? "waiting" : live.length ? "running" : entry.steps.some((s) => s.status === "failed" && !handled.has(s.name)) ? "failed" : "completed";
     runs.set(id, entry);
   }
   return runs;
@@ -83,9 +89,8 @@ export function toReactFlow(
     }
   // An agent's last attempt that failed into a wired failed exit is journaled as `<attempt>/outcome` with ok false.
   for (const step of opts.detail?.steps ?? []) {
-    const attempt = step.name.endsWith("/outcome") ? step.name.slice(0, -"/outcome".length) : undefined;
-    if (attempt && step.status === "completed" && (step.result as { ok?: boolean } | null)?.ok === false && !retried.has(attempt))
-      taken.add(`${nodeIdOfStep(step.name)}/${FAILED_EXIT.id}`);
+    const outcome = outcomeOf(step);
+    if (outcome?.failed && !retried.has(outcome.attempt)) taken.add(`${nodeIdOfStep(step.name)}/${FAILED_EXIT.id}`);
   }
   const nodes: RFNode[] = [
     {

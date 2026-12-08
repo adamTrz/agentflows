@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_RUNTIME_MODE, FAILED_EXIT, hasFailedExit, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, failedExitWired, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow, type Issue } from "../model/validate.ts";
 
 const INTERPRETER = readFileSync(new URL("../runtime/interpreter.ts", import.meta.url), "utf8").split("// --- inline below ---\n")[1];
@@ -108,9 +108,9 @@ export function runnerOnly(flow: Flow): Issue[] {
     const at = `nodes[${i}]`;
     const out: Issue[] = [];
     if (node.retries || node.retryDelay)
-      out.push({ code: "t3_no_retries", path: `${at}.retries`, message: `"${node.name}" retries, which runs on the Flows runner only; T3 does not run it yet.` });
-    if (node.kind === "agent" && hasFailedExit(node) && flow.edges.some((e) => e.from === node.id && e.exit === FAILED_EXIT.id))
-      out.push({ code: "t3_no_failed_exit", path: at, message: `"${node.name}" wires its failed exit, which runs on the Flows runner only; T3 does not run it yet.` });
+      out.push({ code: "t3_no_retries", path: `${at}.${node.retries ? "retries" : "retryDelay"}`, message: `"${node.name}" sets retries, which only the Flows runner supports so far; run it there, or remove them to install in T3.` });
+    if (node.kind === "agent" && failedExitWired(flow, node))
+      out.push({ code: "t3_no_failed_exit", path: at, message: `"${node.name}" wires its failed exit, which only the Flows runner supports so far; run it there, or remove the wire to install in T3.` });
     return out;
   });
 }
