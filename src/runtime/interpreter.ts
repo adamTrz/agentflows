@@ -20,8 +20,9 @@ const runShell = (command, cwd) =>
   });
 
 // `{{x|sh}}` renders x as one single-quoted shell word, for values a command must not run.
+// `{{x|raw}}` renders x as is, like a bare `{{x}}`; it marks a command that runs x on purpose.
 const render = (template, ctx, message) =>
-  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(\|\s*sh\s*)?\}\}/g, (whole, path, sh) => {
+  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*(sh|raw)\s*)?\}\}/g, (whole, path, filter) => {
     const value = (() => {
       if (path === "message") return message;
       const [root, a, b] = path.split(".");
@@ -30,7 +31,7 @@ const render = (template, ctx, message) =>
       return undefined;
     })();
     if (value === undefined) return whole;
-    return sh ? shQuote(value) : value;
+    return filter === "sh" ? shQuote(value) : value;
   });
 
 // One single-quoted shell word: nothing inside it expands. Defined after render, because the runner
