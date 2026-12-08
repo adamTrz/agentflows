@@ -71,7 +71,8 @@ jobs:
     # never run with the token on another branch.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Required reviewer: Adam. The npm trusted publisher is tied to this environment.
+    # Meant to have Adam as required reviewer and the npm trusted publisher bound to it; both are
+    # set up by hand (docs/publishing.md, section 6, step 5). Until then this gate is open.
     environment: npm
     permissions:
       contents: read
