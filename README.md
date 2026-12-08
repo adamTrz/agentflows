@@ -57,6 +57,14 @@ agentflows start two-axis-review --input project=$PWD --agent claude   # every s
 
 `agents.json` in the data folder can override each agent's command; `--agents id,...` limits a command to some of them. A flow written for an agent or model you lack runs once `substitutions.json` in the data folder maps it, for example `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`: the key is the flow's `<instanceId>/<model>`, the value an agent and, optionally, its model. The map applies to every flow; `check --runner` names the line to add, and each step records the substitution, any options it dropped and the model that ran.
 
+Agents don't get the server's whole environment. They get `PATH`, `HOME`, `LANG`, `TERM`, `LC_*`, and the few more they need to run and sign in: `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TZ`, `XDG_*` folders, `DBUS_SESSION_BUS_ADDRESS`, each agent's config folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`), proxies and company CAs (`src/runner/agent-env.ts` says why each is there). Tokens and keys in your shell, such as `GH_TOKEN`, `ANTHROPIC_API_KEY` or `AWS_*`, stay out, so a prompt-injected step can't use them. To pass an agent one more variable, add it to that agent's `env` in `agents.json`:
+
+```json
+{ "claude": { "env": { "ANTHROPIC_API_KEY": "sk-ant-..." } } }
+```
+
+`env` replaces the default's `env`, so for Codex keep `"DISABLE_MCP_CONFIG_FILTERING": "true"` beside yours. When an agent fails to start, or fails a turn with a sign-in error, the step's error names the variables it didn't get that look like what it missed, without their values.
+
 Everything agentflows writes (`config.json`, `flows/`, `runs/`, `agents.json`, `substitutions.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
 
 ## Use it in your repo
