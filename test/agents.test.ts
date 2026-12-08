@@ -871,3 +871,30 @@ test("the check before the run stops a signed-out Codex with how to sign in, eve
   assert.ok(s.lines().some((l) => l.auth === "status"), "the check asked auth/status");
   await noneLeft(s.pids());
 });
+
+test("a signed-out Codex's check names the shell's withheld tokens after how to sign in (#244)", async (t) => {
+  onlyAllowedServerEnv(t);
+  // Made-up names with credential endings, so the agent doesn't get them and the hint names them; the values are markers.
+  Object.assign(process.env, { AGENTFLOWS_TEST_TOKEN: "marker", AGENTFLOWS_TEST_API_KEY: "marker" });
+  t.after(() => {
+    delete process.env.AGENTFLOWS_TEST_TOKEN;
+    delete process.env.AGENTFLOWS_TEST_API_KEY;
+  });
+  const s = setup([SUBMIT], { auth: { answer: "unauthenticated" } });
+  t.after(() => rmSync(s.dir, { recursive: true, force: true }));
+  const bin = join(s.dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "codex-acp"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} ${JSON.stringify(join(s.dir, "scenario.json"))}\n`, { mode: 0o755 });
+  const err = await checkModels({ codex: { command: [join(bin, "codex-acp")] } }, { default: { agent: "codex" } }).then(
+    () => assert.fail("the check passed"),
+    (e: Error) => e,
+  );
+  assert.equal(
+    err.message,
+    "checking codex before the run: codex is not signed in; sign in with  codex login  (the Codex CLI, or  npx @openai/codex login ; add --device-auth on a machine with no browser), then try again" +
+      ' (agents get only an allowlist of the server\'s environment; codex did not get AGENTFLOWS_TEST_API_KEY, AGENTFLOWS_TEST_TOKEN. If it needs one, add it to "codex".env in agents.json)' +
+      "; the run was not started",
+  );
+  assert.ok(!err.message.includes("marker"), "no value is shown");
+  await noneLeft(s.pids());
+});
