@@ -11,11 +11,11 @@ Screenshots and recordings for the user guide. Each image shows the demo repo `m
 | 1. First look | `01-home.png` |
 | 2. Tour of `implement-chain` | `02-editor.png`, `02-step-settings.png`, `02-command-settings.png` |
 | 3. A new flow | `03-new-flow.png` (empty), `03-not-ready.png` (one exit unwired), `03-new-flow-done.png` |
-| 4. Readiness | `04-check.png` (`agentflows check implement-chain --runner` against the agents here), `04-substitution.png` (the Start dialog asks what to run a missing model on) |
+| 4. Readiness | `04-check.png` (`agentflows check implement-chain --runner` against the agents here, without the T3 model-cache warnings `check` prints even when T3 is unset, #190), `04-substitution.png` (the Start dialog asks what to run a missing model on) |
 | 5. Running a flow | `05-start-dialog.png`, `05-run-waiting.png` (a Human step waits), `05-run-done.png`, `05-transcript.png` |
 | 6. Flows in your repo | `06-project-flows.png` (the project's flow next to the built-ins) |
 
-The editor has no agents panel. Agent detection is the `agentflows agents` command, and the Start dialog's agent list. `agents` prints each agent's command line, which here would be the fake agent's test fixture path, so [readiness.md](../readiness.md) shows a real `agents` run as text instead of an image.
+The editor has no agents panel. Agent detection is the `agentflows agents` command, and the Start dialog's agent list. `agents` prints each agent's command line, which here would be the fake agent's test fixture path, so the guide's readiness page (in #186) shows a real `agents` run as text instead of an image.
 
 The data folder is in `/tmp`, not `.sandbox/docs-home`, because the Start dialog prints its full path.
 
