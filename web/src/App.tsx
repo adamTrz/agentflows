@@ -835,7 +835,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
-        <EditInspector t3Cli={t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+        <EditInspector t3Cli={t3Cli} settings={settings} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
       {runDialog && <RunDialog flow={flow} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
