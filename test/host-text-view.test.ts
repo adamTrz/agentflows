@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockThreadWord, hostStatus, idHint, KIND_HINT, kindHint, runThreadWord, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
+import { blockThreadWord, hostStatus, idHint, KIND_HINT, kindHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
 
 const noT3 = { t3: false, t3Cli: false, t3Detail: "t3 not on PATH", agents: ["claude"], agentsError: null };
 const t3Up = { ...noT3, t3: true, t3Cli: true, t3Detail: "~/.t3/workflows" };
@@ -52,7 +52,6 @@ test("in the run view the block's thread word follows the run's source; the edit
     assert.equal(blockThreadWord(t3Cli, "t3"), "thread");
     assert.equal(blockThreadWord(t3Cli, "runner"), "session");
     assert.equal(blockThreadWord(t3Cli, "sim"), "session");
-    for (const source of ["t3", "runner", "sim"] as const) assert.equal(blockThreadWord(t3Cli, source), runThreadWord(source));
   }
   assert.equal(blockThreadWord(true), "thread");
   assert.equal(blockThreadWord(false), "session");
