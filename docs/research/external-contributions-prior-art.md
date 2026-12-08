@@ -53,7 +53,7 @@ Workflow permissions options (enterprise policy page; the repository settings pa
 - "Secrets stored in an environment are only available to workflow jobs that reference the environment." Those secrets stay locked until a required reviewer approves the job.
 - Deployment branch options: "No restriction", "Protected branches only", and selected branch or tag name patterns. "forks with branches that match the protected branch name cannot deploy to the environment." A `refs/pull/*/merge` rule would let `pull_request` runs in.
 - https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
-- Use for this repo: put `ANTHROPIC_API_KEY` in an environment with required reviewers, rather than in repo secrets.
+- Use for this repo: an environment with required reviewers fits a secret used by a job Adam starts (the parked per-SHA fork review, design doc 4.4). It doesn't fit the `issues`-triggered triage, which must run unattended, so `APEX_API_KEY` stays a repo secret for now (design doc 4.5, item 9).
 
 ### Actions cache
 - "If a workflow run is triggered for a pull request, it can also restore caches created in the base branch". PR caches are created for `refs/pull/.../merge` and "cannot be restored by the base branch or other pull requests".

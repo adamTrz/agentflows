@@ -1,6 +1,6 @@
 # Sandcastle (mattpocock/sandcastle): research notes
 
-Read on 2026-12-08 through `gh api` at `main`. Downloaded docs sit in `scratchpad/sandcastle-src/`, and none of its code was run. Paths below are repo paths. `[unverified]` marks inference or claims I did not check.
+Read on 2026-12-08 through `gh api` at `main`. The docs were downloaded to a throwaway folder outside the repo, and none of its code was run. Paths below are repo paths. `[unverified]` marks inference or claims I did not check.
 
 ## 1. What it is
 
