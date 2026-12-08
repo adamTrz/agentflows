@@ -208,6 +208,16 @@ R="${1:-adamTrz/agentflows}"
 SETTINGS="https://github.com/$R/settings"
 STILL_OFF=()
 
+# still_off NAME OUT: note a setting as still off, once per name. Every STILL_OFF read is guarded by
+# its length: on bash 3.2 (macOS) and 4.3, set -u treats an empty array's [@] and [*] as unbound.
+still_off() {
+  local s
+  if (( ${#STILL_OFF[@]} )); then
+    for s in "${STILL_OFF[@]}"; do [[ "$s" == "$1: "* ]] && return 0; done
+  fi
+  STILL_OFF+=("$1: $2")
+}
+
 # Each check prints one line saying what it found, and succeeds only when the setting is as wanted.
 check_prs() {
   local v; v=$(gh api "repos/$R" --jq .pull_request_creation_policy) || return 1
@@ -224,9 +234,9 @@ check_actions() {
   p=$(gh api "repos/$R/actions/permissions" --jq '"\(.allowed_actions) pinning=\(.sha_pinning_required)"') || return 1
   echo "allowed actions: $p"
   [[ "$p" == "selected pinning=true" ]] || return 1
-  s=$(gh api "repos/$R/actions/permissions/selected-actions" --jq '"github_owned=\(.github_owned_allowed) verified=\(.verified_allowed) patterns=\(.patterns_allowed | sort | join(","))"') || return 1
+  s=$(gh api "repos/$R/actions/permissions/selected-actions" --jq '"github_owned=\(.github_owned_allowed) verified=\(.verified_allowed) patterns=\(.patterns_allowed | sort | tojson)"') || return 1
   echo "selected: $s"
-  [[ "$s" == "github_owned=true verified=false patterns=anthropics/claude-code-action@*,googleapis/release-please-action@*" ]]
+  [[ "$s" == "github_owned=true verified=false patterns=[\"anthropics/claude-code-action@*\",\"googleapis/release-please-action@*\"]" ]]
 }
 check_ruleset() {
   local id v
@@ -266,7 +276,7 @@ verify() {
     fi
     warn "$out"
     if ! confirm "Not set yet. Fix it in the browser and check again?"; then
-      STILL_OFF+=("$name: $out")
+      still_off "$name" "$out"
       return 0
     fi
   done
@@ -322,8 +332,9 @@ if ! already "Actions permissions" check_actions; then
   open_url "$SETTINGS/actions"
   step "Actions → General → Actions permissions: \"Allow $R, and select non-$R, actions and reusable workflows\"."
   step "Tick \"Allow actions created by GitHub\" (covers actions/*). Leave \"Allow actions by Marketplace verified creators\" unticked."
-  step "In \"Allow specified actions and reusable workflows\" enter exactly:"
-  note "      anthropics/claude-code-action@*,googleapis/release-please-action@*"
+  step "In \"Allow specified actions and reusable workflows\" enter these two patterns, separated by a comma:"
+  note "      anthropics/claude-code-action@*, googleapis/release-please-action@*"
+  note "The check reads them back as a list and wants exactly these two entries, so a single entry holding both fails it."
   step "Tick \"Require actions to be pinned to a full-length commit SHA\", then Save."
   note "Leave Workflow permissions as they are: read-only token, and \"Allow GitHub Actions to create and approve pull requests\" stays on for release-please."
   pause "Enter once it's saved"
@@ -373,7 +384,7 @@ for pair in "Pull requests:check_prs" "Fork PR approval:check_fork_approval" "Ac
             "Ruleset main:check_ruleset" "Environment npm:check_npm_env" "Private vulnerability reporting:check_pvr"; do
   name=${pair%%:*}; fn=${pair#*:}
   if out=$("$fn" 2>&1); then printf '  %s✓ %s%s\n' "$GREEN" "$out" "$RESET"
-  else warn "$out"; [[ " ${STILL_OFF[*]} " == *" $name: "* ]] || STILL_OFF+=("$name: $out"); fi
+  else warn "$out"; still_off "$name" "$out"; fi
 done
 say ""
 say "Then try, once: merge the next agent PR as usual (the merge gate's gh pr merge), and"
@@ -381,7 +392,9 @@ say "check the release-please PR still offers a merge to you. If gh refuses a me
 say "the ruleset, tell the chief of staff: the merge gate may need gh pr merge --admin."
 pause
 
-for s in "${STILL_OFF[@]}"; do SKIPPED+=("$s"); done
+if (( ${#STILL_OFF[@]} )); then
+  for s in "${STILL_OFF[@]}"; do SKIPPED+=("$s"); done
+fi
 finish
 }
 
