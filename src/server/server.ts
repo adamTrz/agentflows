@@ -587,13 +587,12 @@ export function startServer(opts: ServerOptions) {
         if (body.id !== m[1]) throw Object.assign(new Error("Flow id does not match the URL."), { status: 400 });
         const to = new URL(req.url ?? "", "http://localhost").searchParams.get("to");
         if (to !== "project" && to !== "personal") throw Object.assign(new Error("Say where to save the flow: ?to=project or ?to=personal."), { status: 400 });
-        const lib = to === "project" ? library() : null;
-        const taken = lib && (lib.sourceOf(body.id) ?? lib.invalid.find((f) => f.id === body.id && f.source !== "project")?.source);
-        if (taken && taken !== "project")
-          throw Object.assign(new Error(`"${body.id}" is ${taken === "built-in" ? "a built-in" : "one of your personal"} flow's id, which a project flow cannot take. Save it to the project under a new id, or to your flows.`), { status: 409 });
+        const taken = to === "project" ? library().ownerOf(body.id) : undefined;
+        if (taken)
+          throw Object.assign(new Error(`A ${taken.source} flow already uses the id "${body.id}" (${taken.file}), and a project flow cannot take it. Save it to the project under a new id, or to your flows.`), { status: 409 });
         const file = writeFlow(body, to, active);
-        const after = library();
-        return { flow: body, source: after.sourceOf(body.id), file, issues: checkReadiness(body, after) };
+        const lib = library();
+        return { flow: body, source: lib.sourceOf(body.id), file, issues: checkReadiness(body, lib) };
       },
     ],
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],

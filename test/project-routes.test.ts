@@ -165,7 +165,7 @@ test("a built-in or personal id cannot be saved to the project; a personal copy 
   const { call, home } = await serve(t, { projectFlag: root });
   const flow = (await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "pr-review")!;
   const refused = await call<{ error: string }>("PUT", "/api/flows/pr-review?to=project", { ...flow, name: "Project review" });
-  assert.deepEqual([refused.status, refused.data.error], [409, `"pr-review" is a built-in flow's id, which a project flow cannot take. Save it to the project under a new id, or to your flows.`]);
+  assert.deepEqual([refused.status, refused.data.error], [409, `A built-in flow already uses the id "pr-review" (${join(packageDir, "flows", "pr-review.flow.json")}), and a project flow cannot take it. Save it to the project under a new id, or to your flows.`]);
   assert.ok(!existsSync(join(root, ".agentflows", "flows", "pr-review.flow.json")));
 
   const ours = { ...flow, id: "ours", name: "Project review" };
@@ -176,7 +176,7 @@ test("a built-in or personal id cannot be saved to the project; a personal copy 
   assert.deepEqual([lib.flows.find((f) => f.id === "ours")!.name, lib.sources.ours], ["My review", "personal"]);
   assert.deepEqual(lib.invalid.map((f) => [f.file, f.issues[0].code]), [[join(root, ".agentflows", "flows", "ours.flow.json"), "shadows"]]);
   const again = await call<{ error: string }>("PUT", "/api/flows/ours?to=project", ours);
-  assert.deepEqual([again.status, again.data.error.includes("one of your personal flow's id")], [409, true]);
+  assert.deepEqual([again.status, again.data.error.startsWith(`A personal flow already uses the id "ours" (${join(home.flowsDir, "ours.flow.json")})`)], [409, true]);
 });
 
 test("the library API labels project flows and lists a shadowing project flow or sim; a simulated run uses neither (#129)", async (t) => {

@@ -22,7 +22,7 @@ export function sourceBadge(source: FlowSource | undefined, project: string | nu
 }
 
 /** A built-in or personal flow's id is taken: a project flow cannot reuse it (#129), so saving it to the project is off. */
-export const canSaveToProject = (project: string | null, source: FlowSource | undefined) => !!project && source !== "built-in" && source !== "personal";
+export const canSaveToProject = (project: string | null, source: FlowSource | undefined) => !!project && (source === undefined || source === "project");
 
 /** What saving to `target` does that the author might not expect, or null when nothing. */
 export function saveNote(source: FlowSource | undefined, target: SaveTarget, project: string | null): { text: string; warning: boolean } | null {
@@ -33,8 +33,8 @@ export function saveNote(source: FlowSource | undefined, target: SaveTarget, pro
   return null;
 }
 
-/** What the Start dialog says about a project flow: it is the repo's code, and its commands run on this machine. */
-export function startNote(source: FlowSource | undefined, project: string | null): string | null {
+/** What the Start dialog says about a project flow: the folder it comes from (shown as a path), and that it is the repo's code whose commands run here. */
+export function startNote(source: FlowSource | undefined, project: string | null): { folder: string; text: string } | null {
   if (source !== "project") return null;
-  return `This flow comes from ${project ? folderName(project) : "the project"}'s .agentflows/flows, committed in the repo, not from agentflows or your own flows. Its commands run on your machine, even in a simulated run.`;
+  return { folder: `${project ? folderName(project) : "the project"}/.agentflows/flows`, text: "Committed in the repo, not from agentflows or your own flows. Its commands run on your machine, even in a simulated run." };
 }

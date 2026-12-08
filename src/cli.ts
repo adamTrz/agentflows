@@ -201,7 +201,10 @@ try {
       const lib = library();
       const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
-      for (const f of lib.invalid) if (f.id === rest[0] && f.issues.some((i) => i.code === "shadows")) console.error(`warning: ${f.file} is not used: ${f.issues[0].message}`);
+      for (const f of lib.invalid) {
+        const shadow = f.id === rest[0] && f.issues.find((i) => i.code === "shadows");
+        if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
+      }
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);

@@ -49,10 +49,15 @@ export class Library extends Map<string, Flow> {
   readonly invalid: InvalidFlow[] = [];
   sourceOf = (id: string) => this.origins.get(id)?.source;
   fileOf = (id: string) => this.origins.get(id)?.file;
+  /** The built-in or personal file that holds an id, loaded or broken, so a project file may not take it (#129). */
+  ownerOf = (id: string) => {
+    const owner = this.origins.get(id) ?? this.invalid.findLast((i) => i.id === id && i.source !== "project");
+    return owner && owner.source !== "project" ? { source: owner.source, file: owner.file } : undefined;
+  };
 }
 
 /** Why a project file is refused: its id is a built-in or personal flow's, which a repo may not replace (#129). */
-const shadows = (kind: string, id: string, owner: { source: FlowSource; file: string }): Issue => ({
+const shadows = (kind: "flow" | "sim script", id: string, owner: { source: FlowSource; file: string }): Issue => ({
   code: "shadows",
   path: "id",
   message: `This project ${kind} uses the id "${id}", which ${owner.file} (${owner.source}) already has. A project cannot replace a built-in or personal flow, so it is not loaded; ${kind === "flow" ? "give the project flow its own id" : "a project sim script only drives the project's own flows"}.`,
@@ -66,7 +71,6 @@ const shadows = (kind: string, id: string, owner: { source: FlowSource; file: st
  */
 export function loadLibrary(layers: string | Layer[]): Library {
   const library = new Library();
-  const ownerOf = (id: string) => library.origins.get(id) ?? library.invalid.findLast((i) => i.id === id && i.source !== "project");
   for (const { dir, source, sims } of typeof layers === "string" ? [{ dir: layers, source: "built-in" as const }] : layers) {
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir).filter((f) => f.endsWith(".flow.json")).sort()) {
@@ -80,8 +84,8 @@ export function loadLibrary(layers: string | Layer[]): Library {
         issues = [{ code: "unreadable", path: "", message: (e as Error).message }];
       }
       const id = typeof flow?.id === "string" && flow.id ? flow.id : name.replace(/\.flow\.json$/, "");
-      const owner = source === "project" ? ownerOf(id) : undefined;
-      if (owner && owner.source !== "project") {
+      const owner = source === "project" ? library.ownerOf(id) : undefined;
+      if (owner) {
         library.invalid.push({ id, file, source, issues: [shadows("flow", id, owner)] });
         continue;
       }

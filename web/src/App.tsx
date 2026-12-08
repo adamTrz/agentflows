@@ -329,11 +329,12 @@ function SourceBadge({ source, project }: { source: FlowSource | undefined; proj
 
 /** Where a save goes: the project or the personal flows. */
 function TargetPicker({ target, onChange, project, label, source }: { target: SaveTarget; onChange: (t: SaveTarget) => void; project: string | null; label: string; source?: FlowSource }) {
-  const taken = !!project && !canSaveToProject(project, source);
+  const allowed = canSaveToProject(project, source);
+  const name = project?.split("/").pop();
   return (
     <select aria-label={label} className="target-picker" value={target} onChange={(e) => onChange(e.target.value as SaveTarget)}>
-      <option value="project" disabled={!canSaveToProject(project, source)}>
-        {!project ? "To project (choose one first)" : taken ? `To project ${project.split("/").pop()} (needs a new id)` : `To project ${project.split("/").pop()}`}
+      <option value="project" disabled={!allowed}>
+        {!project ? "To project (choose one first)" : allowed ? `To project ${name}` : `To project ${name} (needs a new id)`}
       </option>
       <option value="personal">To my flows</option>
     </select>
@@ -895,8 +896,8 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
           Run “{flow.name}” <SourceBadge source={source} project={settings?.project ?? null} />
         </h2>
         {fromProject && (
-          <p className="save-note small warning" role="note">
-            {fromProject}
+          <p className="small start-warning" role="note">
+            This flow comes from <code>{fromProject.folder}</code>. {fromProject.text}
           </p>
         )}
         {note && <p className="small">{note}</p>}
@@ -997,8 +998,6 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   const runFlows = JSON.stringify(detail?.flows ?? {});
   const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
   const flow = detail ? library.get(detail.flowId) : undefined;
-  // A start runs the active project's flow of that id, so the Start dialog labels that one's layer.
-  const sourceIn = (f: Flow) => sources[f.id];
   const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected, t3Cli }) : { nodes: [], edges: [] }), [flow, detail, library, selected, t3Cli]);
   const [laidOut, setLaidOut] = useState<Flow>();
   useEffect(() => {
@@ -1059,12 +1058,12 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
         </button>
       </header>
       {rerunning && rerun && (
-        <RunDialog flow={flow} source={sourceIn(flow)} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={flow} source={sources[flow.id]} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       {retrying && detail.retry && chain && (
         <RunDialog
           flow={chain}
-          source={sourceIn(chain)}
+          source={sources[chain.id]}
           library={library}
           settings={settings}
           prefill={detail.retry.input}
@@ -1078,7 +1077,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
         />
       )}
       {implementing && plan && chain && (
-        <RunDialog flow={chain} source={sourceIn(chain)} library={library} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={chain} source={sources[chain.id]} library={library} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       <div className="body run">
         <div className="canvas">

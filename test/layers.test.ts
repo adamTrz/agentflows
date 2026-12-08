@@ -35,7 +35,7 @@ test("only a new or project flow can be saved to the project: a built-in or pers
 });
 
 test("the Start dialog says a project flow is the repo's code and runs commands, and says nothing for others (#129)", () => {
-  assert.equal(startNote("project", "/code/app"), "This flow comes from app's .agentflows/flows, committed in the repo, not from agentflows or your own flows. Its commands run on your machine, even in a simulated run.");
+  assert.deepEqual(startNote("project", "/code/app"), { folder: "app/.agentflows/flows", text: "Committed in the repo, not from agentflows or your own flows. Its commands run on your machine, even in a simulated run." });
   assert.equal(startNote("built-in", "/code/app"), null);
   assert.equal(startNote("personal", "/code/app"), null);
 });
