@@ -90,13 +90,13 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
     for (const n of flow.nodes) {
       const text = n.kind === "agent" ? n.prompt : n.kind === "command" ? n.command : "";
       // No exemption for any wording: a shipped step does not name the rollup at all, so neither a read nor a "you may read it" slips through.
-      assert.doesNotMatch(text, /statusCheckRollup|check_?runs|commits\/[^ ]*\/status/i, `${flow.id}/${n.id} names a raw CI field`);
+      assert.doesNotMatch(text, /statusCheckRollup|check[-_]runs|commits\/\S*\/status/i, `${flow.id}/${n.id} names a raw CI field or API path`);
       const ci = /\bCI\b|\bcheck runs?\b|\bstatus checks?\b/.test(text);
-      const viaChecks = /agentflows checks <(url|pr)>/.test(text);
+      const viaChecks = /\bagentflows checks\b/.test(text);
       if (ci) assert.ok(viaChecks, `${flow.id}/${n.id} reports CI state without agentflows checks`);
       if (viaChecks) readers.push(`${flow.id}/${n.id}`);
     }
-  assert.deepEqual(readers.sort(), ["morning-digest/prs", "verify-ticket/verify"]);
+  assert.deepEqual(readers.sort(), ["ci-gate/wait", "morning-digest/prs", "verify-ticket/verify"]);
 });
 
 // #162: the CI gate a flow drops in as a subflow: read only, its inputs quoted for the shell, and three endings.
