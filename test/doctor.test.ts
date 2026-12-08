@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkAgents, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, report } from "../src/doctor.ts";
+import { checkAgents, checkFolderModes, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, report } from "../src/doctor.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
 import { sourceFiles, writeStamp } from "../src/server/web-build.ts";
 
@@ -200,4 +200,64 @@ test("doctor --agents checks only the agents it names, and fails on a missing on
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /^FAIL {2}agent claude: claude-agent-acp is not on PATH$/m);
   assert.doesNotMatch(run.stdout, /agent copilot|agent codex|none of the default agents/);
+});
+
+test("folder modes: a loose folder warns with its chmod 700, a 0700 one passes, a missing one is skipped", () => {
+  const root = temp("doctor-modes-");
+  const loose = join(root, "data");
+  const tight = join(root, "runs");
+  mkdirSync(loose);
+  chmodSync(loose, 0o755);
+  mkdirSync(tight);
+  chmodSync(tight, 0o700);
+  const findings = checkFolderModes([
+    { name: "data folder", path: loose },
+    { name: "runs root", path: tight },
+    { name: "worktrees root", path: join(root, "worktrees") },
+  ]);
+  assert.deepEqual(findings.map((f) => [f.check, f.status]), [[`data folder ${loose}`, "warn"], [`runs root ${tight}`, "ok"]]);
+  assert.match(findings[0].message, /mode 0755 lets group or other users in/);
+  assert.equal(findings[0].fix, `chmod 700 ${loose}`);
+  assert.equal(findings[1].fix, undefined);
+});
+
+test("folder modes: group-only access warns too, and a path with a space is quoted in the chmod", () => {
+  const dir = join(temp("doctor-modes-"), "my data");
+  mkdirSync(dir);
+  chmodSync(dir, 0o710);
+  const [f] = checkFolderModes([{ name: "data folder", path: dir }]);
+  assert.equal(f.status, "warn");
+  assert.equal(f.fix, `chmod 700 '${dir}'`);
+});
+
+test("folder modes: a loose folder is a warning, so doctor does not fail on it", () => {
+  const dir = temp("doctor-modes-");
+  chmodSync(dir, 0o777);
+  const findings = doctor({
+    env: { PATH: binDir("node", "claude-agent-acp") },
+    node: "26.3.0",
+    nodeVersionOf: () => "26.3.0",
+    packageDir: checkout(),
+    agents: DEFAULT_AGENTS,
+    configuredAgents: ["claude"],
+    folders: [],
+    privateFolders: [{ name: "worktrees root", path: dir }],
+  });
+  assert.equal(findings.at(-1)!.status, "warn");
+  assert.equal(failed(findings), false);
+  assert.match(report(findings), new RegExp(`^WARN {2}worktrees root ${dir}: mode 0777 .*\\n {6}fix: chmod 700 ${dir}$`, "m"));
+});
+
+test("doctor prints the chmod for a loose data folder and worktrees root", () => {
+  const bin = binDir("claude-agent-acp");
+  symlinkSync(process.execPath, join(bin, "node"));
+  const data = temp("doctor-home-");
+  chmodSync(data, 0o755);
+  const worktrees = temp("doctor-w-");
+  chmodSync(worktrees, 0o775);
+  const env = { PATH: bin, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: data, T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: worktrees };
+  const run = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], { env, cwd: temp("doctor-cwd-"), encoding: "utf8" });
+  assert.match(run.stdout, new RegExp(`^WARN {2}data folder ${data}: mode 0755 .*\\n {6}fix: chmod 700 ${data}$`, "m"));
+  assert.match(run.stdout, new RegExp(`^WARN {2}worktrees root ${worktrees}: mode 0775 .*\\n {6}fix: chmod 700 ${worktrees}$`, "m"));
+  assert.match(run.stdout, new RegExp(`^ok {4}runs root ${data}/runs: only you can open it$`, "m"));
 });

@@ -1,7 +1,7 @@
 // The environment preflight (#100): `agentflows doctor`, also run by `serve` before it starts unless --skip-doctor.
 // Each check says what it found and, when it warns or fails, the fix. Only failures stop serve.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { commandProblem, type AgentConfig } from "./runner/agents.ts";
 import { staleReason, webBuildState } from "./server/web-build.ts";
@@ -133,6 +133,31 @@ export function checkTrackerEnv(tickets: string | undefined, env: NodeJS.Process
   return { check: "tracker env", status: "fail", message: "AZURE_DEVOPS_EXT_PAT is set, but this project's ticket tracker is GitHub", fix: "unset AZURE_DEVOPS_EXT_PAT in the shell that starts serve" };
 }
 
+/** A folder that holds run journals, transcripts or agent env, which only its owner should be able to open. */
+export type PrivateFolder = { name: string; path: string };
+
+/** The path as one shell word: bare when it is only safe characters, else single-quoted. */
+const shellWord = (path: string) => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
+
+/**
+ * Folders made before #201 keep their old mode, so a group or other bit may still let others in. Each such folder
+ * warns and names the chmod; doctor never changes a mode itself (#237). A folder that doesn't exist yet is skipped:
+ * agentflows makes it at 0700.
+ */
+export function checkFolderModes(folders: PrivateFolder[]): Finding[] {
+  return folders.flatMap(({ name, path }): Finding[] => {
+    let mode: number;
+    try {
+      mode = statSync(path).mode & 0o777;
+    } catch {
+      return [];
+    }
+    const check = `${name} ${path}`;
+    if (!(mode & 0o077)) return [{ check, status: "ok", message: "only you can open it" }];
+    return [{ check, status: "warn", message: `mode ${mode.toString(8).padStart(4, "0")} lets group or other users in`, fix: `chmod 700 ${shellWord(path)}` }];
+  });
+}
+
 export type DoctorInput = {
   env: NodeJS.ProcessEnv;
   /** The Node version running agentflows. */
@@ -144,6 +169,8 @@ export type DoctorInput = {
   folders: WorkFolder[];
   /** The active project's ticket tracker kind, when it has one. */
   tickets?: string;
+  /** The data folder, runs root and worktrees root, checked for loose modes. */
+  privateFolders?: PrivateFolder[];
 };
 
 export function doctor(input: DoctorInput): Finding[] {
@@ -153,6 +180,7 @@ export function doctor(input: DoctorInput): Finding[] {
     ...checkAgents(input.agents, input.configuredAgents, input.env),
     checkWebBuild(input.packageDir, input.env),
     ...checkFolders(input.folders),
+    ...checkFolderModes(input.privateFolders ?? []),
     ...(tracker ? [tracker] : []),
   ];
 }
