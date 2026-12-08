@@ -102,7 +102,7 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
 - Reason: any GitHub user can already steer the CI reviewer and Adam's local agents through issue comments, and can forge the merge gate's agent-PR signals; the fewer outsider paths, the less to defend. Triage on a throwaway runner keeps outsider text away from Adam's logins.
 - Agreed by Adam on 2026-12-08: "Collaborators only now (Recommended)", "GitHub Actions (Recommended)", "Yes, after playground (Recommended)" (T3 question dialog, outside-contributor intake thread; the other answers are quoted in the design doc).
 
-## D16. Run worktrees get the project's `.env` files only when `project.json` opts in (#133)
+## D17. Run worktrees get the project's `.env` files only when `project.json` opts in (#133)
 - Decision: a project opts in with `"copyEnv": true` at the top of `.agentflows/project.json`; it is off by default, and off when the file is missing, unreadable, invalid, or sets anything but `true`. With it on, the walker's `worktree` step and an agent step's `workspace: worktree` copy exactly `.env` and `.env.local` (`ENV_FILES` in `src/home.ts`). The worktree sweep removes untracked top-level `.env` and `.env.*` files only from idle worktrees, the ones it keeps and the ones it removes; a worktree an open run works in, or one used within its days, keeps them.
 - Reason: the security audit's F6 (`docs/research/security-audit.md`): every run worktree got the project's secrets, and an agent step working there could read them. A fail-closed opt-in keeps them out unless the project needs them, and a live run keeps the files it may still read.
 - Cost: a project whose install or build step needs `.env` in the worktree fails that step until it sets `"copyEnv": true`.
