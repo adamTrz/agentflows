@@ -14,7 +14,11 @@ const steps = [
   ["ticket-to-fix", "triage"],
   ["two-axis-review", "spec"],
 ] as const;
+// The fake gh needs jq to apply the filter. Without it the tests below are skipped, and this one fails, so the file can't pass untested.
 const noJq = spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed";
+test("jq is installed, so the trusted-read tests run", () => {
+  assert.equal(noJq, false, "install jq: these tests apply the trusted read's filter with it");
+});
 
 const library = loadLibrary(join(root, "flows"));
 const commandOf = (flowId: string, stepId: string) => {
