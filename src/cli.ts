@@ -15,11 +15,13 @@ import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
+import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, resolveHome, runtimeModeOf, simScriptFile, worktreesRoot } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
+import { configuredAgentIds, doctor, failed, MIN_NODE, report } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 
@@ -41,7 +43,15 @@ const USAGE = `agentflows <command>
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
-                                  project's .agentflows/sims for a project flow, else the package's sims/)
+                                  project's .agentflows/sims for a project flow, else the package's sims/).
+                                  "save" is reserved here for sim save, so a flow with the id save can't be
+                                  simulated by name
+  sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
+                                  order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json
+                                  for a project flow, else --out (required for a built-in or personal flow).
+                                  Will not replace an existing file unless --force. Replaying it with sim
+                                  reaches the same ending when Human steps get the same answers and command
+                                  steps the same exit codes and output, since commands run for real
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
                                   run a flow on real agents on the Flows runner and wait for it to end or
@@ -52,9 +62,16 @@ const USAGE = `agentflows <command>
                                   --agents limits that config, --agent runs every step on one agent
   run <run> [--runs dir]          run or resume a run on the Flows runner, on the backend its start.json
                                   records (the server starts this)
-  serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>. It prints the link to
-                                  open, with a new API token each start (/#token=...), and writes that token
-                                  to <data>/server.token, readable only by you
+  serve [--port 4747] [--skip-doctor]   editor and run canvas on http://127.0.0.1:<port>; runs doctor first
+                                  and stops on a failure, unless --skip-doctor. It prints the link to open,
+                                  with a new API token each start (/#token=...), and writes that token to
+                                  <data>/server.token, readable only by you
+  doctor [folder ...] [--agents id,...]   environment preflight: Node ${MIN_NODE} or newer (running, and first on
+                                  PATH), each agent's command on PATH (a missing one fails when agents.json or
+                                  --agents names it, else warns), web/dist against web/src in a checkout, no
+                                  AGENTS.md or CLAUDE.md above the worktrees folder or a given fixture folder,
+                                  and no AZURE_DEVOPS_EXT_PAT when the project's tracker is GitHub. Run it
+                                  before live checks
   install <flow> [--force] [--port 4747]   install a flow into T3 through the running server; refuses while
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
@@ -83,7 +100,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, agent: { type: "string" }, model: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, model: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -126,6 +143,21 @@ async function interruptible<T>(detect: (signal: AbortSignal) => Promise<T>) {
     process.off("SIGTERM", stop);
   }
 }
+/** `doctor`'s checks, on the worktrees folder flows make plus any fixture `folders`, and the active project's tracker. */
+const preflight = (folders: string[]) => {
+  const file = agentsFile(home().dir);
+  const active = activeProject(home(), { flag: values.project, cwd: process.cwd() });
+  return doctor({
+    env: process.env,
+    node: process.versions.node,
+    packageDir,
+    agents: agentConfig(),
+    // limitAgents keeps exactly the ids --agents names, so with the flag those are the configured ones.
+    configuredAgents: values.agents ? Object.keys(agentConfig()) : configuredAgentIds(file),
+    folders: [{ path: worktreesRoot(), kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
+    tickets: active ? readProject(active)?.tickets?.kind : undefined,
+  });
+};
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
 try {
@@ -225,6 +257,35 @@ try {
       break;
     }
     case "sim": {
+      if (rest[0] === "save") {
+        if (!rest[1]) throw new Error("Which run? agentflows sim save <run> [--out file] [--force]");
+        const { flowId, script } = simFromRun(values.runs ?? home().runsDir, rest[1]);
+        const proj = project();
+        if (!values.out && !proj) throw new Error("No project here to save into; run from one, or pass --project <folder> or --out <file>.");
+        if (!values.out) {
+          // sim reads the project's sims folder only for the project's own flows (#189), so a script saved there for
+          // a built-in or personal flow would never replay and would fail check as a shadow.
+          const lib = library();
+          const source = lib.sourceOf(flowId);
+          // A project flow file that doesn't load is on the invalid list, not in the library, so sourceOf misses it.
+          const broken = source ? undefined : lib.invalid.find((f) => f.id === flowId && f.source === "project");
+          if (broken)
+            throw new Error(
+              `${flowId} is a project flow, but ${broken.file} doesn't load: ${broken.issues[0]?.message.replace(/\.$/, "")}. Fix it and run sim save again, or pass --out <path> to save the script elsewhere.`,
+            );
+          if (source !== "project")
+            throw new Error(
+              source
+                ? `${flowId} is a ${source} flow (${lib.fileOf(flowId)}), and sim reads the project's .agentflows/sims only for the project's own flows; pass --out <path> to save it elsewhere.`
+                : `${flowId} is not a flow in this project, and sim reads the project's .agentflows/sims only for the project's own flows; pass --out <path> to save it elsewhere.`,
+            );
+        }
+        // Where simScriptFile looks first; home.ts is a one-way door, so the path is built here rather than shared.
+        const file = values.out ?? join(projectFolder(projectRoot(proj!)), "sims", `${flowId}.sim.json`);
+        writeSimScript(file, script, values.force === true);
+        console.log(`wrote ${file}`);
+        break;
+      }
       const lib = library();
       const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
@@ -290,7 +351,22 @@ try {
     case "answer":
       answerQuestion(home().runsDir, rest[0], rest[1], rest[2], rest[3]);
       break;
+    case "doctor": {
+      const findings = preflight(rest);
+      console.log(report(findings));
+      if (failed(findings)) process.exitCode = 1;
+      break;
+    }
     case "serve": {
+      if (!values["skip-doctor"]) {
+        const findings = preflight([]);
+        if (failed(findings)) {
+          console.error(`${report(findings)}\n\nagentflows: serve did not start; fix the FAIL lines above, or start it with --skip-doctor (in a checkout: npm run serve -- --skip-doctor).`);
+          process.exit(1);
+        }
+        const warnings = findings.filter((f) => f.status === "warn");
+        if (warnings.length) console.error(report(warnings));
+      }
       const port = Number(values.port ?? 4747);
       const token = newToken();
       const listening = startServer({

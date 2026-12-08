@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
+import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
@@ -94,8 +94,6 @@ export function insideAny(file: string, roots: string[]) {
 export const STUCK_MS = 30 * 60_000;
 /** How often the server looks for open runs it does not watch yet, and asks an unreachable T3 CLI again. */
 const REWATCH_MS = 30_000;
-
-export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
 
 /** What the run list shows about a run. Outcome is the ending's name once ended, otherwise the node the run is at. */
 export function summarizeRun(

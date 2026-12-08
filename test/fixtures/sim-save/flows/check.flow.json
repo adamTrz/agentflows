@@ -1,0 +1,73 @@
+{
+  "format": "agentflows/v1",
+  "version": 1,
+  "inputs": [
+    {
+      "id": "project",
+      "required": true
+    }
+  ],
+  "project": "{{input.project}}",
+  "id": "check",
+  "name": "Check",
+  "start": [
+    "check"
+  ],
+  "nodes": [
+    {
+      "id": "check",
+      "kind": "agent",
+      "name": "Check",
+      "prompt": "Check.",
+      "exits": [
+        {
+          "id": "pass",
+          "name": "Pass"
+        },
+        {
+          "id": "fail",
+          "name": "Fail"
+        }
+      ]
+    },
+    {
+      "id": "draft",
+      "kind": "agent",
+      "name": "Redraft",
+      "prompt": "Redraft.",
+      "exits": [
+        {
+          "id": "ok",
+          "name": "Ok"
+        }
+      ]
+    },
+    {
+      "id": "pass",
+      "kind": "end",
+      "name": "Pass"
+    },
+    {
+      "id": "fail",
+      "kind": "end",
+      "name": "Fail"
+    }
+  ],
+  "edges": [
+    {
+      "from": "check",
+      "exit": "pass",
+      "to": "draft"
+    },
+    {
+      "from": "check",
+      "exit": "fail",
+      "to": "fail"
+    },
+    {
+      "from": "draft",
+      "exit": "ok",
+      "to": "pass"
+    }
+  ]
+}

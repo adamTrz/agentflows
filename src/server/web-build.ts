@@ -67,7 +67,7 @@ export const webBuildState = (root: string): WebBuildState => {
   return { kind: "stale", missing: now.missing };
 };
 
-const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fresh" }>): string => {
+export const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fresh" }>): string => {
   switch (s.kind) {
     case "missing":
       return "web/dist has no build";
