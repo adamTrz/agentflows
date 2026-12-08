@@ -37,12 +37,15 @@ export const ghLoggedIn = (host: string) => {
   }
 };
 
+/** How `detect` checks the machine: whether a command is on PATH, and whether gh is logged in to a host. Tests pass stubs. */
+export type Probes = { has?: (cmd: string) => boolean; loggedIn?: (host: string) => boolean };
+
 /**
- * What a repo tells: its origin as an https link, the tracker that host implies, and whether that is certain. For github.com and
- * Azure DevOps, certain means the host's CLI is installed. Any other host only might be GitHub Enterprise (a self-hosted GitLab looks
- * the same), so it is certain only when gh is logged in to it; `host` names it then, so a question can say why.
+ * What a repo tells: its origin as an https link, the tracker that host implies, and whether that is certain. For github.com, a
+ * `*.ghe.com` host and Azure DevOps, certain means the host's CLI is installed. Any other host only might be GitHub Enterprise (a
+ * self-hosted GitLab looks the same), so it is certain only when gh is logged in to it; `host` names it then, so a question can say why.
  */
-export function detect(root: string, has: (cmd: string) => boolean = (cmd) => onPath(cmd), loggedIn: (host: string) => boolean = ghLoggedIn): Detected {
+export function detect(root: string, { has = (cmd) => onPath(cmd), loggedIn = ghLoggedIn }: Probes = {}): Detected {
   const origin = originOf(root);
   const code = origin?.startsWith("https://") ? origin : "";
   const tracker = trackerOf(code);
@@ -80,11 +83,11 @@ const httpsLink = (url: string, what: string) => (!url || /^https:\/\/[^\s/]+/.t
 const show = (p: Partial<ProjectDefaults>) => `  tickets: ${p.tickets ? `${p.tickets.kind}${p.tickets.url ? ` ${p.tickets.url}` : ""}` : "(none)"}\n  code:    ${p.code?.url || "(none)"}`;
 
 /** Writes the project file for the repo at or above `cwd` and registers the repo in the data folder `dataDir`, which is created only once every answer is valid. Flags win; with `yes`, nothing is asked. */
-export async function init({ cwd, dataDir, flags, ask, log, has, loggedIn }: { cwd: string; dataDir: string; flags: InitFlags; ask: Ask; log: (line: string) => void; has?: (cmd: string) => boolean; loggedIn?: (host: string) => boolean }) {
+export async function init({ cwd, dataDir, flags, ask, log, probes }: { cwd: string; dataDir: string; flags: InitFlags; ask: Ask; log: (line: string) => void; probes?: Probes }) {
   const root = gitRoot(cwd) ?? fail(`${cwd} is not in a git repo. Run agentflows init inside the repo to set up.`);
   if (isDataFolder(root, { dir: dataDir })) fail(`${root} holds the agentflows data folder (${dataDir}), so it cannot be a project.`);
   const current = readProject(root);
-  const found = detect(root, has, loggedIn);
+  const found = detect(root, probes);
   const prompt: Ask = (question, fallback) => (flags.yes ? Promise.resolve(fallback) : ask(question, fallback));
 
   const given = flags.tickets === undefined ? null : { kind: kindOf(flags.tickets.split("=")[0]), url: flags.tickets.includes("=") ? flags.tickets.slice(flags.tickets.indexOf("=") + 1).trim() : undefined };

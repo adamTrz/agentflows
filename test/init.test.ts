@@ -38,21 +38,21 @@ const cli = (args: string[], cwd: string, data: string, { stdin = "", env = {} }
   });
 
 test("detect: a GitHub remote with gh installed is a certain GitHub tracker; ssh remotes become https links", () => {
-  const ssh = detect(fixture("git@github.com:o/r.git"), (cmd) => cmd === "gh");
+  const ssh = detect(fixture("git@github.com:o/r.git"), { has: (cmd) => cmd === "gh" });
   assert.deepEqual(ssh, { code: "https://github.com/o/r", tracker: { kind: "github", url: "https://github.com/o/r" }, certain: true });
-  assert.equal(detect(fixture("https://github.com/o/r.git"), () => false).certain, false);
+  assert.equal(detect(fixture("https://github.com/o/r.git"), { has: () => false }).certain, false);
 });
 
 test("detect: an Azure DevOps remote implies its project's boards, certain only with az", () => {
-  const https = detect(fixture("https://org@dev.azure.com/org/proj/_git/repo"), (cmd) => cmd === "az");
+  const https = detect(fixture("https://org@dev.azure.com/org/proj/_git/repo"), { has: (cmd) => cmd === "az" });
   assert.deepEqual(https, { code: "https://dev.azure.com/org/proj/_git/repo", tracker: { kind: "azure", url: "https://dev.azure.com/org/proj" }, certain: true });
-  assert.equal(detect(fixture("git@ssh.dev.azure.com:v3/org/proj/repo"), () => true).code, "https://dev.azure.com/org/proj/_git/repo");
+  assert.equal(detect(fixture("git@ssh.dev.azure.com:v3/org/proj/repo"), { has: () => true }).code, "https://dev.azure.com/org/proj/_git/repo");
   assert.deepEqual(trackerOf("https://org.visualstudio.com/proj/_git/repo"), { kind: "azure", url: "https://org.visualstudio.com/proj" });
 });
 
 test("detect: a GitLab remote, or none, gives no tracker; a token in the remote never reaches the link", () => {
-  assert.deepEqual(detect(fixture("https://oauth2:glpat-secret@gitlab.com/g/r.git"), () => true), { code: "https://gitlab.com/g/r", tracker: null, certain: false });
-  assert.deepEqual(detect(fixture(), () => true), { code: "", tracker: null, certain: false });
+  assert.deepEqual(detect(fixture("https://oauth2:glpat-secret@gitlab.com/g/r.git"), { has: () => true }), { code: "https://gitlab.com/g/r", tracker: null, certain: false });
+  assert.deepEqual(detect(fixture(), { has: () => true }), { code: "", tracker: null, certain: false });
 });
 
 test("detect: a GitHub Enterprise remote implies GitHub Issues on that host, certain only when gh is logged in to it (#154)", () => {
@@ -60,14 +60,22 @@ test("detect: a GitHub Enterprise remote implies GitHub Issues on that host, cer
     ["https://ghe.example.com/o/r", "https://ghe.example.com/o/r", "ghe.example.com"],
     ["git@ghe.example.com:o/r.git", "https://ghe.example.com/o/r", "ghe.example.com"],
     ["ssh://git@ghe.example.com:2222/o/r.git", "https://ghe.example.com/o/r", "ghe.example.com"],
-    ["https://acme.ghe.com/o/r", "https://acme.ghe.com/o/r", "acme.ghe.com"],
-    ["git@acme.ghe.com:o/r.git", "https://acme.ghe.com/o/r", "acme.ghe.com"],
   ]) {
     const asked: string[] = [];
-    const yes = detect(fixture(remote), () => false, (h) => (asked.push(h), true));
+    const yes = detect(fixture(remote), { has: () => false, loggedIn: (h) => (asked.push(h), true) });
     assert.deepEqual(yes, { code, tracker: { kind: "github", url: code }, certain: true, host }, remote);
     assert.deepEqual(asked, [host], `${remote}: gh auth status is asked about the remote's host`);
-    assert.equal(detect(fixture(remote), () => true, () => false).certain, false, `${remote}: gh on PATH is not enough`);
+    assert.equal(detect(fixture(remote), { has: () => true, loggedIn: () => false }).certain, false, `${remote}: gh on PATH is not enough`);
+  }
+});
+
+test("detect: a `*.ghe.com` remote is GitHub on that host, certain when gh is installed, with no login check (#154)", () => {
+  for (const remote of ["https://acme.ghe.com/o/r", "git@acme.ghe.com:o/r.git"]) {
+    const asked: string[] = [];
+    const found = detect(fixture(remote), { has: (cmd) => cmd === "gh", loggedIn: (h) => (asked.push(h), false) });
+    assert.deepEqual(found, { code: "https://acme.ghe.com/o/r", tracker: { kind: "github", url: "https://acme.ghe.com/o/r" }, certain: true }, remote);
+    assert.deepEqual(asked, [], `${remote}: the host table already knows it is GitHub`);
+    assert.equal(detect(fixture(remote), { has: () => false }).certain, false, `${remote}: certain only with gh installed`);
   }
 });
 
@@ -86,13 +94,13 @@ test("init --yes on a GitHub Enterprise clone writes its GitHub tracker when gh 
   assert.equal(yes.code, 0, yes.out);
   assert.deepEqual(project(root), { tickets: { kind: "github", url: "https://ghe.example.com/o/r" }, code: { url: "https://ghe.example.com/o/r" } });
 
-  const other = fixture("https://acme.ghe.com/o/r");
+  const other = fixture("https://git.example.org/o/r");
   const no = await cli([], other, data, { stdin: "\n\n\n", env: { PATH: `${loggedOutGh()}${delimiter}${process.env.PATH}` } });
   assert.equal(no.code, 0, no.out);
-  assert.match(no.out, /may be GitHub Enterprise on acme\.ghe\.com, but gh is not logged in to it \(gh auth login --hostname acme\.ghe\.com\)/);
+  assert.match(no.out, /may be GitHub Enterprise on git\.example\.org, but gh is not logged in to it \(gh auth login --hostname git\.example\.org\)/);
   assert.match(no.out, /Ticket tracker \(none, azure, github\) \[github\]: /);
-  assert.match(no.out, /GitHub repo link for tickets \[https:\/\/acme\.ghe\.com\/o\/r\]: /);
-  assert.deepEqual(project(other), { tickets: { kind: "github", url: "https://acme.ghe.com/o/r" }, code: { url: "https://acme.ghe.com/o/r" } });
+  assert.match(no.out, /GitHub repo link for tickets \[https:\/\/git\.example\.org\/o\/r\]: /);
+  assert.deepEqual(project(other), { tickets: { kind: "github", url: "https://git.example.org/o/r" }, code: { url: "https://git.example.org/o/r" } });
 });
 
 test("init --yes in a repo with a GitHub remote and gh installed writes the GitHub tracker and code link without prompts", async () => {
@@ -194,7 +202,7 @@ test("remote links: vs-ssh Azure, ssh:// and trailing slashes map to the repo's 
 
 test("init with a remote URL that does not parse keeps its token out of project.json and the output", async () => {
   const root = fixture("https://user:tok@github.com:abc/o/r");
-  assert.doesNotMatch(detect(root, () => true).code, /tok/);
+  assert.doesNotMatch(detect(root, { has: () => true }).code, /tok/);
   const data = join(temp("home"), "data");
   const { code, out } = await cli(["--yes"], root, data);
   assert.equal(code, 0, out);
