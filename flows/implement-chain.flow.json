@@ -133,7 +133,7 @@
       "id": "verify",
       "kind": "command",
       "name": "Verify",
-      "command": "{{input.verify}}",
+      "command": "{{input.verify|raw}}",
       "position": {
         "x": 882,
         "y": 282
