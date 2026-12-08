@@ -17,7 +17,7 @@ import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type Ru
 import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
-import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
+import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
@@ -683,15 +683,8 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   }, []);
 
   const issues: Issue[] = useMemo(() => checkReadiness(flow, lib), [flow, lib]);
-  const issuesByNode = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const i of issues) {
-      const idx = /^nodes\[(\d+)\]/.exec(i.path)?.[1];
-      if (idx !== undefined) m.set(flow.nodes[Number(idx)].id, (m.get(flow.nodes[Number(idx)].id) ?? 0) + 1);
-    }
-    return m;
-  }, [issues, flow]);
-  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected, t3Cli }), [flow, lib, issuesByNode, selected, t3Cli]);
+  const issueCounts = useMemo(() => issuesByNode(flow, issues), [issues, flow]);
+  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode: issueCounts, selected, t3Cli }), [flow, lib, issueCounts, selected, t3Cli]);
 
   // React Flow removes a node's edges and the node in separate calls; one key for the
   // whole event makes the delete a single undo step.

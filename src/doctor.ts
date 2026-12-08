@@ -1,0 +1,163 @@
+// The environment preflight (#100): `agentflows doctor`, also run by `serve` before it starts unless --skip-doctor.
+// Each check says what it found and, when it warns or fails, the fix. Only failures stop serve.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { commandProblem, type AgentConfig } from "./runner/agents.ts";
+import { staleReason, webBuildState } from "./server/web-build.ts";
+import { which } from "./which.ts";
+
+export type Status = "ok" | "warn" | "fail";
+export type Finding = { check: string; status: Status; message: string; fix?: string };
+
+/** The Node major version `engines` asks for. */
+export const MIN_NODE = 26;
+
+/** The files Claude Code (and other agents) load from every folder above the one they work in. */
+const AGENT_INSTRUCTIONS = ["AGENTS.md", "CLAUDE.md"];
+
+const major = (version: string) => Number(version.replace(/^v/, "").split(".")[0]);
+
+/** `node -v` of the given executable, without its `v`. */
+const nodeVersionOf = (file: string) => execFileSync(file, ["-p", "process.versions.node"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+/**
+ * The Node running agentflows and the `node` first on PATH, both at least MIN_NODE: the agent adapters start with
+ * `#!/usr/bin/env node`, so the PATH one is the Node they get even when agentflows itself runs on another.
+ */
+export function checkNode(env: NodeJS.ProcessEnv, running: string, versionOf: (file: string) => string = nodeVersionOf): Finding {
+  const fix = `put Node ${MIN_NODE} first on PATH (for example \`nvm use ${MIN_NODE}\`) and start again from that shell`;
+  if (!(major(running) >= MIN_NODE)) return { check: "node", status: "fail", message: `agentflows runs on Node ${running}, below ${MIN_NODE}`, fix };
+  const file = which("node", env.PATH);
+  if (!file) return { check: "node", status: "fail", message: "no node on PATH, which the agent adapters start with", fix };
+  let version: string;
+  try {
+    version = versionOf(file);
+  } catch (e) {
+    return { check: "node", status: "fail", message: `${file} did not print its version (${(e as Error).message.split("\n")[0]})`, fix };
+  }
+  if (!(major(version) >= MIN_NODE)) return { check: "node", status: "fail", message: `node on PATH is ${version} (${file}), below ${MIN_NODE}`, fix };
+  return { check: "node", status: "ok", message: `Node ${running}; node on PATH is ${version} (${file})` };
+}
+
+/** The agent ids `agents.json` names, or null when there is no such file. */
+export function configuredAgentIds(file: string): string[] | null {
+  if (!existsSync(file)) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    // As in loadAgents: the parser's message quotes the text around the error, which may be an env secret.
+    throw new Error(`${file} is not valid JSON`, { cause: e });
+  }
+  return data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data) : [];
+}
+
+/**
+ * Each agent's command on the PATH serve will use. An agent `configured` names (agents.json, or --agents) fails when
+ * its command is missing. With none configured, every agent in the config is a default: a missing one only warns,
+ * and the check fails only when no agent can start.
+ */
+export function checkAgents(config: AgentConfig, configured: string[] | null, env: NodeJS.ProcessEnv): Finding[] {
+  const ids = configured ?? Object.keys(config);
+  const findings = ids
+    .filter((id) => Object.hasOwn(config, id))
+    .map((id): Finding => {
+      const entry = config[id];
+      const path = entry.env?.PATH ?? env.PATH;
+      const problem = commandProblem(id, { ...entry, env: { ...entry.env, PATH: path ?? "" } });
+      const check = `agent ${id}`;
+      if (!problem) return { check, status: "ok", message: `${entry.command[0]} at ${which(entry.command[0], path)}` };
+      const [why, fix] = problem.split(/; (.*)/s);
+      // shortcut: commandProblem names the install for the adapters only; copilot's goes here until agents.ts carries it.
+      const install = basename(entry.command[0]) === "copilot" ? "install the GitHub Copilot CLI (npm install -g @github/copilot), or give copilot an absolute command in agents.json" : fix;
+      return { check, status: configured ? "fail" : "warn", message: why, fix: install ?? problem };
+    });
+  if (!configured && findings.length && findings.every((f) => f.status !== "ok"))
+    findings.push({ check: "agents", status: "fail", message: "none of the default agents can start here", fix: "install one of the agents above, or list the ones you have in agents.json" });
+  return findings;
+}
+
+/**
+ * web/dist against web/src, through #77's stamp. Serve rebuilds a stale build itself, so that only warns; with the
+ * rebuild off (AGENTFLOWS_NO_WEB_BUILD=1) the page would stay stale, so it fails.
+ */
+export function checkWebBuild(packageDir: string, env: NodeJS.ProcessEnv): Finding {
+  let state: ReturnType<typeof webBuildState>;
+  try {
+    state = webBuildState(packageDir);
+  } catch (e) {
+    state = { kind: "unreadable", error: (e as Error).message };
+  }
+  if (state.kind === "packaged") return { check: "web build", status: "ok", message: "packaged build" };
+  if (state.kind === "fresh") return { check: "web build", status: "ok", message: "web/dist matches web/src" };
+  const message = staleReason(state);
+  const rebuilds = env.AGENTFLOWS_NO_WEB_BUILD !== "1";
+  return { check: "web build", status: rebuilds ? "warn" : "fail", message: rebuilds ? `${message}; serve rebuilds it on start` : message, fix: "npm run build:web" };
+}
+
+/** The AGENTS.md or CLAUDE.md files in the folders above `folder` (not in it), which an agent working there would load. */
+export function inheritedInstructions(folder: string): string[] {
+  const found: string[] = [];
+  for (let dir = dirname(resolve(folder)); ; dir = dirname(dir)) {
+    for (const name of AGENT_INSTRUCTIONS) if (existsSync(join(dir, name))) found.push(join(dir, name));
+    if (dirname(dir) === dir) return found;
+  }
+}
+
+/** A folder agents work in: the worktrees folder flows make, or a fixture given to `doctor`. */
+export type WorkFolder = { path: string; kind: "worktrees" | "fixture" };
+
+/** Fixture and work folders must not sit under a folder whose AGENTS.md or CLAUDE.md the agent would load (#28). */
+export function checkFolders(folders: WorkFolder[]): Finding[] {
+  return folders.map(({ path, kind }): Finding => {
+    const check = `${kind} ${path}`;
+    const files = inheritedInstructions(path);
+    if (!files.length) return { check, status: "ok", message: "no AGENTS.md or CLAUDE.md above it" };
+    return {
+      check,
+      status: "fail",
+      message: `agents working here would load ${files.join(", ")}`,
+      fix:
+        kind === "worktrees"
+          ? "set AGENTFLOWS_WORKTREES to a folder with no AGENTS.md or CLAUDE.md above it (for example under $TMPDIR)"
+          : "make the fixture in a folder with no AGENTS.md or CLAUDE.md above it (for example under $TMPDIR)",
+    };
+  });
+}
+
+/** An Azure DevOps token in the environment while the project's tracker is GitHub: a flow's `az` calls would act on Azure with it. */
+export function checkTrackerEnv(tickets: string | undefined, env: NodeJS.ProcessEnv): Finding | null {
+  if (tickets !== "github") return null;
+  if (!env.AZURE_DEVOPS_EXT_PAT) return { check: "tracker env", status: "ok", message: "GitHub tracker, no AZURE_DEVOPS_EXT_PAT set" };
+  return { check: "tracker env", status: "fail", message: "AZURE_DEVOPS_EXT_PAT is set, but this project's ticket tracker is GitHub", fix: "unset AZURE_DEVOPS_EXT_PAT in the shell that starts serve" };
+}
+
+export type DoctorInput = {
+  env: NodeJS.ProcessEnv;
+  /** The Node version running agentflows. */
+  node: string;
+  nodeVersionOf?: (file: string) => string;
+  packageDir: string;
+  agents: AgentConfig;
+  configuredAgents: string[] | null;
+  folders: WorkFolder[];
+  /** The active project's ticket tracker kind, when it has one. */
+  tickets?: string;
+};
+
+export function doctor(input: DoctorInput): Finding[] {
+  const tracker = checkTrackerEnv(input.tickets, input.env);
+  return [
+    checkNode(input.env, input.node, input.nodeVersionOf),
+    ...checkAgents(input.agents, input.configuredAgents, input.env),
+    checkWebBuild(input.packageDir, input.env),
+    ...checkFolders(input.folders),
+    ...(tracker ? [tracker] : []),
+  ];
+}
+
+export const failed = (findings: Finding[]) => findings.some((f) => f.status === "fail");
+
+export const report = (findings: Finding[]) =>
+  findings.map((f) => `${{ ok: "ok  ", warn: "WARN", fail: "FAIL" }[f.status]}  ${f.check}: ${f.message}${f.fix ? `\n      fix: ${f.fix}` : ""}`).join("\n");
