@@ -5,40 +5,65 @@
 // undelivered notifications" (#241). So the canvases keep the sizes React Flow reports and put
 // them back on the rebuilt nodes.
 //
-// The pieces: `recordSizes` stores each size React Flow reports, `liveSizes` filters out the ids
-// no longer on the canvas, and `withSizes` puts the sizes on the nodes. `useMeasured`
-// (useMeasured.ts) runs them: it prunes with `liveSizes` in the same render the nodes change,
-// before `withSizes`, so a deleted or renamed block's size can't reach a new block that takes its
-// id. This module stays free of React (type imports only) so the tests can load it under
+// A node passed with `measured` also keeps React Flow's cached handle bounds, which it reads
+// again only when the size changes. So a kept size is tied to the node's handle ids, in order:
+// when they change (an exit renamed, a subflow switched) the size is dropped for that rebuild and
+// React Flow measures the node and its handles again.
+//
+// The pieces: `recordSizes` stores each size React Flow reports, `liveSizes` drops the sizes of
+// ids no longer on the canvas and of nodes whose handles changed, and `withSizes` puts the sizes
+// on the nodes. `useMeasured` (useMeasured.ts) runs them: it prunes with `liveSizes` in the same
+// render the nodes change, before `withSizes`, so a stale size never reaches a rebuilt node.
+// This module stays free of React (type imports only) so the tests can load it under
 // `node --test`.
 import type { Node, NodeChange } from "@xyflow/react";
 
 export type Size = { width: number; height: number };
 export type Sizes = ReadonlyMap<string, Size>;
+/** The kept sizes, and the handle ids each node had when last rendered. */
+export type Measured = { sizes: Sizes; handles: ReadonlyMap<string, string> };
 
-/** The sizes after these changes; the same map when none of them changes a size. */
-export function recordSizes(sizes: Sizes, changes: NodeChange[]): Sizes {
+export const noneMeasured: Measured = { sizes: new Map(), handles: new Map() };
+
+/** A node's source handle ids, in order: a flow block's exits (choices, endings). */
+export function handlesOf(node: Node): string {
+  const exits = (node.data as { exits?: readonly { id: string }[] }).exits;
+  return exits ? exits.map((x) => x.id).join("\n") : "";
+}
+
+/** The state after these changes; the same object when none of them changes a size. */
+export function recordSizes(m: Measured, changes: NodeChange[]): Measured {
   let next: Map<string, Size> | undefined;
   for (const c of changes) {
     if (c.type === "dimensions" && c.dimensions) {
-      const was = (next ?? sizes).get(c.id);
+      const was = (next ?? m.sizes).get(c.id);
       if (was?.width === c.dimensions.width && was.height === c.dimensions.height) continue;
-      (next ??= new Map(sizes)).set(c.id, { width: c.dimensions.width, height: c.dimensions.height });
+      (next ??= new Map(m.sizes)).set(c.id, { width: c.dimensions.width, height: c.dimensions.height });
     }
   }
-  return next ?? sizes;
+  return next ? { ...m, sizes: next } : m;
 }
 
 /**
- * The sizes whose id is one of these nodes; the same map when none was dropped. A deleted or
- * renamed block's size is dropped only here (a rename sends no `remove` change), so the caller
- * must prune before `withSizes` runs on nodes that may reuse that id, as `useMeasured` does.
+ * The state for these nodes: sizes are kept only for ids still on the canvas whose handle ids
+ * are the same as last render, and the handle ids are updated. The same object when nothing
+ * changed. A deleted or renamed block's size, or one whose handles changed, is dropped only
+ * here, so the caller must prune before `withSizes` runs, as `useMeasured` does.
  */
-export function liveSizes(sizes: Sizes, nodes: readonly Node[]): Sizes {
-  const ids = new Set(nodes.map((n) => n.id));
-  let next: Map<string, Size> | undefined;
-  for (const id of sizes.keys()) if (!ids.has(id)) (next ??= new Map(sizes)).delete(id);
-  return next ?? sizes;
+export function liveSizes(m: Measured, nodes: readonly Node[]): Measured {
+  let sizes: Map<string, Size> | undefined;
+  let handlesChanged = nodes.length !== m.handles.size;
+  const handles = new Map<string, string>();
+  for (const n of nodes) {
+    const now = handlesOf(n);
+    handles.set(n.id, now);
+    if (m.handles.get(n.id) === now) continue;
+    handlesChanged = true;
+    if (m.sizes.has(n.id)) (sizes ??= new Map(m.sizes)).delete(n.id);
+  }
+  for (const id of m.sizes.keys()) if (!handles.has(id)) (sizes ??= new Map(m.sizes)).delete(id);
+  if (!sizes && !handlesChanged) return m;
+  return { sizes: sizes ?? m.sizes, handles: handlesChanged ? handles : m.handles };
 }
 
 export function withSizes<N extends Node>(nodes: N[], sizes: Sizes): N[] {
