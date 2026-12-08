@@ -1,20 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Flow, FlowNode } from "../src/model/flow.ts";
+import type { AgentNode, Flow, FlowInput, FlowNode } from "../src/model/flow.ts";
 import { canRedo, canUndo, COALESCE_MS, editKey, historyShortcut, record, redo, replace, start, undo, type KeyLike } from "../web/src/history.ts";
 
-const node = (id: string, x = 0): FlowNode => ({ id, kind: "command", name: id, command: "echo hi", position: { x, y: 0 } }) as unknown as FlowNode;
-const flow = (): Flow =>
-  ({
-    format: "agentflows/v1",
-    id: "f",
-    name: "F",
-    version: 1,
-    inputs: [],
-    start: ["a"],
-    nodes: [node("a"), node("b")],
-    edges: [{ from: "a", exit: "done", to: "b" }],
-  }) as unknown as Flow;
+const node = (id: string, x = 0): FlowNode => ({ id, kind: "command", name: id, command: "echo hi", position: { x, y: 0 } });
+const flow = (): Flow => ({
+  format: "agentflows/v1",
+  id: "f",
+  name: "F",
+  version: 1,
+  inputs: [],
+  start: ["a"],
+  nodes: [node("a"), node("b")],
+  edges: [{ from: "a", exit: "pass", to: "b" }],
+});
 
 // Records an edit the way the editor does: keyed by what changed.
 const edit = (h: ReturnType<typeof start<Flow>>, next: Flow, at: number) => record(h, next, { key: editKey(h.present, next), at });
@@ -165,8 +164,8 @@ test("an edit that moves the start and the nodes together (Auto-arrange) never m
 
 test("checkbox flips are their own steps, so flipping twice doesn't fold into a no-op", () => {
   const f0 = flow();
-  const on = { ...f0, nodes: f0.nodes.map((n) => (n.id === "a" ? ({ ...n, continueThread: true } as unknown as FlowNode) : n)) };
-  const off = { ...on, nodes: on.nodes.map((n) => (n.id === "a" ? ({ ...n, continueThread: false } as unknown as FlowNode) : n)) };
+  const on: Flow = { ...f0, worktree: true };
+  const off: Flow = { ...on, worktree: false };
   assert.equal(editKey(f0, on), undefined);
   const h = edit(edit(start(f0), on, 0), off, 100);
   assert.equal(h.past.length, 2);
@@ -175,8 +174,9 @@ test("checkbox flips are their own steps, so flipping twice doesn't fold into a 
 
 test("checkbox flips nested in an object or an array are their own steps too", () => {
   const f0 = flow();
-  const ws = (startFromOrigin?: boolean) => ({ type: "worktree", baseRef: "main", ...(startFromOrigin ? { startFromOrigin } : {}) });
-  const withWs = (f: Flow, w: object) => ({ ...f, nodes: f.nodes.map((n) => (n.id === "a" ? ({ ...n, workspace: w } as unknown as FlowNode) : n)) });
+  const ws = (startFromOrigin?: boolean): AgentNode["workspace"] => ({ type: "worktree", baseRef: "main", ...(startFromOrigin ? { startFromOrigin } : {}) });
+  const agent: AgentNode = { id: "a", kind: "agent", name: "a", prompt: "Do it", exits: [{ id: "done", name: "Done" }] };
+  const withWs = (f: Flow, workspace: AgentNode["workspace"]): Flow => ({ ...f, nodes: f.nodes.map((n) => (n.id === "a" ? { ...agent, workspace } : n)) });
   const base = withWs(f0, ws());
   const on = withWs(base, ws(true));
   const off = withWs(on, ws());
@@ -184,9 +184,9 @@ test("checkbox flips nested in an object or an array are their own steps too", (
   assert.equal(editKey(on, off), undefined, "startFromOrigin off, field dropped");
   assert.equal(edit(edit(start(base), on, 0), off, 100).past.length, 2);
 
-  const withInputs = (inputs: object[]) => ({ ...f0, inputs }) as unknown as Flow;
-  const i0 = withInputs([{ id: "x", name: "X", required: false }]);
-  const i1 = withInputs([{ id: "x", name: "X", required: true }]);
+  const withInputs = (inputs: FlowInput[]): Flow => ({ ...f0, inputs });
+  const i0 = withInputs([{ id: "x", required: false }]);
+  const i1 = withInputs([{ id: "x", required: true }]);
   assert.equal(editKey(i0, i1), undefined, "required on a flow input");
-  assert.equal(editKey(i0, withInputs([{ id: "x", name: "XY", required: false }])), "flow:inputs", "typing in an input still merges");
+  assert.equal(editKey(i0, withInputs([{ id: "xy", required: false }])), "flow:inputs", "typing in an input still merges");
 });
