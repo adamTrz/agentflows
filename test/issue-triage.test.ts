@@ -566,6 +566,16 @@ test("the agent-config removal deletes .claude, .mcp.json and CLAUDE*.md outside
   for (const kept of ["AGENTS.md", ".git/.claude", ".git/CLAUDE.md"]) assert.ok(existsSync(join(dirty, kept)), kept);
 });
 
+test("the raw issue and comment files are removed before the agent runs", () => {
+  const triage = job("triage");
+  const built = triage.indexOf('"$ISSUE_JQ" "$RUNNER_TEMP/issue.json" > .issue-triage/issue.md\n');
+  const removed = triage.indexOf('rm -f "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/comments.json"\n');
+  const agent = triage.indexOf("- name: Triage\n");
+  assert.ok(built >= 0 && removed > built && agent > removed, `issue.md ${built}, rm ${removed}, agent ${agent}`);
+  // No later step writes or reads them again.
+  assert.doesNotMatch(triage.slice(triage.indexOf("\n", removed)), /issue\.json|comments\.json/);
+});
+
 test("every action is pinned to a full commit SHA, and the repo comes from github.repository", () => {
   const uses = workflow.match(/uses: \S+/g) ?? [];
   assert.ok(uses.length > 0);

@@ -343,6 +343,8 @@ jobs:
           gh api "repos/$REPO/issues/$ISSUE" > "$RUNNER_TEMP/issue.json"
           gh api --paginate "repos/$REPO/issues/$ISSUE/comments" > "$RUNNER_TEMP/comments.json"
           jq -r --arg repo "$REPO" --slurpfile comments "$RUNNER_TEMP/comments.json" "$ISSUE_JQ" "$RUNNER_TEMP/issue.json" > .issue-triage/issue.md
+          # The raw files hold every comment, outsiders' too, and Read isn't limited to the checkout.
+          rm -f "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/comments.json"
 
       - name: Install Claude Code
         # From the default branch's .github/issue-triage lockfile, which pins the version and integrity hashes.
