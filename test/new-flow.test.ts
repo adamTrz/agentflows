@@ -19,6 +19,11 @@ test("the create button says why it is off: no id yet, or an id a flow file alre
   assert.equal(createHint("fresh", lib), null);
 });
 
+test("an id that only an object's built-in keys have is free (#206)", () => {
+  const parsed = JSON.parse(JSON.stringify(lib));
+  for (const id of ["constructor", "tostring", "hasownproperty", "__proto__"]) assert.equal(takenNote(id, parsed), null, id);
+});
+
 test("a refused create comes back as the server's message, not a throw (#205)", async () => {
   const refused = await createFlow("pr-review", "project", async () => {
     throw new Error('A built-in flow already uses the id "pr-review" (/pkg/flows/pr-review.flow.json). Pick another id for the new flow.');

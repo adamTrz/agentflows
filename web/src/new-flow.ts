@@ -3,7 +3,7 @@ import type { Flow, FlowSource } from "../../src/model/flow.ts";
 import type { FlowLibrary } from "./api.ts";
 import type { SaveTarget } from "./layers.ts";
 
-/** What the form reads from the library: which ids are taken, by loaded or broken files. */
+/** What the form reads from the library: which ids are taken, by loaded or broken files from every layer. */
 type Ids = Pick<FlowLibrary, "sources" | "invalid">;
 
 /** The id a typed name becomes: lower case, runs of anything but a-z, 0-9 and "-" turned into one dash, no dash at either end (#207). */
@@ -18,7 +18,7 @@ export const cleanFlowId = (typed: string) =>
 /** Why the id can't be used for a new flow, or null when it is free: any flow file that has it, loaded or broken, would be overwritten or hidden (#206). */
 export function takenNote(id: string, lib: Ids): string | null {
   if (!id) return null;
-  const source = lib.sources[id] ?? lib.invalid.findLast((f) => f.id === id)?.source;
+  const source = Object.hasOwn(lib.sources, id) ? lib.sources[id] : lib.invalid.findLast((f) => f.id === id)?.source;
   return source ? `A ${source} flow already uses "${id}". Pick another id.` : null;
 }
 
@@ -39,6 +39,6 @@ export async function createFlow(id: string, target: SaveTarget, save: Save): Pr
     const saved = await save(emptyFlow(id), target, { create: true });
     return { ok: true, ...saved };
   } catch (e) {
-    return { ok: false, error: e instanceof Error && e.message ? e.message : "Could not create the flow." };
+    return { ok: false, error: (e as Error).message };
   }
 }
