@@ -22,7 +22,7 @@ import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, resolveHome, runtimeModeOf, simScriptFile, worktreesRoot } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
 import { configuredAgentIds, doctor, failed, MIN_NODE, report } from "./doctor.ts";
-import { CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
+import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 
 const USAGE = `agentflows <command>
@@ -82,6 +82,14 @@ const USAGE = `agentflows <command>
                                   (name, state, link). Exits 0 passing, 1 failing, 2 pending, 3 none or error.
                                   Skipped and neutral checks pass. The repo comes from the origin of --project,
                                   else of the git repo you run it from; a PR link names its own repo
+    --wait --timeout <dur> [--interval <dur>]   while pending, sleep and read again, until passing, failing
+                                  or none, or the timeout runs out: then it prints "checks: timeout" and the
+                                  pending checks, and exits 4. --timeout is required, at most 6h (90s, 30m, 2h,
+                                  1h30m); --interval defaults to 30s, at least 10s, and doubles (up to 5m) on a
+                                  rate-limit reply; if every read was rate-limited it ends as an error (exit 3),
+                                  and a timeout whose last read was rate-limited says so on stderr. Ctrl-C or SIGTERM stops the wait at once (exit 130); a
+                                  cancelled run kills the wait outright (SIGKILL), with no exit code.
+                                  The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
 ~/.agentflows). init, check, compile, sim, run and serve use it; install and wait talk to the running server,
@@ -100,7 +108,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, model: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -403,17 +411,28 @@ try {
       break;
     }
     case "checks": {
+      const ctrl = new AbortController();
+      const stop = () => ctrl.abort();
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
       try {
-        if (!rest[0]) throw new Error("Which PR or branch? agentflows checks <pr|branch> [--project <folder>]");
+        if (!rest[0]) throw new Error("Which PR or branch? agentflows checks <pr|branch> [--project <folder>] [--wait --timeout <duration>]");
         const target = targetOf(rest[0]);
+        const wait = waitOptions(values);
         const dir = resolve(values.project ?? process.cwd());
         const origin = originOf(gitRoot(dir) ?? dir);
-        const result = await readChecks(target, origin ? repoOf(origin) : null);
+        const repo = origin ? repoOf(origin) : null;
+        const read = () => readChecks(target, repo, (args) => runGh(args, ctrl.signal));
+        const result = wait ? await waitForChecks(read, { ...wait, signal: ctrl.signal }) : await read();
+        if ("note" in result && result.note) console.error(result.note);
         console.log(renderChecks(result));
         process.exitCode = CHECKS_EXIT[result.state];
       } catch (e) {
-        console.error((e as Error).message);
-        process.exitCode = CHECKS_EXIT.error;
+        console.error(ctrl.signal.aborted ? "checks: cancelled" : (e as Error).message);
+        process.exitCode = ctrl.signal.aborted ? CHECKS_EXIT.cancelled : CHECKS_EXIT.error;
+      } finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
       }
       break;
     }
