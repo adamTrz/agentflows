@@ -172,10 +172,10 @@ try {
       const lib = library();
       const caches = join(t3Home(), "caches");
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
-      const agents = agentsFile(home().dir);
-      const mode = readableMode(agents);
+      const agentsPath = agentsFile(home().dir);
+      const permissions = readableMode(agentsPath);
       // agents.json can hold env keys (F7, #134).
-      if (mode !== null) console.log(`warning agents_file_readable: ${agents} is readable by its group or other users (mode ${mode.toString(8).padStart(4, "0")}); it can hold env keys, so run chmod 600 on it.`);
+      if (permissions !== null) console.log(`warning agents_file_readable: ${agentsPath} is readable by its group or other users (mode ${permissions.toString(8).padStart(4, "0")}); it can hold env keys, so run chmod 600 on it.`);
       let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunner>) | undefined;
       if (values.runner) {
         const config = agentConfig();
