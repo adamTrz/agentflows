@@ -75,7 +75,18 @@ export function App() {
   // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
   const [refusedBy, setRefusedBy] = useState<string | null>(null);
   useEffect(() => onRefused(setRefusedBy), []);
-  const reload = () => api.flows().then((l) => (setLib(l), setLibLoaded(true)));
+  // `libLoaded` is true only once the latest load has answered, so the editor route doesn't say
+  // a flow is missing while a project switch is still loading it.
+  const loads = useRef(0);
+  const reload = () => {
+    const load = ++loads.current;
+    setLibLoaded(false);
+    return api.flows().then((l) => {
+      if (load !== loads.current) return;
+      setLib(l);
+      setLibLoaded(true);
+    });
+  };
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
     addEventListener("hashchange", onHash);
@@ -127,25 +138,34 @@ function NoFlow({ id, invalid, go }: { id: string; invalid: FlowLibrary["invalid
         </button>
         {missing.kind === "invalid" ? (
           <div className="error" role="alert">
-            <p>
-              Flow <code>{id}</code> did not load, so the editor can't open it. Fix the file, then reload this page:
-            </p>
-            <ul>
-              {missing.files.map((f) => (
-                <li key={f.file}>
-                  <code>{f.file}</code>
+            <p>This flow's file has a mistake, so the editor can't open it. Fix the file, then reload this page.</p>
+            {missing.files.map((f) => (
+              <div key={f.file}>
+                <code>{f.file}</code>
+                <ul>
+                  {f.problems.map((p, k) => (
+                    <li key={k}>{p.message}</li>
+                  ))}
+                </ul>
+                <details>
+                  <summary>Details</summary>
                   <ul>
+                    <li>
+                      Flow id <code>{id}</code>
+                    </li>
                     {f.problems.map((p, k) => (
-                      <li key={k}>{p}</li>
+                      <li key={k}>
+                        <code>{p.detail}</code>
+                      </li>
                     ))}
                   </ul>
-                </li>
-              ))}
-            </ul>
+                </details>
+              </div>
+            ))}
           </div>
         ) : (
           <p className="error" role="alert">
-            There is no flow <code>{id}</code>. It may have been renamed or deleted.
+            No flow has this link. It may have been renamed or deleted.
           </p>
         )}
       </section>

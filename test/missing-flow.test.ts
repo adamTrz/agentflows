@@ -29,7 +29,7 @@ test("opening a flow whose file repeats a node id says which file and which id, 
   assert.deepEqual(missingFlow("dup-ids", library.invalid), {
     kind: "invalid",
     id: "dup-ids",
-    files: [{ file, problems: ['duplicate_node_id at nodes[1].id: node id "a" is used twice.'] }],
+    files: [{ file, problems: [{ message: 'node id "a" is used twice.', detail: "duplicate_node_id at nodes[1].id" }] }],
   });
 });
 
