@@ -1104,6 +1104,19 @@ test("a signed-in agent, one that needs no sign-in, opens its session; DEFAULT_A
   assert.ok(!opened.log.some((l) => l.auth === "status"), "it did not ask");
 });
 
+test("DEFAULT_AUTH_REQUEST set only in the server's environment doesn't skip the sign-in check (#244)", async (t) => {
+  onlyAllowedServerEnv(t);
+  // The agent never gets it (#128), so it can't sign itself in at session open, and the check must still stop it.
+  process.env.DEFAULT_AUTH_REQUEST = '{"methodId":"api-key"}';
+  t.after(() => delete process.env.DEFAULT_AUTH_REQUEST);
+  let log: any[] = [];
+  await assert.rejects(
+    openSignedIn({ answer: "unauthenticated" }, undefined, undefined, (l) => (log = l)),
+    /^Error: fake-acp is not signed in; sign fake-acp in, then try again$/,
+  );
+  assert.ok(log.some((l) => l.auth === "status"), "it asked auth/status");
+});
+
 test("a caller that already aborted leaves no unhandled rejection behind the sign-in check (#117)", async () => {
   // auth/status answers a known state, so the wait never runs, and the aborted caller rejects its timer.
   const unhandled: unknown[] = [];
