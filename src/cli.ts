@@ -19,7 +19,7 @@ import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableByOthers, resolveHome, runtimeModeOf, simScriptFile, worktreesRoot } from "./home.ts";
+import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
 import { configuredAgentIds, doctor, failed, MIN_NODE, report } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
@@ -143,7 +143,8 @@ const preflight = (folders: string[]) => {
     agents: agentConfig(),
     // limitAgents keeps exactly the ids --agents names, so with the flag those are the configured ones.
     configuredAgents: values.agents ? Object.keys(agentConfig()) : configuredAgentIds(file),
-    folders: [{ path: worktreesRoot(), kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
+    // Made here so serve's T3 runs find it at 0700 too; the compiled walker leaves a missing root to git and the umask (#134).
+    folders: [{ path: ensureWorktreesRoot(), kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
     tickets: active ? readProject(active)?.tickets?.kind : undefined,
   });
 };
@@ -172,9 +173,9 @@ try {
       const caches = join(t3Home(), "caches");
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
       const agents = agentsFile(home().dir);
-      const mode = readableByOthers(agents);
+      const mode = readableMode(agents);
       // agents.json can hold env keys (F7, #134).
-      if (mode !== null) console.log(`warning agents_file_readable: ${agents} is readable by other users (mode ${mode.toString(8).padStart(4, "0")}); it can hold env keys, so run chmod 600 on it.`);
+      if (mode !== null) console.log(`warning agents_file_readable: ${agents} is readable by its group or other users (mode ${mode.toString(8).padStart(4, "0")}); it can hold env keys, so run chmod 600 on it.`);
       let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunner>) | undefined;
       if (values.runner) {
         const config = agentConfig();

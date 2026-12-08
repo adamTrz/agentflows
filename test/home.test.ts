@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openHome, readableByOthers, readConfig, resolveHome, writeConfig } from "../src/home.ts";
+import { openHome, readableMode, readConfig, resolveHome, writeConfig } from "../src/home.ts";
 
 test("the data folder comes from --root, then AGENTFLOWS_HOME, then ~/.agentflows", () => {
   assert.equal(resolveHome("/x/flag", { AGENTFLOWS_HOME: "/x/env" }, "/home/me"), "/x/flag");
@@ -51,15 +51,15 @@ test("a new data folder, its runs and flows folders are made 0700; an existing d
   assert.equal(statSync(existing).mode & 0o777, 0o755);
 });
 
-test("readableByOthers flags a file its group or other users can read, and is null for a private or missing one", () => {
+test("readableMode returns the mode of a file its group or other users can read, and is null for a private or missing one", () => {
   const dir = mkdtempSync(join(tmpdir(), "t3f-home-"));
   const file = join(dir, "agents.json");
-  assert.equal(readableByOthers(file), null);
+  assert.equal(readableMode(file), null);
   writeFileSync(file, "{}", { mode: 0o600 });
   chmodSync(file, 0o600);
-  assert.equal(readableByOthers(file), null);
+  assert.equal(readableMode(file), null);
   chmodSync(file, 0o640);
-  assert.equal(readableByOthers(file), 0o640);
+  assert.equal(readableMode(file), 0o640);
   chmodSync(file, 0o604);
-  assert.equal(readableByOthers(file), 0o604);
+  assert.equal(readableMode(file), 0o604);
 });

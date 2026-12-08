@@ -50,8 +50,15 @@ export function openHome(dir: string): Home {
   return home;
 }
 
-/** The file's permission bits when its group or other users can read it, else null (also when it is missing). */
-export function readableByOthers(file: string): number | null {
+/** Makes the worktrees root 0700 if it is missing, before a runner or the T3 walker (`git worktree add`, umask 0755) creates it. */
+export function ensureWorktreesRoot(): string {
+  const root = worktreesRoot();
+  mkdirSync(root, { recursive: true, mode: PRIVATE_DIR });
+  return root;
+}
+
+/** The file's permission bits when its group or other users can read it (a 0o044 bit is set); null for a private or missing file. */
+export function readableMode(file: string): number | null {
   if (!existsSync(file)) return null;
   const mode = statSync(file).mode & 0o777;
   return mode & 0o044 ? mode : null;

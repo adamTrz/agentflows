@@ -1,7 +1,7 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -85,7 +85,7 @@ test("check reports a project flow whose agent node has an unknown runtimeMode",
   assert.match(out, /^  invalid_runtime_mode at nodes\[0\]\.runtimeMode: runtimeMode is one of "full-access", "auto", "auto-accept-edits", "approval-required"\.$/m);
 });
 
-test("check warns when agents.json is readable by other users, and says nothing once it is 0600", async () => {
+test("check warns when agents.json is readable by its group or other users, and says nothing once it is 0600", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
   gitInit(root);
   const data = join(mkdtempSync(join(tmpdir(), "flows-home-")), "data");
@@ -94,9 +94,15 @@ test("check warns when agents.json is readable by other users, and says nothing 
   writeFileSync(agents, "{}");
   chmodSync(agents, 0o644);
   const warned = await inRepo(["check"], root, data);
-  assert.match(warned.out, new RegExp(`^warning agents_file_readable: ${agents} is readable by other users \\(mode 0644\\); it can hold env keys, so run chmod 600 on it\\.$`, "m"));
+  assert.match(warned.out, new RegExp(`^warning agents_file_readable: ${agents} is readable by its group or other users \\(mode 0644\\); it can hold env keys, so run chmod 600 on it\\.$`, "m"));
   chmodSync(agents, 0o600);
   assert.doesNotMatch((await inRepo(["check"], root, data)).out, /agents_file_readable/);
+});
+
+test("doctor makes a missing worktrees root 0700, so a T3 run's walker finds it private (#134)", async () => {
+  const worktrees = join(mkdtempSync(join(tmpdir(), "flows-wt-")), "nested", "worktrees");
+  await cli(["doctor"], { AGENTFLOWS_WORKTREES: worktrees });
+  assert.equal(statSync(worktrees).mode & 0o777, 0o700);
 });
 
 test("check reports a flow with retries or a wired failed exit as ready, with a warning that T3 refuses them (#185)", async () => {
