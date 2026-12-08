@@ -1,5 +1,5 @@
 import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
-import { exitsOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, outcomeOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { blockThreadWord, type ThreadWord } from "./hostText.ts";
@@ -40,20 +40,50 @@ export function exitOfStep(node: FlowNode, step: RunStep): string | undefined {
   }
 }
 
+/** Attempts a later attempt of the same step replaced (#74), with their permission questions: their failure and their exit are not the node's. */
+export function retriedSteps(steps: RunStep[]): Set<string> {
+  const attempts = steps.map((s) => ({ name: s.name, ...attemptOf(s.name) }));
+  const last = new Map<string, number>();
+  for (const a of attempts) last.set(a.step, Math.max(last.get(a.step) ?? 0, a.attempt));
+  return new Set(attempts.filter((a) => a.attempt < last.get(a.step)!).map((a) => a.name));
+}
+
+/**
+ * Journaled steps of a failed, final attempt (#74): every attempt whose `<attempt>/outcome` completed with `ok: false` and that
+ * no later attempt of the same step replaced, plus that attempt's permission questions. Reads only the journal, not the flow:
+ * a run journals a failed outcome only when it caught the failure into the node's failed exit, but whether today's flow still
+ * wires that exit is the caller's question.
+ */
+export function failedAttemptSteps(steps: RunStep[], retried = retriedSteps(steps)): Set<string> {
+  const key = (name: string) => {
+    const { step, attempt } = attemptOf(name);
+    return `${step}#${attempt}`;
+  };
+  const attempts = steps.flatMap((s) => {
+    const o = outcomeOf(s);
+    return o?.failed && !retried.has(o.attempt) ? [o.attempt] : [];
+  });
+  const keys = new Set(attempts.map(key));
+  return new Set([...attempts, ...steps.filter((s) => keys.has(key(s.name))).map((s) => s.name)]);
+}
+
 export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, NodeRun> {
   const runs = new Map<string, NodeRun>();
   if (!detail) return runs;
+  const retried = retriedSteps(detail.steps);
+  // A failure that a retry or the failed exit handled does not make the node a problem.
+  const handled = new Set([...retried, ...failedAttemptSteps(detail.steps, retried)]);
   for (const step of detail.steps) {
     if (isLaunchStep(step.name)) continue;
     const id = nodeIdOfStep(step.name);
     if (!flow.nodes.some((n) => n.id === id)) continue;
     const entry = runs.get(id) ?? { status: "completed", visits: 0, steps: [] };
     entry.steps.push(step);
-    // A permission question shows on its agent step's node but is not a visit of its own.
-    entry.visits = entry.steps.filter((s) => !isPermissionStep(s.name)).length;
+    // A permission question or a retry shows on its step's node but is not a visit of its own.
+    entry.visits = entry.steps.filter((s) => !isPermissionStep(s.name) && !isAttemptStep(s.name)).length;
     // A live visit wins over finished ones, so a node running in a loop shows as running; an open question makes it waiting.
     const live = entry.steps.filter((s) => s.status === "running");
-    entry.status = live.some((s) => s.kind === "ask") ? "waiting" : live.length ? "running" : entry.steps.some((s) => s.status === "failed") ? "failed" : "completed";
+    entry.status = live.some((s) => s.kind === "ask") ? "waiting" : live.length ? "running" : entry.steps.some((s) => s.status === "failed" && !handled.has(s.name)) ? "failed" : "completed";
     runs.set(id, entry);
   }
   return runs;
@@ -75,12 +105,14 @@ export function toReactFlow(
   opts: { issuesByNode?: Map<string, number>; detail?: RunView; selected?: string | null; t3Cli: boolean },
 ): { nodes: RFNode[]; edges: RFEdge[] } {
   const runs = nodeRuns(flow, opts.detail);
+  const retried = retriedSteps(opts.detail?.steps ?? []);
   const taken = new Set<string>();
   for (const node of flow.nodes)
     for (const step of runs.get(node.id)?.steps ?? []) {
-      const exit = exitOfStep(node, step);
+      const exit = retried.has(step.name) ? undefined : exitOfStep(node, step);
       if (exit) taken.add(`${node.id}/${exit}`);
     }
+  for (const name of failedAttemptSteps(opts.detail?.steps ?? [], retried)) taken.add(`${nodeIdOfStep(name)}/${FAILED_EXIT.id}`);
   const nodes: RFNode[] = [
     {
       id: START_ID,
