@@ -3,7 +3,7 @@ import test from "node:test";
 import { runnerOnly } from "../src/compiler/compile.ts";
 import type { AgentNode, Flow } from "../src/model/flow.ts";
 import { validateFlow } from "../src/model/validate.ts";
-import { retriesHint } from "../web/src/hostText.ts";
+import { retriesHint, retryDelayHint } from "../web/src/hostText.ts";
 import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "../web/src/retry-fields.ts";
 
 const agent = (patch: Partial<AgentNode> = {}): AgentNode => ({ id: "think", kind: "agent", name: "Think", prompt: "p", exits: [{ id: "done", name: "Done" }], ...patch });
@@ -46,4 +46,11 @@ test("the retries hint names the limit, and says runner only while a T3 compile 
   // When T3 runs retries, this compile check goes; drop the caveat from retriesHint with it.
   assert.deepEqual(runnerOnly(flowOf(agent({ retries: 1 }))).map((i) => i.code), ["t3_no_retries"]);
   assert.match(retriesHint(true, MAX_RETRIES), /runner only \(T3 can't install a flow that sets retries\)/);
+});
+
+test("the retry delay hint says runner only while a T3 compile refuses a delay-only step", () => {
+  assert.doesNotMatch(retryDelayHint(false), /T3/);
+  // When T3 runs retries, this compile check goes; drop the caveat from retryDelayHint with it.
+  assert.deepEqual(runnerOnly(flowOf(agent({ retryDelay: "30 seconds" }))).map((i) => i.code), ["t3_no_retries"]);
+  assert.match(retryDelayHint(true), /runner only \(T3 can't install a flow that sets a retry delay\)/);
 });

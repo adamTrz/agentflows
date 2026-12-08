@@ -10,7 +10,7 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
-import { idHint, kindHint, retriesHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
+import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "./retry-fields.ts";
 import { KIND_LABEL } from "./nodes.tsx";
 import { TemplateField } from "./TemplateField.tsx";
@@ -216,7 +216,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           <Field label="Retries" hint={retriesHint(t3Cli, MAX_RETRIES)}>
             <input type="number" min={0} max={MAX_RETRIES} step={1} placeholder="0" value={n.retries ?? ""} onChange={(e) => update(retriesPatch(e.target.value))} />
           </Field>
-          <Field label="Retry delay" hint='Wait between attempts, e.g. "30 seconds"'>
+          <Field label="Retry delay" hint={retryDelayHint(t3Cli)}>
             <input value={n.retryDelay ?? ""} placeholder="none" onChange={(e) => update(retryDelayPatch(e.target.value))} />
           </Field>
           <Field label="Exits" hint="The agent picks one when it finishes">
