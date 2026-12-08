@@ -11,7 +11,7 @@ import type { AgentModels } from "../src/server/agent-models.ts";
 import { startServer } from "../src/server/server.ts";
 import type { Scenario } from "./fixtures/fake-acp/agent.ts";
 import { modelGroups, pickerValue, withSaved } from "../web/src/model-picker.ts";
-import { effortOption } from "../src/model/flow.ts";
+import { effortOption } from "../src/model/effort.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
 process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));

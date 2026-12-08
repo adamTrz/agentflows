@@ -1,7 +1,8 @@
 import { Marked } from "marked";
 import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EFFORT_ID, effortOption, isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
+import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api } from "./api.ts";

@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { detectAgents, type AgentConfig, type Detection } from "../runner/agents.ts";
 import { modelOption } from "../runner/acp.ts";
-import { effortOption } from "../model/flow.ts";
+import { effortOption } from "../model/effort.ts";
 
 export type AgentModels = {
   /** The agent's id in the agent config. */

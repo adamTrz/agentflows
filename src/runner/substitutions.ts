@@ -2,7 +2,8 @@
 // and the flow's model options mapped by meaning onto the options the target session offers.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { EFFORT_IDS, type ModelSelection } from "../model/flow.ts";
+import { EFFORT_IDS } from "../model/effort.ts";
+import type { ModelSelection } from "../model/flow.ts";
 import type { DroppedOption, MappedOption } from "../model/run.ts";
 import type { SessionOption } from "./agent.ts";
 
