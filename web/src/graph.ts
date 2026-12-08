@@ -58,7 +58,10 @@ export function failedAttemptSteps(steps: RunStep[], retried = retriedSteps(step
     const { step, attempt } = attemptOf(name);
     return `${step}#${attempt}`;
   };
-  const attempts = steps.map(outcomeOf).filter((o) => o?.failed && !retried.has(o.attempt)).map((o) => o!.attempt);
+  const attempts = steps.flatMap((s) => {
+    const o = outcomeOf(s);
+    return o?.failed && !retried.has(o.attempt) ? [o.attempt] : [];
+  });
   const keys = new Set(attempts.map(key));
   return new Set([...attempts, ...steps.filter((s) => keys.has(key(s.name))).map((s) => s.name)]);
 }
