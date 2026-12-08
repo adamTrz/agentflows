@@ -3,13 +3,14 @@
 import { DEFAULT_RUNTIME_MODE, isRuntimeMode, type AgentNode, type Flow, type RuntimeMode } from "../../src/model/flow.ts";
 
 type Workspace = NonNullable<AgentNode["workspace"]>;
-export type WorkspaceChoice = "" | Workspace["type"];
+/** What the inspector needs from the server's settings to name the default mode. */
+export type ModeSettings = { runtimeMode: RuntimeMode | null; runtimeModeSet: boolean } | null;
 
 /** The base a new worktree starts from until the user names another. */
 export const DEFAULT_BASE_REF = "main";
 
 /** The "Default" option's label: the mode a step without one runs in, and where that mode comes from. */
-export function runtimeModeDefault(settings: { runtimeMode: RuntimeMode | null; runtimeModeSet: boolean } | null): string {
+export function runtimeModeDefault(settings: ModeSettings): string {
   if (!settings) return `Default (${DEFAULT_RUNTIME_MODE} unless config.json names another)`;
   if (!settings.runtimeMode) return "Default (config.json names an unknown mode)";
   return `Default (${settings.runtimeMode}, ${settings.runtimeModeSet ? "from config.json" : "built in"})`;
@@ -18,8 +19,9 @@ export function runtimeModeDefault(settings: { runtimeMode: RuntimeMode | null; 
 /** The node's runtime mode for a select value; "" clears it. */
 export const runtimeModePatch = (value: string): Pick<AgentNode, "runtimeMode"> => ({ runtimeMode: isRuntimeMode(value) ? value : undefined });
 
-/** The "Default" option's label: where a step without a workspace works. */
-export const workspaceDefault = (flow: Pick<Flow, "worktree">): string => (flow.worktree ? "Default (the run's worktree)" : "Default (the project folder)");
+/** The "Default" option's label: where a step without a workspace works. A subflow works in its caller's worktree, if any. */
+export const workspaceDefault = (flow: Pick<Flow, "worktree">): string =>
+  flow.worktree ? "Default (the run's worktree)" : "Default (the project folder, or the calling flow's worktree)";
 
 /** The node's workspace for a select value; switching to a worktree keeps a base already typed. */
 export function workspacePatch(choice: string, current: AgentNode["workspace"]): Pick<AgentNode, "workspace"> {

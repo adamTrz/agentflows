@@ -30,7 +30,7 @@ test("the runtime mode select sets one of the four modes or clears it", () => {
 
 test("an unset workspace shows where the step works: the run's worktree or the project folder", () => {
   assert.equal(workspaceDefault({ worktree: true }), "Default (the run's worktree)");
-  assert.equal(workspaceDefault({}), "Default (the project folder)");
+  assert.equal(workspaceDefault({}), "Default (the project folder, or the calling flow's worktree)");
 });
 
 test("the workspace select sets root, a worktree from main, or clears it; a typed base survives", () => {
