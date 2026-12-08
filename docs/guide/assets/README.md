@@ -4,7 +4,7 @@ Screenshots and recordings for the user guide. Each image shows the demo repo `m
 
 ## Screenshots: `npm run docs:capture`
 
-[`scripts/docs-capture.ts`](../../../scripts/docs-capture.ts) rebuilds the canvas, then redoes every file below from scratch: a fresh data folder and demo repo in `/tmp/flows-demo`, the simulator for the simulated runs, and the fake ACP agent from the tests (`test/fixtures/fake-acp`) as Claude and Copilot. So every take matches and spends no tokens. Rerun it after a UI change. It needs Chrome (set `CHROME` when it isn't at the macOS default path).
+[`scripts/docs-capture.ts`](https://github.com/adamTrz/agentflows/blob/main/scripts/docs-capture.ts) rebuilds the canvas, then redoes every file below from scratch: a fresh data folder and demo repo in `/tmp/flows-demo`, the simulator for the simulated runs, and the fake ACP agent from the tests (`test/fixtures/fake-acp`) as Claude and Copilot. So every take matches and spends no tokens. Rerun it after a UI change. It needs Chrome (set `CHROME` when it isn't at the macOS default path).
 
 | Scene | Files |
 |---|---|

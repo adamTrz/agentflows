@@ -1,0 +1,67 @@
+// The GitHub Pages site (#90): `npm run site:dev`, `npm run site:build`. It builds from docs/ itself, so the guide pages
+// on the site and on GitHub are the same files. Only the landing page (docs/index.md), the changelog page and
+// docs/guide/ are pages; everything else in docs/ is internal and left out.
+import { copyFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitepress";
+
+const docs = fileURLToPath(new URL("..", import.meta.url));
+const PAGES = new Set(["index.md", "changelog.md", "guide"]);
+const REPO = "https://github.com/adamTrz/agentflows";
+const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+
+export default defineConfig({
+  title: "Flows",
+  description: "Draw agent workflows. Run them on Claude, Copilot or Codex, and watch every run live.",
+  base: "/agentflows/",
+  cleanUrls: true,
+  srcExclude: readdirSync(docs).filter((f) => !f.startsWith(".") && !PAGES.has(f)).map((f) => (f.endsWith(".md") ? f : `${f}/**`)),
+  // On GitHub a folder's README.md is its index page; here it is index.html.
+  rewrites: { "guide/README.md": "guide/index.md", "guide/assets/README.md": "guide/assets/index.md" },
+  // The guide quotes flow templates such as `{{input.project}}` in inline code; Vue must not read them as interpolations.
+  markdown: {
+    config(md) {
+      const inline = md.renderer.rules.code_inline!;
+      md.renderer.rules.code_inline = (tokens, i, options, env, self) => inline(tokens, i, options, env, self).replace(/^<code/, "<code v-pre");
+    },
+  },
+  // Markdown links to the MP4s are plain links, which the build doesn't copy (images it does), so copy them next to the pages.
+  buildEnd({ outDir }) {
+    const from = join(docs, "guide/assets"), to = join(outDir, "guide/assets");
+    mkdirSync(to, { recursive: true });
+    for (const f of readdirSync(from)) if (f.endsWith(".mp4")) copyFileSync(join(from, f), join(to, f));
+  },
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/agentflows/logo.svg" }]],
+  themeConfig: {
+    logo: "/logo.svg",
+    nav: [
+      { text: "Guide", link: "/guide/getting-started" },
+      { text: "Reference", link: "/guide/reference" },
+      { text: "Changelog", link: "/changelog" },
+    ],
+    sidebar: {
+      "/guide/": [
+        {
+          text: "Guide",
+          items: [
+            { text: "Getting started", link: "/guide/getting-started" },
+            { text: "A tour of a flow", link: "/guide/tour" },
+            { text: "Create a new flow", link: "/guide/new-flow" },
+            { text: "Readiness and substitutions", link: "/guide/readiness" },
+            { text: "Run a flow", link: "/guide/running" },
+            { text: "Use Flows in your repo", link: "/guide/your-repo" },
+            { text: "The Copilot app canvas", link: "/guide/copilot-app" },
+            { text: "Reference", link: "/guide/reference" },
+          ],
+        },
+      ],
+    },
+    socialLinks: [{ icon: "github", link: REPO }],
+    editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: "Edit this page on GitHub" },
+    search: { provider: "local" },
+    footer: {
+      message: `agentflows-studio ${version} · MIT · Node 26 · <a href="https://www.npmjs.com/package/agentflows-studio">npm</a> · <a href="${REPO}">GitHub</a>`,
+    },
+  },
+});

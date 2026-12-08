@@ -104,7 +104,7 @@ The key is the flow's `<instanceId>/<model>`. The value is `<agent>`, which uses
 
 ## Block types
 
-A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The full spec is in [SPEC.md](../../SPEC.md#3-flow-model-format-agentflowsv1).
+A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The full spec is in [SPEC.md](https://github.com/adamTrz/agentflows/blob/main/SPEC.md#3-flow-model-format-agentflowsv1).
 
 | Kind | Fields | Exits | Does |
 | --- | --- | --- | --- |
