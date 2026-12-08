@@ -175,6 +175,13 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
         break;
       case "command":
         if (!node.command.trim()) add("command_required", `${at}.command`, `"${node.name}" needs a command.`);
+        for (const field of ["command", "cwd"] as const)
+          for (const path of rawPlaceholders(node[field]))
+            add(
+              "raw_placeholder",
+              `${at}.${field}`,
+              `"${node.name}" puts {{${path}}} into its ${field} as shell code. Write {{${path}|sh}} to pass it as one quoted word, or {{${path}|raw}} if it should run as shell code.`,
+            );
         break;
       case "condition": {
         if (node.rules.length === 0) add("rules_required", `${at}.rules`, `"${node.name}" needs at least one rule.`);
@@ -216,6 +223,13 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
 
   return issues;
 }
+
+// A value an agent or a run's starter can steer: in a command it must say how it goes to the shell.
+const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
+const rawPlaceholders = (text: unknown): string[] =>
+  [...new Set([...(isStr(text) ? text : "").matchAll(PLACEHOLDER)].map((m) => m[1]))].filter(
+    (path) => path === "message" || path.startsWith("input.") || path.startsWith("nodes."),
+  );
 
 function reach(flow: Flow, from: string[]): Set<string> {
   const seen = new Set<string>();

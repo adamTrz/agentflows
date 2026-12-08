@@ -7,6 +7,7 @@ import type { Flow } from "../src/model/flow.ts";
 import { checkModels } from "../src/model/models.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
 import { simulate } from "../src/sim/run.ts";
+import { issuesByNode, toReactFlow } from "../web/src/graph.ts";
 
 const base = (over: Partial<Flow>): Flow => ({
   format: "agentflows/v1",
@@ -189,4 +190,35 @@ test("an incomplete list still rejects update-required models and bad settings o
     ["unknown_option_value", "nodes[1].model.options[0].value"],
   ]);
   assert.deepEqual(warnings, []);
+});
+
+// #131: an agent's message or a run's input spliced bare into a shell command runs as shell code.
+test("readiness refuses a bare {{message}}, {{nodes.*}} or {{input.*}} in a command's command or cwd, and takes |sh and |raw", () => {
+  const command = (cmd: string, cwd?: string) =>
+    base({ start: ["c"], nodes: [{ id: "c", kind: "command", name: "Post", command: cmd, ...(cwd === undefined ? {} : { cwd }) }] });
+  const raw = (flow: Flow) => checkReadiness(flow).filter((i) => i.code === "raw_placeholder").map((i) => i.path);
+  for (const bare of ["{{message}}", "{{ message }}", "{{nodes.plan.message}}", "{{nodes.plan}}", "{{input.pr}}"]) {
+    assert.deepEqual(raw(command(`gh pr comment 1 --body "${bare}"`)), ["nodes[0].command"], bare);
+    assert.deepEqual(raw(command("make", `/work/${bare}`)), ["nodes[0].cwd"], bare);
+  }
+  for (const ok of ["{{message|sh}}", "{{ input.pr | sh }}", "{{nodes.plan.message|raw}}", "{{input.verify|raw}}", "{{flow.unknown}}", "{x}"])
+    assert.deepEqual(raw(command(`echo ${ok}`, `/work/${ok}`)), [], ok);
+  const issue = checkReadiness(command("echo {{input.pr}} {{input.pr}}")).find((i) => i.code === "raw_placeholder")!;
+  assert.match(issue.message, /\{\{input\.pr\|sh\}\}.*\{\{input\.pr\|raw\}\}/);
+  assert.equal(raw(command("echo {{input.pr}} {{input.pr}}")).length, 1, "one issue per placeholder, not per use");
+  assert.deepEqual(validateFlow(command("echo {{message}}")), [], "a saved draft may still hold one; only a run is refused");
+});
+
+test("the editor marks the command node that holds a bare placeholder", () => {
+  const flow = base({
+    start: ["a"],
+    nodes: [agent("a"), { id: "post", kind: "command", name: "Post", command: 'gh pr comment 1 --body "{{message}}"' }, { id: "e", kind: "end", name: "e" }],
+    edges: [
+      { from: "a", exit: "done", to: "post" },
+      { from: "post", exit: "pass", to: "e" },
+    ],
+  });
+  const { nodes } = toReactFlow(flow, new Map(), { issuesByNode: issuesByNode(flow, checkReadiness(flow)), t3Cli: false });
+  const count = (id: string) => (nodes.find((n) => n.id === id)!.data as { issueCount: number }).issueCount;
+  assert.deepEqual([count("a"), count("post"), count("e")], [0, 1, 0]);
 });
