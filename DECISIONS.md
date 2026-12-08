@@ -15,6 +15,7 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
 
 ## D2. Integration shape: compile Flows to T3's native Workflows engine
 - Decision: a Flow is a JSON graph. The `agentflows` compiler turns it into one self-contained workflow file for T3 Code's native Workflows (Labs) engine (`<T3 home>/workflows/*.ts`). The editor and the live run canvas are pages served by a small local `agentflows` server, opened in T3's Browser panel (`preview_open` with an `environment-port` target, or a `t3.json` script with `previewUrl`). The canvas reads run state with `t3 workflow show <run> --json` and answers Human steps with `t3 workflow signal`.
+- Note: since #199 the argv passes `--` before the positional argument: `t3 workflow show --json -- <run>` and `t3 workflow signal --run <id> --wait <step> -- <value>`, per `t3 workflow signal --help` (`t3 workflow signal [flags] <value>`). An implementation detail, not a change to the decision.
 - Reason: T3 has no plugin or panel API (research/notes-t3.md section 1), but it already ships a durable engine with agent steps in real threads, structured results (`returns` via `t3_submit_output`), human questions (`ask`), parallelism (`Effect.all`), subflows (`invoke`), journaling, restart-safe replay, pause/resume, a CLI and a mobile view (notes-t3.md section 2). Building on the engine means our "runner" is a few hundred lines of graph walker that the engine journals.
 - Rejected: forking T3 (fast-moving repo, a 15k-line engine to track; upstream asks for simple systems); a separate engine driving `t3_thread_*` over OAuth MCP (duplicates the engine); Claude Code's own Workflow tool (`t3_workflow_stop` belongs to it; Claude-only, per thread, not durable); MCP Apps as the main canvas (only below a tool call, needs a live session).
 - Cost: Workflows are Labs and off on Adam's install. Turning them on is Adam's call (Settings, Labs, Workflows). Until then live runs use a T3 server built from source with an isolated home in `research/t3home` (rule: never touch `~/.t3`).
@@ -52,6 +53,7 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
 
 ## D9. Human steps answered from the canvas go through `t3 workflow signal`
 - Decision: the canvas answer buttons call the Flows server, which validates the choice (and a required reason) and runs `t3 workflow signal '{"choice":...,"reason":...}' --run <id> --wait <step>`. Questions also show up in T3's own Workflows page and `t3 workflow questions`, so Adam can answer from either place.
+- Note: since #199 the argv puts the flags first and passes `--` before the JSON value: `t3 workflow signal --run <id> --wait <step> -- '<json>'`, per `t3 workflow signal --help` (`t3 workflow signal [flags] <value>`). An implementation detail, not a change to the decision.
 - Reason: that is the supported way to answer an `ask` from outside (research/notes-t3-build.md shows it working).
 - Unconfirmed.
 

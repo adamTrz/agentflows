@@ -34,9 +34,10 @@ test("an invoke's launch entry is not a visit of its subflow node", () => {
 test("a block's thread word follows the run's source in the run view and the host in the editor (#104)", () => {
   const flow = { nodes: [{ id: "fix", kind: "agent", name: "Fix", prompt: "p", exits: [], continueThreadOf: "fix" }], edges: [], start: [], inputs: [] } as unknown as Flow;
   const word = (t3Cli: boolean, source?: RunView["source"]) =>
-    (toReactFlow(flow, new Map(), { t3Cli, detail: source && ({ source, steps: [] } as unknown as RunView) }).nodes.find((n) => n.id === "fix")!.data as FlowNodeData).threadWord;
-  assert.deepEqual([word(true), word(false)], ["thread", "session"], "editor: the host");
-  assert.deepEqual([word(true, "runner"), word(true, "sim"), word(true, "t3"), word(false, "runner")], ["session", "session", "thread", "session"], "run view: the run's source");
+    (toReactFlow(flow, new Map(), { t3Cli, detail: source && ({ source, steps: [] } as unknown as RunView) }).nodes.find((n) => n.id === "fix")!.data as FlowNodeData).lines.find((l) => l.kind === "subtitle");
+  const same = (w: string) => ({ kind: "subtitle", text: `same ${w}` });
+  assert.deepEqual([word(true), word(false)], [same("thread"), same("session")], "editor: the host");
+  assert.deepEqual([word(true, "runner"), word(true, "sim"), word(true, "t3"), word(false, "runner")], [same("session"), same("session"), same("thread"), same("session")], "run view: the run's source");
 });
 
 test("a permission question shows on its agent step's node, as waiting while open, and is not a visit", () => {

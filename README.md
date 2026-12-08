@@ -71,13 +71,17 @@ npm run site:dev                              # the docs site (docs/.vitepress) 
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
-`serve` runs `agentflows doctor` first and stops on a failure: Node below 26 (running, or first on PATH), an agent's command missing from PATH (only agents named in `agents.json` or `--agents` fail; a missing default warns, and fails only when no default agent can start), a fixture or the worktrees folder under an `AGENTS.md` or `CLAUDE.md`, `AZURE_DEVOPS_EXT_PAT` set when the project's tracker is GitHub, or a stale, missing or unstamped `web/dist` while `AGENTFLOWS_NO_WEB_BUILD=1` keeps serve from rebuilding it (run `npm run build:web` first). Each failure names its fix. `--skip-doctor` starts it anyway (`npm run serve -- --skip-doctor`).
+`serve` runs `agentflows doctor` first and stops on a failure: Node below 26 (running, or first on PATH), an agent's command missing from PATH (only agents named in `agents.json` or `--agents` fail; a missing default warns, and fails only when no default agent can start), a fixture or the worktrees folder under an `AGENTS.md` or `CLAUDE.md`, `AZURE_DEVOPS_EXT_PAT` set when the project's tracker is GitHub, or a stale, missing or unstamped `web/dist` while `AGENTFLOWS_NO_WEB_BUILD=1` keeps serve from rebuilding it (run `npm run build:web` first). Each failure names its fix. It also warns, without stopping serve, when the data folder, runs root or worktrees root lets group or other users in, and prints the `chmod 700 <path>` that fixes it; doctor never changes a mode itself. `--skip-doctor` starts it anyway (`npm run serve -- --skip-doctor`).
 
 In a checkout, `serve` rebuilds `web/dist` once it is listening when the build no longer matches the source, such as after a pull, and warns loudly if that rebuild fails. Pages show "Rebuilding" until it ends; `AGENTFLOWS_NO_WEB_BUILD=1` turns the rebuild off.
 
 ## Releases
 
 PRs are squash merged with a conventional-commit title (`feat: ...`, `fix: ...`), which becomes the commit on `main`; CI checks the title. release-please turns `feat:` and `fix:` commits into a release PR; merging it stages the release on npm from `.github/workflows/release.yml`, and Adam approves it with 2FA (see [docs/publishing.md](docs/publishing.md)).
+
+## Contributing
+
+Open an issue: pull requests are for collaborators only. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for security reports.
 
 ## License
 
