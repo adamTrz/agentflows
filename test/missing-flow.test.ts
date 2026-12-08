@@ -50,19 +50,19 @@ test("only the latest load decides: an older load that answers late is ignored, 
   const b = startLoad(a);
   // b succeeds with the file's diagnosis, then a's failure arrives late.
   const bOk = settleLoad(b, b.seq, { invalid: broken });
-  assert.equal(settleLoad(bOk, a.seq, { error: "Server error" }), bOk);
+  assert.equal(settleLoad(bOk, a.seq, { error: { message: "Server error" } }), bOk);
   assert.equal(noFlowView("dup-ids", bOk)?.kind, "invalid");
   // b fails, then a's success (with a diagnosis) arrives late.
-  const bFailed = settleLoad(b, b.seq, { error: "Server error" });
+  const bFailed = settleLoad(b, b.seq, { error: { message: "Server error" } });
   assert.equal(settleLoad(bFailed, a.seq, { invalid: broken }), bFailed);
-  assert.deepEqual(noFlowView("dup-ids", bFailed), { kind: "failed", error: "Server error" });
+  assert.deepEqual(noFlowView("dup-ids", bFailed), { kind: "failed", error: { message: "Server error" } });
 });
 
 test("a later successful load replaces an earlier failure, and the other way round", () => {
-  const failed = settleLoad(startLoad(noLoad), 1, { error: "Server error" });
+  const failed = settleLoad(startLoad(noLoad), 1, { error: { message: "Server error" } });
   const next = startLoad(failed);
   assert.equal(noFlowView("dup-ids", settleLoad(next, next.seq, { invalid: broken }))?.kind, "invalid");
   const ok = settleLoad(startLoad(noLoad), 1, { invalid: broken });
   const after = startLoad(ok);
-  assert.equal(noFlowView("dup-ids", settleLoad(after, after.seq, { error: "Server error" }))?.kind, "failed");
+  assert.equal(noFlowView("dup-ids", settleLoad(after, after.seq, { error: { message: "Server error" } }))?.kind, "failed");
 });

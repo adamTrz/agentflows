@@ -25,6 +25,8 @@ import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
+import { ErrorNote } from "./ErrorNote.tsx";
+import { shown, type ShownError } from "./request-error.ts";
 import { noFlowView, noLoad, settleLoad, startLoad, type LatestLoad } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
@@ -90,7 +92,7 @@ export function App() {
         setLib(l);
         settle(settleLoad(loads.current, started.seq, { invalid: l.invalid }));
       },
-      (e: Error) => settle(settleLoad(loads.current, started.seq, { error: e.message })),
+      (e: unknown) => settle(settleLoad(loads.current, started.seq, { error: shown(e) })),
     );
   };
   useEffect(() => {
@@ -144,9 +146,9 @@ function NoFlow({ id, latest, go }: { id: string; latest: LatestLoad; go: (h: st
           ← Flows
         </button>
         {missing.kind === "failed" ? (
-          <p className="error" role="alert">
-            The list of flows could not be read, so the editor can't open this flow. Reload the page to try again. ({missing.error})
-          </p>
+          <ErrorNote error={missing.error} alert>
+            The list of flows could not be read, so the editor can't open this flow. Reload the page to try again.
+          </ErrorNote>
         ) : missing.kind === "invalid" ? (
           <div className="error" role="alert">
             <p>This flow's file has a mistake, so the editor can't open it. Fix the file, then reload this page.</p>
@@ -191,7 +193,7 @@ function NoFlow({ id, latest, go }: { id: string; latest: LatestLoad; go: (h: st
 
 function ProjectPicker({ settings, onSettings }: { settings: Settings | null; onSettings: (s: Settings) => void }) {
   const [value, setValue] = useState(settings?.project ?? "");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [typing, setTyping] = useState(false);
   const [editing, setEditing] = useState(false);
   useEffect(() => setValue(settings?.project ?? ""), [settings?.project]);
@@ -202,15 +204,15 @@ function ProjectPicker({ settings, onSettings }: { settings: Settings | null; on
     if (value === (settings.project ?? "")) return;
     try {
       const picked = await api.setProject(value);
-      setError("");
+      setError(null);
       onSettings({ ...settings, ...picked, projects: settings.projects.includes(value) ? settings.projects : [value, ...settings.projects] });
     } catch (e) {
-      setError((e as Error).message);
+      setError(shown(e));
     }
   };
   return (
     <>
-      <label className="project-picker" title={error || "Every run uses this folder as its project"}>
+      <label className="project-picker" title={error?.message || "Every run uses this folder as its project"}>
         <span className="muted small">Project</span>
         {typing ? (
           <input
@@ -246,7 +248,7 @@ function ProjectPicker({ settings, onSettings }: { settings: Settings | null; on
 
 function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; onClose: () => void; onSaved: (d: ProjectDefaults) => void }) {
   const [d, setD] = useState(settings.defaults);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [wrote, setWrote] = useState("");
   const host = /^https:\/\/([^/]+)/.exec(d.code.url)?.[1];
   const ticketsUrl = d.tickets.kind === "github" && !d.tickets.url ? d.code.url : d.tickets.url;
@@ -282,7 +284,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
           <span className="field-hint">{host ? `${hostLabel(host, d.tickets.kind === "github")}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
-        {error && <div className="error">{error}</div>}
+        {error && <ErrorNote error={error} />}
         {wrote && (
           <p className="small" role="status">
             Wrote <code>{wrote}</code>. Commit it to share these settings.
@@ -296,8 +298,8 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
             className="primary"
             onClick={() =>
               api.setDefaults({ ...d, tickets: { ...d.tickets, url: ticketsUrl } }).then(
-                (res) => (setWrote(res.file), setError(""), onSaved(res.defaults)),
-                (e) => setError((e as Error).message),
+                (res) => (setWrote(res.file), setError(null), onSaved(res.defaults)),
+                (e) => setError(shown(e)),
               )
             }
           >
@@ -440,7 +442,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
-  const [createError, setCreateError] = useState<{ error: string; file?: string } | null>(null);
+  const [createError, setCreateError] = useState<{ error: ShownError; file?: string } | null>(null);
   const newCleanId = cleanFlowId(newId);
   const newHint = createHint(newId, lib);
   const [hideSims, setHideSims] = useState(() => {
@@ -502,15 +504,9 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               </span>
             )}
             {createError && (
-              <span className="small error" role="alert">
-                {createError.error}
-                {createError.file && (
-                  <>
-                    {" "}
-                    <code>{createError.file}</code>
-                  </>
-                )}
-              </span>
+              <ErrorNote className="small error" error={createError.error} alert>
+                {createError.file && <code>{createError.file}</code>}
+              </ErrorNote>
             )}
           </form>
         </div>
@@ -632,10 +628,10 @@ function UsageCells({ runs }: { runs: Usage["runs"] }) {
 
 function UsageView({ settings, onSettings }: { settings: Settings | null; onSettings: (s: Settings) => void }) {
   const [usage, setUsage] = useState<Usage>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [allProjects, setAllProjects] = useState(false);
   useEffect(() => {
-    api.usage().then(setUsage, (e) => setError(e.message));
+    api.usage().then(setUsage, (e) => setError(shown(e)));
   }, []);
   const runs = (usage?.runs ?? []).filter((r) => allProjects || !settings?.project || inProject(r, settings.project));
   const notes = usageNotes(!!settings?.t3Cli);
@@ -662,7 +658,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
             </label>
           )}
         </div>
-        {error && <p className="error">{error}</p>}
+        {error && <ErrorNote error={error} />}
         {usage && !usage.available && <p className="muted">{notes.empty}</p>}
         <p className="muted small">{notes.about}</p>
         <table className="runs usage">
@@ -896,7 +892,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
       setDirty(false);
       setToast(`Saved to ${res.file}. ${res.issues.length ? `Not ready to run: ${res.issues.length} issue(s).` : "Ready to run."}`);
     } catch (e) {
-      setToast(`Not saved: ${(e as Error).message}`);
+      setToast(`Not saved: ${shown(e).message}`);
     }
   };
 
@@ -907,7 +903,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
       setFlow((f) => ({ ...f, version: res.version }));
       setToast(`Installed v${res.version} at ${res.path}. ${res.note}`);
     } catch (e) {
-      setToast(`Not installed: ${(e as Error).message}`);
+      setToast(`Not installed: ${shown(e).message}`);
     }
   };
 
@@ -1040,7 +1036,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   const modes = startModes(settings);
   const [agent, setAgent] = useState(pick.agent);
   const model = agent && agent === pick.agent ? pick.model : "";
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [starting, setStarting] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
   const [picks, setPicks] = useState<Picks>({});
@@ -1109,7 +1105,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
           ))}
         </div>
         {mode !== "sim" && <StepModes flow={flow} library={library} settings={settings} />}
-        {error && <div className="error">{error}</div>}
+        {error && <ErrorNote error={error} />}
         <div className="dialog-buttons">
           <button className="ghost" onClick={onClose}>
             Cancel
@@ -1131,7 +1127,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
                   setQuestion(asked);
                   setPicks({ ...firstPicks(asked), ...Object.fromEntries(Object.entries(picks).filter(([k]) => asked.asks.some((a) => a.key === k))) });
                 }
-                setError(asked ? "" : (e as Error).message);
+                setError(asked ? null : shown(e));
                 setTries((n) => n + 1);
                 setStarting(false);
               }

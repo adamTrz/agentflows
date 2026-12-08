@@ -3,6 +3,7 @@
 // editor link would otherwise render nothing (#257). This module stays free of React so the
 // tests can load it under `node --test`.
 import type { InvalidFlow } from "../../src/compiler/compile.ts";
+import type { ShownError } from "./request-error.ts";
 
 /** A problem in plain words, and the issue code and JSON path, which the page keeps behind a details toggle. */
 export type Problem = { message: string; detail: string };
@@ -27,7 +28,7 @@ export function missingFlow(id: string, invalid: readonly InvalidFlow[]): Missin
 export type LatestLoad =
   | { seq: number; state: "pending" }
   | { seq: number; state: "ok"; invalid: readonly InvalidFlow[] }
-  | { seq: number; state: "failed"; error: string };
+  | { seq: number; state: "failed"; error: ShownError };
 
 export const noLoad: LatestLoad = { seq: 0, state: "pending" };
 
@@ -35,13 +36,13 @@ export const noLoad: LatestLoad = { seq: 0, state: "pending" };
 export const startLoad = (l: LatestLoad): LatestLoad => ({ seq: l.seq + 1, state: "pending" });
 
 /** Load `seq` answered; ignored unless it is still the latest. */
-export function settleLoad(l: LatestLoad, seq: number, outcome: { invalid: readonly InvalidFlow[] } | { error: string }): LatestLoad {
+export function settleLoad(l: LatestLoad, seq: number, outcome: { invalid: readonly InvalidFlow[] } | { error: ShownError }): LatestLoad {
   if (seq !== l.seq) return l;
   return "error" in outcome ? { seq, state: "failed", error: outcome.error } : { seq, state: "ok", invalid: outcome.invalid };
 }
 
 /** What the editor route shows for `id` when the library lacks it: nothing yet, a failed load, or why. */
-export function noFlowView(id: string, l: LatestLoad): null | { kind: "failed"; error: string } | MissingFlow {
+export function noFlowView(id: string, l: LatestLoad): null | { kind: "failed"; error: ShownError } | MissingFlow {
   if (l.state === "pending") return null;
   if (l.state === "failed") return { kind: "failed", error: l.error };
   return missingFlow(id, l.invalid);
