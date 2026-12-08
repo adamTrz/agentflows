@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { compileFlow, loadLibrary } from "../src/compiler/compile.ts";
-import { activeProject, copiesEnv, findProject, flowLayers, migrateDefaults, openHome, packageDir, projectFile, readConfig, simScriptFile, writeConfig, writeProject } from "../src/home.ts";
+import { activeProject, copiesEnv, ENV_FILES, findProject, flowLayers, migrateDefaults, openHome, packageDir, projectFile, readConfig, simScriptFile, writeConfig, writeProject } from "../src/home.ts";
 import type { Flow } from "../src/model/flow.ts";
 
 const temp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `flows-${name}-`)));
@@ -127,6 +127,12 @@ test("copyEnv is on only when project.json sets it to true, and rewriting projec
   assert.equal(copiesEnv(repo), true);
   writeProject(repo, { ...defaults, code: { url: "https://github.com/o/other" } });
   assert.equal(copiesEnv(repo), true, "saving defaults keeps the opt-in");
+});
+
+test("the copyEnv opt-in copies exactly .env and .env.local, in the runner and in the walker's worktree step", () => {
+  assert.deepEqual(ENV_FILES, [".env", ".env.local"]);
+  const walker = readFileSync(new URL("../src/runtime/interpreter.ts", import.meta.url), "utf8");
+  assert.deepEqual([...walker.matchAll(/for f in ([^;]*);/g)].map((m) => m[1]), [ENV_FILES.join(" ")], "the worktree step's shell copies the same files");
 });
 
 test("personal wins an id clash with built-in; a project flow adds its own ids", () => {
