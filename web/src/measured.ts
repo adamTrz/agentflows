@@ -52,15 +52,19 @@ export function recordSizes(m: Measured, changes: NodeChange[]): Measured {
  */
 export function liveSizes(m: Measured, nodes: readonly Node[]): Measured {
   let sizes: Map<string, Size> | undefined;
-  let handlesChanged = nodes.length !== m.handles.size;
+  let handlesChanged = false;
   const handles = new Map<string, string>();
   for (const n of nodes) {
+    // A flow file can repeat a node id (#257). Only the first node with an id counts, so the
+    // state settles instead of changing on every render.
+    if (handles.has(n.id)) continue;
     const now = handlesOf(n);
     handles.set(n.id, now);
     if (m.handles.get(n.id) === now) continue;
     handlesChanged = true;
     if (m.sizes.has(n.id)) (sizes ??= new Map(m.sizes)).delete(n.id);
   }
+  if (handles.size !== m.handles.size) handlesChanged = true;
   for (const id of m.sizes.keys()) if (!handles.has(id)) (sizes ??= new Map(m.sizes)).delete(id);
   if (!sizes && !handlesChanged) return m;
   return { sizes: sizes ?? m.sizes, handles: handlesChanged ? handles : m.handles };

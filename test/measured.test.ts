@@ -57,3 +57,11 @@ test("when every node is still there with the same handles, the state stays the 
   const m = liveSizes(measure([node("a", ["done"]), node("c")], [dims("a", 240, 112)]), [node("a", ["done"]), node("c")]);
   assert.equal(liveSizes(m, [node("a", ["done"]), node("c")]), m);
 });
+
+test("nodes that share an id settle after one render, so the canvas does not re-render forever (#257)", () => {
+  const nodes = [node("a", ["done"]), node("a", ["ok", "failed"]), node("b")];
+  const once = liveSizes(noneMeasured, nodes);
+  assert.equal(liveSizes(once, nodes), once, "the second render keeps the same state");
+  const m = recordSizes(once, [dims("a", 240, 112)]);
+  assert.equal(liveSizes(m, nodes), m);
+});

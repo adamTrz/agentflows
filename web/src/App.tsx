@@ -25,6 +25,7 @@ import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
+import { noFlowView, noLoad, settleLoad, startLoad, type LatestLoad } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
@@ -68,12 +69,30 @@ function newNode(kind: NodeKind, id: string, position: { x: number; y: number })
 export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
+  const [latest, setLatest] = useState<LatestLoad>(noLoad);
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
   // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
   const [refusedBy, setRefusedBy] = useState<string | null>(null);
   useEffect(() => onRefused(setRefusedBy), []);
-  const reload = () => api.flows().then(setLib);
+  // `lib` is the last library that loaded, for the views that show it. `latest` is the outcome of
+  // the newest load only, and it alone decides what the editor route says about a flow the library
+  // lacks: nothing while it is in flight, so a project switch doesn't call a flow missing, and a
+  // failed load says so instead of a blank page or a stale diagnosis (missingFlow.ts).
+  const loads = useRef(noLoad);
+  const settle = (next: LatestLoad) => ((loads.current = next), setLatest(next));
+  const reload = () => {
+    const started = startLoad(loads.current);
+    settle(started);
+    return api.flows().then(
+      (l) => {
+        if (started.seq !== loads.current.seq) return;
+        setLib(l);
+        settle(settleLoad(loads.current, started.seq, { invalid: l.invalid }));
+      },
+      (e: Error) => settle(settleLoad(loads.current, started.seq, { error: e.message })),
+    );
+  };
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
     addEventListener("hashchange", onHash);
@@ -96,6 +115,7 @@ export function App() {
       )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
+      {route.view === "flow" && !library.get(route.id) && <NoFlow id={route.id} latest={latest} go={go} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
           key={route.id}
@@ -110,6 +130,62 @@ export function App() {
       )}
       {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} sources={lib.sources} settings={settings} go={go} />}
     </ReactFlowProvider>
+  );
+}
+
+/** The editor link for a flow the library doesn't have: say which file did not load and why (#257). */
+function NoFlow({ id, latest, go }: { id: string; latest: LatestLoad; go: (h: string) => void }) {
+  const missing = noFlowView(id, latest);
+  if (!missing) return null;
+  return (
+    <div className="home">
+      <section>
+        <button className="ghost" onClick={() => go("#/")}>
+          ← Flows
+        </button>
+        {missing.kind === "failed" ? (
+          <p className="error" role="alert">
+            The list of flows could not be read, so the editor can't open this flow. Reload the page to try again. ({missing.error})
+          </p>
+        ) : missing.kind === "invalid" ? (
+          <div className="error" role="alert">
+            <p>This flow's file has a mistake, so the editor can't open it. Fix the file, then reload this page.</p>
+            {missing.files.map((f) => (
+              <div key={f.file}>
+                <code>{f.file}</code>
+                <ul>
+                  {f.problems.map((p, k) => (
+                    <li key={k}>{p.message}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            <details>
+              <summary>Details</summary>
+              <p>
+                Flow id <code>{id}</code>
+              </p>
+              {missing.files.map((f) => (
+                <div key={f.file}>
+                  {missing.files.length > 1 && <code>{f.file}</code>}
+                  <ul>
+                    {f.problems.map((p, k) => (
+                      <li key={k}>
+                        <code>{p.detail}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </details>
+          </div>
+        ) : (
+          <p className="error" role="alert">
+            No flow has this link. It may have been renamed or deleted.
+          </p>
+        )}
+      </section>
+    </div>
   );
 }
 
