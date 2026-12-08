@@ -2,7 +2,6 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { ModelSelection, NodeKind } from "../../src/model/flow.ts";
 import { isQueued, QUEUED } from "../../src/model/run.ts";
 import type { FlowNodeData, StartNodeData } from "./graph.ts";
-import { threadWord } from "./hostText.ts";
 import { ModelIcon } from "./modelIcons.tsx";
 import { effortOf, modelName } from "./models.ts";
 
@@ -22,7 +21,7 @@ function subtitle(d: FlowNodeData): string {
   const n = d.node;
   switch (n.kind) {
     case "agent":
-      return [n.interactionMode === "plan" ? "plan mode" : null, n.continueThreadOf ? `same ${threadWord(d.t3Cli)}` : null]
+      return [n.interactionMode === "plan" ? "plan mode" : null, n.continueThreadOf ? `same ${d.threadWord}` : null]
         .filter(Boolean)
         .join(" · ");
     case "human":
