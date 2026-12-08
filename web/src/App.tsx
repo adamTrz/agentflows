@@ -14,7 +14,7 @@ import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKin
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { hostLabel } from "../../src/model/host.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
-import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
+import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
@@ -67,6 +67,9 @@ export function App() {
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
+  // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
+  const [refusedBy, setRefusedBy] = useState<string | null>(null);
+  useEffect(() => onRefused(setRefusedBy), []);
   const reload = () => api.flows().then(setLib);
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
@@ -83,6 +86,11 @@ export function App() {
 
   return (
     <ReactFlowProvider>
+      {refusedBy && (
+        <div className="error server-refused" role="alert">
+          {refusedBy}
+        </div>
+      )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
       {route.view === "flow" && library.get(route.id) && (

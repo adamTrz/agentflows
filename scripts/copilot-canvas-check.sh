@@ -233,12 +233,15 @@ record() {
 
 # run_field RUN_ID 'JS expression over d' prints it for serve's run detail d; nothing when serve has no such run.
 # An expression that throws says so on stderr, so a typo here does not read as a missing run.
-run_field() { { curl -fsS "$BASE/api/runs/$1" 2>/dev/null || true; } | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d;try{d=JSON.parse(s)}catch{return}try{console.log(eval(process.argv[1]))}catch(e){console.error("run_field: "+e.message)}})' "$2"; }
+# api_get PATH fetches /api/PATH from serve with the token it wrote to $DATA/server.token (#130).
+api_get() { curl -fsS -H "authorization: Bearer $(cat "$DATA/server.token" 2>/dev/null)" "$BASE/api/$1"; }
+run_field() { { api_get "runs/$1" 2>/dev/null || true; } | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d;try{d=JSON.parse(s)}catch{return}try{console.log(eval(process.argv[1]))}catch(e){console.error("run_field: "+e.message)}})' "$2"; }
 # run_status ID prints a run's status from the running serve, or nothing.
 run_status() { run_field "$1" 'd.run.status'; }
 # Who runs it: "runner" for real agents, "sim" for scripted ones, then the agents its steps run on.
 run_source() { run_field "$1" 'd.source + " " + (d.agents ?? []).join(",")'; }
-serve_up() { curl -fsS "$BASE/api/settings" 2>/dev/null | grep -q workflowsDir; }
+# A serve on another data folder refuses $DATA's token, and still counts as up.
+serve_up() { { api_get settings 2>/dev/null || curl -sS "$BASE/api/settings" 2>/dev/null; } | grep -qE 'workflowsDir|"auth":"token"'; }
 
 run_wizard() {
 
@@ -383,7 +386,7 @@ if confirm "Launch morning-digest on real agents now?"; then
   else
     warn "run $REAL_ID is a ${who%% *} run, not a real-agent one. Record the launch as fail."
   fi
-  [[ "$status" == cancelled ]] || warn "run $REAL_ID is ${status:-unknown}, not cancelled. Cancel it from the canvas, ask the agent to cancel_run it, or: curl -X POST -H 'content-type: application/json' -d '{}' $BASE/api/runs/$REAL_ID/cancel"
+  [[ "$status" == cancelled ]] || warn "run $REAL_ID is ${status:-unknown}, not cancelled. Cancel it from the canvas, ask the agent to cancel_run it, or: curl -X POST -H 'content-type: application/json' -H \"authorization: Bearer \$(cat $DATA/server.token)\" -d '{}' $BASE/api/runs/$REAL_ID/cancel"
 fi
 record "Agent launches a flow on real agents through launch_flow (source runner)"
 record "Agent cancels the real-agent run through cancel_run (status cancelled, agents stopped)"
