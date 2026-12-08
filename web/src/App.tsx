@@ -23,6 +23,7 @@ import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
+import * as history from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
@@ -36,6 +37,8 @@ const parseRoute = (): Route => {
   if (view === "usage") return { view };
   return { view: "home" };
 };
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 const PALETTE: NodeKind[] = ["agent", "human", "command", "condition", "join", "subflow", "end"];
 
@@ -611,7 +614,10 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
 }
 
 function Editor({ initial, source, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
-  const [flow, setFlow] = useState<Flow>(initial);
+  const [hist, setHist] = useState(() => history.start(initial));
+  const flow = hist.present;
+  // Server answers (save, install) swap the flow in place, without an undo step.
+  const setFlow = useCallback((f: Flow | ((f: Flow) => Flow)) => setHist((h) => history.replace(h, typeof f === "function" ? f(h.present) : f)), []);
   const project = settings?.project ?? null;
   const t3Cli = !!settings?.t3Cli;
   const [picked, setPicked] = useState<SaveTarget | null>(null);
@@ -626,14 +632,39 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   const rf = useReactFlow();
   const lib = useMemo(() => new Map(library).set(flow.id, flow), [library, flow]);
 
-  const change = useCallback((next: Flow) => {
-    setFlow(next);
+  const change = useCallback((next: Flow, key?: string) => {
+    setHist((h) => history.record(h, next, { key: key ?? history.editKey(h.present, next), at: Date.now() }));
     setDirty(true);
   }, []);
 
-  // Lay out flows that were written by hand (no positions) once, on open.
+  // Undo and redo keep the version the server last gave, so a save after an undo isn't stale.
+  const step = useCallback(
+    (dir: "undo" | "redo") => {
+      const next = dir === "undo" ? history.undo(hist) : history.redo(hist);
+      if (next === hist) return;
+      setHist(history.replace(next, { ...next.present, version: hist.present.version }));
+      setDirty(true);
+    },
+    [hist],
+  );
+
   useEffect(() => {
-    if (initial.nodes.some((n) => !n.position)) autoLayout(initial, library).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)));
+    if (runDialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      const action = history.historyShortcut(e);
+      if (!action) return;
+      e.preventDefault();
+      step(action);
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [runDialog, step]);
+
+  // Lay out flows that were written by hand (no positions) once, on open. The layout is
+  // the starting point, so it is not an undo step.
+  useEffect(() => {
+    if (initial.nodes.some((n) => !n.position))
+      autoLayout(initial, library).then((f) => (setHist((h) => history.start({ ...f, version: h.present.version })), setDirty(true), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)));
   }, []);
 
   const issues: Issue[] = useMemo(() => checkReadiness(flow, lib), [flow, lib]);
@@ -646,6 +677,17 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
     return m;
   }, [issues, flow]);
   const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected, t3Cli }), [flow, lib, issuesByNode, selected, t3Cli]);
+
+  // React Flow removes a node's edges and the node in separate calls; one key for the
+  // whole event makes the delete a single undo step.
+  const removal = useRef<string | null>(null);
+  const removalKey = () => {
+    if (!removal.current) {
+      removal.current = `remove:${Date.now()}`;
+      setTimeout(() => (removal.current = null));
+    }
+    return removal.current;
+  };
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
@@ -661,7 +703,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           next = { ...next, nodes: next.nodes.filter((n) => n.id !== c.id), edges: next.edges.filter((e) => e.from !== c.id && e.to !== c.id), start: next.start.filter((s) => s !== c.id) };
         }
       }
-      if (next !== flow) change(next);
+      if (next !== flow) change(next, changes.some((c) => c.type === "remove") ? removalKey() : undefined);
     },
     [flow, selected, change],
   );
@@ -670,11 +712,14 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
     (changes: EdgeChange[]) => {
       const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
       if (!removed.size) return;
-      change({
-        ...flow,
-        start: flow.start.filter((to) => !removed.has(`${START_ID}->${to}`)),
-        edges: flow.edges.filter((e) => !removed.has(`${e.from}/${e.exit}->${e.to}`)),
-      });
+      change(
+        {
+          ...flow,
+          start: flow.start.filter((to) => !removed.has(`${START_ID}->${to}`)),
+          edges: flow.edges.filter((e) => !removed.has(`${e.from}/${e.exit}->${e.to}`)),
+        },
+        removalKey(),
+      );
     },
     [flow, change],
   );
@@ -754,6 +799,12 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           {issues.length ? `Not ready · ${issues.length}` : "Ready"}
         </button>
         <span className="spacer" />
+        <button className="ghost" onClick={() => step("undo")} disabled={!history.canUndo(hist)} title={`Undo (${MOD}Z)`} aria-label="Undo">
+          ↶ Undo
+        </button>
+        <button className="ghost" onClick={() => step("redo")} disabled={!history.canRedo(hist)} title={`Redo (${MOD}⇧Z)`} aria-label="Redo">
+          ↷ Redo
+        </button>
         <ProjectPicker settings={settings} onSettings={onSettings} />
         <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)))}>
           Auto-arrange
