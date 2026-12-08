@@ -47,7 +47,7 @@ This covers agents working a ticket here, in or out of the pipeline.
 
 ### Shipped flows
 
-The shipped flows run on users' repos without this script, so their ticket steps carry their own trusted read: #219 for `verify-ticket`, `ticket-to-fix` and `two-axis-review`, #229 for `implement-chain` and `investigate-and-decide`. Until those land, run `scripts/read-ticket.sh <n>` before you start one of those flows on an issue here. If it prints a `Dropped ... comment` line or an `outsider issue` heading, don't run the flow on that issue.
+The shipped flows run on users' repos without this script, so their ticket steps carry their own trusted read. `verify-ticket`, `ticket-to-fix` and `two-axis-review` have it (#219). `implement-chain` and `investigate-and-decide` get it in #229. Until that lands, run `scripts/read-ticket.sh <n>` before you start one of those two flows on an issue here. If it prints a `Dropped ... comment` line or an `outsider issue` heading, don't run the flow on that issue.
 
 ## Wayfinding operations
 
