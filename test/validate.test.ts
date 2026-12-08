@@ -196,16 +196,16 @@ test("an incomplete list still rejects update-required models and bad settings o
 test("readiness refuses a bare {{message}}, {{nodes.*}} or {{input.*}} in a command's command or cwd, and takes |sh and |raw", () => {
   const command = (cmd: string, cwd?: string) =>
     base({ start: ["c"], nodes: [{ id: "c", kind: "command", name: "Post", command: cmd, ...(cwd === undefined ? {} : { cwd }) }] });
-  const raw = (flow: Flow) => checkReadiness(flow).filter((i) => i.code === "raw_placeholder").map((i) => i.path);
-  for (const bare of ["{{message}}", "{{ message }}", "{{nodes.plan.message}}", "{{nodes.plan}}", "{{input.pr}}"]) {
-    assert.deepEqual(raw(command(`gh pr comment 1 --body "${bare}"`)), ["nodes[0].command"], bare);
-    assert.deepEqual(raw(command("make", `/work/${bare}`)), ["nodes[0].cwd"], bare);
+  const bare = (flow: Flow) => checkReadiness(flow).filter((i) => i.code === "bare_placeholder").map((i) => i.path);
+  for (const p of ["{{message}}", "{{ message }}", "{{nodes.plan.message}}", "{{nodes.plan}}", "{{input.pr}}"]) {
+    assert.deepEqual(bare(command(`gh pr comment 1 --body "${p}"`)), ["nodes[0].command"], p);
+    assert.deepEqual(bare(command("make", `/work/${p}`)), ["nodes[0].cwd"], p);
   }
   for (const ok of ["{{message|sh}}", "{{ input.pr | sh }}", "{{nodes.plan.message|raw}}", "{{input.verify|raw}}", "{{flow.unknown}}", "{x}"])
-    assert.deepEqual(raw(command(`echo ${ok}`, `/work/${ok}`)), [], ok);
-  const issue = checkReadiness(command("echo {{input.pr}} {{input.pr}}")).find((i) => i.code === "raw_placeholder")!;
+    assert.deepEqual(bare(command(`echo ${ok}`, `/work/${ok}`)), [], ok);
+  const issue = checkReadiness(command("echo {{input.pr}} {{input.pr}}")).find((i) => i.code === "bare_placeholder")!;
   assert.match(issue.message, /\{\{input\.pr\|sh\}\}.*\{\{input\.pr\|raw\}\}/);
-  assert.equal(raw(command("echo {{input.pr}} {{input.pr}}")).length, 1, "one issue per placeholder, not per use");
+  assert.equal(bare(command("echo {{input.pr}} {{input.pr}}")).length, 1, "one issue per placeholder, not per use");
   assert.deepEqual(validateFlow(command("echo {{message}}")), [], "a saved draft may still hold one; only a run is refused");
 });
 
