@@ -188,7 +188,7 @@ Run this in the same shell as the checks, so `$head` is the SHA they checked. `-
 
 **Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR. Whether the merge above still goes through depends on the `main` ruleset's bypass list and the merging login. So the orchestrator works in this order, in the same shell, so `$head` is the SHA every step checked:
 
-1. **Check it may merge the PR at all.** All 4 conditions hold; the routing check in [One-way doors](#one-way-doors) prints `two-way` on `$head`; the **It is ours** command above prints `true`; and it isn't the release-please PR. If any of these fails, it doesn't merge: Adam merges one-way doors and the release-please PR, and an outsider's PR is never merged as an agent PR.
+1. **Check it may merge the PR at all.** Every check in this section passes: both checks under **An agent opened the PR** (**It is ours** and **An agent wrote it**), and all 4 conditions; the routing check in [One-way doors](#one-way-doors) prints `two-way` on `$head`; and it isn't the release-please PR. If any of these fails, it doesn't merge. Adam merges one-way doors and the release-please PR. A PR that isn't an agent PR goes to Adam with a comment saying why. A `no Door line` result goes back to the author, as [One-way doors](#one-way-doors) says.
 2. **Run the merge above.**
 3. **Only if `gh` refuses it as blocked by the code-owner rule**, run the same command with `--admin`, keeping `--match-head-commit`:
 
