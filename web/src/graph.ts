@@ -42,10 +42,10 @@ export function exitOfStep(node: FlowNode, step: RunStep): string | undefined {
 
 /**
  * The exit a step shows in the Inspector: the step's own exit, or the failed exit for the final attempt the run caught into it
- * (#212). `failed` is `failedAttemptSteps` of the run; a permission question of that attempt took no exit.
+ * (#212). `failedAttempts` is `failedAttemptSteps` of the run: the caught attempts and their permission questions, which took no exit.
  */
-export function shownExitOfStep(node: FlowNode, step: RunStep, failed: Set<string>): string | undefined {
-  if (failed.has(step.name) && !isPermissionStep(step.name) && !step.name.endsWith("/outcome")) return FAILED_EXIT.id;
+export function shownExitOfStep(node: FlowNode, step: RunStep, failedAttempts: Set<string>): string | undefined {
+  if (failedAttempts.has(step.name) && !isPermissionStep(step.name)) return FAILED_EXIT.id;
   return exitOfStep(node, step);
 }
 

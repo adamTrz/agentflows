@@ -575,28 +575,31 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
       {selected.kind === "subflow" && child && (
         <button onClick={() => onOpenRun(child.runId)}>Open subflow run</button>
       )}
-      {run?.steps.map((s) => (
-        <div key={s.name} className="visit">
-          <div>
-            <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
-            {shownExitOfStep(selected, s, failedAttempts) && <span className="muted small"> → {shownExitOfStep(selected, s, failedAttempts)}</span>}
+      {run?.steps.map((s) => {
+        const exit = shownExitOfStep(selected, s, failedAttempts);
+        return (
+          <div key={s.name} className="visit">
+            <div>
+              <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
+              {exit && <span className="muted small"> → {exit}</span>}
+            </div>
+            <div className="muted small">
+              started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
+            </div>
+            {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
+            {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
+            {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
+            {s.kind === "ask" && s.status === "running" ? (
+              <AskCard runId={detail.run.runId} step={s} />
+            ) : s.status === "failed" && s.result == null ? (
+              <Result title={`${selected.name}: ${s.name}`} text={stopNote(s, detail.run)} />
+            ) : (
+              <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
+            )}
+            {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
           </div>
-          <div className="muted small">
-            started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
-          </div>
-          {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
-          {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
-          {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
-          {s.kind === "ask" && s.status === "running" ? (
-            <AskCard runId={detail.run.runId} step={s} />
-          ) : s.status === "failed" && s.result == null ? (
-            <Result title={`${selected.name}: ${s.name}`} text={stopNote(s, detail.run)} />
-          ) : (
-            <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
-          )}
-          {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
-        </div>
-      ))}
+        );
+      })}
       {reportDialog}
     </div>
   );
