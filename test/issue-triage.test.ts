@@ -576,16 +576,32 @@ test("the raw issue and comment files are removed before the agent runs", () => 
   assert.doesNotMatch(triage.slice(triage.indexOf("\n", removed)), /issue\.json|comments\.json/);
 });
 
-/** The workflow's concurrency group for an event, evaluated as GitHub would (&&, || and == as in JS here). */
+/**
+ * A GitHub expression evaluated for an event (&&, || and == as in JS here). Property access is null-safe, as
+ * GitHub's is, so a payload without `sender` reads `github.event.sender.type` as null instead of throwing.
+ */
+const evaluate = (expression: string, event: Record<string, unknown>, runId = 99): unknown => {
+  assert.doesNotMatch(expression, /\$\{\{|\}\}/);
+  const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)]));
+  const endsWith = (text: unknown, suffix: string) => String(text ?? "").toLowerCase().endsWith(suffix.toLowerCase());
+  const nullSafe = expression.replace(/(\w)\.(\w)/g, "$1?.$2");
+  const github = { event, run_id: runId };
+  return new Function("github", "format", "endsWith", `return (${nullSafe});`)(github, format, endsWith);
+};
+
+/** The workflow's concurrency group for an event, evaluated as GitHub would. */
 const concurrencyGroup = (event: Record<string, unknown>, runId = 99) => {
   const match = workflow.match(/\nconcurrency:\n  group: >-\n((?: {4}.*\n)+)/);
   assert.ok(match, "concurrency group not found");
   const expression = match[1].replace(/\s*\n\s*/g, " ").trim().replace(/^\$\{\{(.*)\}\}$/, "$1");
-  assert.doesNotMatch(expression, /\$\{\{|\}\}/);
-  const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)]));
-  const endsWith = (text: unknown, suffix: string) => String(text ?? "").toLowerCase().endsWith(suffix.toLowerCase());
-  const github = { event, run_id: runId };
-  return new Function("github", "format", "endsWith", `return (${expression});`)(github, format, endsWith) as string;
+  return evaluate(expression, event, runId) as string;
+};
+
+/** Whether the gate job's `if:` starts the job for an event. */
+const gateJobStarts = (event: Record<string, unknown>) => {
+  const match = job("gate").match(/\n    if: (.*)\n/);
+  assert.ok(match, "gate job has no if:");
+  return Boolean(evaluate(match[1].trim(), event));
 };
 
 test("a label event the gate skips gets its own concurrency group, so it can't cancel a pending triage", () => {
@@ -607,6 +623,35 @@ test("a label event the gate skips gets its own concurrency group, so it can't c
     assert.equal(group, runs ? "issue-triage-7" : "issue-triage-skip-99", JSON.stringify(event));
   }
   assert.equal(concurrencyGroup(withIssue(labeled(adam, "bug")), 100), "issue-triage-skip-100");
+});
+
+test("the three copies of the skip rule agree: the gate job's if:, the concurrency group and GATE_JQ", () => {
+  // The whole sender x label matrix for each trigger, so a branch added to any one copy and not the others
+  // turns this red: the job starts for every event the gate triages, and the shared group is exactly those.
+  const author = outsider;
+  const senders: (Issue | undefined)[] = [
+    adam,
+    author,
+    { login: "stranger", type: "User" },
+    { login: "helper[bot]", type: "Bot" },
+    { login: "renovate[bot]", type: "User" },
+    { login: "helper", type: "Bot" },
+    undefined,
+  ];
+  const events: Record<string, unknown>[] = [];
+  for (const sender of senders) {
+    const withSender = (event: Record<string, unknown>) => (sender ? { ...event, sender } : event);
+    events.push(withSender({ action: "opened" }), withSender({ action: "reopened" }));
+    for (const name of ["needs-triage", "bug"]) events.push(withSender({ action: "labeled", label: { name } }));
+  }
+  for (const event of events) {
+    const full = { ...event, issue: { number: 7, user: author } };
+    const runs = gate(event, issue()) === "run";
+    const starts = gateJobStarts(full);
+    const group = concurrencyGroup(full);
+    assert.ok(starts || !runs, `the job's if: drops an event the gate triages: ${JSON.stringify(event)}`);
+    assert.equal(group, runs ? "issue-triage-7" : "issue-triage-skip-99", JSON.stringify(event));
+  }
 });
 
 test("the gate checks for a model key before it adds needs-triage, so without one it only logs", () => {
