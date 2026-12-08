@@ -10,7 +10,7 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
-import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
+import { idHint, kindHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
@@ -548,7 +548,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
           <div className="muted small">
             started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
           </div>
-          {s.threadId && <div className="muted small mono">{detail.source === "t3" ? "thread" : "session"} {s.threadId}</div>}
+          {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
           {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
           {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
           {s.kind === "ask" && s.status === "running" ? (
