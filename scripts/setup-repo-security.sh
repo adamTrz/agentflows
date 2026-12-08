@@ -211,6 +211,15 @@ PKG="agentflows-studio"
 STILL_OFF=()
 NPM_TP_OK=false # true once Adam confirms the npm stage: the GitHub API can't read npm's settings
 
+# The non-GitHub actions the Actions allow-list lets run, sorted. claude-code-action runs
+# oven-sh/setup-bun inside itself, pinned to this SHA; a claude-code-action bump that changes it must
+# change this entry and the repo setting. test/actions-allowlist.test.ts checks both lists of uses:.
+ACTION_PATTERNS=(
+  "anthropics/claude-code-action@*"
+  "googleapis/release-please-action@*"
+  "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
+)
+
 # still_off NAME OUT: note a setting as still off, once per name. Every STILL_OFF read is guarded by
 # its length: on bash 3.2 (macOS) and 4.3, set -u treats an empty array's [@] and [*] as unbound.
 still_off() {
@@ -235,13 +244,14 @@ check_fork_approval() {
   [[ "$v" == "all_external_contributors" ]]
 }
 check_actions() {
-  local p s
+  local p s want
   p=$(gh api "repos/$R/actions/permissions" --jq '"\(.allowed_actions) pinning=\(.sha_pinning_required)"') || return 1
   echo "allowed actions: $p"
   [[ "$p" == "selected pinning=true" ]] || return 1
   s=$(gh api "repos/$R/actions/permissions/selected-actions" --jq '"github_owned=\(.github_owned_allowed) verified=\(.verified_allowed) patterns=\(.patterns_allowed | sort | tojson)"') || return 1
   echo "selected: $s"
-  [[ "$s" == "github_owned=true verified=false patterns=[\"anthropics/claude-code-action@*\",\"googleapis/release-please-action@*\"]" ]]
+  want=$(printf '"%s",' "${ACTION_PATTERNS[@]}")
+  [[ "$s" == "github_owned=true verified=false patterns=[${want%,}]" ]]
 }
 check_ruleset() {
   local id v
@@ -337,9 +347,10 @@ if ! already "Actions permissions" check_actions; then
   open_url "$SETTINGS/actions"
   step "Actions → General → Actions permissions: \"Allow $R, and select non-$R, actions and reusable workflows\"."
   step "Tick \"Allow actions created by GitHub\" (covers actions/*). Leave \"Allow actions by Marketplace verified creators\" unticked."
-  step "In \"Allow specified actions and reusable workflows\" enter these two patterns, separated by a comma:"
-  note "      anthropics/claude-code-action@*, googleapis/release-please-action@*"
-  note "The check reads them back as a list and wants exactly these two entries, so a single entry holding both fails it."
+  step "In \"Allow specified actions and reusable workflows\" enter these ${#ACTION_PATTERNS[@]} patterns, separated by commas:"
+  note "      $(printf '%s, ' "${ACTION_PATTERNS[@]}" | sed 's/, $//')"
+  note "The check reads them back as a list and wants exactly these ${#ACTION_PATTERNS[@]} entries, so a single entry holding several fails it."
+  note "oven-sh/setup-bun is there because claude-code-action runs it inside itself; without it every agent review fails at \"Set up job\"."
   step "Tick \"Require actions to be pinned to a full-length commit SHA\", then Save."
   note "Leave Workflow permissions as they are: read-only token, and \"Allow GitHub Actions to create and approve pull requests\" stays on for release-please."
   pause "Enter once it's saved"
