@@ -6,7 +6,7 @@ This describes Flows as it is on `main` (npm package `agentflows-studio`, comman
 
 Visual flows for coding agents. A flow is a graph of Agent, Human, Command, Condition, Join, Subflow and End blocks. You draw it in a browser editor, then run it:
 
-- on the built-in **Flows runner**, with real agents over ACP (Claude Code and Copilot today; Codex is planned in the "v3: more agents" milestone);
+- on the built-in **Flows runner**, with real agents over ACP (Claude Code, Copilot and Codex);
 - in the **simulator**, where agents answer from a file and no tokens are spent;
 - or, optionally, in **T3 Code**: the flow compiles to a T3 native workflow file.
 
@@ -110,7 +110,7 @@ These hold on every engine; they live in the inlined graph walker.
 
 ## 6. Flows runner
 
-- **Agents:** every agent speaks ACP. The defaults are `claude` (`claude-agent-acp`, alias `claudeAgent`) and `copilot` (`copilot --acp`, alias `acpRegistry_github_copilot`). `<data>/agents.json` adds agents or overrides fields of a default (command, aliases, env, modes, skills). `agentflows agents` detects them: the command is found, a session opens (no prompt is sent), and their models and modes are listed.
+- **Agents:** every agent speaks ACP. The defaults are `claude` (`claude-agent-acp`, alias `claudeAgent`), `copilot` (`copilot --acp`, alias `acpRegistry_github_copilot`), and `codex` (`codex-acp`, pinned to 2.13.0). `<data>/agents.json` adds agents or overrides fields of a default (command, aliases, env, modes, skills). `agentflows agents` detects them: the command is found, a session opens (no prompt is sent), and their models and modes are listed.
 - **Choosing an agent:** a step's model goes through `substitutions.json` (`{ "<instanceId>/<model>": "<agent>[/<model>]" }`), then agent ids and aliases. The Start dialog asks for a substitution when a model has no agent. `--agents` limits the config, and `--agent` runs every step on one agent.
 - **Runtime modes:** each agent maps runtime modes to its own session modes; a mode the session doesn't offer or confirm fails the step. `full-access`, `auto` and `auto-accept-edits` approve permission requests. `approval-required` turns each request into a question `<step>/permission-<n>` (approve or deny, with the request text), shown on the step's node. File and terminal requests from agents are refused. The runner does not apply `interactionMode: plan` yet.
 - **Limits:** 3 agent slots shared by every runner process (`runs/slots/`). An agent timeout (45 minutes without one) starts when the step gets its slot and pauses while a permission question is open; when it runs out the turn is cancelled, and a `submit_output` accepted within a 10 second grace still completes the step.

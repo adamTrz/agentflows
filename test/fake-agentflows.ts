@@ -25,7 +25,7 @@ const flow = {
   edges: [{ from: "ask", exit: "yes", to: "end" }],
 };
 // The agent config serve's runner checks a named agent against.
-const agentConfig = ["claude", "copilot"];
+const agentConfig = ["claude", "copilot", "codex"];
 const runs = new Map<string, { status: string; input: unknown; answered: unknown; source: "sim" | "runner"; agents: string[]; cancelling?: boolean }>();
 let next = 1;
 

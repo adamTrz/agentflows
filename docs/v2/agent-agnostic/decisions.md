@@ -117,6 +117,7 @@ Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #
 - Question: which agents get contract tests and live cells?
 - Answer: Claude through `claude-agent-acp` 0.113.0 (installed globally under Node 26) and Copilot through `copilot --acp`. Codex is left out for now (it needs `codex-acp`, which is not installed). Contract tests use the cheapest model: `haiku` for Claude, `auto` for Copilot.
 - Who: Adam (2026-12-02).
+- Since 2026-12-07: Codex is in the agent config through `codex-acp` 2.13.0 (#115). Its contract tests and live cells are #116.
 
 ## Still open or unconfirmed
 

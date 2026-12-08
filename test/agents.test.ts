@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { AgentNode, Flow } from "../src/model/flow.ts";
 import { loadSubstitutions, mapOptions, parseTarget, substitutionsFile } from "../src/runner/substitutions.ts";
-import { CLAUDE_ACP, DEFAULT_AGENTS, agentOf, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
+import { CLAUDE_ACP, CODEX_ACP, DEFAULT_AGENTS, agentOf, commandProblem, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
 
@@ -80,7 +80,8 @@ test("agents.json lays its entries over the defaults per id, and a broken entry 
   assert.deepEqual(config.other, { command: ["other-acp"] });
   assert.equal(agentOf(config, "acpRegistry_github_copilot"), "copilot");
   assert.equal(agentOf(config, "claude"), "claude");
-  assert.equal(agentOf(config, "codex"), undefined);
+  assert.equal(agentOf(config, "codex"), "codex");
+  assert.equal(agentOf(config, "nobody"), undefined);
   writeFileSync(file, JSON.stringify({ bad: { command: [] } }));
   assert.throws(() => loadAgents(file), /agents\.json: agent "bad": needs a command/);
   writeFileSync(file, JSON.stringify({ copilot: { modelArg: true } }));
@@ -94,8 +95,33 @@ test("agents.json lays its entries over the defaults per id, and a broken entry 
   writeFileSync(file, JSON.stringify({ claude: null }));
   assert.throws(() => loadAgents(file), /agent "claude" must be an object/);
   assert.throws(() => limitAgents(DEFAULT_AGENTS, ["constructor"]), /no agent constructor/);
-  assert.throws(() => limitAgents(DEFAULT_AGENTS, ["claude", "codex"]), /no agent codex in the agent config; it has claude, copilot/);
+  assert.throws(() => limitAgents(DEFAULT_AGENTS, ["claude", "gemini"]), /no agent gemini in the agent config; it has claude, copilot, codex/);
   assert.deepEqual(Object.keys(limitAgents(DEFAULT_AGENTS, ["copilot"])), ["copilot"]);
+});
+
+test("codex runs codex-acp with our MCP server kept, and sets a Codex mode for every runtime mode (#115)", () => {
+  const codex = DEFAULT_AGENTS.codex;
+  assert.deepEqual(codex.command, ["codex-acp"]);
+  // T3's Codex instance id is "codex", the entry's own id, so it needs no alias.
+  assert.equal(codex.aliases, undefined);
+  assert.equal(agentOf(DEFAULT_AGENTS, "codex"), "codex");
+  assert.deepEqual(codex.env, { DISABLE_MCP_CONFIG_FILTERING: "true" });
+  assert.deepEqual(codex.modes, {
+    "full-access": { option: "mode", value: "agent-full-access" },
+    auto: { option: "mode", value: "agent" },
+    "auto-accept-edits": { option: "mode", value: "workspace-write" },
+    "approval-required": { option: "mode", value: "read-only" },
+  });
+  assert.equal(CODEX_ACP.install, "npm install -g @agentclientprotocol/codex-acp@2.13.0");
+  const dir = mkdtempSync(join(tmpdir(), "flows-codex-"));
+  try {
+    assert.equal(
+      commandProblem("codex", { ...codex, env: { ...codex.env, PATH: dir } }),
+      `codex-acp is not on PATH; install the Codex ACP adapter, pinned to version ${CODEX_ACP.version}:  ${CODEX_ACP.install}`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("each step's model resolves through ids and aliases, --agent puts every step on one agent, and an agent left out stops the start", () => {
@@ -178,7 +204,7 @@ test("--agents limits the agent config: a step whose agent is left out stops the
     assert.equal(out.code, 1);
     assert.match(out.out, /one: a step uses "fakeInstance\/m2", and no agent in the config \(claude\) answers to "fakeInstance"; map it in \S+substitutions\.json, for example {2}\{ "fakeInstance\/m2": "claude" \}, or pick one with --agent/);
     assert.ok(!existsSync(s.runDir));
-    assert.match((await cli(["start", "one", "--agents", "fake,codex"], s.data, s.dir)).out, /no agent codex in the agent config/);
+    assert.match((await cli(["start", "one", "--agents", "fake,gemini"], s.data, s.dir)).out, /no agent gemini in the agent config/);
     assert.match((await cli(["start", "one", "--agents", ""], s.data, s.dir)).out, /--agents needs at least one agent id/);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });

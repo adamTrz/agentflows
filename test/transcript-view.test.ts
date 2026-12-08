@@ -32,6 +32,7 @@ test("a transcript reads as prompts, joined agent replies and each tool call onc
 test("the resume command is the agent's own CLI, quoted, and none for an agent without a known one", () => {
   assert.equal(resumeCommand("claude", "abc-123"), "claude --resume abc-123");
   assert.equal(resumeCommand("copilot", "4f1c2d3e-0a1b-4c5d-9e8f-123456789abc"), "copilot --resume 4f1c2d3e-0a1b-4c5d-9e8f-123456789abc");
+  assert.equal(resumeCommand("codex", "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b"), "codex resume 019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b");
   assert.equal(resumeCommand("claude", "--dangerously-skip-permissions"), null);
   assert.equal(resumeCommand("claude", "a b"), null);
   assert.equal(resumeCommand("fake", "abc"), null);

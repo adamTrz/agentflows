@@ -34,6 +34,21 @@ export const DEFAULT_AGENTS: AgentConfig = {
   claude: { command: ["claude-agent-acp"], aliases: ["claudeAgent"], skills: ["~/.claude/skills", ".claude/skills"], modes: { "approval-required": { option: "mode", value: "default" } } },
   // Copilot's allow_all `off` is "Manual: require approval for tool, path, and URL requests".
   copilot: { command: ["copilot", "--acp"], aliases: ["acpRegistry_github_copilot"], modelArg: "--model", skills: ["~/.copilot/skills", "~/.agents/skills", ".github/skills", ".agents/skills", ".claude/skills"], modes: { "approval-required": { option: "allow_all", value: "off" } } },
+  // Codex runs sandboxed, so every runtime mode sets its mode (#114): its default `agent` ("Auto review") keeps network off.
+  // `read-only` asks before edits and network, `workspace-write` edits the workspace without asking, `agent-full-access` has no sandbox.
+  // The env flag keeps the adapter from skipping our `agentflows` MCP server when the user's Codex config has one by that name.
+  // shortcut: the skill folders are not verified for Codex; check them in #116.
+  codex: {
+    command: ["codex-acp"],
+    env: { DISABLE_MCP_CONFIG_FILTERING: "true" },
+    skills: ["~/.codex/skills", ".codex/skills", ".agents/skills"],
+    modes: {
+      "full-access": { option: "mode", value: "agent-full-access" },
+      auto: { option: "mode", value: "agent" },
+      "auto-accept-edits": { option: "mode", value: "workspace-write" },
+      "approval-required": { option: "mode", value: "read-only" },
+    },
+  },
 };
 
 /** What a step's model selection runs on. A missing `model` leaves the agent's own default. `by` marks a substitution. */
@@ -259,6 +274,8 @@ export async function checkModels(
 
 /** The claude-agent-acp version the runner is tested with, and how to install it; users install it themselves (decision 4). */
 export const CLAUDE_ACP = { version: "0.113.0", install: "npm install -g @agentclientprotocol/claude-agent-acp@0.113.0" };
+/** The codex-acp version the runner is pinned to (it releases about weekly); it brings its own `codex`, so no separate install. */
+export const CODEX_ACP = { version: "2.13.0", install: "npm install -g @agentclientprotocol/codex-acp@2.13.0" };
 
 const runnable = (file: string) => {
   try {
@@ -285,6 +302,7 @@ export function commandProblem(id: string, entry: AgentEntry) {
         ? `${command} is a relative path`
         : `${command} is not on PATH`;
   if (basename(command) === "claude-agent-acp") return `${why}; install the Claude Code ACP adapter, tested with version ${CLAUDE_ACP.version}:  ${CLAUDE_ACP.install}`;
+  if (basename(command) === "codex-acp") return `${why}; install the Codex ACP adapter, pinned to version ${CODEX_ACP.version}:  ${CODEX_ACP.install}`;
   return `${why}; install it, or give ${id} an absolute command in agents.json`;
 }
 

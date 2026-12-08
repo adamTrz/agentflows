@@ -18,6 +18,9 @@ const MODELS = [
   { label: "Claude Sonnet 5.5", value: "claudeAgent|claude-sonnet-5-5" },
   { label: "Copilot GPT-6.1 Terra, medium effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|medium" },
   { label: "Copilot GPT-6.1 Terra, high effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|high" },
+  // shortcut: the Codex slug and effort values come from Codex's models.json (rust-v0.174.0), not a live codex-acp session; check them in #116.
+  { label: "Codex GPT-6.2 Sol, medium effort", value: "codex|gpt-6.2-sol|medium" },
+  { label: "Codex GPT-6.2 Sol, high effort", value: "codex|gpt-6.2-sol|high" },
 ];
 
 type Props = {

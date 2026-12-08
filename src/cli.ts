@@ -45,7 +45,8 @@ const USAGE = `agentflows <command>
                                   run a flow on real agents on the Flows runner and wait for it to end or
                                   pause. Each step's model resolves through substitutions.json in the data
                                   folder ({ "<instanceId>/<model>": "<agent>[/<model>]" }), then agents.json
-                                  (defaults: claude, alias claudeAgent; copilot, alias acpRegistry_github_copilot);
+                                  (defaults: claude, alias claudeAgent; copilot, alias acpRegistry_github_copilot;
+                                  codex);
                                   --agents limits that config, --agent runs every step on one agent
   run <run> [--runs dir]          run or resume a run on the Flows runner, on the backend its start.json
                                   records (the server starts this)
