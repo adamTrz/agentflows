@@ -63,9 +63,20 @@ const changedKeys = (before: object, after: object): string[] => {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).sort();
 };
 
-// A checkbox flip: merging two of them could fold an edit and its reversal into a no-op step.
+// A checkbox flip anywhere in the changed fields, including ones nested in an object
+// (a node's workspace) or an array (the flow's inputs): merging two of them could fold
+// an edit and its reversal into a no-op step.
 const isToggle = (before: object, after: object, keys: string[]) =>
-  keys.some((k) => typeof (before as Record<string, unknown>)[k] === "boolean" || typeof (after as Record<string, unknown>)[k] === "boolean");
+  keys.some((k) => flipsBoolean((before as Record<string, unknown>)[k], (after as Record<string, unknown>)[k]));
+
+const flipsBoolean = (a: unknown, b: unknown): boolean => {
+  if (a === b) return false;
+  if (typeof a === "boolean" || typeof b === "boolean") return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].some((k) => flipsBoolean(x[k], y[k]));
+};
 
 // Which history action a key press asks for. Text fields keep their own undo.
 export type KeyLike = { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; target: unknown };
