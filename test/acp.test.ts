@@ -2,7 +2,7 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -863,6 +863,18 @@ test("two worktrees of one step made in the same second get their own folder and
     assert.notEqual(made[0], made[1]);
     assert.ok(made.every((d) => d.startsWith(worktrees + "/") && existsSync(d)));
     assert.equal(new Set(made.map((d) => git("-C", d, "branch", "--show-current"))).size, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a new worktrees root is made 0700, so other users cannot list or read the step worktrees", async (t) => {
+  const worktrees = join(tempWorktrees(t), "nested", "worktrees");
+  process.env.AGENTFLOWS_WORKTREES = worktrees;
+  const { dir, repo } = gitRepo();
+  try {
+    await newWorktree(repo, "plan", "main", false);
+    assert.equal(statSync(worktrees).mode & 0o777, 0o700);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

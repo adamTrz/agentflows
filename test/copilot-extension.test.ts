@@ -34,7 +34,8 @@ const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").t
 async function startedServe() {
   const logFile = join(mkdtempSync(join(tmpdir(), "flows-copilot-")), "log.jsonl");
   process.env.FAKE_AGENTFLOWS_LOG = logFile;
-  const config: Config = { port: await freePort(), cli: standIn, root: "/data", project: null };
+  const root = mkdtempSync(join(tmpdir(), "flows-copilot-data-"));
+  const config: Config = { port: await freePort(), cli: standIn, root, project: null };
   const connect = makeConnector(config);
   const session = realpathSync(mkdtempSync(join(tmpdir(), "flows-session-")));
   const first = await connect(session);
@@ -57,7 +58,7 @@ test("the first action starts agentflows serve with the port, data folder and se
   assert.equal(again.started, false);
   const starts = log().filter((l) => l.started);
   assert.equal(starts.length, 1);
-  assert.deepEqual(starts[0].started, ["serve", "--port", String(config.port), "--root", "/data"]);
+  assert.deepEqual(starts[0].started, ["serve", "--port", String(config.port), "--root", config.root]);
   assert.equal(starts[0].cwd, session);
 });
 
@@ -65,7 +66,7 @@ test("a serve already running on the port is reused, not started again", async (
   const { config } = await startedServe();
   const spawn = (() => assert.fail("must not start a second serve")) as any;
   const out = await ensureServe(config, { spawn });
-  assert.deepEqual(out, { url: `http://127.0.0.1:${config.port}`, started: false });
+  assert.deepEqual(out, { url: `http://127.0.0.1:${config.port}`, started: false, token: readFileSync(join(config.root!, "server.token"), "utf8") });
 });
 
 test("a port held by something that is not agentflows serve is refused with a way out", async () => {
@@ -118,7 +119,7 @@ test("launch_flow refuses a mode, agent or model it cannot pass on, before calli
   await assert.rejects(launch.run({ flowId: "demo", input: { topic: "x" }, model: "gpt-5" }), (e: ActionError) => e.code === "bad_input" && /model needs agent too/.test(e.message));
   assert.equal(log().filter((l) => l.path === "/api/flows/demo/runs").length, 0);
   // The stand-in refuses it too, with serve's words, so the client's guard is not the only thing between it and a start.
-  await assert.rejects(httpClient(first.url).startRun("demo", { topic: "x" }, { mode: "runner", model: "gpt-5" }), /--model needs --agent/);
+  await assert.rejects(httpClient(first.url, fetch, first.token).startRun("demo", { topic: "x" }, { mode: "runner", model: "gpt-5" }), /--model needs --agent/);
 });
 
 test("launch_flow, get_run and answer_human take a sim run through its Human step", async () => {
@@ -168,7 +169,7 @@ test("validate_flow checks a saved flow by id or a draft, and edit_flow saves wh
 
   const { flow } = await action(actions, "list_flows").run({ flowId: "demo" });
   const saved = await action(actions, "edit_flow").run({ flow: { ...flow, name: "Demo 2" }, to: "personal" });
-  assert.deepEqual(saved, { flowId: "demo", file: "/data/flows/demo.flow.json", source: "personal", issues: [], canvasUrl: `http://127.0.0.1:${config.port}/#/flow/demo` });
+  assert.deepEqual(saved, { flowId: "demo", file: `${config.root}/flows/demo.flow.json`, source: "personal", issues: [], canvasUrl: `http://127.0.0.1:${config.port}/#/flow/demo` });
   const put = log().find((l) => l.method === "PUT");
   assert.equal(put.path, "/api/flows/demo?to=personal");
   assert.equal(put.body.name, "Demo 2");
@@ -240,6 +241,21 @@ test("the canvas opens the run canvas, the editor or the home list", () => {
   assert.equal(canvasUrl("http://127.0.0.1:4747", { runId: "sim-a b" }), "http://127.0.0.1:4747/#/run/sim-a%20b");
   assert.equal(canvasUrl("http://127.0.0.1:4747", { flowId: "demo" }), "http://127.0.0.1:4747/#/flow/demo");
   assert.equal(canvasUrl("http://127.0.0.1:4747"), "http://127.0.0.1:4747/");
+  // The canvas panel's URL carries the token for the page to take (#130).
+  assert.equal(canvasUrl("http://127.0.0.1:4747", { runId: "r" }, "T"), "http://127.0.0.1:4747/#/run/r?token=T");
+  assert.equal(canvasUrl("http://127.0.0.1:4747", {}, "T"), "http://127.0.0.1:4747/#token=T");
+});
+
+test("every call carries the token serve wrote; a serve on another data folder is refused with which folder to set", async () => {
+  const { actions, log, config, first } = await startedServe();
+  await action(actions, "list_flows").run({});
+  assert.equal(first.token, readFileSync(join(config.root!, "server.token"), "utf8"));
+  assert.deepEqual(log().filter((l) => l.refused), []);
+  // A token-less client is refused by the stand-in, as by serve.
+  await assert.rejects(httpClient(first.url).listFlows(), (e: ActionError) => e.code === "rejected" && /API token/.test(e.message));
+  const other: Config = { ...config, root: mkdtempSync(join(tmpdir(), "flows-copilot-other-")) };
+  const spawn = (() => assert.fail("must not start a second serve")) as any;
+  await assert.rejects(ensureServe(other, { spawn }), (e: ActionError) => e.code === "token_refused" && e.message.includes(join(other.root!, "server.token")));
 });
 
 test("the extension declares every ticket action, imports only the SDK the app resolves, and pins the version it was tested on", () => {

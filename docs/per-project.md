@@ -73,7 +73,7 @@ Every project seen by `init` or `serve` is added to the user's known-projects li
 
 ### D-pp-7. `init` writes the project file
 
-`agentflows init` in a repo: detects the git remote and whether `gh` or `az` is installed; asks for the ticket tracker if it cannot tell; writes `.agentflows/project.json`; registers the project. A GitLab or other remote gets its code link, and the tracker is asked from the kinds that exist today (`none`, `azure`, `github`). `--yes` and flags for CI, as in publishing.md section 4. Running it again shows the current values and changes only what you answer.
+`agentflows init` in a repo: detects the git remote and whether `gh` or `az` is installed; a `*.ghe.com` remote is always GitHub, and any other host the host table doesn't know (a GHE Server host, or a self-hosted GitLab) counts as GitHub only when `gh auth status --hostname <host>` succeeds; asks for the ticket tracker if it cannot tell; writes `.agentflows/project.json`; registers the project. A GitLab or other remote gets its code link, and the tracker is asked from the kinds that exist today (`none`, `azure`, `github`). `--yes` and flags for CI, as in publishing.md section 4. Running it again shows the current values and changes only what you answer.
 
 ### D-pp-8. New data folders are not seeded
 

@@ -86,6 +86,8 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .small { font-size: 11.5px; }
 .muted { color: var(--muted-foreground); }
 .error { color: var(--destructive); margin: 6px 0; }
+/* Over every view, since each lays out its own full-height page. */
+.server-refused { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 100; max-width: min(720px, calc(100vw - 32px)); margin: 0; padding: 10px 14px; background: var(--background); border: 1px solid var(--destructive); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.15); }
 h2 { font-size: 15px; margin: 0 0 10px; }
 h3 { font-size: 13px; margin: 14px 0 6px; }
 
@@ -160,6 +162,8 @@ h3 { font-size: 13px; margin: 14px 0 6px; }
 .card { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px; background: var(--card); border-radius: var(--radius); min-height: 110px; }
 .card.new { justify-content: center; gap: 8px; border: 1px dashed var(--border); }
 .card.new button { align-self: flex-start; }
+.card.new .warning { color: var(--warning); }
+.card.new .error { margin: 0; }
 .runs { width: 100%; border-collapse: collapse; }
 .runs td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .runs tr { cursor: pointer; }
@@ -264,3 +268,9 @@ a.pr-badge:hover { text-decoration: underline; }
 .issues.notes li { cursor: default; }
 .field .pair { display: flex; gap: 6px; }
 .field .pair > * { flex: 1; min-width: 0; }
+
+/* {{…}} placeholder suggestions in a step's text fields (#170) */
+.template-field { position: relative; display: flex; flex-direction: column; }
+.template-suggestions { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; margin: 2px 0 0; padding: 4px; list-style: none; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); max-height: 240px; overflow: auto; }
+.template-suggestions li { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.template-suggestions li.active { background: var(--accent); }

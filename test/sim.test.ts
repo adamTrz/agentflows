@@ -205,6 +205,45 @@ test("two-axis-review reads a given PR with gh and never the local diff, and eve
   for (const axis of ["standards", "spec"]) assert.deepEqual(flow.edges.filter((e) => e.to === axis), [{ from: "change", exit: "pass", to: axis }]);
 });
 
+// #154 end to end, with no GHE instance: a gh stub on PATH records the host and repo each call was for. A link names its own;
+// a bare number is for the repo behind the cwd's origin, as gh resolves it, and GH_HOST is the host gh falls back to.
+test("two-axis-review reads a GitHub Enterprise PR, by link or by bare number, from the PR's own host and repo (#154)", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  execFileSync("git", ["remote", "add", "origin", "git@ghe.example.com:team/app.git"], { cwd: sample });
+  const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
+  const bin = mkdtempSync(join(tmpdir(), "t3f-bin-"));
+  const log = join(bin, "calls.log");
+  const gh = [
+    `target=$3; case "$target" in https://*) where=\${target#https://}; where=\${where%/pull/*} ;; *) where=$(git remote get-url origin | sed -E 's#^git@([^:]+):#\\1/#; s#\\.git$##') ;; esac`,
+    `echo "gh $1 $2 $3 -> $where (GH_HOST=$GH_HOST)" >> "${log}"`,
+    `[ "$2" = view ] && { echo "PR #12: GHE-TITLE"; exit 0; }`,
+    `printf 'diff --git a/slugify.js b/slugify.js\\n+// GHE-PR-LINE\\n'`,
+  ];
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n${gh.join("\n")}\n`, { mode: 0o755 });
+  const saved = { path: process.env.PATH, host: process.env.GH_HOST };
+  process.env.PATH = `${bin}:${saved.path}`;
+  process.env.GH_HOST = "ghe.example.com";
+  t.after(() => {
+    process.env.PATH = saved.path;
+    if (saved.host === undefined) delete process.env.GH_HOST;
+    else process.env.GH_HOST = saved.host;
+  });
+  for (const [pr, where] of [
+    ["https://ghe.example.com/team/app/pull/12", "ghe.example.com/team/app"],
+    ["https://acme.ghe.com/o/r/pull/12", "acme.ghe.com/o/r"],
+    ["#12", "ghe.example.com/team/app"],
+  ]) {
+    writeFileSync(log, "");
+    const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr }, script, mkdtempSync(join(tmpdir(), "t3f-runs-")), "r");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    const number = pr.replace(/^#/, "");
+    assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(Boolean), [`gh pr view ${number} -> ${where} (GH_HOST=ghe.example.com)`, `gh pr diff ${number} -> ${where} (GH_HOST=ghe.example.com)`], pr);
+    const change = (detail.steps.find((s) => s.name === "change")!.result as { output: string }).output;
+    assert.ok(change.startsWith("PR #12: GHE-TITLE") && change.includes("GHE-PR-LINE"), change);
+  }
+});
+
 test("two-axis-review stops when the change cannot be read, and never hands a shell hostile input (#81)", async (t) => {
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
   const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
