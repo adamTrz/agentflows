@@ -75,7 +75,7 @@ Do these once, and tick each one off.
   In the GHE and Bitbucket repos, also open one PR from a branch with a small change, and file one issue (GHE) or Jira ticket (if you have Jira). The PR and the issue are for read scenarios only.
 - [ ] **A second terminal running the canvas** for the whole session, with the same environment:
   ```sh
-  agentflows serve                           # http://127.0.0.1:4747
+  agentflows serve                           # leave it running; open the link it prints
   ```
   Human steps and permission questions are answered there, or with `agentflows answer <run> <step> <choice>` from a third terminal.
 
@@ -98,7 +98,7 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
 - **Steps:**
   ```sh
   cd ~/qa/playground
-  npx agentflows-studio@latest serve           # leave it running; open http://127.0.0.1:4747
+  npx agentflows-studio@latest serve           # leave it running; open the link it prints
   # in another terminal:
   npx agentflows-studio@latest sim two-axis-review --input project=$PWD
   ```

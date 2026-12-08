@@ -1,9 +1,12 @@
 // A stand-in for `agentflows serve`, for the Copilot extension's tests: the HTTP routes the extension uses, over
 // one in-memory flow whose runs wait on a Human step. A start with mode "runner" stands for serve's runner on real
 // agents and one without stands for a sim run; neither runs anything. Every start and request is appended as a JSON
-// line to FAKE_AGENTFLOWS_LOG.
-import { appendFileSync } from "node:fs";
+// line to FAKE_AGENTFLOWS_LOG. With --root, it writes an API token to <root>/server.token once listening and refuses
+// /api/* without it, as serve does (#130).
+import { randomBytes } from "node:crypto";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { port: { type: "string" }, root: { type: "string" }, project: { type: "string" } } });
@@ -45,8 +48,13 @@ const detail = (runId: string) => {
   };
 };
 
-createServer(async (req, res) => {
+const token = randomBytes(16).toString("hex");
+const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
+  if (values.root && req.headers.authorization !== `Bearer ${token}`) {
+    log({ method: req.method, path: url.pathname, refused: "token" });
+    return res.writeHead(401, { "content-type": "application/json" }), res.end(JSON.stringify({ error: "Flows needs its API token", auth: "token" }));
+  }
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
@@ -91,7 +99,13 @@ createServer(async (req, res) => {
   if (req.method === "POST" && /^\/api\/flows\/[^/]+\/readiness$/.test(p)) return send(200, { issues: body.nodes?.length ? [] : [{ code: "no_nodes", path: "nodes", message: "The flow has no steps." }] });
   if (req.method === "PUT" && (m = /^\/api\/flows\/([^/]+)$/.exec(p))) {
     if (!Array.isArray(body.nodes)) return send(400, { error: "The flow is malformed; not saved.", issues: [{ code: "missing", path: "nodes", message: "nodes is required" }] });
-    return send(200, { flow: body, source: url.searchParams.get("to"), file: `/data/flows/${m[1]}.flow.json`, issues: [] });
+    return send(200, { flow: body, source: url.searchParams.get("to"), file: `${values.root ?? "/data"}/flows/${m[1]}.flow.json`, issues: [] });
   }
   send(404, { error: "not found" });
-}).listen(Number(values.port ?? 4747), "127.0.0.1");
+});
+server.once("listening", () => {
+  if (!values.root) return;
+  mkdirSync(values.root, { recursive: true });
+  writeFileSync(join(values.root, "server.token"), token, { mode: 0o600 });
+});
+server.listen(Number(values.port ?? 4747), "127.0.0.1");
