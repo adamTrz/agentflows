@@ -186,7 +186,7 @@ fi
 
 Run this in the same shell as the checks, so `$head` is the SHA they checked. `--match-head-commit` refuses the merge if a commit landed after them.
 
-**Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR, so the merge above is refused. For that refusal only, the orchestrator adds `--admin` to the same command, keeping `--match-head-commit`:
+**Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR. Whether the merge above still goes through depends on the `main` ruleset's bypass list and the merging login, so try it first. If `gh` refuses it as blocked by the code-owner rule, and for that refusal only, the orchestrator adds `--admin` to the same command, keeping `--match-head-commit`:
 
 ```sh
 gh pr merge <n> --squash --admin --match-head-commit "$head"
@@ -196,7 +196,7 @@ gh pr merge <n> --squash --admin --match-head-commit "$head"
 
 - a [one-way door](#one-way-doors): Adam merges it;
 - the release-please PR;
-- a PR with an outsider author or head repo. This must print `true`: `gh pr view <n> --json author,isCrossRepository --jq '.author.login == "adamTrz" and (.isCrossRepository | not)'`.
+- a PR with an outsider author or head repo: one where the **It is ours** command above doesn't print `true`.
 
 Why: CODEOWNERS guards outsiders' PRs; the gate above guards agent PRs. Adam chose the option "Agents may use --admin" on 2026-12-08, in chat with the chief of staff (as relayed in #247).
 
