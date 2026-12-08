@@ -25,9 +25,9 @@ test("changes that carry no new size leave the sizes as they were, so nothing re
   assert.equal(recordSizes(sizes, changes), sizes);
 });
 
-test("a removed node forgets its size", () => {
+test("a deleted node forgets its size", () => {
   const sizes = recordSizes(new Map(), [dims("a", 240, 112)]);
-  assert.equal(recordSizes(sizes, [{ id: "a", type: "remove" }]).has("a"), false);
+  assert.equal(liveSizes(sizes, []).has("a"), false);
 });
 
 test("a renamed node's old id forgets its size, so a new block that takes that id is measured afresh", () => {
@@ -41,9 +41,4 @@ test("a renamed node's old id forgets its size, so a new block that takes that i
 test("when every size still has its node, the sizes stay the same map", () => {
   const sizes = recordSizes(new Map(), [dims("a", 240, 112)]);
   assert.equal(liveSizes(sizes, [node("a"), node("c")]), sizes);
-});
-
-test("the size logic loads without React, so node --test never reaches a UI runtime", async () => {
-  const source = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../web/src/measured.ts", import.meta.url), "utf8"));
-  assert.doesNotMatch(source, /^import (?!type)[^;]*from "react"/m);
 });

@@ -4,7 +4,7 @@
 // while the next change re-observes the nodes is what logs "ResizeObserver loop completed with
 // undelivered notifications" (#241). So the canvases keep the sizes React Flow reports and put
 // them back on the rebuilt nodes. The hook that does it is in useMeasured.ts; this module stays
-// free of React so the tests can load it.
+// free of React (type imports only) so the tests can load it under `node --test`.
 import type { Node, NodeChange } from "@xyflow/react";
 
 export type Size = { width: number; height: number };
@@ -18,17 +18,15 @@ export function recordSizes(sizes: Sizes, changes: NodeChange[]): Sizes {
       const was = (next ?? sizes).get(c.id);
       if (was?.width === c.dimensions.width && was.height === c.dimensions.height) continue;
       (next ??= new Map(sizes)).set(c.id, { width: c.dimensions.width, height: c.dimensions.height });
-    } else if (c.type === "remove" && (next ?? sizes).has(c.id)) {
-      (next ??= new Map(sizes)).delete(c.id);
     }
   }
   return next ?? sizes;
 }
 
 /**
- * The sizes of these nodes only; the same map when every size still has its node. A renamed or
- * deleted block leaves no `remove` change for its old id, so without this its size would stay
- * and go to the next block that takes that id.
+ * The sizes of these nodes only; the same map when every size still has its node. This is how a
+ * size goes when its block is deleted or renamed (a rename sends no `remove` change), so it can't
+ * go to the next block that takes that id.
  */
 export function liveSizes(sizes: Sizes, nodes: readonly Node[]): Sizes {
   const ids = new Set(nodes.map((n) => n.id));
