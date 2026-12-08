@@ -1,7 +1,7 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -187,4 +187,17 @@ test("serve runs the doctor first and stops on a failure, unless --skip-doctor",
   const skipped = await serve(["--skip-doctor"], env);
   assert.match(skipped.out, /agentflows on http/);
   assert.doesNotMatch(skipped.out, /FAIL/);
+});
+
+test("doctor --agents checks only the agents it names, and fails on a missing one", () => {
+  const bin = binDir();
+  symlinkSync(process.execPath, join(bin, "node"));
+  const run = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], {
+    env: { PATH: bin, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: temp("doctor-home-"), T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: join(temp("doctor-w-"), "worktrees") },
+    cwd: temp("doctor-cwd-"),
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /^FAIL {2}agent claude: claude-agent-acp is not on PATH$/m);
+  assert.doesNotMatch(run.stdout, /agent copilot|agent codex|none of the default agents/);
 });

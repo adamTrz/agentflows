@@ -1,10 +1,11 @@
 // The environment preflight (#100): `agentflows doctor`, also run by `serve` before it starts unless --skip-doctor.
 // Each check says what it found and, when it warns or fails, the fix. Only failures stop serve.
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { commandProblem, type AgentConfig } from "./runner/agents.ts";
 import { staleReason, webBuildState } from "./server/web-build.ts";
+import { which } from "./which.ts";
 
 export type Status = "ok" | "warn" | "fail";
 export type Finding = { check: string; status: Status; message: string; fix?: string };
@@ -14,27 +15,6 @@ export const MIN_NODE = 26;
 
 /** The files Claude Code (and other agents) load from every folder above the one they work in. */
 const AGENT_INSTRUCTIONS = ["AGENTS.md", "CLAUDE.md"];
-
-const runnable = (file: string) => {
-  try {
-    accessSync(file, constants.X_OK);
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
-};
-
-/** What `command -v` prints for `command` on `path`, or undefined when it is not there. */
-export const which = (command: string, path: string | undefined) =>
-  isAbsolute(command)
-    ? runnable(command)
-      ? command
-      : undefined
-    : (path ?? "")
-        .split(delimiter)
-        .filter(Boolean)
-        .map((dir) => join(dir, command))
-        .find(runnable);
 
 const major = (version: string) => Number(version.replace(/^v/, "").split(".")[0]);
 
@@ -63,7 +43,13 @@ export function checkNode(env: NodeJS.ProcessEnv, running: string, versionOf: (f
 /** The agent ids `agents.json` names, or null when there is no such file. */
 export function configuredAgentIds(file: string): string[] | null {
   if (!existsSync(file)) return null;
-  const data = JSON.parse(readFileSync(file, "utf8"));
+  let data: unknown;
+  try {
+    data = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    // As in loadAgents: the parser's message quotes the text around the error, which may be an env secret.
+    throw new Error(`${file} is not valid JSON`, { cause: e });
+  }
   return data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data) : [];
 }
 

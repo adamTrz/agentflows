@@ -116,6 +116,7 @@ const preflight = (folders: string[]) => {
     node: process.versions.node,
     packageDir,
     agents: agentConfig(),
+    // limitAgents keeps exactly the ids --agents names, so with the flag those are the configured ones.
     configuredAgents: values.agents ? Object.keys(agentConfig()) : configuredAgentIds(file),
     folders: [{ path: worktreesRoot(), kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
     tickets: active ? readProject(active)?.tickets?.kind : undefined,
