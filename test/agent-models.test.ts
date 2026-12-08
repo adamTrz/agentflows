@@ -10,7 +10,8 @@ import { openHome } from "../src/home.ts";
 import type { AgentModels } from "../src/server/agent-models.ts";
 import { startServer } from "../src/server/server.ts";
 import type { Scenario } from "./fixtures/fake-acp/agent.ts";
-import { modelGroups, pickerValue } from "../web/src/model-picker.ts";
+import { modelGroups, pickerValue, withSaved } from "../web/src/model-picker.ts";
+import { effortOption } from "../src/model/flow.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
 process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
@@ -102,4 +103,30 @@ test("the picker groups models by agent, and falls back to the fixed list for an
   const claude = [agent({ id: "claude", instanceIds: ["claudeAgent", "claude"], models: ["sonnet"] })];
   assert.equal(pickerValue(claude, "claude", "sonnet"), "claudeAgent|sonnet");
   assert.equal(pickerValue(null, "claude", "sonnet", "high"), "claude|sonnet|high");
+});
+
+test("a saved model the picker doesn't list stays one choice in its agent's group, with why", () => {
+  const agent = (a: Partial<AgentModels> & Pick<AgentModels, "id" | "instanceIds">): AgentModels => ({ instanceId: a.instanceIds[0], models: null, efforts: [], ...a });
+  const agents = [agent({ id: "claude", instanceIds: ["claudeAgent", "claude"], models: ["sonnet"], efforts: ["high"] }), agent({ id: "codex", instanceIds: ["codex"], problem: "not on PATH" })];
+  const groups = modelGroups(agents);
+
+  const stale = withSaved(groups, agents, "claudeAgent|opus-4-1");
+  assert.deepEqual(stale.groups[0].choices.map((c) => c.value), ["claudeAgent|opus-4-1", "claudeAgent|sonnet", "claudeAgent|sonnet|high"], "the listed models stay pickable");
+  assert.equal(stale.groups[0].choices[0].label, "opus-4-1 (saved)");
+  assert.equal(stale.hint, "Claude doesn't list opus-4-1 now, so a run would stop at this step. Pick one it lists.");
+  assert.match(withSaved(groups, agents, "claudeAgent|sonnet|low").hint!, /doesn't offer low effort for sonnet now, so a run drops it/);
+  assert.match(withSaved(groups, agents, "codex|gpt-6.2-sol").hint!, /^Codex can't run here \(not on PATH\)/);
+  const unknown = withSaved(groups, agents, "nobody|m1");
+  assert.deepEqual(unknown.groups.at(-1), { label: "Saved", choices: [{ label: "m1 (saved)", value: "nobody|m1" }] });
+  assert.match(unknown.hint!, /No agent in agents.json is named nobody/);
+  // A listed model, no model, and the fixed list before detection answers need no extra hint.
+  assert.deepEqual(withSaved(groups, agents, "claudeAgent|sonnet"), { groups });
+  assert.deepEqual(withSaved(groups, agents, ""), { groups });
+  assert.equal(withSaved(modelGroups(null), null, "claudeAgent|opus-4-1").hint, undefined);
+});
+
+test("an agent's reasoning effort is found under either id an agent uses", () => {
+  assert.equal(effortOption([{ id: "model" }, { id: "effort" }])?.id, "effort");
+  assert.equal(effortOption([{ id: "reasoning_effort" }])?.id, "reasoning_effort");
+  assert.equal(effortOption([{ id: "mode" }]), undefined);
 });

@@ -49,3 +49,27 @@ export function modelGroups(agents: AgentModels[] | null): ModelGroup[] {
     return [{ label: a.problem ? `${name} (can't run here)` : `${name} (doesn't list its models)`, choices: fixed }];
   });
 }
+
+/**
+ * Puts a step's saved model that `groups` don't list among them, in its agent's group when it has one, so it stays one
+ * choice among the listed models; `hint` says whose model it is and why it isn't listed.
+ */
+export function withSaved(groups: ModelGroup[], agents: AgentModels[] | null, value: string): { groups: ModelGroup[]; hint?: string } {
+  if (!value || groups.some((g) => g.choices.some((c) => c.value === value))) return { groups };
+  const [instanceId, model, effort] = value.split("|");
+  const saved = { label: `${modelName(model)}${effort ? `, ${effort} effort` : ""} (saved)`, value };
+  const agent = agents?.find((a) => a.instanceIds.includes(instanceId));
+  const own = agent && groups.findIndex((g) => g.choices.some((c) => c.value.startsWith(`${agent.instanceId}|`)));
+  const placed =
+    own !== undefined && own >= 0
+      ? groups.map((g, i) => (i === own ? { ...g, choices: [saved, ...g.choices] } : g))
+      : [...groups, { label: agent ? agentName(agent.id) : "Saved", choices: [saved] }];
+  // Until detection answers, or when it fails, the field's hint already says the fixed list stands in.
+  if (!agents) return { groups: placed };
+  if (!agent) return { groups: placed, hint: `No agent in agents.json is named ${instanceId}, so a run can't start this step. Pick a listed model.` };
+  const name = agentName(agent.id);
+  if (agent.problem) return { groups: placed, hint: `${name} can't run here (${agent.problem}), so its models aren't listed.` };
+  if (!agent.models) return { groups: placed, hint: `${name} doesn't list its models, so ${model} can't be checked here; a run passes it as is.` };
+  if (agent.models.includes(model)) return { groups: placed, hint: `${name} doesn't offer ${effort} effort for ${model} now, so a run drops it.` };
+  return { groups: placed, hint: `${name} doesn't list ${model} now, so a run would stop at this step. Pick one it lists.` };
+}

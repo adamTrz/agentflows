@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { detectAgents, type AgentConfig, type Detection } from "../runner/agents.ts";
 import { modelOption } from "../runner/acp.ts";
+import { effortOption } from "../model/flow.ts";
 
 export type AgentModels = {
   /** The agent's id in the agent config. */
@@ -14,7 +15,7 @@ export type AgentModels = {
   instanceIds: string[];
   /** The models its session lists, without its `default`; null when it lists none (Copilot takes its model as a command flag). */
   models: string[] | null;
-  /** The reasoning efforts its session offers through a `reasoning_effort` option; empty when it has none. */
+  /** The reasoning efforts its session offers through an effort option (`effort` or `reasoning_effort`); empty when it has none. */
   efforts: string[];
   /** Why the agent cannot run here; its models are null then. */
   problem?: string;
@@ -29,7 +30,7 @@ export function agentModels(config: AgentConfig, detected: Record<string, Detect
     if (d.problem) return { ...base, models: null, efforts: [], problem: d.problem };
     const options = d.options ?? [];
     const models = modelOption(options)?.values.filter((v) => v !== "default") ?? null;
-    const efforts = options.find((o) => o.id === "reasoning_effort")?.values ?? [];
+    const efforts = effortOption(options)?.values ?? [];
     return { ...base, models: models?.length ? models : null, efforts };
   });
 }

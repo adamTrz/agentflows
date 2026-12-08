@@ -1,7 +1,7 @@
 import { Marked } from "marked";
 import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { EFFORT_ID, effortOption, isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api } from "./api.ts";
@@ -11,14 +11,22 @@ import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
-import { modelGroups, pickerValue } from "./model-picker.ts";
+import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
 
-// Detection opens a session per agent, so the page asks once and every inspector shares the answer.
+// Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
+// isn't kept, so the next inspector asks again.
 type Detected = { agents: AgentModels[] } | { error: string };
 let detected: Promise<Detected> | undefined;
 const detectModels = (fresh = false) => {
-  if (fresh || !detected) detected = api.agentModels(fresh).then((r) => ({ agents: r.agents }), (e: Error) => ({ error: e.message }));
+  if (fresh || !detected) {
+    const mine = api.agentModels(fresh).then(
+      (r): Detected => (Array.isArray(r?.agents) ? { agents: r.agents } : { error: "the server's answer had no agents" }),
+      (e: Error): Detected => ({ error: e.message }),
+    );
+    detected = mine;
+    mine.then((d) => "error" in d && detected === mine && (detected = undefined));
+  }
   return detected;
 };
 
@@ -133,10 +141,10 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
   }
 
   const n = selected;
-  const effort = n.kind === "agent" && n.model?.options?.find((o) => o.id === "reasoning_effort")?.value;
+  const effort = n.kind === "agent" && effortOption(n.model?.options)?.value;
   const current = n.kind === "agent" && n.model ? pickerValue(agents, n.model.instanceId, n.model.model, typeof effort === "string" ? effort : undefined) : "";
-  const groups = modelGroups(agents);
-  const known = current === "" || groups.some((g) => g.choices.some((c) => c.value === current));
+  const picker = withSaved(modelGroups(agents), agents, current);
+  const detectionHint = !detection ? "Finding the agents on this machine…" : "error" in detection ? `Couldn't detect the agents (${detection.error}), so this is the fixed list.` : undefined;
   return (
     <div className="inspector">
       <h2>
@@ -153,16 +161,16 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in">
             <textarea rows={9} value={n.prompt} onChange={(e) => update({ prompt: e.target.value })} />
           </Field>
-          <Field label="Model" hint={!detection ? "Finding the agents on this machine…" : "error" in detection ? `Couldn't detect the agents (${detection.error}), so this is the fixed list.` : undefined}>
+          <Field label="Model" hint={[detectionHint, picker.hint].filter(Boolean).join(" ") || undefined}>
             <select
-              value={known ? current : "__custom"}
+              value={current}
               onChange={(e) => {
                 const [instanceId, model, effort] = e.target.value.split("|");
-                update({ model: instanceId ? { instanceId, model, ...(effort && { options: [{ id: "reasoning_effort", value: effort }] }) } : undefined });
+                update({ model: instanceId ? { instanceId, model, ...(effort && { options: [{ id: EFFORT_ID, value: effort }] }) } : undefined });
               }}
             >
               <option value="">Flow default</option>
-              {groups.map((g) => (
+              {picker.groups.map((g) => (
                 <optgroup key={g.label} label={g.label}>
                   {g.choices.map((m) => (
                     <option key={m.value} value={m.value}>
@@ -171,7 +179,6 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
                   ))}
                 </optgroup>
               ))}
-              {!known && <option value="__custom">{current} (not listed here)</option>}
             </select>
             <button className="ghost small" disabled={!detection} onClick={(e) => (e.preventDefault(), detect(true))}>
               Detect agents again
