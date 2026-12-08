@@ -2,19 +2,21 @@
 
 **Run it with the wizard:** [`scripts/qa-second-machine.sh`](../../scripts/qa-second-machine.sh). It walks the setup checklist, runs each scenario's commands and keeps their output, asks you only what a person has to judge, and writes the results table and a gaps list to `~/af-qa/qa-wizard/`. Pick a setup (common, Claude, Codex, GHE or Bitbucket), skip any scenario, and quit and re-run to resume. `scripts/qa-second-machine.sh --help` lists the options. This page stays the reference for what each scenario checks.
 
-A manual test plan for `agentflows-studio` 0.4.0 (command `agentflows`) on a machine that has never had Flows on it. It covers four setups:
+A manual test plan for the latest `agentflows-studio` on npm, at least 0.4.1 (command `agentflows`), on a machine that has never had Flows on it. It covers four setups:
 
 - **A.** GitHub Enterprise (GHE), with GitHub Copilot as the agent.
 - **B.** Claude Code through `claude-agent-acp`.
 - **C.** A test repo on Bitbucket.
 - **D.** Codex through `codex-acp`, new in 0.4.0 (#153).
 
+**Use 0.4.1 or later.** In 0.4.0 and older from npm, every agent step that returns a result fails with "the agent did not return a result": the `submit_output` MCP server path points at a `.ts` file the package doesn't ship (#174, fixed in 0.4.1). On those versions only rows 0.1 to 0.4 mean anything, and every agent row is expected to fail. The wizard installs the latest release, warns when it's older than 0.4.1, and runs an agent row judged on an older release again.
+
 What is and isn't built, as of 2026-12-08:
 
 - **GitHub Enterprise** support is agreed but not built. `init` only infers a tracker for `github.com` and Azure DevOps (`src/init.ts`, `trackerOf`). Flows reach GitHub through `gh` in command steps and prompts, so GHE works only where `gh` picks the right host by itself. The A scenarios check where that holds and where it breaks.
 - **Bitbucket** isn't supported. The C scenarios check what works anyway: the local diff review, the simulator, and agent steps that use the agent's own tools. They also check that the failures are clear, not silent. Record each gap in [Gaps](#4-gaps-to-turn-into-tickets).
 - **MCP servers:** agents use whatever MCP servers the user set up for them, such as Atlassian or Figma. Flows don't configure them. Scenario B6 checks this.
-- **Agent steps ask before they act** (#150, released in 0.4.0): a step with no `runtimeMode` runs `approval-required`, except implement-chain's Build, which runs `full-access`. See [Permission questions](#permission-questions-150). The earlier plan ran some scenarios twice, on 0.3.1 and again after #150. 0.4.0 holds #150, so every scenario runs once, on 0.4.0.
+- **Agent steps ask before they act** (#150, released in 0.4.0): a step with no `runtimeMode` runs `approval-required`, except implement-chain's Build, which runs `full-access`. See [Permission questions](#permission-questions-150). The earlier plan ran some scenarios twice, on 0.3.1 and again after #150. 0.4.0 and later hold #150, so every scenario runs once.
 - **Codex** runs through `codex-acp` 2.13.0, which brings its own `codex`. Each runtime mode sets a Codex mode: `approval-required` is `read-only` (it asks before edits and network), `full-access` is `agent-full-access`. Its contract tests and live cells (#116) aren't done yet, so the D scenarios are its first run on a clean machine.
 
 **Write limits.** Flows may write only to `adamTrz/agentflows-playground` on github.com. For GHE and Bitbucket, make your own throwaway repos (one on the GHE instance, one in a Bitbucket workspace) and point every scenario at those. The shipped flows are read-only on the host: none of them commits, pushes, comments or opens a PR. Even so, use only throwaway repos.
@@ -34,7 +36,7 @@ Do these once, and tick each one off.
   ```
 - [ ] **Install.** Do the `npx` path first (scenario 0.1), then the global install:
   ```sh
-  npm i -g agentflows-studio@0.4.0
+  npm i -g agentflows-studio@latest            # 0.4.1 or later
   agentflows --help                          # prints the command list
   npm ls -g agentflows-studio                # record the version
   ```
@@ -79,7 +81,7 @@ Do these once, and tick each one off.
 
 ### Permission questions (#150)
 
-- In 0.4.0, each agent step without a `runtimeMode` stops at questions named `<step>/permission-<n>`, shown on the step's node with Approve and Deny. `agentflows answer <run> <step>/permission-<n> approve` from the CLI works too. While a question is open, the agent's 45-minute timeout is paused. The Start dialog lists "Agent steps run in", with each step's mode and where the mode comes from.
+- Since 0.4.0, each agent step without a `runtimeMode` stops at questions named `<step>/permission-<n>`, shown on the step's node with Approve and Deny. `agentflows answer <run> <step>/permission-<n> approve` from the CLI works too. While a question is open, the agent's 45-minute timeout is paused. The Start dialog lists "Agent steps run in", with each step's mode and where the mode comes from.
 - What asks differs per agent: Claude asks in its `default` mode, Copilot with `allow_all` off, and Codex in its `read-only` mode, which asks before edits and network.
 - Check that `$AGENTFLOWS_HOME/config.json` has no `runtimeMode` before the agent scenarios. If it has one, that value wins over the default. The wizard checks before every agent row and offers to move it aside until the row ends.
 - To run unattended, set `{ "runtimeMode": "full-access" }` in `config.json` (B7 checks this).
@@ -96,9 +98,9 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
 - **Steps:**
   ```sh
   cd ~/qa/playground
-  npx agentflows-studio@0.4.0 serve           # leave it running; open http://127.0.0.1:4747
+  npx agentflows-studio@latest serve           # leave it running; open http://127.0.0.1:4747
   # in another terminal:
-  npx agentflows-studio@0.4.0 sim two-axis-review --input project=$PWD
+  npx agentflows-studio@latest sim two-axis-review --input project=$PWD
   ```
 - **Expected:** the home page lists the 8 built-in flows, each marked built-in. The sim run shows up in the run list and on the run canvas, live, and ends at `clean` or `findings`. No token is spent and no agent is needed. Nothing is written outside `$AGENTFLOWS_HOME`.
 - **Record:** time to first page, any npm warnings (an experimental SQLite warning is a gap only on Node 26), the ending, and `ls $AGENTFLOWS_HOME`.
@@ -489,36 +491,36 @@ Fill in one row per run. Status: **pass**, **fail**, **gap** (works as designed,
 
 | # | Scenario | Agent | Version | Status | Run id | Notes and gap ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0.1 | npx serve and sim | — | 0.4.0 | | | |
-| 0.2 | agents and check | — | 0.4.0 | | | |
-| 0.3 | live-smoke | — | 0.4.0 | | | |
-| 0.4 | init on playground | — | 0.4.0 | | | |
-| B1 | local review | claude | 0.4.0 | | | |
-| B2 | PR review, playground | claude | 0.4.0 | | | |
-| B3 | substitution | claude | 0.4.0 | | | |
-| B4 | implement chain | claude | 0.4.0 | | | |
-| B5 | crash and resume | claude | 0.4.0 | | | |
-| B6 | own MCP server | claude | 0.4.0 | | | |
-| B6 | own MCP server | copilot | 0.4.0 | | | |
-| B7 | unattended, approval-required | claude | 0.4.0 | | | |
-| D1 | Codex sign-in and detection | codex | 0.4.0 | | | |
-| D2 | local review | codex | 0.4.0 | | | |
-| D3 | permission question and resume | codex | 0.4.0 | | | |
-| A1 | Copilot on GHE | copilot | 0.4.0 | | | |
-| A2 | init on GHE | — | 0.4.0 | | | |
-| A3 | local review | copilot | 0.4.0 | | | |
-| A4 | GHE PR review | copilot | 0.4.0 | | | |
-| A5 | GHE issue as ticket | copilot | 0.4.0 | | | |
-| A6 | morning digest | copilot | 0.4.0 | | | |
-| A7 | implement chain | copilot | 0.4.0 | | | |
-| C1 | local review and sim | claude | 0.4.0 | | | |
-| C2 | init on Bitbucket | — | 0.4.0 | | | |
-| C3 | Bitbucket PR fails clearly | claude | 0.4.0 | | | |
-| C4 | Bitbucket PR via MCP | claude | 0.4.0 | | | |
-| C5 | Jira key as ticket | claude | 0.4.0 | | | |
-| C6 | morning digest | claude | 0.4.0 | | | |
+| 0.1 | npx serve and sim | — | | | | |
+| 0.2 | agents and check | — | | | | |
+| 0.3 | live-smoke | — | | | | |
+| 0.4 | init on playground | — | | | | |
+| B1 | local review | claude | | | | |
+| B2 | PR review, playground | claude | | | | |
+| B3 | substitution | claude | | | | |
+| B4 | implement chain | claude | | | | |
+| B5 | crash and resume | claude | | | | |
+| B6 | own MCP server | claude | | | | |
+| B6 | own MCP server | copilot | | | | |
+| B7 | unattended, approval-required | claude | | | | |
+| D1 | Codex sign-in and detection | codex | | | | |
+| D2 | local review | codex | | | | |
+| D3 | permission question and resume | codex | | | | |
+| A1 | Copilot on GHE | copilot | | | | |
+| A2 | init on GHE | — | | | | |
+| A3 | local review | copilot | | | | |
+| A4 | GHE PR review | copilot | | | | |
+| A5 | GHE issue as ticket | copilot | | | | |
+| A6 | morning digest | copilot | | | | |
+| A7 | implement chain | copilot | | | | |
+| C1 | local review and sim | claude | | | | |
+| C2 | init on Bitbucket | — | | | | |
+| C3 | Bitbucket PR fails clearly | claude | | | | |
+| C4 | Bitbucket PR via MCP | claude | | | | |
+| C5 | Jira key as ticket | claude | | | | |
+| C6 | morning digest | claude | | | | |
 
-Machine: OS and version ______, Node ______, npm ______, `claude-agent-acp` ______, `codex-acp` ______, Codex sign-in ______, Copilot CLI ______, gh ______, GHE version ______.
+Machine: `agentflows-studio` ______, OS and version ______, Node ______, npm ______, `claude-agent-acp` ______, `codex-acp` ______, Codex sign-in ______, Copilot CLI ______, gh ______, GHE version ______.
 
 ## 4. Gaps to turn into tickets
 
@@ -526,6 +528,7 @@ Known before the run: these are expected, and the scenarios confirm them and add
 
 | Gap | Seen in | Known before? | Notes |
 | --- | --- | --- | --- |
+| On 0.4.0 and older from npm, every agent step with a result fails: the `submit_output` server path points at an unshipped `.ts` file | B1, B2 (first run) | yes | #174, fixed in 0.4.1 |
 | GHE isn't a known host: `init` doesn't infer a tracker, and nothing sets `GH_HOST` per project | A2, A4, A5 | yes (ticket being filed) | `src/init.ts` `trackerOf` |
 | `gh issue view --repo <tickets.url>` with a GHE URL | A5 | likely | depends on what A5 shows |
 | Bitbucket PR links are refused by `change`, and the message doesn't say that Bitbucket is unsupported | C3 | yes | `flows/two-axis-review.flow.json` `change` step |

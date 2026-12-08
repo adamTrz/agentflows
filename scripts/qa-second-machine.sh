@@ -201,8 +201,9 @@ finish() {
 #   scripts/qa-second-machine.sh [--setup common|claude|codex|ghe|bitbucket|all]
 #                                [--redo <row>] [--report] [--list] [--reset]
 #
-# It tests agentflows-studio 0.4.0, the first release with #150 (agent steps
-# ask before they act) and Codex. <row> is a results-table row such as 0.3,
+# It tests the latest agentflows-studio on npm, at least 0.4.1: 0.4.0 and
+# older ship a broken submit_output server path (#174), so every agent step
+# with a result fails there. QA_VERSION pins another version. <row> is a results-table row such as 0.3,
 # B1, D2, B6c (B6 on Copilot).
 # Files, all under $QA_HOME (default ~/af-qa, also used as AGENTFLOWS_HOME):
 #   qa-wizard/state.env   progress and the values you gave
@@ -231,7 +232,8 @@ HELPER="$STATE_DIR/qa-helper.mjs"
 PG_DIR="$QA_DIR/playground"
 GHE_DIR="$QA_DIR/ghe"
 BB_DIR="$QA_DIR/bb"
-VERSION=0.4.0             # the agentflows-studio release under test
+MIN_VERSION=0.4.1         # the first release with the #174 fix
+VERSION=""                # the release under test, resolved at start (resolve_version)
 CODEX_ACP_VERSION=2.13.0  # the codex-acp the runner is pinned to (src/runner/agents.ts)
 
 # Plan order: setup items and results rows ("row:<id>").
@@ -265,6 +267,17 @@ row_meta() {
 }
 
 # ── small helpers ─────────────────────────────────────────────────────────
+
+# ver_ge A B: A >= B, for x.y.z versions.
+ver_ge() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" == "$2" ]]; }
+
+# resolve_version: QA_VERSION, else the latest on npm, else the last one used.
+resolve_version() {
+  VERSION="${QA_VERSION:-$(npm view agentflows-studio version 2>/dev/null || true)}"
+  [[ -n "$VERSION" ]] || VERSION=$(get LAST_VERSION)
+  [[ -n "$VERSION" ]] || VERSION=$MIN_VERSION
+  save LAST_VERSION "$VERSION"
+}
 
 save() { write_env "$1" "$2" >/dev/null; }
 get()  { _existing "$1" || true; }
@@ -539,7 +552,7 @@ guard_playground() {
 # record ROWKEY STATUS NOTE: saves the row and redraws the results files.
 record() {
   local k="$1"
-  save "${k}_st" "$2"; save "${k}_note" "$3"; save "${k}_when" "$(date '+%Y-%m-%d %H:%M')"
+  save "${k}_st" "$2"; save "${k}_note" "$3"; save "${k}_when" "$(date '+%Y-%m-%d %H:%M')"; save "${k}_ver" "$VERSION"
   if (( ${#ROW_RUNS[@]} )); then save "${k}_run" "${ROW_RUNS[*]}"; fi
   write_results
   printf '  %s✓ recorded%s %s: %s\n' "$GREEN" "$RESET" "$CUR_ROW" "$2"
@@ -614,7 +627,7 @@ write_results() {
       k=$(rowkey "$id")
       meta=$(row_meta "$id"); name="${meta%%|*}"; agent="${meta##*|}"
       st=$(get "${k}_st"); run=$(get "${k}_run"); note=$(get "${k}_note")
-      printf '| %s | %s | %s | %s | %s | %s | %s |\n' "${id%c}" "$name" "$agent" "$VERSION" "$st" "$(md "$run")" "$(md "$note")"
+      printf '| %s | %s | %s | %s | %s | %s | %s |\n' "${id%c}" "$name" "$agent" "$(get "${k}_ver")" "$st" "$(md "$run")" "$(md "$note")"
     done
     printf '\nMachine: %s, Node %s, npm %s, `claude-agent-acp` %s, `codex-acp` %s, Codex sign-in %s, Copilot CLI %s, gh %s, GHE version %s.\n' \
       "$(get M_OS)" "$(get M_NODE)" "$(get M_NPM)" "$(get M_ACP)" "$(get M_CODEX_ACP)" "$(get M_CODEX_LOGIN)" "$(get M_COPILOT)" "$(get M_GH)" "$(get M_GHE)"
@@ -716,7 +729,7 @@ setup_playground() {
 
 setup_install() {
   stage "Setup: install agentflows-studio $VERSION"
-  if [[ -n "${QA_AF:-}" ]]; then note "QA_AF is set: agentflows runs as '$QA_AF'"; save S_install "done"; return; fi
+  if [[ -n "${QA_AF:-}" ]]; then note "QA_AF is set: agentflows runs as '$QA_AF'"; save S_install "$VERSION"; return; fi
   local got; got=$(npm ls -g agentflows-studio --depth=0 2>/dev/null | grep -o 'agentflows-studio@[0-9.]*' || true)
   if [[ "$got" != "agentflows-studio@$VERSION" ]]; then
     say "installed: ${got:-nothing}"
@@ -727,7 +740,7 @@ setup_install() {
   runc help "$HOME" agentflows --help
   runc npm-ls "$HOME" npm ls -g agentflows-studio
   (( RC == 0 )) || { warn "agentflows-studio isn't installed globally."; exit 1; }
-  save S_install "done"
+  save S_install "$VERSION"
 }
 
 setup_claude() {
@@ -1607,8 +1620,13 @@ sc_C6() {
 
 item_done() {
   case "$1" in
+    setup:install) [[ "$(get S_install)" == "$VERSION" ]] ;;   # again when a newer release is out
     setup:*) [[ "$(get "S_${1#setup:}")" == "done" ]] ;;
-    row:*) [[ -n "$(get "$(rowkey "${1#row:}")_st")" ]] ;;
+    row:*)
+      local k; k=$(rowkey "${1#row:}")
+      [[ -n "$(get "${k}_st")" ]] || return 1
+      # An agent row judged on a release with #174 runs again on a fixed one.
+      [[ "$(row_meta "${1#row:}")" == *"|—" ]] || ver_ge "$(get "${k}_ver")" "$MIN_VERSION" ;;
   esac
 }
 
@@ -1744,6 +1762,7 @@ mkdir -p "$LOG_DIR" "$QA_DIR" "$AGENTFLOWS_WORKTREES"; chmod 700 "$STATE_DIR"
 redact_raw_logs
 [[ -e "$ENV_FILE" ]] || (umask 077 && : > "$ENV_FILE")
 write_helper
+resolve_version
 
 case "$only_report" in
   1) write_results; say "wrote $RESULTS and $GAPS"; return 0 ;;
@@ -1789,7 +1808,12 @@ if (( TOTAL_STAGES == 0 )); then
   write_results; say "results: $RESULTS"; return 0
 fi
 
-banner "Flows QA: $setup"
+if ! ver_ge "$VERSION" "$MIN_VERSION"; then
+  warn "agentflows-studio $VERSION is older than $MIN_VERSION: its agent steps fail to return a result (#174)."
+  say "Rows 0.1 to 0.4 still work. Every agent row is expected to fail until $MIN_VERSION is on npm."
+  confirm "Go on with $VERSION anyway?" || exit 0
+fi
+banner "Flows QA: $setup · agentflows-studio $VERSION"
 for item in $plan; do run_item "$item"; done
 
 write_results
