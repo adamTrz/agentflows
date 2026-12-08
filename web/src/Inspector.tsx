@@ -1,11 +1,11 @@
-import { Marked } from "marked";
-import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
+import { fileUrl as rawFileUrl, outputsIn, splitVerdict } from "./outputs.ts";
+import { markdown } from "./markdown.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
 import { attemptOf, isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
-import { api } from "./api.ts";
+import { api, withToken } from "./api.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
@@ -16,6 +16,9 @@ import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
+
+/** An output file's URL with the API token, since images, videos and links cannot send a header (#130). */
+const fileUrl = (path: string) => withToken(rawFileUrl(path));
 
 // Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
 // isn't kept, so the next inspector asks again.
@@ -359,29 +362,6 @@ function resultText(step: RunStep): string {
   if (typeof r.output === "string") return `exit code ${r.code}\n${r.output}`;
   return JSON.stringify(r, null, 2);
 }
-
-const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-// Agent output is untrusted: raw HTML is shown as text and only web links and output files survive.
-const markdown = new Marked({
-  renderer: { html: ({ text }) => escapeHtml(text) },
-  extensions: [
-    {
-      name: "path",
-      level: "inline",
-      start: (src) => src.match(PATH)?.index,
-      tokenizer: (src) => {
-        const m = src.match(PATH);
-        return m?.index === 0 ? { type: "path", raw: m[0] } : undefined;
-      },
-      renderer: (t) => `<code class="path">${escapeHtml(t.raw)}</code>`,
-    },
-  ],
-  walkTokens: (t) => {
-    if (t.type !== "link" && t.type !== "image") return;
-    const local = outputsIn(decodeSafe(t.href))[0];
-    t.href = /^(https?:|mailto:)/i.test(t.href) ? t.href : local ? fileUrl(local) : "#";
-  },
-});
 
 function Markdown({ text, className }: { text: string; className: string }) {
   const html = useMemo(() => markdown.parse(text, { async: false }), [text]);

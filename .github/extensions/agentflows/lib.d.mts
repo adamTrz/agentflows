@@ -9,7 +9,9 @@ export type Config = { port: number; cli: string[]; root: string | null; project
 export function readConfig(dir: string, env?: Record<string, string | undefined>): Config;
 
 type Spawn = typeof import("node:child_process").spawn;
-export type Serve = { url: string; started: boolean; pid?: number; log?: string };
+export type Serve = { url: string; started: boolean; token: string | null; pid?: number; log?: string };
+export function tokenFileOf(config: Pick<Config, "root">): string;
+export function readToken(config: Pick<Config, "root">): string | null;
 export function ensureServe(config: Config, opts?: { cwd?: string; fetchImpl?: typeof fetch; spawn?: Spawn; waitMs?: number }): Promise<Serve>;
 
 /** How a run starts: on real agents on serve's runner, or on scripted ones. agent and model are for runner only. */
@@ -23,9 +25,9 @@ export type Client = {
   readiness(flow: { id: string }): Promise<{ issues: unknown[] }>;
   saveFlow(flow: { id: string }, to: "personal" | "project"): Promise<any>;
 };
-export function httpClient(base: string, fetchImpl?: typeof fetch): Client;
+export function httpClient(base: string, fetchImpl?: typeof fetch, token?: string | null): Client;
 
-export function canvasUrl(base: string, at?: { runId?: string; flowId?: string }): string;
+export function canvasUrl(base: string, at?: { runId?: string; flowId?: string }, token?: string | null): string;
 
 export type Action = { name: string; description: string; inputSchema: object; run: (input: any, cwd?: string) => Promise<any> };
 export type Connect = (cwd?: string) => Promise<Serve & { base: string; client: Client }>;

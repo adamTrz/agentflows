@@ -30,11 +30,57 @@ export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
 export type Settings = { workflowsDir: string | null; t3: boolean; t3Cli: boolean; t3Detail: string; agents: string[]; agentsError: string | null; /** The mode of agent steps that set none; null when config.json names an unknown one. */ runtimeMode: RuntimeMode | null; /** Whether config.json names that mode, rather than the built-in default. */ runtimeModeSet: boolean; runtimeModeError: string | null; project: string | null; projectFile: string | null; projects: string[]; defaults: ProjectDefaults };
 export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; invalid: InvalidFlow[] };
 
+const TOKEN_KEY = "agentflows-token";
+let token: string | null = null;
+
+/** Moves a token in the address bar's fragment into `token` and sessionStorage, and drops it from the address bar. */
+function tokenFromHash() {
+  const m = /(^#|[?&])token=([A-Za-z0-9_-]+)&?/.exec(location.hash);
+  if (!m) return false;
+  token = m[2];
+  // Keeps the separator only when something follows: "#token=T&/run/x" becomes "#/run/x", "#/run/x?token=T" "#/run/x".
+  const rest = location.hash.slice(0, m.index) + (m[0].endsWith("&") ? m[1] : "") + location.hash.slice(m.index + m[0].length);
+  history.replaceState(null, "", location.pathname + location.search + rest);
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {}
+  return true;
+}
+
+/**
+ * Takes the API token from the link `agentflows serve` printed (`/#token=…`, or `#/run/<id>?token=…`), else from this
+ * tab's sessionStorage. Call once, before the app reads the route. A new link pasted into an open tab changes only
+ * the fragment, so that reloads the page with the new token.
+ */
+export function takeToken() {
+  if (!tokenFromHash())
+    try {
+      token = sessionStorage.getItem(TOKEN_KEY);
+    } catch {}
+  addEventListener("hashchange", () => tokenFromHash() && location.reload());
+}
+
+const refusedListeners = new Set<(message: string) => void>();
+/**
+ * Calls `listen` with the server's message whenever it refuses the page as a whole: the token is missing or from an
+ * earlier serve, or too many run views are open.
+ */
+export function onRefused(listen: (message: string) => void) {
+  refusedListeners.add(listen);
+  return () => void refusedListeners.delete(listen);
+}
+const refused = (message: string) => refusedListeners.forEach((l) => l(message));
+
+/** Adds the token to a GET URL the page cannot send a header with: the event stream, and output files. */
+export const withToken = (url: string) => (token ? `${url}${url.includes("?") ? "&" : "?"}token=${token}` : url);
+
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
-  // The server takes changes only as JSON (refuseForeign in server.ts).
+  // The server takes changes only as JSON (refuseForeign in server.ts), and every call only with the token (#130).
   const change = method !== "GET";
-  const res = await fetch(url, { method, headers: change ? { "content-type": "application/json" } : {}, body: change ? JSON.stringify(body ?? {}) : undefined });
+  const headers: Record<string, string> = { ...(change ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) };
+  const res = await fetch(url, { method, headers, body: change ? JSON.stringify(body ?? {}) : undefined });
   const data = await res.json();
+  if (res.status === 401 && data.auth === "token") refused(data.error);
   if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined, question: data.question as Question | undefined, file: data.file as string | undefined });
   return data as T;
 }
@@ -63,7 +109,18 @@ export const api = {
 };
 
 export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {
-  const source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
+  const url = withToken(`/api/runs/${encodeURIComponent(id)}/events`);
+  const source = new EventSource(url);
   source.onmessage = (e) => onDetail(JSON.parse(e.data));
+  // EventSource gives up on a refused stream without its body; ask once more to say why (token, or the stream cap).
+  source.onerror = async () => {
+    if (source.readyState !== EventSource.CLOSED) return;
+    try {
+      const res = await fetch(url);
+      if (res.ok) return void res.body?.cancel();
+      const data = await res.json();
+      if ((res.status === 401 && data.auth === "token") || res.status === 429) refused(data.error);
+    } catch {}
+  };
   return () => source.close();
 }

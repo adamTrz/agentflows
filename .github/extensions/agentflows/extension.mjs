@@ -33,9 +33,9 @@ const canvas = createCanvas({
   },
   open: async (ctx) => {
     try {
-      const { base, started, client } = await connect(ctx.session?.workingDirectory);
+      const { base, started, client, token } = await connect(ctx.session?.workingDirectory);
       const input = ctx.input && typeof ctx.input === "object" ? ctx.input : {};
-      return { url: canvasUrl(base, input), title: await titleOf(client, input), status: started ? "Started agentflows serve" : undefined };
+      return { url: canvasUrl(base, input, token), title: await titleOf(client, input), status: started ? "Started agentflows serve" : undefined };
     } catch (e) {
       throw asCanvasError(e);
     }
