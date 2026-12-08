@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -58,6 +58,14 @@ test("/api/* is refused without the token or with a wrong one, and answered with
   // Only the event stream and output files take it as ?token=, since the page cannot send them a header.
   assert.equal(await status(`/api/settings?token=${token}`), 401);
   assert.equal(await status(`/api/file?path=/nope.png&token=${token}`), 404);
+  // A real output file (the temp folder is one of serve's roots), so the query token is shown to be accepted, not just required.
+  const png = join(mkdtempSync(join(tmpdir(), "flows-token-out-")), "shot.png");
+  writeFileSync(png, "not really a png");
+  const shown = await fetch(`${base}/api/file?path=${encodeURIComponent(png)}&token=${token}`);
+  assert.equal(shown.status, 200);
+  assert.equal(shown.headers.get("content-type"), "image/png");
+  assert.equal(await shown.text(), "not really a png");
+  assert.equal(await status(`/api/file?path=${encodeURIComponent(png)}`), 401);
   assert.equal(await status("/api/file?path=/nope.png"), 401);
   const change = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
   assert.equal(await status(`/api/runs/sim-a/cancel?token=${token}`, change), 401);
@@ -114,6 +122,22 @@ test("a body that says it is over the limit is refused before any of it is read"
     req.write("{");
   });
   assert.equal(res, 413);
+});
+
+test("a 413 that leaves nothing unread keeps the keep-alive connection for the next request", async (t) => {
+  const { port, token } = await serve(t);
+  const socket = connect(port, "127.0.0.1");
+  await once(socket, "connect");
+  let received = "";
+  socket.on("data", (d) => (received += d));
+  // Refused on its Content-Length, then the whole body is sent anyway, then a second request on the same connection.
+  socket.write(`PUT /api/flows/x?to=personal HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\ncontent-type: application/json\r\nauthorization: Bearer ${token}\r\ncontent-length: ${MAX_BODY + 1}\r\n\r\n`);
+  socket.write(Buffer.alloc(MAX_BODY + 1, "a"));
+  socket.write(`GET /api/settings HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\nauthorization: Bearer ${token}\r\n\r\n`);
+  for (let i = 0; i < 100 && !/HTTP\/1\.1 200 /.test(received) && !socket.destroyed; i++) await new Promise((r) => setTimeout(r, 20));
+  socket.destroy();
+  assert.match(received, /^HTTP\/1\.1 413 /);
+  assert.match(received, /HTTP\/1\.1 200 [\s\S]*"workflowsDir"/, "the second answer came on the same connection");
 });
 
 test("run event streams are capped, and a closed one frees its place", async (t) => {

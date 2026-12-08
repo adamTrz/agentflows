@@ -70,7 +70,7 @@ export function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string
       // The rest is read and dropped, not kept: closing with it unread would reset the connection, losing the 413 (see the 413 answer).
       req.off("data", onData);
       chunks.length = 0;
-      reject(tooLarge());
+      reject(Object.assign(tooLarge(), { cutOff: true }));
     };
     req.on("data", onData);
     req.on("end", () => resolve(Buffer.concat(chunks).toString()));
@@ -946,13 +946,16 @@ export function startServer(opts: ServerOptions) {
       res.end(readFileSync(file));
     } catch (e: any) {
       const status = e instanceof FlowIssues ? 409 : (e.status ?? 500);
-      if (status === 413) {
-        // A lingering close. The client may still be sending, and closing a socket with unread data makes Linux reset the
-        // connection, which drops the 413 before the client reads it. So no `connection: close` (Node would destroy the
-        // socket as soon as the answer is written): once the answer is out, send FIN, keep reading and dropping what still
-        // comes, and close when the client does, or after 5 s.
+      if (status === 413 && e.cutOff) {
+        // A lingering close, only for a body cut off mid-stream. The client may still be sending, and closing a socket with
+        // unread data makes Linux reset the connection, which drops the 413 before the client reads it. So no
+        // `connection: close` (Node would destroy the socket as soon as the answer is written): once the answer is out,
+        // send FIN, keep reading and dropping what still comes, and close when the client does, or after 5 s. A body that
+        // was all in by then, or one refused on its Content-Length before any read (Node reads and drops it), leaves the
+        // keep-alive connection open for the next request.
         const socket = req.socket;
         res.on("finish", () => {
+          if (req.complete) return;
           socket.end();
           socket.resume();
           setTimeout(() => socket.destroy(), 5000).unref();

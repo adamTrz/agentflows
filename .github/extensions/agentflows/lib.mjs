@@ -94,8 +94,9 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
   const url = `http://127.0.0.1:${config.port}`;
   const refused = () =>
     new ActionError("token_refused", `agentflows serve on port ${config.port} refused the API token in ${tokenFileOf(config)}. Either it serves another data folder, so set root in config.json or AGENTFLOWS_HOME to the one it uses, or another serve on the same folder wrote a newer token; stop the extra serves and try again.`);
-  const found = await isServe(url, fetchImpl, readToken(config));
-  if (found === "serve") return { url, started: false, token: readToken(config) };
+  const token = readToken(config);
+  const found = await isServe(url, fetchImpl, token);
+  if (found === "serve") return { url, started: false, token };
   if (found === "refused") throw refused();
   if (found === "busy") throw new ActionError("port_busy", `Something on port ${config.port} accepts connections but did not answer within 2s. If it is a stuck agentflows serve, stop it and try again; or set another port in config.json or AGENTFLOWS_PORT.`);
   if (found === "other") throw new ActionError("port_taken", `Port ${config.port} is in use by something that is not agentflows serve. Stop it, or set another port in config.json or AGENTFLOWS_PORT.`);
@@ -116,12 +117,14 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
   for (const until = Date.now() + waitMs; Date.now() < until; ) {
     if (failed) break;
     // serve writes its token once the port is bound, so it is read again on each try.
-    if ((await isServe(url, fetchImpl, readToken(config))) === "serve") return { url, started: true, token: readToken(config), pid: child.pid, log };
+    const fresh = readToken(config);
+    if ((await isServe(url, fetchImpl, fresh)) === "serve") return { url, started: true, token: fresh, pid: child.pid, log };
     await new Promise((r) => setTimeout(r, 200));
   }
   // Another window may have started serve at the same moment; ours then exits on the taken port.
-  const last = await isServe(url, fetchImpl, readToken(config));
-  if (last === "serve") return { url, started: false, token: readToken(config) };
+  const lastToken = readToken(config);
+  const last = await isServe(url, fetchImpl, lastToken);
+  if (last === "serve") return { url, started: false, token: lastToken };
   if (last === "refused") throw refused();
   // Detached, the child leads its own process group: signal the group, so a wrapper's real serve goes too.
   if (!failed) {

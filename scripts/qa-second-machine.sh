@@ -435,7 +435,7 @@ ensure_serve() {
       return 1
     fi
   done
-  note "canvas: http://127.0.0.1:$PORT ($VERSION${GH_HOST:+, GH_HOST=$GH_HOST}, log ${log/#$HOME/~})"
+  note "canvas: $(canvas_url) ($VERSION${GH_HOST:+, GH_HOST=$GH_HOST}, log ${log/#$HOME/~})"
 }
 
 # start_bg LABEL DIR ARGS...: `af start ARGS` in the background, so the wizard
