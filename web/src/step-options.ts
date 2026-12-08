@@ -9,6 +9,9 @@ export type ModeSettings = { runtimeMode: RuntimeMode | null; runtimeModeSet: bo
 /** The base a new worktree starts from until the user names another; a base left empty goes back to it. */
 export const DEFAULT_BASE_REF = "main";
 
+/** The base to save when the box loses focus: the typed ref without surrounding spaces, or the default when none is left. */
+export const committedBaseRef = (typed: string): string => typed.trim() || DEFAULT_BASE_REF;
+
 /** What the runtime modes do; the inspector and the Start dialog both say it. */
 export const RUNTIME_MODE_HINT = "approval-required asks you on the step's node before the agent acts; the other modes approve every request.";
 
@@ -25,7 +28,7 @@ export const runtimeModePatch = (value: string): Pick<AgentNode, "runtimeMode"> 
 /** The "Default" option's label: where a step without a workspace works. The runner gives it the worktree the run already
  * has (a calling flow's, or the one a `worktree` flow makes) and the project folder only when there is none. */
 export const workspaceDefault = (flow: Pick<Flow, "worktree">): string =>
-  flow.worktree ? "Default (the run's worktree)" : "Default (a calling flow's worktree, else the project folder)";
+  flow.worktree ? "Default (the run's worktree)" : "Default (the project folder, unless a flow calling this one runs in a worktree)";
 
 /** The node's workspace for a select value; switching to a worktree keeps a base already typed. */
 export function workspacePatch(choice: string, current: AgentNode["workspace"]): Pick<AgentNode, "workspace"> {

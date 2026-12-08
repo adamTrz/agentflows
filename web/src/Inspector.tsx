@@ -14,7 +14,7 @@ import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
-import { continuedFrom, DEFAULT_BASE_REF, type ModeSettings, RUNTIME_MODE_HINT, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
+import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, RUNTIME_MODE_HINT, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
 
 // Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
 // isn't kept, so the next inspector asks again.
@@ -322,7 +322,7 @@ function StepOptions({ node: n, flow, settings, update }: { node: AgentNode; flo
               placeholder={DEFAULT_BASE_REF}
               aria-label="Worktree base"
               onChange={(e) => update(worktreePatch(ws, { baseRef: e.target.value }))}
-              onBlur={() => ws.baseRef.trim() || update(worktreePatch(ws, { baseRef: DEFAULT_BASE_REF }))}
+              onBlur={() => committedBaseRef(ws.baseRef) !== ws.baseRef && update(worktreePatch(ws, { baseRef: committedBaseRef(ws.baseRef) }))}
             />
             <label className="check">
               <input type="checkbox" checked={!!ws.startFromOrigin} onChange={(e) => update(worktreePatch(ws, { startFromOrigin: e.target.checked }))} />

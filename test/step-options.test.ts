@@ -10,7 +10,7 @@ import { openHome } from "../src/home.ts";
 import type { AgentNode, Flow } from "../src/model/flow.ts";
 import { validateFlow } from "../src/model/validate.ts";
 import { startServer } from "../src/server/server.ts";
-import { continuedFrom, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "../web/src/step-options.ts";
+import { committedBaseRef, continuedFrom, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "../web/src/step-options.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 const agent = (id: string, more: Partial<AgentNode> = {}): AgentNode => ({ id, name: id.toUpperCase(), kind: "agent", prompt: "p", exits: [{ id: "done", name: "Done" }], ...more });
@@ -30,7 +30,7 @@ test("the runtime mode select sets one of the four modes or clears it", () => {
 
 test("an unset workspace shows where the step works: the run's worktree first, then the project folder", () => {
   assert.equal(workspaceDefault({ worktree: true }), "Default (the run's worktree)");
-  assert.equal(workspaceDefault({}), "Default (a calling flow's worktree, else the project folder)");
+  assert.equal(workspaceDefault({}), "Default (the project folder, unless a flow calling this one runs in a worktree)");
 });
 
 test("the workspace select sets root, a worktree from main, or clears it; a typed base survives", () => {
@@ -46,6 +46,13 @@ test("worktree edits change one field and drop startFromOrigin when it is off", 
   assert.deepEqual(worktreePatch(ws, { startFromOrigin: true }), { workspace: { type: "worktree", baseRef: "main", startFromOrigin: true } });
   assert.deepEqual(worktreePatch({ ...ws, startFromOrigin: true }, { startFromOrigin: false }), { workspace: ws });
   assert.deepEqual(worktreePatch(ws, { baseRef: "dev" }), { workspace: { type: "worktree", baseRef: "dev" } });
+});
+
+test("a worktree base saves without stray spaces, and an empty one goes back to main", () => {
+  assert.equal(committedBaseRef(" dev "), "dev");
+  assert.equal(committedBaseRef("release"), "release");
+  assert.equal(committedBaseRef("   "), "main");
+  assert.equal(committedBaseRef(""), "main");
 });
 
 test("a step continuing another step's thread keeps that step's options; continuing itself doesn't", () => {
