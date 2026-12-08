@@ -1,0 +1,59 @@
+# Use Flows in your repo
+
+A repo with a committed `.agentflows/` folder at its git root is a **project**. Its flows, and the settings its flows read, travel with the code. Everyone who clones it gets them.
+
+## Set it up: `agentflows init`
+
+Run it in the repo:
+
+```sh
+cd my-app
+agentflows init
+```
+
+It writes `.agentflows/project.json` from the git remote and from `gh` or `az` on your PATH, and asks only what it can't tell. It also adds the repo to your known projects, so the project picker lists it. `--yes`, or a set `CI`, asks nothing:
+
+```text
+$ agentflows init --yes
+wrote /private/tmp/flows-demo/my-app/.agentflows/project.json
+  tickets: github https://github.com/adamTrz/agentflows-playground
+  code:    https://github.com/adamTrz/agentflows-playground
+/private/tmp/flows-demo/my-app is a known project in /tmp/flows-demo/data
+```
+
+Run it again to change the values. It shows the current ones, and a blank answer keeps each. The editor's **Defaults** button edits the same file.
+
+```text
+my-app/.agentflows/
+  project.json      # ticket tracker (none, github or azure) and code link
+  flows/            # project flows (optional), <id>.flow.json
+  sims/             # simulator answers for project flows (optional), <flow>.sim.json
+```
+
+`tickets` is how flows such as `implement-chain` read a ticket given as a number, like `12` or `#12`. Nothing private goes in `.agentflows/`. Runs and your list of known projects stay in your data folder.
+
+## Project flows
+
+Save a new flow **To project** and it goes to `.agentflows/flows/`. Its card on the home page says `project`:
+
+![The home page with project my-app picked: the eight built-in flows, plus Fix and test marked project. The Runs table shows a Fix and test run on "runner · claude" that ended Fixed](assets/06-project-flows.png)
+
+Commit the file like any other code. A project flow can also have a `<flow>.sim.json` in `.agentflows/sims/`, so it can run in the simulator.
+
+## Which flow wins: layers
+
+Flows come from three layers:
+
+1. **built-in:** the examples that ship with the package
+2. **personal:** your own, in `<data folder>/flows`
+3. **project:** the repo's `.agentflows/flows`
+
+When two layers have a flow with the same id, the project wins over personal, and personal wins over built-in. The editor shows each flow's layer. Saving keeps a flow in its layer, a new flow saves to the project by default, and an edited built-in flow saves as your own copy.
+
+If a flow file doesn't load, its card shows the file's path, and it hides that id in the lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it.
+
+## Which repo the commands use
+
+Run `agentflows serve`, `check`, `sim`, `compile` or `install` anywhere inside the repo, and they use its project. A worktree uses its main checkout's `.agentflows/`. Elsewhere, pass `--project <folder>`. `serve` started outside a project opens on the project last picked in the editor, and the picker at the top of the page switches it.
+
+Next: [the Copilot app canvas](copilot-app.md).

@@ -1,0 +1,14 @@
+# Flows user guide
+
+Flows lets you draw a graph of steps for coding agents and run it. Agents, people, shell commands and conditions are the blocks; their exits are the wires. Runs show live on a canvas. They run on the built-in Flows runner with Claude Code, Copilot or Codex, or in the simulator, which spends no tokens.
+
+1. [Getting started](getting-started.md): install, `agentflows serve`, a first look
+2. [A tour of a flow](tour.md): blocks, exits and step settings, on `implement-chain`
+3. [Create a new flow](new-flow.md): add blocks, wire them, set prompts and models, save
+4. [Readiness and substitutions](readiness.md): `check`, `agents`, and what to run a missing model on
+5. [Run a flow](running.md): the Start dialog, the live canvas, Human steps, transcripts, cancel and resume
+6. [Use Flows in your repo](your-repo.md): `agentflows init`, project flows, which layer wins
+7. [The Copilot app canvas](copilot-app.md): the canvas next to the Copilot chat
+8. [Reference](reference.md): CLI commands, the data folder, `agents.json`, `substitutions.json`, block types
+
+The images come from `npm run docs:capture`; see [assets/README.md](assets/README.md).

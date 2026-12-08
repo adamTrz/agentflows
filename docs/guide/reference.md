@@ -1,0 +1,134 @@
+# Reference
+
+## CLI commands
+
+`agentflows --help` lists every command with the details.
+
+```
+agentflows init [--yes] [--tickets <kind>[=<url>]] [--code <url>]
+agentflows agents [--agents id,...]
+agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
+agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
+agentflows sim <flow> [--input k=v ...]
+agentflows answer <run> <step> <choice> [reason]
+agentflows run <run>
+agentflows serve [--port 4747]
+agentflows wait <run> [--port 4747]
+agentflows compile <flow> [--out file] [--force]
+agentflows install <flow> [--force] [--port 4747]
+```
+
+| Command | Does |
+|---|---|
+| `init` | Sets the repo up as a project: writes `.agentflows/project.json` and adds it to the known projects ([Use Flows in your repo](your-repo.md)) |
+| `agents` | Detects the agents: the command is found, a session opens (no prompt is sent), and their models and modes are listed |
+| `check` | Validation and readiness for one or all flows, with their layer. `--runner` also checks each step against its agent here |
+| `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it |
+| `sim` | Runs a flow in the simulator |
+| `answer` | Answers a waiting Human step |
+| `run` | Runs or resumes one run (the server starts it too) |
+| `serve` | The editor and run canvas on `http://127.0.0.1:<port>` |
+| `wait` | Blocks until a run ends, pauses or needs you, then prints its summary |
+| `compile`, `install` | T3 only: see [T3 Code](#t3-code-optional) |
+
+Global flags:
+
+- `--root <folder>`: the data folder. `install` and `wait` talk to the running server and use its folder instead.
+- `--project <folder>`: the repo to use. Without it, commands use the repo you run them in, when it has a committed `.agentflows/`.
+- `--agents id,...`: use only these agents. `--agent id [--model m]`: run every step on one agent.
+
+## The data folder
+
+Everything Flows writes goes to one folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`.
+
+```text
+~/.agentflows/
+  config.json          # picked project, known projects, projectDirs, runtimeMode
+  flows/               # your personal flows, <id>.flow.json
+  runs/                # one folder per run
+  agents.json          # agent overrides (optional)
+  substitutions.json   # model substitutions (optional)
+```
+
+`config.json` fields you may set by hand:
+
+- `projectDirs`: folders whose git repos the project picker lists. The default is `["~/Documents/GitHub"]`.
+- `runtimeMode`: the mode of agent steps that set none (`approval-required` by default).
+
+Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
+
+A run folder, `runs/<id>/`, holds `start.json` (what it started with), `workflow.ts` (the flow as compiled when it started; resuming uses this, never the current file), `run.json` (the run and its steps), `log.jsonl` (one event per line), `steps/<step>.jsonl` (transcripts), `answers/` and `runner.log`.
+
+## `agents.json`
+
+It adds agents or overrides fields of the defaults, per id. A field it sets replaces the default's:
+
+| Id | Default command | Aliases (the `instanceId` flows use) |
+|---|---|---|
+| `claude` | `claude-agent-acp` | `claudeAgent` |
+| `copilot` | `copilot --acp` | `acpRegistry_github_copilot` |
+| `codex` | `codex-acp` | |
+
+```json
+{
+  "claude": { "command": ["/opt/tools/claude-agent-acp"] },
+  "myagent": { "command": ["my-acp-agent", "--stdio"], "aliases": ["myInstance"], "modelArg": "--model" }
+}
+```
+
+| Field | Is |
+|---|---|
+| `command` | The command and its arguments, as a list of strings |
+| `aliases` | Other ids that flows' models may name |
+| `modelArg` | For an agent that doesn't list models over ACP: the flag that sets the model |
+| `env` | Extra environment variables, names to strings |
+| `modes` | Runtime modes to the agent's own session option, such as `{ "approval-required": { "option": "mode", "value": "default" } }` |
+| `skills` | Skill folders the agent reads |
+| `cancelGrace` | Milliseconds to wait after a cancel before stopping the agent |
+
+## `substitutions.json`
+
+It maps a model a flow names to what runs it here:
+
+```json
+{ "claudeAgent/claude-fable-5-2": "claude/opus", "acpRegistry_github_copilot/gpt-6.1-terra": "claude" }
+```
+
+The key is the flow's `<instanceId>/<model>`. The value is `<agent>`, which uses that agent's default model, or `<agent>/<model>`. The map applies to every flow. The Start dialog writes it when you answer its question, and `check --runner` names the line to add. See [Readiness and substitutions](readiness.md#a-model-you-dont-have-substitutions).
+
+## Block types
+
+A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The full spec is in [SPEC.md](../../SPEC.md#3-flow-model-format-agentflowsv1).
+
+| Kind | Fields | Exits | Does |
+| --- | --- | --- | --- |
+| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?` | its `exits` | Runs one agent turn, which must finish with `{exit, message}` |
+| `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | Asks a person; the run waits |
+| `command` | `command`, `cwd?`, `timeout?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
+| `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | Picks an exit by visit count or by a regex on the message |
+| `join` | none | `output` | Waits for every source, then passes their messages on together |
+| `subflow` | `flow` (another flow's id) | the child flow's end node ids | Runs another flow as a child run |
+| `end` | `description?` | none | Ends the run with `{ending, message}` |
+
+Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. An agent timeout defaults to 45 minutes and a command timeout to 30.
+
+### Templates
+
+In `prompt`, `title`, `command`, `cwd` and `project`:
+
+| Template | Is |
+|---|---|
+| `{{input.<id>}}` | A run input |
+| `{{message}}` | The incoming message |
+| `{{nodes.<id>.message}}`, `{{nodes.<id>.exit}}` | That step's latest output and exit |
+| `{{<any of these>\|sh}}` | The value as one single-quoted shell word, for a command that must not run what it's given |
+
+## T3 Code (optional)
+
+Flows doesn't need T3 Code. To run flows in T3 instead:
+
+1. Turn on Workflows in T3 (Settings, Labs, Workflows).
+2. Point `T3CODE_WORKFLOWS` at that T3's workflows folder.
+3. Set `AGENTFLOWS_T3_CLI` to the `t3` command, in the server's environment.
+
+Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. With T3 set up, the editor shows **Install in T3**, and the Start dialog offers **Run in T3**. To open the editor inside T3, ask an agent in a thread to run `preview_open` with `{ target: { kind: "environment-port", port: 4747 } }`.
