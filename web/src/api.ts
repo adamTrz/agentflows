@@ -35,7 +35,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   const change = method !== "GET";
   const res = await fetch(url, { method, headers: change ? { "content-type": "application/json" } : {}, body: change ? JSON.stringify(body ?? {}) : undefined });
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined, question: data.question as Question | undefined });
+  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined, question: data.question as Question | undefined, file: data.file as string | undefined });
   return data as T;
 }
 

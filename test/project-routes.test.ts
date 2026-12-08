@@ -185,8 +185,8 @@ test("a new flow refuses any id a flow file already has, and leaves that file al
   const { call, home } = await serve(t, { projectFlag: root });
   const before = packageFlows();
 
-  const builtIn = await call<{ error: string }>("PUT", "/api/flows/pr-review?to=personal&new=1", emptyFlow("pr-review"));
-  assert.deepEqual([builtIn.status, builtIn.data.error], [409, `A built-in flow already uses the id "pr-review" (${join(packageDir, "flows", "pr-review.flow.json")}). Pick another id for the new flow.`]);
+  const builtIn = await call<{ error: string; file: string }>("PUT", "/api/flows/pr-review?to=personal&new=1", emptyFlow("pr-review"));
+  assert.deepEqual([builtIn.status, builtIn.data.error, builtIn.data.file], [409, `A built-in flow already uses the id "pr-review". Pick another id for the new flow.`, join(packageDir, "flows", "pr-review.flow.json")]);
   assert.ok(!existsSync(join(home.flowsDir, "pr-review.flow.json")));
   assert.deepEqual(packageFlows(), before);
 
@@ -194,14 +194,14 @@ test("a new flow refuses any id a flow file already has, and leaves that file al
   const personal = join(home.flowsDir, "mine.flow.json");
   const kept = readFileSync(personal, "utf8");
   for (const to of ["personal", "project"]) {
-    const again = await call<{ error: string }>("PUT", `/api/flows/mine?to=${to}&new=1`, emptyFlow("mine"));
-    assert.deepEqual([again.status, again.data.error], [409, `A personal flow already uses the id "mine" (${personal}). Pick another id for the new flow.`]);
+    const again = await call<{ error: string; file: string }>("PUT", `/api/flows/mine?to=${to}&new=1`, emptyFlow("mine"));
+    assert.deepEqual([again.status, again.data.error, again.data.file], [409, `A personal flow already uses the id "mine". Pick another id for the new flow.`, personal]);
   }
   assert.equal(readFileSync(personal, "utf8"), kept);
 
   assert.equal((await call("PUT", "/api/flows/shared?to=project&new=1", emptyFlow("shared"))).status, 200);
-  const shadow = await call<{ error: string }>("PUT", "/api/flows/shared?to=personal&new=1", emptyFlow("shared"));
-  assert.deepEqual([shadow.status, shadow.data.error], [409, `A project flow already uses the id "shared" (${join(root, ".agentflows", "flows", "shared.flow.json")}). Pick another id for the new flow.`]);
+  const shadow = await call<{ error: string; file: string }>("PUT", "/api/flows/shared?to=personal&new=1", emptyFlow("shared"));
+  assert.deepEqual([shadow.status, shadow.data.error, shadow.data.file], [409, `A project flow already uses the id "shared". Pick another id for the new flow.`, join(root, ".agentflows", "flows", "shared.flow.json")]);
   assert.ok(!existsSync(join(home.flowsDir, "shared.flow.json")));
 
   writeFileSync(join(home.flowsDir, "broken.flow.json"), "{ not json");

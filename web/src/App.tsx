@@ -354,9 +354,9 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<{ error: string; file?: string } | null>(null);
   const newCleanId = cleanFlowId(newId);
-  const newHint = createHint(newCleanId, lib);
+  const newHint = createHint(newId, lib);
   const [hideSims, setHideSims] = useState(() => {
     try {
       return localStorage.getItem("hideSims") === "1";
@@ -395,7 +395,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               if (createHint(id, lib)) return;
               setCreateError(null);
               const made = await createFlow(id, target, api.save);
-              if (!made.ok) return setCreateError(made.error);
+              if (!made.ok) return setCreateError(made);
               onCreated(made.flow, made.source);
               go(`#/flow/${id}`);
             }}
@@ -407,14 +407,23 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               </span>
             )}
             <TargetPicker target={target} onChange={setNewTarget} project={project} label="Save the new flow" />
-            <button type="submit" disabled={!!newHint} title={newHint ?? undefined}>
+            <button type="submit" disabled={!!newHint} aria-describedby={newHint ? "new-flow-hint" : undefined}>
               + New flow
             </button>
-            {newHint && newCleanId && <span className="small warning">{newHint}</span>}
-            {!newCleanId && newId.trim() && <span className="small warning">Use letters or digits in the id.</span>}
+            {newHint && (
+              <span id="new-flow-hint" className={`small ${newId.trim() ? "warning" : "muted"}`}>
+                {newHint}
+              </span>
+            )}
             {createError && (
               <span className="small error" role="alert">
-                {createError}
+                {createError.error}
+                {createError.file && (
+                  <>
+                    {" "}
+                    <code>{createError.file}</code>
+                  </>
+                )}
               </span>
             )}
           </form>

@@ -11,8 +11,11 @@ test("the typed name becomes the id the flow gets, with no dash at either end (#
   assert.equal(cleanFlowId("!!!"), "");
 });
 
-test("the create button says why it is off: no id yet, or an id a flow file already has (#206, #207)", () => {
+test("the create button says why it is off: no id yet, no letters or digits, or an id a flow file already has (#206, #207)", () => {
   assert.equal(createHint("", lib), "Type an id");
+  assert.equal(createHint("  ", lib), "Type an id");
+  assert.equal(createHint("!!!", lib), "Use letters or digits in the id.");
+  assert.equal(createHint("PR Review", lib), 'A built-in flow already uses "pr-review". Pick another id.');
   assert.equal(createHint("pr-review", lib), 'A built-in flow already uses "pr-review". Pick another id.');
   assert.equal(takenNote("mine", lib), 'A personal flow already uses "mine". Pick another id.');
   assert.equal(takenNote("broken", lib), 'A project flow already uses "broken". Pick another id.');
@@ -24,11 +27,11 @@ test("an id that only an object's built-in keys have is free (#206)", () => {
   for (const id of ["constructor", "tostring", "hasownproperty", "__proto__"]) assert.equal(takenNote(id, parsed), null, id);
 });
 
-test("a refused create comes back as the server's message, not a throw (#205)", async () => {
+test("a refused create comes back as the server's message and the file it names, not a throw (#205)", async () => {
   const refused = await createFlow("pr-review", "project", async () => {
-    throw new Error('A built-in flow already uses the id "pr-review" (/pkg/flows/pr-review.flow.json). Pick another id for the new flow.');
+    throw Object.assign(new Error('A built-in flow already uses the id "pr-review". Pick another id for the new flow.'), { file: "/pkg/flows/pr-review.flow.json" });
   });
-  assert.deepEqual(refused, { ok: false, error: 'A built-in flow already uses the id "pr-review" (/pkg/flows/pr-review.flow.json). Pick another id for the new flow.' });
+  assert.deepEqual(refused, { ok: false, error: 'A built-in flow already uses the id "pr-review". Pick another id for the new flow.', file: "/pkg/flows/pr-review.flow.json" });
   const offline = await createFlow("x", "personal", async () => {
     throw new TypeError("Failed to fetch");
   });

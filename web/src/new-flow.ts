@@ -22,9 +22,10 @@ export function takenNote(id: string, lib: Ids): string | null {
   return source ? `A ${source} flow already uses "${id}". Pick another id.` : null;
 }
 
-/** What the create button says when it is off, or null when it is on. */
-export function createHint(id: string, lib: Ids): string | null {
-  if (!id) return "Type an id";
+/** Why the create button is off, shown next to it, or null when it is on: the typed name gives no id, or the id is taken (#207). */
+export function createHint(typed: string, lib: Ids): string | null {
+  const id = cleanFlowId(typed);
+  if (!id) return typed.trim() ? "Use letters or digits in the id." : "Type an id";
   return takenNote(id, lib);
 }
 
@@ -33,12 +34,13 @@ export const emptyFlow = (id: string): Flow => ({ format: "agentflows/v1", id, n
 
 type Save = (flow: Flow, to: SaveTarget, opts: { create: true }) => Promise<{ flow: Flow; source: FlowSource }>;
 
-/** Saves a new empty flow; a refusal or a network error comes back as the message to show, never as a throw (#205). */
-export async function createFlow(id: string, target: SaveTarget, save: Save): Promise<{ ok: true; flow: Flow; source: FlowSource } | { ok: false; error: string }> {
+/** Saves a new empty flow; a refusal or a network error comes back as the message to show, with the file that has the id when the server names one, never as a throw (#205). */
+export async function createFlow(id: string, target: SaveTarget, save: Save): Promise<{ ok: true; flow: Flow; source: FlowSource } | { ok: false; error: string; file?: string }> {
   try {
     const saved = await save(emptyFlow(id), target, { create: true });
     return { ok: true, ...saved };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    const { message, file } = e as Error & { file?: string };
+    return file ? { ok: false, error: message, file } : { ok: false, error: message };
   }
 }

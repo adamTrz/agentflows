@@ -50,15 +50,15 @@ export class Library extends Map<string, Flow> {
   sourceOf = (id: string) => this.origins.get(id)?.source;
   fileOf = (id: string) => this.origins.get(id)?.file;
   /** The built-in or personal file that holds an id, loaded or broken, so a project file may not take it (#129). */
-  ownerOf = (id: string) => {
-    const owner = this.origins.get(id) ?? this.invalid.findLast((i) => i.id === id && i.source !== "project");
-    return owner && owner.source !== "project" ? { source: owner.source, file: owner.file } : undefined;
-  };
+  ownerOf = (id: string) => this.#fileWith(id, (s) => s !== "project");
   /** Any flow file that holds an id, from any layer, loaded or broken: a new flow may not take it (#206). */
-  holderOf = (id: string) => {
-    const holder = this.origins.get(id) ?? this.invalid.findLast((i) => i.id === id);
-    return holder ? { source: holder.source, file: holder.file } : undefined;
-  };
+  holderOf = (id: string) => this.#fileWith(id, () => true);
+  /** The loaded file with an id, else the last broken one, from the layers `counts` lets in. The filter applies inside the
+   * search of broken files too: a refused project file comes after the file it shadows, and must not hide it. */
+  #fileWith(id: string, counts: (source: FlowSource) => boolean) {
+    const hit = this.origins.get(id) ?? this.invalid.findLast((i) => i.id === id && counts(i.source));
+    return hit && counts(hit.source) ? { source: hit.source, file: hit.file } : undefined;
+  }
 }
 
 /** Why a project file is refused: its id is a built-in or personal flow's, which a repo may not replace (#129). */

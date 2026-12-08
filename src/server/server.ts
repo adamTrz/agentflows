@@ -590,7 +590,7 @@ export function startServer(opts: ServerOptions) {
         // file, or hide a built-in or project flow behind an empty one (#206).
         const existing = query.get("new") === "1" ? library().holderOf(body.id) : undefined;
         if (existing)
-          throw Object.assign(new Error(`A ${existing.source} flow already uses the id "${body.id}" (${existing.file}). Pick another id for the new flow.`), { status: 409 });
+          throw Object.assign(new Error(`A ${existing.source} flow already uses the id "${body.id}". Pick another id for the new flow.`), { status: 409, file: existing.file });
         const taken = to === "project" ? library().ownerOf(body.id) : undefined;
         if (taken)
           throw Object.assign(new Error(`A ${taken.source} flow already uses the id "${body.id}" (${taken.file}), and a project flow cannot take it. Save it to the project under a new id, or to your flows.`), { status: 409 });
@@ -912,7 +912,7 @@ export function startServer(opts: ServerOptions) {
       res.end(readFileSync(file));
     } catch (e: any) {
       const status = e instanceof FlowIssues ? 409 : (e.status ?? 500);
-      send(status, { error: e.message, issues: e.issues, question: e.question });
+      send(status, { error: e.message, issues: e.issues, question: e.question, file: e.file });
     }
   });
 
