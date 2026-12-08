@@ -101,14 +101,21 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
 });
 
 // #160: a step that names a skill still works when its agent lacks the skill, so it carries the skill's steps inline.
-test("every shipped step that names a skill also says what to do without it", () => {
+// What this guarantees: checkSkills reports skill_missing for exactly the pinned shipped steps, and each of them carries a
+// fallback. It is not exhaustive: a prompt that names a skill without skill-ish wording (checkSkills's matcher wants
+// "X skill", "skill X", "skills/X" or "/X") gets no note, so it is not checked here.
+test("every shipped step that checkSkills says names a skill also says what to do without it", () => {
   const library = loadLibrary(join(root, "flows"));
-  // "Names a skill" is checkSkills's own answer, never a copy of its matcher or its note format: every word in a shipped
-  // prompt is a skill some other agent has and `lacks` does not, and each agent step is checked alone as a one-step flow,
-  // so a step that gets any skill_missing note names a word as a skill, and the step is in hand without reading the note.
+  // checkSkills walks subflows too; each agent step here is checked alone as a one-step flow, and a step reached through a
+  // subflow is still asked, because every subflow names a flow in this library and the loop below visits each of its nodes.
+  for (const flow of library.values())
+    for (const n of flow.nodes) if (n.kind === "subflow") assert.ok(library.has(n.flow), `${flow.id}/${n.id} runs ${n.flow}, a shipped flow`);
+  // Every word in a shipped prompt is a skill that agent `holds-every-word` has and agent `lacks` does not. The config holds
+  // only `lacks`, and `pick.agent` picks it, so no flow's own model is resolved and no other agent id can be read instead.
+  // The folder label is only note text; "test-skill-folder" is not an agent id.
   const words = new Set([...library.values()].flatMap((f) => f.nodes.flatMap((n) => (n.kind === "agent" ? (n.prompt.match(/[\w{}.-]+/g) ?? []) : []))));
-  const skills = { other: new Map([...words].map((w) => [w, "skills"])), lacks: new Map<string, string>() };
-  const config = { lacks: { command: ["lacks"], skills: ["skills"] } };
+  const skills = { "holds-every-word": new Map([...words].map((w) => [w, "test-skill-folder"])), lacks: new Map<string, string>() };
+  const config = { lacks: { command: ["lacks"] } };
   const naming: string[] = [];
   for (const flow of library.values())
     for (const n of flow.nodes) {
