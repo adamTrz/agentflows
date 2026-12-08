@@ -2,7 +2,7 @@ import { Marked } from "marked";
 import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
-import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api } from "./api.ts";
@@ -14,6 +14,8 @@ import { idHint, kindHint, runThreadWord, threadWord, timeoutHint } from "./host
 import { KIND_LABEL } from "./nodes.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
+import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
 
 // Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
 // isn't kept, so the next inspector asks again.
@@ -40,6 +42,8 @@ type Props = {
   onRenameNode: (from: string, to: string) => void;
   /** T3's CLI is set; without it the hints don't name T3 (#76). */
   t3Cli: boolean;
+  /** The runtime mode a step that sets none runs in, for the inspector's hint. */
+  settings: ModeSettings;
 };
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
@@ -85,7 +89,7 @@ function ExitsEditor({ exits, onChange, noun, withReason }: { exits: Exit[]; onC
   );
 }
 
-export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli }: Props) {
+export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli, settings }: Props) {
   const update = (patch: Partial<FlowNode>) =>
     onChange({ ...flow, nodes: flow.nodes.map((n) => (n.id === selected!.id ? ({ ...n, ...patch } as FlowNode) : n)) });
   // undefined while the agents are being detected. Only the latest request's answer is kept.
@@ -191,6 +195,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
               <option value="plan">Plan mode</option>
             </select>
           </Field>
+          <StepOptions node={n} flow={flow} settings={settings} update={update} />
           <Field label={`Continue ${threadWord(t3Cli)} of`} hint={`Reuse an agent node's ${threadWord(t3Cli)} (itself: keep context on loops)`}>
             <select value={n.continueThreadOf ?? ""} onChange={(e) => update({ continueThreadOf: e.target.value || undefined })}>
               <option value="">New {threadWord(t3Cli)}</option>
@@ -282,6 +287,52 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       )}
       <IssueList issues={issues.filter((i) => i.path.startsWith(`nodes[${flow.nodes.indexOf(n)}]`))} />
     </div>
+  );
+}
+
+/** An agent step's runtime mode and workspace. A step that continues another one's thread keeps that one's, so an unset
+ * field is shown as kept; a set one stays editable, so the conflict it raises can be cleared. */
+function StepOptions({ node: n, flow, settings, update }: { node: AgentNode; flow: Flow; settings: Props["settings"]; update: (patch: Partial<AgentNode>) => void }) {
+  const keptFrom = continuedFrom(n, flow);
+  const kept = keptFrom && `Kept from ${keptFrom}`;
+  const keptHint = kept && `${kept}, whose thread this step continues`;
+  const ws = n.workspace;
+  return (
+    <>
+      <Field label="Runtime mode" hint={keptHint || RUNTIME_MODE_HINT}>
+        <select value={n.runtimeMode ?? ""} disabled={!!kept && !n.runtimeMode} onChange={(e) => update(runtimeModePatch(e.target.value))}>
+          <option value="">{kept || runtimeModeDefault(settings)}</option>
+          {RUNTIME_MODES.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Workspace" hint={keptHint || (ws?.type === "worktree" ? "A new git worktree of the project from this base, made when the step starts" : undefined)}>
+        <select value={ws?.type ?? ""} disabled={!!kept && !ws} onChange={(e) => update(workspacePatch(e.target.value, ws))}>
+          <option value="">{kept || workspaceDefault(flow)}</option>
+          <option value="root">The project folder</option>
+          <option value="worktree">A new worktree</option>
+        </select>
+        {ws?.type === "worktree" && (
+          <>
+            <input
+              className="mono"
+              value={ws.baseRef}
+              placeholder={DEFAULT_BASE_REF}
+              aria-label="Worktree base"
+              onChange={(e) => update(worktreePatch(ws, { baseRef: e.target.value }))}
+              onBlur={() => committedBaseRef(ws.baseRef) !== ws.baseRef && update(worktreePatch(ws, { baseRef: committedBaseRef(ws.baseRef) }))}
+            />
+            <label className="check">
+              <input type="checkbox" checked={!!ws.startFromOrigin} onChange={(e) => update(worktreePatch(ws, { startFromOrigin: e.target.checked }))} />
+              start from origin (fetch the branch first)
+            </label>
+          </>
+        )}
+      </Field>
+    </>
   );
 }
 

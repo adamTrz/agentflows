@@ -24,6 +24,7 @@ import { firstPicks, substitutionsBody, type Picks, type Question } from "./subs
 import { autoLayout } from "./layout.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 
@@ -835,7 +836,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
-        <EditInspector t3Cli={t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+        <EditInspector t3Cli={t3Cli} settings={settings} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
       {runDialog && <RunDialog flow={flow} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
@@ -970,7 +971,7 @@ function StepModes({ flow, library, settings }: { flow: Flow; library: Map<strin
           </li>
         ))}
       </ul>
-      <span className="field-hint">approval-required asks you on the step's node before the agent acts; the other modes approve every request.</span>
+      <span className="field-hint">{RUNTIME_MODE_HINT}</span>
     </div>
   );
 }
