@@ -244,8 +244,9 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       writeFileSync(results, "");
       const [command, ...args] = agent.command;
       if (agent.model && agent.modelArg) args.push(agent.modelArg, agent.model);
+      const env = agentEnv(agent.env);
       // Its own process group, so closing the session also ends the MCP server and any tool the agent started.
-      const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"], env: agentEnv(agent.env) });
+      const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"], env });
       if (child.pid) o.group?.started(child.pid, dir);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-STDERR_KEEP)));
@@ -334,7 +335,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         o.onUpdate({ kind: "agent", info: init.agentInfo ?? null });
         // Before the session, so a signed-out agent says so instead of failing to open one (#117).
         // codex-acp signs in at session open when DEFAULT_AUTH_REQUEST is set, so it reports unauthenticated until then.
-        if (init.agentCapabilities?.auth?.status && !{ ...process.env, ...agent.env }.DEFAULT_AUTH_REQUEST) {
+        // Read from the env the agent got: one set only in the server's shell never reaches it (#244).
+        if (init.agentCapabilities?.auth?.status && !env.DEFAULT_AUTH_REQUEST) {
           if ((await authState(rpc, auth, signal)) === "unauthenticated") throw new Error(notSignedIn(agent, init.authMethods));
         }
         const mcpServers = [];
