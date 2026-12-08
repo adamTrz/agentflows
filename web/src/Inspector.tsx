@@ -12,6 +12,7 @@ import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { idHint, kindHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
+import { TemplateField } from "./TemplateField.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
@@ -163,8 +164,8 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       </Field>
       {n.kind === "agent" && (
         <>
-          <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in">
-            <textarea rows={9} value={n.prompt} onChange={(e) => update({ prompt: e.target.value })} />
+          <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in; type {{ for a list">
+            <TemplateField multiline rows={9} flow={flow} nodeId={n.id} value={n.prompt} onChange={(prompt) => update({ prompt })} />
           </Field>
           <Field label="Model" hint={[detectionHint, picker.hint].filter(Boolean).join(" ") || undefined}>
             <select
@@ -216,7 +217,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "human" && (
         <>
           <Field label="Question">
-            <input value={n.title} onChange={(e) => update({ title: e.target.value })} />
+            <TemplateField flow={flow} nodeId={n.id} value={n.title} onChange={(title) => update({ title })} />
           </Field>
           <Field label="Choices">
             <ExitsEditor noun="choice" withReason exits={n.choices} onChange={(choices) => update({ choices })} />
@@ -229,10 +230,10 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "command" && (
         <>
           <Field label="Command" hint="Runs in the project folder; exit code 0 = pass">
-            <input className="mono" value={n.command} onChange={(e) => update({ command: e.target.value })} />
+            <TemplateField shell className="mono" flow={flow} nodeId={n.id} value={n.command} onChange={(command) => update({ command })} />
           </Field>
           <Field label="Working folder">
-            <input className="mono" value={n.cwd ?? ""} placeholder="flow project" onChange={(e) => update({ cwd: e.target.value || undefined })} />
+            <TemplateField shell className="mono" flow={flow} nodeId={n.id} value={n.cwd ?? ""} placeholder="flow project" onChange={(cwd) => update({ cwd: cwd || undefined })} />
           </Field>
           <Field label="Timeout" hint={timeoutHint(t3Cli)}>
             <input value={n.timeout ?? ""} placeholder="30 minutes" onChange={(e) => update({ timeout: e.target.value || undefined })} />

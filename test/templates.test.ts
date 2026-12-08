@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Flow, FlowNode } from "../src/model/flow.ts";
+import { insert, matching, openPlaceholder, suggestionsFor, upstreamOf } from "../web/src/templates.ts";
+
+const cmd = (id: string): FlowNode => ({ id, kind: "command", name: `Step ${id}`, command: "true", position: { x: 0, y: 0 } });
+// plan -> review(human) -> build -> check, check fails back to build; side runs in parallel to review and never reaches build.
+const flow = (): Flow => ({
+  format: "agentflows/v1",
+  id: "f",
+  name: "F",
+  version: 1,
+  inputs: [{ id: "topic", description: "What to work on" }, { id: "repo" }, { id: "bad.id" }],
+  start: ["plan"],
+  nodes: [
+    cmd("plan"),
+    { id: "review", kind: "human", name: "Review", title: "OK?", choices: [{ id: "yes", name: "Yes" }, { id: "no", name: "No" }], position: { x: 0, y: 0 } },
+    cmd("build"),
+    cmd("check"),
+    cmd("side"),
+    { id: "done", kind: "end", name: "Done", position: { x: 0, y: 0 } },
+  ],
+  edges: [
+    { from: "plan", exit: "pass", to: "review" },
+    { from: "plan", exit: "pass", to: "side" },
+    { from: "review", exit: "yes", to: "build" },
+    { from: "build", exit: "pass", to: "check" },
+    { from: "check", exit: "fail", to: "build" },
+    { from: "check", exit: "pass", to: "done" },
+  ],
+});
+
+test("upstreamOf lists the steps before a node, nearest first, and a loop through it counts", () => {
+  assert.deepEqual(upstreamOf(flow(), "plan"), []);
+  assert.deepEqual(upstreamOf(flow(), "review"), ["plan"]);
+  assert.deepEqual(upstreamOf(flow(), "build"), ["review", "check", "plan", "build"]);
+  assert.deepEqual(upstreamOf(flow(), "side"), ["plan"]);
+});
+
+test("suggestionsFor offers the message, the inputs and only upstream steps' fields", () => {
+  const paths = suggestionsFor(flow(), "review").map((s) => s.path);
+  assert.deepEqual(paths, ["message", "input.topic", "input.repo", "nodes.plan.message", "nodes.plan.exit"]);
+  const forSide = suggestionsFor(flow(), "side").map((s) => s.path);
+  assert.ok(!forSide.some((p) => p.startsWith("nodes.review") || p.startsWith("nodes.build")), "a parallel branch is not upstream");
+});
+
+test("suggestionsFor skips ids the runtime cannot substitute and gives a human step its reason", () => {
+  const all = suggestionsFor(flow(), "build");
+  assert.ok(!all.some((s) => s.path.includes("bad")), "an input id with a dot is never substituted");
+  assert.ok(all.some((s) => s.path === "nodes.review.reason"));
+  assert.ok(!all.some((s) => s.path === "nodes.plan.reason"), "only a human step answers with a reason");
+  assert.equal(all.find((s) => s.path === "input.topic")?.detail, "What to work on");
+  assert.equal(all.find((s) => s.path === "nodes.review.exit")?.detail, "Review: the exit it took");
+});
+
+test("openPlaceholder finds an unclosed {{ before the caret", () => {
+  assert.deepEqual(openPlaceholder("Fix {{", 6), { from: 4, query: "" });
+  assert.deepEqual(openPlaceholder("Fix {{ nodes.pl", 15), { from: 4, query: "nodes.pl" });
+  assert.equal(openPlaceholder("Fix {{input.topic}} now", 23), null, "a closed placeholder is done");
+  assert.equal(openPlaceholder("Fix it", 6), null);
+  assert.equal(openPlaceholder("{{ two words", 12), null);
+});
+
+test("matching puts prefix matches first, then other matches on the path or detail", () => {
+  const all = suggestionsFor(flow(), "build");
+  assert.deepEqual(
+    matching(all, "nodes.re").map((s) => s.path),
+    ["nodes.review.message", "nodes.review.exit", "nodes.review.reason"],
+  );
+  assert.deepEqual(matching(all, "topic").map((s) => s.path), ["input.topic"]);
+  assert.equal(matching(all, "").length, all.length);
+  assert.deepEqual(matching(all, "work on").map((s) => s.path), ["input.topic"], "the detail matches too");
+});
+
+test("insert puts the full placeholder in and moves the caret after it", () => {
+  assert.deepEqual(insert("Fix {{nod and go", 4, 9, "nodes.plan.message"), { text: "Fix {{nodes.plan.message}} and go", caret: 26 });
+  assert.deepEqual(insert("echo {{", 5, 7, "input.topic", true), { text: "echo {{input.topic|sh}}", caret: 23 });
+});
+
+test("insert takes over a }} already after the caret", () => {
+  assert.deepEqual(insert("Fix {{}} now", 4, 6, "message"), { text: "Fix {{message}} now", caret: 15 });
+  assert.deepEqual(insert("Fix {{inp}} now", 4, 9, "input.topic"), { text: "Fix {{input.topic}} now", caret: 19 });
+});
