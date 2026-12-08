@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
 import { autoLayout } from "../web/src/layout.ts";
-import { canvasCentre, EXIT_DOT_OVERHANG, freeSpot, NEW_BLOCK, START_NODE, type Rect } from "../web/src/placement.ts";
+import { blockHeight, canvasCentre, EXIT_DOT_OVERHANG, freeSpot, NEW_BLOCK, START_NODE, type Rect } from "../web/src/placement.ts";
 
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const block = (p: { x: number; y: number }): Rect => ({ ...p, ...NEW_BLOCK });
@@ -63,4 +63,25 @@ test("Auto-arrange sizes the Flow input as it renders and leaves its exit dot cl
   // The full between-layer spacing (90) sits between the dot and the next node, as it does between other layers.
   const dotEnd = start.x + START_NODE.width + EXIT_DOT_OVERHANG;
   assert.ok(next.x - dotEnd >= 90, `dot ends at ${dotEnd}, next node starts at ${next.x}`);
+});
+
+test("Auto-arrange keeps the node spacing between stacked Human and Command nodes as they render", async () => {
+  const flow = {
+    id: "t",
+    name: "t",
+    version: 1,
+    inputs: [],
+    start: ["h", "c"],
+    nodes: [
+      { id: "h", kind: "human", name: "Approve?", title: "Approve?", choices: [{ id: "approve", name: "Approve" }, { id: "changes", name: "Request changes" }] },
+      { id: "c", kind: "command", name: "Test", command: "npm test" },
+    ],
+    edges: [],
+  } as unknown as Flow;
+  const laid = await autoLayout(flow, new Map());
+  const [upper, lower] = laid.nodes.map((n) => n.position!).sort((a, b) => a.y - b.y);
+  assert.equal(upper.x, lower.x, "both sit in the same layer");
+  // 129px is what the editor renders for both (two exits each); ELK's node spacing is 48.
+  assert.equal(blockHeight({ exits: 2 }), 129);
+  assert.ok(lower.y - (upper.y + 129) >= 48, `gap is ${lower.y - (upper.y + 129)}px`);
 });
