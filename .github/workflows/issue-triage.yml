@@ -25,8 +25,7 @@
 #
 # Claude Code runs as the CLI, not through claude-code-action: the action refuses an actor without write access
 # unless allowed_non_write_users is set, and setting that puts /usr/bin first on PATH, which defeats the shims.
-# .github/issue-triage/package-lock.json pins the CLI; its version matches the agent SDK of the action that
-# agent-review.yml pins.
+# .github/issue-triage/package-lock.json pins the CLI.
 #
 # test/issue-triage.test.ts runs the env blocks below (GATE_JQ, ISSUE_JQ, FINISH_JQ, the shims) and checks the
 # rest of this file statically.
@@ -46,7 +45,9 @@ concurrency:
 env:
   REPO: ${{ github.repository }}
   ISSUE: ${{ github.event.issue.number }}
-  MAX_TURNS: "40"
+  # The prompt asks for about 15 turns. The cap sits well above that so a slow triage isn't cut off with
+  # nothing to show; the Triage step's 15 minutes is the real limit, as in agent-review.yml.
+  MAX_TURNS: "100"
   PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
   APEX_URL: https://api.callstack.ai
   APEX_MODEL: callstack/Apex
@@ -355,8 +356,9 @@ jobs:
           "$dir/node_modules/.bin/claude" --version
 
       - name: Start the model proxy and the shims
-        # The key reaches the root proxy on stdin, so it is in no process's environment or command line that the
-        # runner user can read. This step's own shell, which has KEY, exits before the agent starts.
+        # The key reaches the root proxy on stdin (printf is a shell builtin), so it is in no process's command
+        # line and not in the proxy's environment. This step's own shell has KEY in its environment, and it exits
+        # before the agent starts.
         env:
           KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -365,6 +367,7 @@ jobs:
             apex)
               upstream=$APEX_URL
               {
+                echo "ANTHROPIC_MODEL=$APEX_MODEL"
                 # Background calls would otherwise ask the gateway for Claude model ids.
                 for tier in OPUS SONNET HAIKU; do echo "ANTHROPIC_DEFAULT_${tier}_MODEL=$APEX_MODEL"; done
                 echo "CLAUDE_CODE_SUBAGENT_MODEL=$APEX_MODEL"
