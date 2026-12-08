@@ -10,20 +10,20 @@ Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condi
 A simulated `implement-chain` run on the canvas, wrapped into two rows at the dashed line. Each box is a step: an agent, a command, a condition or a human question. Each line is one of the step's exits, and the exits the run took are green, so the review's findings sent it back to Build once.
 
 - Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
-- Flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents).
+- Flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), `ci-gate` (wait for a PR's CI, then end pass, fail or timeout; a subflow to drop in), plus `live-smoke` (no agents).
 
 ## Quick start
 
 Needs Node 26. The package is `agentflows-studio`; its command is `agentflows`.
 
 ```sh
-npx agentflows-studio serve          # editor and run canvas on http://127.0.0.1:4747
+npx agentflows-studio serve          # editor and run canvas: open the link it prints (http://127.0.0.1:4747/#token=…)
 npm i -g agentflows-studio           # or install it, then run `agentflows <command>`
 ```
 
 The examples below use `agentflows`; without a global install, run `npx agentflows-studio <command>` instead.
 
-Try a flow in the simulator first, from a git checkout with at least one commit (the example reviews its uncommitted changes). Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
+Try a flow in the simulator first, from a git checkout with at least one commit (the example reviews its uncommitted changes). Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims` for a project flow, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
 
 ```sh
 agentflows sim two-axis-review --input project=$PWD
@@ -80,7 +80,7 @@ my-app/.agentflows/
 
 Run `agentflows serve`, `check`, `compile`, `install` or `sim` anywhere inside the repo (a worktree uses its main checkout's `.agentflows/`), or pass `--project <folder>`. `serve` otherwise opens on the project last picked in the editor. Nothing private goes in `.agentflows/`; runs and the list of known projects stay in the data folder.
 
-Flows come from three layers: the built-in examples, your personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id the project wins over personal, personal over built-in. The editor shows each flow's source; saving keeps a flow in its layer, saves a new flow to the project, and saves an edited built-in as your own copy. A flow file that does not load is listed with its path and hides its id in lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it. A file that does not parse is known by its file name.
+Flows come from three layers: the built-in examples, your personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id personal wins over built-in. A project flow can't take a built-in or personal id, so a cloned repo can't swap a flow you know for its own: `check`, the library and `sim` list such a file (and a project sim script for a flow the project doesn't own) with both paths, and the flow you know stays. The editor shows each flow's source; saving keeps a flow in its layer, saves a new flow to the project, and saves an edited built-in as your own copy. A flow file that does not load is listed with its path and hides its id in lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it. A file that does not parse is known by its file name.
 
 ## Run flows in T3 (optional)
 
@@ -89,7 +89,7 @@ To run flows in T3 Code instead:
 2. Point `T3CODE_WORKFLOWS` at that T3's workflows folder.
 3. Set `AGENTFLOWS_T3_CLI` to the `t3` command.
 
-Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. To open the editor inside T3, ask an agent in a thread to run `preview_open` with `{ target: { kind: "environment-port", port: 4747 } }`.
+Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. To open the editor inside T3, ask an agent in a thread to open the link `serve` printed in T3's Browser panel: the page needs the API token at its end (`#token=…`), which changes on every start.
 
 ## CLI
 
@@ -99,12 +99,14 @@ agentflows agents [--agents id,...]
 agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
 agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
 agentflows sim <flow> [--input k=v ...]
+agentflows sim save <run> [--out file] [--force]
 agentflows answer <run> <step> <choice> [reason]
-agentflows serve [--port 4747]
+agentflows doctor [folder ...] [--agents id,...]
+agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
 ```
 
-`--root <folder>` sets the data folder; `install` and `wait` use the running server's. `--project <folder>` picks the repo. `agentflows --help` lists every command, including `compile` and `install` for T3, with the details.
+`--root <folder>` sets the data folder; `install` and `wait` talk to the running server with the API token it wrote there, so give them the `--root` serve uses. `--project <folder>` picks the repo. `agentflows --help` lists every command, including `compile` and `install` for T3, with the details.
 
 ## Run it from a checkout
 
@@ -113,11 +115,14 @@ npm install                                   # exact pins
 npm test                                      # simulator and validation tests
 npm run build:web                             # editor and canvas into web/dist
 node src/cli.ts check --root .sandbox/home    # readiness of every flow
-npm run serve                                 # http://127.0.0.1:4747, data in .sandbox/home
+npm run serve                                 # prints http://127.0.0.1:4747/#token=…, data in .sandbox/home
 scripts/serve-isolated.sh                     # same, wired to the isolated T3 build in research/t3home
 npm run screenshots:readme                    # regenerate the README's run canvas screenshots in docs/img
+npm run docs:capture                          # regenerate the user guide's screenshots in docs/guide/assets
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
+
+`serve` runs `agentflows doctor` first and stops on a failure: Node below 26 (running, or first on PATH), an agent's command missing from PATH (only agents named in `agents.json` or `--agents` fail; a missing default warns, and fails only when no default agent can start), a fixture or the worktrees folder under an `AGENTS.md` or `CLAUDE.md`, `AZURE_DEVOPS_EXT_PAT` set when the project's tracker is GitHub, or a stale, missing or unstamped `web/dist` while `AGENTFLOWS_NO_WEB_BUILD=1` keeps serve from rebuilding it (run `npm run build:web` first). Each failure names its fix. `--skip-doctor` starts it anyway (`npm run serve -- --skip-doctor`).
 
 In a checkout, `serve` rebuilds `web/dist` once it is listening when the build no longer matches the source, such as after a pull, and warns loudly if that rebuild fails. Pages show "Rebuilding" until it ends; `AGENTFLOWS_NO_WEB_BUILD=1` turns the rebuild off.
 

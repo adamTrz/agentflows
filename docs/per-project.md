@@ -53,7 +53,9 @@ Saving project defaults in the UI writes `.agentflows/project.json` in that repo
 
 ### D-pp-4. Flow library has three layers
 
-Built-in examples (package), user flows (user folder), project flows (`.agentflows/flows`). On an id clash project wins over user, user over built-in. The editor shows each flow's source and saves an edited built-in as a user copy. New flows are saved where the author picks (project or personal; default project when one is active). Saving a project flow as personal warns that the project copy still wins in that project.
+Built-in examples (package), user flows (user folder), project flows (`.agentflows/flows`). On an id clash user wins over built-in. The editor shows each flow's source and saves an edited built-in as a user copy. A new flow is saved where the author picks (project or personal; default project when one is active); an existing flow is saved to its own layer by default, and only a project flow can be saved to the project (see the #129 change below).
+
+Changed by #129 (security audit F2): a project flow can no longer take a built-in or user id, since a cloned repo could otherwise replace a flow the user knows with its own commands. Such a project file, and a project sim script for a flow the project does not own, is refused: it is listed with both files, and the built-in or user flow stays. The editor does not offer to save a built-in or user flow to the project, and saving a project flow as personal warns that the project copy stops loading. The Start dialog labels a project flow and says its commands run on your machine. Adam on 2026-12-08, in the chief-of-staff thread, replying to "Ship the cheap part first: block the name clash and label project flows in the UI. Add the trust prompt later. I recommend (b) today and (a) in a follow-up.": "agree". The trust prompt is #165.
 
 An invalid flow in any layer is reported with its path and skipped; it does not hide the others, and `check` exits non-zero.
 
@@ -71,7 +73,7 @@ Every project seen by `init` or `serve` is added to the user's known-projects li
 
 ### D-pp-7. `init` writes the project file
 
-`agentflows init` in a repo: detects the git remote and whether `gh` or `az` is installed; asks for the ticket tracker if it cannot tell; writes `.agentflows/project.json`; registers the project. A GitLab or other remote gets its code link, and the tracker is asked from the kinds that exist today (`none`, `azure`, `github`). `--yes` and flags for CI, as in publishing.md section 4. Running it again shows the current values and changes only what you answer.
+`agentflows init` in a repo: detects the git remote and whether `gh` or `az` is installed; a `*.ghe.com` remote is always GitHub, and any other host the host table doesn't know (a GHE Server host, or a self-hosted GitLab) counts as GitHub only when `gh auth status --hostname <host>` succeeds; asks for the ticket tracker if it cannot tell; writes `.agentflows/project.json`; registers the project. A GitLab or other remote gets its code link, and the tracker is asked from the kinds that exist today (`none`, `azure`, `github`). `--yes` and flags for CI, as in publishing.md section 4. Running it again shows the current values and changes only what you answer.
 
 ### D-pp-8. New data folders are not seeded
 
@@ -83,7 +85,7 @@ Confirmed by Adam on 2026-12-02. #16 copies the example flows into a new data fo
 2. (#31) `openHome` stops seeding example flows (D-pp-8); `loadLibrary` takes a list of `{ dir, source }` layers and returns each flow with its source; `install` refuses a cross-project id clash.
 3. (#30) Server: `/api/settings` reads the active project (precedence in D-pp-3) and its `project.json`; defaults routes write `project.json`; picker reads known projects, then `projectDirs`.
 4. (#30) Migration, lazy and per project: when a project becomes active and its folder exists, has no `project.json` and has a `defaults[folder]` entry in `config.json`, write `project.json` from it and remove that entry (by writing a new `defaults` object, since `writeConfig` merges shallowly). An existing `project.json` is never overwritten; missing folders are skipped. Removing the entry is what makes it run once.
-5. (#30, #31) CLI: `--project`; `check`, `compile`, `install` and `sim` use the layered library; `sim` looks in `.agentflows/sims` before the package `sims/`.
+5. (#30, #31) CLI: `--project`; `check`, `compile`, `install` and `sim` use the layered library; `sim` looks in `.agentflows/sims` before the package `sims/` for a project flow, and only in the package `sims/` for a built-in or user flow (#129).
 6. Editor: source badge on flows and a save target choice (#32), project prefill in the Start dialog (#30).
 7. (#33) `init`.
 

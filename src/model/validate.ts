@@ -5,6 +5,8 @@ export type Issue = { code: string; path: string; message: string };
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
 const KINDS = ["agent", "human", "command", "condition", "join", "subflow", "end"];
 const DURATION = /^\d+ (second|minute|hour|day|week)s?$/;
+/** Each attempt of an agent step can take its whole timeout, so a few retries are already hours. */
+export const MAX_RETRIES = 10;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
@@ -83,8 +85,15 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
     if (value !== undefined && !(isStr(value) && DURATION.test(value)))
       add("invalid_duration", `${at}.${field}`, 'a duration reads like "2 hours" or "30 minutes".');
   };
+  const retrying = (n: { retries?: unknown; retryDelay?: unknown }) => {
+    const r = n.retries;
+    if (r !== undefined && !(typeof r === "number" && Number.isInteger(r) && r >= 0 && r <= MAX_RETRIES))
+      add("invalid_retries", `${at}.retries`, `retries is a whole number from 0 to ${MAX_RETRIES}.`);
+    duration(n.retryDelay, "retryDelay");
+  };
   switch (node.kind) {
     case "agent":
+      retrying(node);
       if (!isStr(node.prompt)) add("invalid_prompt", `${at}.prompt`, "prompt is text.");
       exitList(node.exits, "exits");
       if (node.interactionMode !== undefined && !["default", "plan"].includes(node.interactionMode))
@@ -103,6 +112,7 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
     case "command":
       if (!isStr(node.command)) add("invalid_command", `${at}.command`, "command is text.");
       duration(node.timeout, "timeout");
+      retrying(node);
       break;
     case "condition":
       if (!Array.isArray(node.rules)) add("rules_required", `${at}.rules`, "rules is a list.");
@@ -175,6 +185,13 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
         break;
       case "command":
         if (!node.command.trim()) add("command_required", `${at}.command`, `"${node.name}" needs a command.`);
+        for (const [field, label] of [["command", "command"], ["cwd", "working folder"]] as const)
+          for (const path of barePlaceholders(node[field]))
+            add(
+              "bare_placeholder",
+              `${at}.${field}`,
+              `"${node.name}" puts {{${path}}} into its ${label} as shell code, so whoever writes that value can run their own commands. Write {{${path}|sh}} to pass it as one quoted word, or {{${path}|raw}} if it should run as shell code.`,
+            );
         break;
       case "condition": {
         if (node.rules.length === 0) add("rules_required", `${at}.rules`, `"${node.name}" needs at least one rule.`);
@@ -216,6 +233,13 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
 
   return issues;
 }
+
+// A value an agent or a run's starter can steer: in a command it must say how it goes to the shell.
+const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
+const barePlaceholders = (text: unknown): string[] =>
+  [...new Set([...(isStr(text) ? text : "").matchAll(PLACEHOLDER)].map((m) => m[1]))].filter(
+    (path) => path === "message" || path.startsWith("input.") || path.startsWith("nodes."),
+  );
 
 function reach(flow: Flow, from: string[]): Set<string> {
   const seen = new Set<string>();

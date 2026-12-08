@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Layer } from "./compiler/compile.ts";
-import { DEFAULT_RUNTIME_MODE, isRuntimeMode, RUNTIME_MODES, type RuntimeMode } from "./model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, isRuntimeMode, RUNTIME_MODES, type FlowSource, type RuntimeMode } from "./model/flow.ts";
 import type { ProjectDefaults } from "./server/server.ts";
 
 const findPackage = (dir: string): string => {
@@ -38,12 +38,30 @@ export function resolveHome(flag: string | undefined, env: NodeJS.ProcessEnv = p
   return resolve(expandTilde(flag || env.AGENTFLOWS_HOME || defaultHome(user), user));
 }
 
+/** Folders that hold run journals, transcripts and agent env: only their owner may read them. */
+export const PRIVATE_DIR = 0o700;
+
 /** Creates the data folder. It starts with no flows of its own: the examples come from the package. */
+// shortcut: only folders it creates get 0700; an existing data folder keeps its mode, so `check` warns about a readable agents.json instead.
 export function openHome(dir: string): Home {
   const home = { dir, flowsDir: join(dir, "flows"), runsDir: join(dir, "runs"), configFile: join(dir, "config.json") };
-  mkdirSync(home.flowsDir, { recursive: true });
-  mkdirSync(home.runsDir, { recursive: true });
+  mkdirSync(home.flowsDir, { recursive: true, mode: PRIVATE_DIR });
+  mkdirSync(home.runsDir, { recursive: true, mode: PRIVATE_DIR });
   return home;
+}
+
+/** Makes the worktrees root 0700 if it is missing, before a runner or the T3 walker (`git worktree add`, umask 0755) creates it. */
+export function ensureWorktreesRoot(): string {
+  const root = worktreesRoot();
+  mkdirSync(root, { recursive: true, mode: PRIVATE_DIR });
+  return root;
+}
+
+/** The file's permission bits when its group or other users can read it (a 0o044 bit is set); null for a private or missing file. */
+export function readableMode(file: string): number | null {
+  if (!existsSync(file)) return null;
+  const mode = statSync(file).mode & 0o777;
+  return mode & 0o044 ? mode : null;
 }
 
 const stored = (home: Home): Config => (existsSync(home.configFile) ? JSON.parse(readFileSync(home.configFile, "utf8")) : {});
@@ -199,17 +217,18 @@ export function migrateDefaults(home: Home, folder: string) {
   writeConfig(home, { defaults: rest });
 }
 
-/** Where flows are read from, lowest precedence first: the package's examples, the user's own, the project's. */
+/** Where flows are read from, lowest precedence first: the package's examples, the user's own, the project's (which may add ids, never replace them, #129). */
 export function flowLayers(home: Home, project: string | null): Layer[] {
+  const own = project && projectFolder(projectRoot(project));
   return [
     { dir: join(packageDir, "flows"), source: "built-in" },
     { dir: home.flowsDir, source: "personal" },
-    ...(project ? [{ dir: join(projectFolder(projectRoot(project)), "flows"), source: "project" as const }] : []),
+    ...(own ? [{ dir: join(own, "flows"), source: "project" as const, sims: join(own, "sims") }] : []),
   ];
 }
 
-/** Where a sim script for a flow is: the project's `.agentflows/sims` first, then the package's `sims/`. */
-export function simScriptFile(flowId: string, project: string | null) {
-  const own = project ? join(projectFolder(projectRoot(project)), "sims", `${flowId}.sim.json`) : null;
+/** Where a sim script for a flow is: the project's `.agentflows/sims` for a project flow, else the package's `sims/`; a repo never scripts a built-in or personal flow's agents (#129). */
+export function simScriptFile(flowId: string, project: string | null, source: FlowSource | undefined) {
+  const own = project && source === "project" ? join(projectFolder(projectRoot(project)), "sims", `${flowId}.sim.json`) : null;
   return own && existsSync(own) ? own : join(packageDir, "sims", `${flowId}.sim.json`);
 }

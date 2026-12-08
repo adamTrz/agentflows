@@ -20,8 +20,9 @@ const runShell = (command, cwd) =>
   });
 
 // `{{x|sh}}` renders x as one single-quoted shell word, for values a command must not run.
+// `{{x|raw}}` renders x as is, like a bare `{{x}}`; it marks a command that runs x on purpose.
 const render = (template, ctx, message) =>
-  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(\|\s*sh\s*)?\}\}/g, (whole, path, sh) => {
+  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*(sh|raw)\s*)?\}\}/g, (whole, path, filter) => {
     const value = (() => {
       if (path === "message") return message;
       const [root, a, b] = path.split(".");
@@ -30,7 +31,7 @@ const render = (template, ctx, message) =>
       return undefined;
     })();
     if (value === undefined) return whole;
-    return sh ? shQuote(value) : value;
+    return filter === "sh" ? shQuote(value) : value;
   });
 
 // One single-quoted shell word: nothing inside it expands. Defined after render, because the runner
@@ -40,7 +41,7 @@ const shQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 const exitsOf = (flow, node) => {
   switch (node.kind) {
     case "agent":
-      return node.exits;
+      return node.exits.some((x) => x.id === "failed") ? node.exits : [...node.exits, { id: "failed" }];
     case "human":
       return node.timeout ? [...node.choices, { id: "timeout" }] : node.choices;
     case "command":
@@ -54,6 +55,30 @@ const exitsOf = (flow, node) => {
     default:
       return [];
   }
+};
+
+// How an agent attempt that may fail without pausing the run ended, journaled as `<attempt>/outcome` (#74).
+const ATTEMPT_OUTCOME = Schema.Struct({
+  ok: Schema.Boolean,
+  exit: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  thread: Schema.optional(Schema.Unknown),
+  error: Schema.optional(Schema.String),
+});
+
+const failureText = (cause) => {
+  const reason = cause.reasons.find((r) => r._tag === "Fail" || r._tag === "Die");
+  const error = reason ? (reason._tag === "Fail" ? reason.error : reason.defect) : cause;
+  return String(error instanceof Error ? error.message : error).slice(0, 4000);
+};
+
+// The name of a step's nth attempt, after the pause before a retry, which is journaled as `<attempt>/wait` so a replay
+// does not wait again.
+const nextAttempt = (name, n, node) => {
+  if (n === 1) return Effect.succeed(name);
+  const attempt = `${name}/attempt-${n}`;
+  if (!node.retryDelay) return Effect.succeed(attempt);
+  return Effect.as(step(`${attempt}/wait`, { returns: Schema.String }, Effect.as(Effect.sleep(node.retryDelay), node.retryDelay)), attempt);
 };
 
 const agentBrief = (flow, node, ctx, message) => {
@@ -113,9 +138,36 @@ const makeBody = (flow, defs) =>
               options.title = `${flow.name}: ${node.name}`;
             }
             if (node.timeout) options.timeout = node.timeout;
-            const done = yield* agent(name, options);
-            ctx.threads[node.id] = done.thread;
-            return { exit: done.value.exit, message: clip(done.value.message) };
+            const attempts = 1 + (node.retries ?? 0);
+            const failedExit = !node.exits.some((x) => x.id === "failed") && targetsOf(node.id, "failed").length > 0;
+            // Retries and the failed exit (#74). Each attempt that may fail without pausing the run is wrapped in an
+            // `<attempt>/outcome` step, so a replay returns how it ended and never runs a finished attempt again. The last
+            // attempt with no failed exit wired runs bare, as every attempt did before: its failure pauses the run, and a
+            // resume runs it again. A node with neither runs exactly as it always has, under the same step names.
+            for (let n = 1; ; n++) {
+              const attempt = yield* nextAttempt(name, n, node);
+              if (n === attempts && !failedExit) {
+                const done = yield* agent(attempt, options);
+                ctx.threads[node.id] = done.thread;
+                return { exit: done.value.exit, message: clip(done.value.message) };
+              }
+              const outcome = yield* step(
+                `${attempt}/outcome`,
+                { returns: ATTEMPT_OUTCOME },
+                Effect.flatMap(Effect.exit(agent(attempt, options)), (exit) => {
+                  if (exit._tag === "Success") return Effect.succeed({ ok: true, exit: exit.value.value.exit, message: exit.value.value.message, thread: exit.value.thread });
+                  // A cancel is not a failed attempt.
+                  if (exit.cause.reasons.some((r) => r._tag === "Interrupt")) return exit;
+                  return Effect.succeed({ ok: false, error: failureText(exit.cause) });
+                }),
+              );
+              if (outcome.ok) {
+                ctx.threads[node.id] = outcome.thread;
+                return { exit: outcome.exit, message: clip(outcome.message) };
+              }
+              if (n === attempts)
+                return { exit: "failed", message: clip(`"${node.name}" failed after ${n === 1 ? "1 attempt" : `${n} attempts`}: ${outcome.error}\n\n---\n${message}`) };
+            }
           }
           case "human": {
             const answer = yield* ask(name, {
@@ -138,15 +190,21 @@ const makeBody = (flow, defs) =>
           case "command": {
             const command = render(node.command, ctx, message);
             const cwd = (node.cwd ? render(node.cwd, ctx, message) : ctx.worktree ?? render(flow.project, ctx, message)) || undefined;
-            const result = yield* step(
-              name,
-              { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },
-              Effect.promise(() => runShell(command, cwd)),
-            );
-            return {
-              exit: result.code === 0 ? "pass" : "fail",
-              message: `$ ${command}\nexit code ${result.code}\n\n${result.output}`,
-            };
+            // A non-zero exit code is retried (#74): attempts after the first are `<step>/attempt-<n>`; the last one's code picks the exit.
+            const attempts = 1 + (node.retries ?? 0);
+            for (let n = 1; ; n++) {
+              const attempt = yield* nextAttempt(name, n, node);
+              const result = yield* step(
+                attempt,
+                { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },
+                Effect.promise(() => runShell(command, cwd)),
+              );
+              if (result.code !== 0 && n < attempts) continue;
+              return {
+                exit: result.code === 0 ? "pass" : "fail",
+                message: `$ ${command}\nexit code ${result.code}${n > 1 ? ` (attempt ${n} of ${attempts})` : ""}\n\n${result.output}`,
+              };
+            }
           }
           case "condition": {
             const visit = (ctx.arrivals.get(node.id) ?? 0) + 1;

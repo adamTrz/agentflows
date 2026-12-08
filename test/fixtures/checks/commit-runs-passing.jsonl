@@ -1,0 +1,4 @@
+{"conclusion":"success","html_url":"https://github.com/adamTrz/agentflows/actions/runs/48032090363/job/147359533259","name":"publish","status":"completed"}
+{"conclusion":"skipped","html_url":"https://github.com/adamTrz/agentflows/actions/runs/48032090390/job/147359417427","name":"pr-title","status":"completed"}
+{"conclusion":"success","html_url":"https://github.com/adamTrz/agentflows/actions/runs/48032090390/job/147359415047","name":"verify","status":"completed"}
+{"conclusion":"success","html_url":"https://github.com/adamTrz/agentflows/actions/runs/48032090363/job/147359414394","name":"release-please","status":"completed"}

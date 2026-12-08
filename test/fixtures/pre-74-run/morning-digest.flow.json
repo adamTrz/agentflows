@@ -1,0 +1,212 @@
+{
+  "format": "agentflows/v1",
+  "id": "morning-digest",
+  "name": "Morning digest",
+  "version": 2,
+  "description": "PRs, board and bugs in one digest, then you pick the day's focus. Read only.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Local checkout used as the agents' workspace"
+    },
+    {
+      "id": "me",
+      "description": "Name or login to filter on"
+    }
+  ],
+  "project": "{{input.project}}",
+  "model": {
+    "instanceId": "acpRegistry_github_copilot",
+    "model": "gpt-6-luna",
+    "options": [
+      {
+        "id": "reasoning_effort",
+        "value": "medium"
+      }
+    ]
+  },
+  "start": [
+    "prs",
+    "board",
+    "bugs"
+  ],
+  "nodes": [
+    {
+      "id": "prs",
+      "kind": "agent",
+      "name": "Pull requests",
+      "prompt": "READ ONLY: never comment, review, approve, merge or change anything. List open PRs in this repo with `gh pr list --state open --json number,title,author,reviewDecision,isDraft,updatedAt,reviewRequests,statusCheckRollup`. Group: waiting on {{input.me}}'s review, authored by {{input.me}} (with check and review state), others. One line each with number and title.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Listed"
+        }
+      ],
+      "position": {
+        "x": 222,
+        "y": 146
+      }
+    },
+    {
+      "id": "board",
+      "kind": "agent",
+      "name": "Azure board",
+      "prompt": "READ ONLY: never change state, assign, comment or create anything. Use `az boards query` with WIQL to list active work items assigned to {{input.me}} in the current iteration, and items in the current iteration that are unassigned and ready. One line each: id, type, state, title.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Listed"
+        }
+      ],
+      "position": {
+        "x": 882,
+        "y": 280
+      }
+    },
+    {
+      "id": "bugs",
+      "kind": "agent",
+      "name": "Bugs",
+      "prompt": "READ ONLY: never change state, assign, comment or create anything. Use `az boards query` with WIQL to list active Bugs in the default project changed in the last 7 days, newest first, with severity and assignee. One line each.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Listed"
+        }
+      ],
+      "position": {
+        "x": 882,
+        "y": 12
+      }
+    },
+    {
+      "id": "gathered",
+      "kind": "join",
+      "name": "All sources in",
+      "position": {
+        "x": 552,
+        "y": 146
+      }
+    },
+    {
+      "id": "digest",
+      "kind": "agent",
+      "name": "Digest",
+      "model": {
+        "instanceId": "claudeAgent",
+        "model": "claude-sonnet-5-5"
+      },
+      "prompt": "Turn the three lists below into one short morning digest for {{input.me}}: what needs them today first (reviews requested, their PRs with failing checks or requested changes), then board items, then new or severe bugs. Suggest one focus. No em-dashes or en-dashes.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Digest ready"
+        }
+      ],
+      "position": {
+        "x": 882,
+        "y": 146
+      }
+    },
+    {
+      "id": "choose",
+      "kind": "human",
+      "name": "Pick today's focus",
+      "title": "Morning digest is ready. What do you want to start with?",
+      "choices": [
+        {
+          "id": "review",
+          "name": "Review a PR",
+          "requireReason": true
+        },
+        {
+          "id": "ticket",
+          "name": "Pick up a board item",
+          "requireReason": true
+        },
+        {
+          "id": "bug",
+          "name": "Take a bug",
+          "requireReason": true
+        },
+        {
+          "id": "nothing",
+          "name": "Nothing from this list"
+        }
+      ],
+      "position": {
+        "x": 1212,
+        "y": 113
+      }
+    },
+    {
+      "id": "focus-chosen",
+      "kind": "end",
+      "name": "Focus chosen",
+      "position": {
+        "x": 1542,
+        "y": 131
+      }
+    },
+    {
+      "id": "no-focus",
+      "kind": "end",
+      "name": "Nothing picked",
+      "position": {
+        "x": 1542,
+        "y": 265
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "prs",
+      "exit": "done",
+      "to": "gathered"
+    },
+    {
+      "from": "board",
+      "exit": "done",
+      "to": "gathered"
+    },
+    {
+      "from": "bugs",
+      "exit": "done",
+      "to": "gathered"
+    },
+    {
+      "from": "gathered",
+      "exit": "output",
+      "to": "digest"
+    },
+    {
+      "from": "digest",
+      "exit": "done",
+      "to": "choose"
+    },
+    {
+      "from": "choose",
+      "exit": "review",
+      "to": "focus-chosen"
+    },
+    {
+      "from": "choose",
+      "exit": "ticket",
+      "to": "focus-chosen"
+    },
+    {
+      "from": "choose",
+      "exit": "bug",
+      "to": "focus-chosen"
+    },
+    {
+      "from": "choose",
+      "exit": "nothing",
+      "to": "no-focus"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 165
+  }
+}

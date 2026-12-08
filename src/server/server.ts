@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
+import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
@@ -22,6 +22,7 @@ import { agentRuns } from "./agent-runs.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { simRuns } from "./sim-runs.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
+import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
 
 export type ServerOptions = {
   home: Home;
@@ -42,9 +43,45 @@ export type ServerOptions = {
   notify?: (title: string, text: string, runId: string) => void;
   /** Brings web/dist up to date once the port is bound (#77); pages wait on it with a short "rebuilding" page. */
   rebuildWeb?: () => Promise<unknown>;
+  /** The API token (#130), written to `<data>/server.token` once the port is bound. Left out, a new random one. */
+  token?: string;
+  /** How many run event streams may be open at once; defaults to MAX_STREAMS. */
+  maxStreams?: number;
 };
 
-const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
+/** The largest request body the API reads, in bytes. A bigger one is cut off while it streams in. */
+export const MAX_BODY = 2_000_000;
+/** Run event streams open at once: each polls its run, so a client opening them without end would load the machine. */
+export const MAX_STREAMS = 32;
+
+/**
+ * Reads a request body, refusing it once it passes `limit` bytes, before the rest arrives. It listens for chunks rather
+ * than leaving a `for await` early, which would destroy the socket before the 413 could be sent.
+ */
+export function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string> {
+  const tooLarge = () => Object.assign(new Error(`The request body is over ${limit / 1_000_000} MB; Flows takes at most that.`), { status: 413 });
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers["content-length"] ?? 0) > limit) return reject(tooLarge());
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (c: Buffer) => {
+      size += c.length;
+      if (size <= limit) return void chunks.push(c);
+      // The rest is read and dropped, not kept: closing with it unread would reset the connection, losing the 413 (see the 413 answer).
+      req.off("data", onData);
+      chunks.length = 0;
+      reject(Object.assign(tooLarge(), { cutOff: true }));
+    };
+    req.on("data", onData);
+    req.on("end", () => resolve(Buffer.concat(chunks).toString()));
+    req.on("error", reject);
+  });
+}
+
+/** On every HTML response: the page loads only its own scripts, styles and API, and shows no remote images (#136). */
+export const PAGE_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'";
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
+const HTML_HEADERS = { "content-type": MIME[".html"], "content-security-policy": PAGE_CSP };
 // Files a step can point to that Flows shows. No SVG or HTML: they could run script on this origin.
 export const OUTPUT_MIME: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
@@ -60,8 +97,6 @@ export function insideAny(file: string, roots: string[]) {
 export const STUCK_MS = 30 * 60_000;
 /** How often the server looks for open runs it does not watch yet, and asks an unreachable T3 CLI again. */
 const REWATCH_MS = 30_000;
-
-export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
 
 /** What the run list shows about a run. Outcome is the ending's name once ended, otherwise the node the run is at. */
 export function summarizeRun(
@@ -120,7 +155,7 @@ export function aboutRun(flow: Flow | undefined, input: Record<string, unknown>)
   return parts.join(" · ");
 }
 
-const ticketId = (v: string) => /\/edit\/(\d+)/.exec(v)?.[1] ?? /[?&]workitem=(\d+)/i.exec(v)?.[1] ?? /^(?:AB)?#?(\d+)$/.exec(v)?.[1] ?? null;
+const ticketId = (v: string) => /\/edit\/(\d+)/.exec(v)?.[1] ?? /\/issues\/(\d+)/.exec(v)?.[1] ?? /[?&]workitem=(\d+)/i.exec(v)?.[1] ?? /^(?:AB)?#?(\d+)$/.exec(v)?.[1] ?? null;
 
 export type Tracker = { kind: "none" | "azure" | "github"; url: string };
 export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
@@ -252,8 +287,17 @@ export async function refuseOverOpenRuns(flow: Flow, check: OpenRunsCheck, force
   if (open.length > 1) refuse(`${flow.name} has ${open.length} open runs on T3 (${about}). Installing the changed flow would retire them. Wait for them to end, or ${force}.`);
 }
 
+/** Writes the notifier's pending.txt (title, text, link) at 0600, since the link carries the API token. */
+export function writeNotice(dir: string, title: string, text: string, link: string) {
+  const line = (v: string) => v.replace(/\s+/g, " ").trim();
+  return writePrivate(join(dir, "pending.txt"), [line(title), line(text), link].join("\n"));
+}
+
 export function startServer(opts: ServerOptions) {
   const { runsDir } = opts.home;
+  const token = opts.token ?? newToken();
+  const maxStreams = opts.maxStreams ?? MAX_STREAMS;
+  let streams = 0;
   const webDist = join(packageDir, "web", "dist");
   // When a runner was last started per run, so a slow starter is not started twice.
   const started = new Map<string, number>();
@@ -359,10 +403,10 @@ export function startServer(opts: ServerOptions) {
     }
   })();
   // shortcut: one pending.txt, so two notifications in the same second keep only the last; clicking any opens the latest run.
+  // The link holds the API token, so pending.txt is written at 0600; the notifier moves it to last.txt, which keeps that mode.
   const notify = opts.notify ?? ((title: string, text: string, runId: string) => {
     if (notifier) {
-      const line = (v: string) => v.replace(/\s+/g, " ").trim();
-      writeFileSync(join(notifierDir, "pending.txt"), [line(title), line(text), `http://localhost:${opts.port}/#/run/${encodeURIComponent(runId)}`].join("\n"));
+      writeNotice(notifierDir, title, text, runLink(opts.port, token, runId));
       return execFile("open", ["-g", notifierApp], () => {});
     }
     // Text goes in as argv so run output never becomes AppleScript.
@@ -585,8 +629,17 @@ export function startServer(opts: ServerOptions) {
         const issues = validateFlow(body);
         if (issues.length) throw Object.assign(new Error("The flow is malformed; not saved."), { status: 400, issues });
         if (body.id !== m[1]) throw Object.assign(new Error("Flow id does not match the URL."), { status: 400 });
-        const to = new URL(req.url ?? "", "http://localhost").searchParams.get("to");
+        const query = new URL(req.url ?? "", "http://localhost").searchParams;
+        const to = query.get("to");
         if (to !== "project" && to !== "personal") throw Object.assign(new Error("Say where to save the flow: ?to=project or ?to=personal."), { status: 400 });
+        // A new flow (?new=1) may not take any id a flow file already has, loaded or broken: it would overwrite that
+        // file, or hide a built-in or project flow behind an empty one (#206).
+        const existing = query.get("new") === "1" ? library().holderOf(body.id) : undefined;
+        if (existing)
+          throw Object.assign(new Error(`A ${existing.source} flow already uses the id "${body.id}". Pick another id for the new flow.`), { status: 409, file: existing.file });
+        const taken = to === "project" ? library().ownerOf(body.id) : undefined;
+        if (taken)
+          throw Object.assign(new Error(`A ${taken.source} flow already uses the id "${body.id}" (${taken.file}), and a project flow cannot take it. Save it to the project under a new id, or to your flows.`), { status: 409 });
         const file = writeFlow(body, to, active);
         const lib = library();
         return { flow: body, source: lib.sourceOf(body.id), file, issues: checkReadiness(body, lib) };
@@ -721,7 +774,7 @@ export function startServer(opts: ServerOptions) {
           watchRun(runId, flow, "runner");
           return { runId };
         }
-        const scriptFile = simScriptFile(flow.id, active);
+        const scriptFile = simScriptFile(flow.id, active, lib.sourceOf(flow.id));
         const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
         const runId = `sim-${flow.id}-${Date.now().toString(36)}`;
         noteRetry(runId);
@@ -877,6 +930,12 @@ export function startServer(opts: ServerOptions) {
       if (url.pathname.startsWith("/api/")) {
         const refused = refuseForeign(req);
         if (refused) return send(403, { error: refused });
+        const given = tokenOf(req, url);
+        if (!given || !sameToken(given, token))
+          return send(401, {
+            error: `${given ? "That API token is not this server's" : "Flows needs its API token"}: open the link agentflows serve printed (it ends in #token=…). The CLI reads the token from ${tokenFile(opts.home.dir)}; each serve makes a new one.`,
+            auth: "token",
+          });
         const events = /^\/api\/runs\/([^/]+)\/events$/.exec(url.pathname);
         if (events && req.method === "GET") return streamRun(decodeURIComponent(events[1]), req, res);
         if (url.pathname === "/api/file" && req.method === "GET") return sendOutput(url.searchParams.get("path") ?? "", res);
@@ -884,28 +943,40 @@ export function startServer(opts: ServerOptions) {
         if (!route) return send(404, { error: "not found" });
         let body: unknown;
         if (req.method !== "GET") {
-          const chunks: Buffer[] = [];
-          for await (const c of req) chunks.push(c as Buffer);
-          const text = Buffer.concat(chunks).toString();
-          if (text.length > 2_000_000) return send(413, { error: "body too large" });
+          const text = await readBody(req);
           body = text ? JSON.parse(text) : {};
         }
         return send(200, await route[2](url.pathname.match(route[1])!, body, req, res));
       }
       if (webRebuilding) {
-        res.writeHead(503, { "content-type": "text/html", "retry-after": "1" });
+        res.writeHead(503, { ...HTML_HEADERS, "retry-after": "1" });
         return res.end('<meta http-equiv="refresh" content="1">Rebuilding the page for this checkout…');
       }
       const file = join(webDist, url.pathname === "/" ? "index.html" : url.pathname);
       if (!file.startsWith(webDist) || !existsSync(file) || statSync(file).isDirectory()) {
-        res.writeHead(existsSync(join(webDist, "index.html")) ? 200 : 503, { "content-type": "text/html" });
+        res.writeHead(existsSync(join(webDist, "index.html")) ? 200 : 503, HTML_HEADERS);
         return res.end(existsSync(join(webDist, "index.html")) ? readFileSync(join(webDist, "index.html")) : "Run npm run build:web first.");
       }
-      res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream" });
+      res.writeHead(200, extname(file) === ".html" ? HTML_HEADERS : { "content-type": MIME[extname(file)] ?? "application/octet-stream" });
       res.end(readFileSync(file));
     } catch (e: any) {
       const status = e instanceof FlowIssues ? 409 : (e.status ?? 500);
-      send(status, { error: e.message, issues: e.issues, question: e.question });
+      if (status === 413 && e.cutOff) {
+        // A lingering close, only for a body cut off mid-stream. The client may still be sending, and closing a socket with
+        // unread data makes Linux reset the connection, which drops the 413 before the client reads it. So no
+        // `connection: close` (Node would destroy the socket as soon as the answer is written): once the answer is out,
+        // send FIN, keep reading and dropping what still comes, and close when the client does, or after 5 s. A body that
+        // was all in by then, or one refused on its Content-Length before any read (Node reads and drops it), leaves the
+        // keep-alive connection open for the next request.
+        const socket = req.socket;
+        res.on("finish", () => {
+          if (req.complete) return;
+          socket.end();
+          socket.resume();
+          setTimeout(() => socket.destroy(), 5000).unref();
+        });
+      }
+      send(status, { error: e.message, issues: e.issues, question: e.question, file: e.file });
     }
   });
 
@@ -938,6 +1009,12 @@ export function startServer(opts: ServerOptions) {
 
   function streamRun(runId: string, req: IncomingMessage, res: ServerResponse) {
     const every = runs.poll(runs.sourceOf(runId)).canvas;
+    if (streams >= maxStreams) {
+      res.writeHead(429, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: `Flows already has ${maxStreams} run views open, its limit. Close some run tabs and reload this one.` }));
+    }
+    streams++;
+    res.on("close", () => streams--);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     let last = "";
     let busy = false;
@@ -984,6 +1061,14 @@ export function startServer(opts: ServerOptions) {
         .finally(() => (webRebuilding = false));
     });
   }
+  // Only once the port is ours, so a serve that loses the port to another one keeps that one's token valid.
+  server.once("listening", () => {
+    try {
+      writeToken(opts.home.dir, token);
+    } catch (e) {
+      console.error(`agentflows: could not write the API token to ${tokenFile(opts.home.dir)}, so the CLI cannot reach this server: ${(e as Error).message}`);
+    }
+  });
   server.listen(opts.port, "127.0.0.1");
   watchOpenRuns();
   const rewatch = setInterval(() => {

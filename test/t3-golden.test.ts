@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { compileFlow, loadLibrary } from "../src/compiler/compile.ts";
 import { agentStepModes } from "../src/model/flow.ts";
+import { checkSkills } from "../src/runner/agents.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -37,6 +38,8 @@ test("every shipped step that gets a ticket either reads it from the project's t
       assert.ok(/`gh issue view <(n|id)> --repo <tickets\.url>`/.test(github) && !github.includes("az "), `${id}: github maps to gh`);
       assert.ok(/`az boards work-item show --id <(n|id)>/.test(azure) && /--org .*tickets\.url/.test(azure) && !azure.includes("gh "), `${id}: azure maps to az`);
       assert.ok(fallback.includes("`origin` remote") && fallback.includes("Any other host, or no remote: do not guess"), `${id}: the fallback never guesses`);
+      assert.ok(fallback.includes("a `*.ghe.com` host") && fallback.includes("`gh auth status --hostname <host>` succeeds") && fallback.includes("--repo https://<host>/<owner>/<repo>"), `${id}: a GitHub Enterprise origin reads like github (#154)`);
+      assert.ok(lines.some((l) => l.startsWith("If it is a link, read it with `gh` for github.com, a `*.ghe.com` host or another host gh is logged in to")), `${id}: a GitHub Enterprise link is read with gh (#154)`);
     }
   assert.deepEqual(readers.sort(), ["implement-chain/plan", "investigate-and-decide/investigate", "ticket-to-fix/triage", "two-axis-review/spec", "verify-ticket/verify"]);
 });
@@ -81,4 +84,67 @@ test("every shipped agent step runs in approval-required by default, except Buil
   const chain = library.get("implement-chain")!;
   assert.ok(chain.edges.some((e) => e.from === "approve-plan" && e.exit === "implement" && e.to === "build"), "Build follows the plan approval");
   assert.ok(modes.some((s) => s.flowId === "two-axis-review" && s.nodeId === "standards" && s.mode === "approval-required" && s.from === "default"));
+});
+
+// #155: CI state reaches a flow through `agentflows checks`, one normalized line, never an agent's reading of the raw rollup.
+test("no shipped step reads statusCheckRollup; the steps that report CI state read it with agentflows checks", () => {
+  const readers: string[] = [];
+  for (const flow of loadLibrary(join(root, "flows")).values())
+    for (const n of flow.nodes) {
+      const text = n.kind === "agent" ? n.prompt : n.kind === "command" ? n.command : "";
+      // No exemption for any wording: a shipped step does not name the rollup at all, so neither a read nor a "you may read it" slips through.
+      assert.doesNotMatch(text, /statusCheckRollup|check[-_]runs|commits\/\S*\/status/i, `${flow.id}/${n.id} names a raw CI field or API path`);
+      const ci = /\bCI\b|\bcheck runs?\b|\bstatus checks?\b/.test(text);
+      const viaChecks = /\bagentflows checks\b/.test(text);
+      if (ci) assert.ok(viaChecks, `${flow.id}/${n.id} reports CI state without agentflows checks`);
+      if (viaChecks) readers.push(`${flow.id}/${n.id}`);
+    }
+  assert.deepEqual(readers.sort(), ["ci-gate/wait", "morning-digest/prs", "verify-ticket/verify"]);
+});
+
+// #162: the CI gate a flow drops in as a subflow: read only, its inputs quoted for the shell, and three endings.
+test("ci-gate waits with agentflows checks --wait and ends pass, fail or timeout", () => {
+  const library = loadLibrary(join(root, "flows"));
+  const gate = library.get("ci-gate")!;
+  assert.deepEqual(gate.nodes.filter((n) => n.kind === "end").map((n) => n.id).sort(), ["fail", "pass", "timeout"]);
+  assert.deepEqual(gate.inputs.map((i) => i.id), ["project", "pr", "timeout"]);
+  const commands = gate.nodes.filter((n) => n.kind === "command");
+  assert.deepEqual(commands.map((n) => n.command), ["agentflows checks {{input.pr|sh}} --wait --timeout {{input.timeout|sh}}"]);
+  // The Flows runner passes a command node's timeout to runShell in place of its 30-minute default, so 7 hours applies there
+  // and outlasts the 6h cap on --timeout: the wait always ends by itself first.
+  assert.equal(commands[0].timeout, "7 hours", "the runner step timeout is over the 6h cap on --timeout");
+  assert.match(compileFlow("ci-gate", library, "runner").source, /runShell\(signal, command, cwd, node\.timeout\)/);
+  assert.match(compileFlow("ci-gate", library, "runner").source, /"timeout": "7 hours"/);
+  // T3 ignores a step timeout and cuts a command step at 30 minutes, so the default wait must end before that.
+  assert.match(compileFlow("ci-gate", library).source, /exec\(command, \{ cwd, timeout: 30 \* 60 \* 1000/);
+  assert.equal(gate.inputs.find((i) => i.id === "timeout")!.default, "25m");
+  assert.ok(gate.nodes.every((n) => n.kind === "command" || n.kind === "condition" || n.kind === "end"), "no agent step");
+});
+
+// #160: a step that names a skill still works when its agent lacks the skill, so it carries the skill's steps inline.
+// What this guarantees: checkSkills reports skill_missing for exactly the pinned shipped steps, and each of them carries a
+// fallback. It is not exhaustive: a prompt that names a skill without skill-ish wording (checkSkills's matcher wants
+// "X skill", "skill X", "skills/X" or "/X") gets no note, so it is not checked here.
+test("every shipped step that checkSkills says names a skill also says what to do without it", () => {
+  const library = loadLibrary(join(root, "flows"));
+  // checkSkills walks subflows too; each agent step here is checked alone as a one-step flow, and a step reached through a
+  // subflow is still asked, because every subflow names a flow in this library and the loop below visits each of its nodes.
+  for (const flow of library.values())
+    for (const n of flow.nodes) if (n.kind === "subflow") assert.ok(library.has(n.flow), `${flow.id}/${n.id} runs ${n.flow}, a shipped flow`);
+  // Every word in a shipped prompt is a skill that agent `holds-every-word` has and agent `lacks` does not. The config holds
+  // only `lacks`, and `pick.agent` picks it, so no flow's own model is resolved and no other agent id can be read instead.
+  // The folder label is only note text; "test-skill-folder" is not an agent id.
+  const words = new Set([...library.values()].flatMap((f) => f.nodes.flatMap((n) => (n.kind === "agent" ? (n.prompt.match(/[\w{}.-]+/g) ?? []) : []))));
+  const skills = { "holds-every-word": new Map([...words].map((w) => [w, "test-skill-folder"])), lacks: new Map<string, string>() };
+  const config = { lacks: { command: ["lacks"] } };
+  const naming: string[] = [];
+  for (const flow of library.values())
+    for (const n of flow.nodes) {
+      if (n.kind !== "agent" || !checkSkills(flow.id, new Map([[flow.id, { ...flow, nodes: [n] }]]), config, skills, { agent: "lacks" }).length) continue;
+      const id = `${flow.id}/${n.id}`;
+      naming.push(id);
+      assert.match(n.prompt, /skill( \([^)]*\))? if you have it; otherwise follow these steps:/, `${id} says what to do without the skill`);
+      assert.doesNotMatch(n.prompt, /SKILL\.md|~\/\.\w+\/skills/, `${id} names no skill file to read instead`);
+    }
+  assert.deepEqual(naming.sort(), ["implement-chain/pr-draft", "investigate-and-decide/grill", "investigate-and-decide/investigate", "investigate-and-decide/write-up", "verify-ticket/device"]);
 });

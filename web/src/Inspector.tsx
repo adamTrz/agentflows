@@ -1,19 +1,25 @@
-import { Marked } from "marked";
-import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
+import { fileUrl as rawFileUrl, linkLabel, outputsIn, splitVerdict } from "./outputs.ts";
+import { markdown } from "./markdown.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
-import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { attemptOf, isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
-import { api } from "./api.ts";
+import { api, withToken } from "./api.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { idHint, kindHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
+import { TemplateField } from "./TemplateField.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
+import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
+
+/** An output file's URL with the API token, since images, videos and links cannot send a header (#130). */
+const fileUrl = (path: string) => withToken(rawFileUrl(path));
 
 // Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
 // isn't kept, so the next inspector asks again.
@@ -40,6 +46,8 @@ type Props = {
   onRenameNode: (from: string, to: string) => void;
   /** T3's CLI is set; without it the hints don't name T3 (#76). */
   t3Cli: boolean;
+  /** The runtime mode a step that sets none runs in, for the inspector's hint. */
+  settings: ModeSettings;
 };
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
@@ -85,7 +93,7 @@ function ExitsEditor({ exits, onChange, noun, withReason }: { exits: Exit[]; onC
   );
 }
 
-export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli }: Props) {
+export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli, settings }: Props) {
   const update = (patch: Partial<FlowNode>) =>
     onChange({ ...flow, nodes: flow.nodes.map((n) => (n.id === selected!.id ? ({ ...n, ...patch } as FlowNode) : n)) });
   // undefined while the agents are being detected. Only the latest request's answer is kept.
@@ -159,8 +167,8 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       </Field>
       {n.kind === "agent" && (
         <>
-          <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in">
-            <textarea rows={9} value={n.prompt} onChange={(e) => update({ prompt: e.target.value })} />
+          <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in; type {{ for a list">
+            <TemplateField multiline rows={9} aria-label="Prompt" flow={flow} nodeId={n.id} value={n.prompt} onChange={(prompt) => update({ prompt })} />
           </Field>
           <Field label="Model" hint={[detectionHint, picker.hint].filter(Boolean).join(" ") || undefined}>
             <select
@@ -191,6 +199,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
               <option value="plan">Plan mode</option>
             </select>
           </Field>
+          <StepOptions node={n} flow={flow} settings={settings} update={update} />
           <Field label={`Continue ${threadWord(t3Cli)} of`} hint={`Reuse an agent node's ${threadWord(t3Cli)} (itself: keep context on loops)`}>
             <select value={n.continueThreadOf ?? ""} onChange={(e) => update({ continueThreadOf: e.target.value || undefined })}>
               <option value="">New {threadWord(t3Cli)}</option>
@@ -211,7 +220,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "human" && (
         <>
           <Field label="Question">
-            <input value={n.title} onChange={(e) => update({ title: e.target.value })} />
+            <TemplateField aria-label="Question" flow={flow} nodeId={n.id} value={n.title} onChange={(title) => update({ title })} />
           </Field>
           <Field label="Choices">
             <ExitsEditor noun="choice" withReason exits={n.choices} onChange={(choices) => update({ choices })} />
@@ -224,10 +233,10 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "command" && (
         <>
           <Field label="Command" hint="Runs in the project folder; exit code 0 = pass">
-            <input className="mono" value={n.command} onChange={(e) => update({ command: e.target.value })} />
+            <TemplateField filter="sh" aria-label="Command" className="mono" flow={flow} nodeId={n.id} value={n.command} onChange={(command) => update({ command })} />
           </Field>
           <Field label="Working folder">
-            <input className="mono" value={n.cwd ?? ""} placeholder="flow project" onChange={(e) => update({ cwd: e.target.value || undefined })} />
+            <TemplateField filter="raw" aria-label="Working folder" className="mono" flow={flow} nodeId={n.id} value={n.cwd ?? ""} placeholder="flow project" onChange={(cwd) => update({ cwd: cwd || undefined })} />
           </Field>
           <Field label="Timeout" hint={timeoutHint(t3Cli)}>
             <input value={n.timeout ?? ""} placeholder="30 minutes" onChange={(e) => update({ timeout: e.target.value || undefined })} />
@@ -285,6 +294,52 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
   );
 }
 
+/** An agent step's runtime mode and workspace. A step that continues another one's thread keeps that one's, so an unset
+ * field is shown as kept; a set one stays editable, so the conflict it raises can be cleared. */
+function StepOptions({ node: n, flow, settings, update }: { node: AgentNode; flow: Flow; settings: Props["settings"]; update: (patch: Partial<AgentNode>) => void }) {
+  const keptFrom = continuedFrom(n, flow);
+  const kept = keptFrom && `Kept from ${keptFrom}`;
+  const keptHint = kept && `${kept}, whose thread this step continues`;
+  const ws = n.workspace;
+  return (
+    <>
+      <Field label="Runtime mode" hint={keptHint || RUNTIME_MODE_HINT}>
+        <select value={n.runtimeMode ?? ""} disabled={!!kept && !n.runtimeMode} onChange={(e) => update(runtimeModePatch(e.target.value))}>
+          <option value="">{kept || runtimeModeDefault(settings)}</option>
+          {RUNTIME_MODES.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Workspace" hint={keptHint || (ws?.type === "worktree" ? "A new git worktree of the project from this base, made when the step starts" : undefined)}>
+        <select value={ws?.type ?? ""} disabled={!!kept && !ws} onChange={(e) => update(workspacePatch(e.target.value, ws))}>
+          <option value="">{kept || workspaceDefault(flow)}</option>
+          <option value="root">The project folder</option>
+          <option value="worktree">A new worktree</option>
+        </select>
+        {ws?.type === "worktree" && (
+          <>
+            <input
+              className="mono"
+              value={ws.baseRef}
+              placeholder={DEFAULT_BASE_REF}
+              aria-label="Worktree base"
+              onChange={(e) => update(worktreePatch(ws, { baseRef: e.target.value }))}
+              onBlur={() => committedBaseRef(ws.baseRef) !== ws.baseRef && update(worktreePatch(ws, { baseRef: committedBaseRef(ws.baseRef) }))}
+            />
+            <label className="check">
+              <input type="checkbox" checked={!!ws.startFromOrigin} onChange={(e) => update(worktreePatch(ws, { startFromOrigin: e.target.checked }))} />
+              start from origin (fetch the branch first)
+            </label>
+          </>
+        )}
+      </Field>
+    </>
+  );
+}
+
 function IssueList({ issues }: { issues: Issue[] }) {
   if (!issues.length) return null;
   return (
@@ -308,29 +363,6 @@ function resultText(step: RunStep): string {
   if (typeof r.output === "string") return `exit code ${r.code}\n${r.output}`;
   return JSON.stringify(r, null, 2);
 }
-
-const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-// Agent output is untrusted: raw HTML is shown as text and only web links and output files survive.
-const markdown = new Marked({
-  renderer: { html: ({ text }) => escapeHtml(text) },
-  extensions: [
-    {
-      name: "path",
-      level: "inline",
-      start: (src) => src.match(PATH)?.index,
-      tokenizer: (src) => {
-        const m = src.match(PATH);
-        return m?.index === 0 ? { type: "path", raw: m[0] } : undefined;
-      },
-      renderer: (t) => `<code class="path">${escapeHtml(t.raw)}</code>`,
-    },
-  ],
-  walkTokens: (t) => {
-    if (t.type !== "link" && t.type !== "image") return;
-    const local = outputsIn(decodeSafe(t.href))[0];
-    t.href = /^(https?:|mailto:)/i.test(t.href) ? t.href : local ? fileUrl(local) : "#";
-  },
-});
 
 function Markdown({ text, className }: { text: string; className: string }) {
   const html = useMemo(() => markdown.parse(text, { async: false }), [text]);
@@ -390,12 +422,6 @@ function Result({ title, text, raw }: { title: string; text: string; raw?: boole
     </>
   );
 }
-
-const linkLabel = (url: string) => {
-  const pr = /\/pull\/(\d+)/.exec(url)?.[1];
-  const item = /_workitems\/edit\/(\d+)/.exec(url)?.[1];
-  return pr ? `Pull request #${pr}` : item ? `Work item ${item}` : url.replace(/^https?:\/\//, "");
-};
 
 function Produced({ items }: { items: { target: string; step: string; how: string }[] }) {
   const files = items.filter((i) => i.target.startsWith("/"));
@@ -511,12 +537,14 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
         <ol className="timeline">
           {detail.steps.filter((s) => !isLaunchStep(s.name)).map((s) => {
             const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
-            const visit = s.name.match(/#(\d+)$/)?.[1];
+            const { step: retried, attempt } = attemptOf(s.name);
+            const visit = retried.match(/#(\d+)$/)?.[1];
             const exit = node && exitOfStep(node, s);
             return (
               <li key={s.name}>
                 {node?.name ?? s.name}
-                {visit && ` (run ${visit})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
+                {visit && ` (run ${visit})`}
+                {attempt > 1 && ` (attempt ${attempt})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
                 <span className={`status status-${s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
                 <span className="muted small">
                   {exit && ` → ${exit}`} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
