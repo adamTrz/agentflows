@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { AgentNode, Flow } from "../src/model/flow.ts";
+import { RUNTIME_MODES, type AgentNode, type Flow } from "../src/model/flow.ts";
 import { loadSubstitutions, mapOptions, parseTarget, substitutionsFile } from "../src/runner/substitutions.ts";
 import { CLAUDE_ACP, CODEX_ACP, DEFAULT_AGENTS, agentOf, commandProblem, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
@@ -520,6 +520,30 @@ test("every runtime mode applies the agent's mode for it at session start, and f
   }
 });
 
+// codex-acp 2.13.0's `mode` option (src/AgentMode.ts): `agent` ("Auto review") is its default, so it comes first here as the fake's current value.
+const CODEX_ACP_MODES = ["agent", "read-only", "workspace-write", "agent-full-access"];
+
+test("codex's default entry, on a fake offering codex-acp's mode values: every runtime mode sets and confirms its Codex mode before the prompt (#116)", async () => {
+  const codex = DEFAULT_AGENTS.codex;
+  const s = setup([SUBMIT], { modes: false, options: { mode: CODEX_ACP_MODES } }, { modes: codex.modes, env: codex.env });
+  try {
+    for (const runtimeMode of RUNTIME_MODES) {
+      writeFileSync(join(s.data, "config.json"), JSON.stringify({ runtimeMode }));
+      const before = s.lines().length;
+      const out = await cli(["start", "one", "--run-id", runtimeMode], s.data, s.dir);
+      assert.equal(out.code, 0, `${runtimeMode}: ${out.out}`);
+      const wanted = codex.modes![runtimeMode]!;
+      const mode = readLines(join(s.data, "runs", runtimeMode, "steps", "a.jsonl")).find((l) => l.kind === "mode");
+      assert.deepEqual([mode.runtimeMode, mode.set, mode.agentMode], [runtimeMode, wanted, { mode: wanted.value }], runtimeMode);
+      const log = s.lines().slice(before);
+      assert.ok(log.findIndex((l) => l.mode === wanted.value) < log.findIndex((l) => "text" in l), `${runtimeMode}: the mode is set before the prompt`);
+    }
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
 test("start runs a flow whose step continues another step's session, on the same agent and session (#26)", async () => {
   const s = setup([SUBMIT], { continues: "load" });
   try {
@@ -818,4 +842,20 @@ test("check --runner prints the skill note for the implement chain's PR draft st
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the check before the run stops a signed-out Codex with how to sign in, even with no model to check (#117)", async (t) => {
+  const s = setup([SUBMIT], { auth: { push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] } });
+  t.after(() => rmSync(s.dir, { recursive: true, force: true }));
+  // A codex-acp on PATH that is the fake, so the hint is the one Codex gets.
+  const bin = join(s.dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "codex-acp"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} ${JSON.stringify(join(s.dir, "scenario.json"))}\n`, { mode: 0o755 });
+  const codex = { command: [join(bin, "codex-acp")] };
+  await assert.rejects(
+    checkModels({ codex }, { default: { agent: "codex" } }),
+    /^Error: checking codex before the run: codex is not signed in; sign in with {2}codex login {2}\(the Codex CLI, or {2}npx @openai\/codex login ; add --device-auth on a machine with no browser\), then try again; the run was not started$/,
+  );
+  assert.ok(s.lines().some((l) => l.auth === "status"), "the check asked auth/status");
+  await noneLeft(s.pids());
 });

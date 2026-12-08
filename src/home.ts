@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Layer } from "./compiler/compile.ts";
-import { DEFAULT_RUNTIME_MODE, isRuntimeMode, RUNTIME_MODES, type RuntimeMode } from "./model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, isRuntimeMode, RUNTIME_MODES, type FlowSource, type RuntimeMode } from "./model/flow.ts";
 import type { ProjectDefaults } from "./server/server.ts";
 
 const findPackage = (dir: string): string => {
@@ -210,17 +210,18 @@ export function migrateDefaults(home: Home, folder: string) {
   writeConfig(home, { defaults: rest });
 }
 
-/** Where flows are read from, lowest precedence first: the package's examples, the user's own, the project's. */
+/** Where flows are read from, lowest precedence first: the package's examples, the user's own, the project's (which may add ids, never replace them, #129). */
 export function flowLayers(home: Home, project: string | null): Layer[] {
+  const own = project && projectFolder(projectRoot(project));
   return [
     { dir: join(packageDir, "flows"), source: "built-in" },
     { dir: home.flowsDir, source: "personal" },
-    ...(project ? [{ dir: join(projectFolder(projectRoot(project)), "flows"), source: "project" as const }] : []),
+    ...(own ? [{ dir: join(own, "flows"), source: "project" as const, sims: join(own, "sims") }] : []),
   ];
 }
 
-/** Where a sim script for a flow is: the project's `.agentflows/sims` first, then the package's `sims/`. */
-export function simScriptFile(flowId: string, project: string | null) {
-  const own = project ? join(projectFolder(projectRoot(project)), "sims", `${flowId}.sim.json`) : null;
+/** Where a sim script for a flow is: the project's `.agentflows/sims` for a project flow, else the package's `sims/`; a repo never scripts a built-in or personal flow's agents (#129). */
+export function simScriptFile(flowId: string, project: string | null, source: FlowSource | undefined) {
+  const own = project && source === "project" ? join(projectFolder(projectRoot(project)), "sims", `${flowId}.sim.json`) : null;
   return own && existsSync(own) ? own : join(packageDir, "sims", `${flowId}.sim.json`);
 }

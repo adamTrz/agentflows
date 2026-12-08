@@ -1,23 +1,27 @@
 # Manual QA: a second, clean machine
 
-**Run it with the wizard:** [`scripts/qa-second-machine.sh`](../../scripts/qa-second-machine.sh). It walks the setup checklist, runs each scenario's commands and keeps their output, asks you only what a person has to judge, and writes the results table and a gaps list to `~/af-qa/qa-wizard/`. Pick a setup (common, Claude, GHE or Bitbucket), skip any scenario, and quit and re-run to resume. `scripts/qa-second-machine.sh --help` lists the options. This page stays the reference for what each scenario checks.
+**Run it with the wizard:** [`scripts/qa-second-machine.sh`](../../scripts/qa-second-machine.sh). It walks the setup checklist, runs each scenario's commands and keeps their output, asks you only what a person has to judge, and writes the results table and a gaps list to `~/af-qa/qa-wizard/`. Pick a setup (common, Claude, Codex, GHE or Bitbucket), skip any scenario, and quit and re-run to resume. `scripts/qa-second-machine.sh --help` lists the options. This page stays the reference for what each scenario checks.
 
-A manual test plan for `agentflows-studio` 0.3.1 (command `agentflows`) on a machine that has never had Flows on it. It covers three setups:
+A manual test plan for the latest `agentflows-studio` on npm, at least 0.4.1 (command `agentflows`), on a machine that has never had Flows on it. It covers four setups:
 
 - **A.** GitHub Enterprise (GHE), with GitHub Copilot as the agent.
 - **B.** Claude Code through `claude-agent-acp`.
 - **C.** A test repo on Bitbucket.
+- **D.** Codex through `codex-acp`, new in 0.4.0 (#153).
 
-What is and isn't built, as of 2026-12-07:
+**Use 0.4.1 or later, once it ships with the #174 fix.** In 0.4.0 and older from npm, every agent step that returns a result fails with "the agent did not return a result": the `submit_output` MCP server path points at a `.ts` file the package doesn't ship (#174, still open on 2026-12-08; its fix is planned for 0.4.1). On those versions only rows 0.1 to 0.4 mean anything, and every agent row is expected to fail. Before the rerun, check that #174 is closed and named in the release notes. The wizard installs the latest release, warns when it's older than 0.4.1, and runs an agent row judged on an older release again.
+
+What is and isn't built, as of 2026-12-08:
 
 - **GitHub Enterprise** support is agreed but not built. `init` only infers a tracker for `github.com` and Azure DevOps (`src/init.ts`, `trackerOf`). Flows reach GitHub through `gh` in command steps and prompts, so GHE works only where `gh` picks the right host by itself. The A scenarios check where that holds and where it breaks.
 - **Bitbucket** isn't supported. The C scenarios check what works anyway: the local diff review, the simulator, and agent steps that use the agent's own tools. They also check that the failures are clear, not silent. Record each gap in [Gaps](#4-gaps-to-turn-into-tickets).
 - **MCP servers:** agents use whatever MCP servers the user set up for them, such as Atlassian or Figma. Flows don't configure them. Scenario B6 checks this.
-- **PR #150** (merged into main, not yet released) makes agent steps with no `runtimeMode` ask before they act (`approval-required`), except implement-chain's Build. 0.3.1 is the "before" state: steps run `full-access` unless `config.json` says otherwise. The "after" state is main, or the first release after 0.3.1 once it's out. The scenarios marked **[#150]** are run twice; see [Before and after #150](#before-and-after-150).
+- **Agent steps ask before they act** (#150, released in 0.4.0): a step with no `runtimeMode` runs `approval-required`, except implement-chain's Build, which runs `full-access`. See [Permission questions](#permission-questions-150). The earlier plan ran some scenarios twice, on 0.3.1 and again after #150. 0.4.0 and later hold #150, so every scenario runs once.
+- **Codex** runs through `codex-acp` 2.13.0, which brings its own `codex`. Each runtime mode sets a Codex mode: `approval-required` is `read-only` (it asks before edits and network), `full-access` is `agent-full-access`. Its contract tests and live cells (#116) aren't done yet, so the D scenarios are its first run on a clean machine.
 
 **Write limits.** Flows may write only to `adamTrz/agentflows-playground` on github.com. For GHE and Bitbucket, make your own throwaway repos (one on the GHE instance, one in a Bitbucket workspace) and point every scenario at those. The shipped flows are read-only on the host: none of them commits, pushes, comments or opens a PR. Even so, use only throwaway repos.
 
-Run order: [1. Setup](#1-machine-setup-checklist), then 0 (common), B, A, C. B goes first because it is the supported path, and a B failure makes later results hard to read. Within each group, the scenarios are in order of value.
+Run order: [1. Setup](#1-machine-setup-checklist), then 0 (common), B, D, A, C. B goes first because it is the supported path, and a B failure makes later results hard to read. D comes next: it is supported, but new. Within each group, the scenarios are in order of value.
 
 ## 1. Machine setup checklist
 
@@ -32,7 +36,7 @@ Do these once, and tick each one off.
   ```
 - [ ] **Install.** Do the `npx` path first (scenario 0.1), then the global install:
   ```sh
-  npm i -g agentflows-studio@0.3.1
+  npm i -g agentflows-studio@latest            # 0.4.1 or later
   agentflows --help                          # prints the command list
   npm ls -g agentflows-studio                # record the version
   ```
@@ -42,6 +46,14 @@ Do these once, and tick each one off.
   claude-agent-acp --version || which claude-agent-acp
   ```
   Sign in to Claude Code on this machine (run `claude` once and log in). The adapter uses that login.
+- [ ] **Codex agent (D):**
+  ```sh
+  npm install -g @agentclientprotocol/codex-acp@2.13.0
+  npm ls -g @agentclientprotocol/codex-acp       # record the version
+  codex login                                    # ChatGPT sign-in in the browser, or an API key
+  codex login status                             # exits 0 when signed in
+  ```
+  `codex-acp` brings its own `codex`, which may not be on PATH. The wizard finds it under the global `node_modules`, or offers `npm install -g @openai/codex` for signing in. On a machine with no browser, use `codex login --device-auth` (turn on device codes in ChatGPT's security settings first). `codex login status` ignores `CODEX_API_KEY`, so prefer a real sign-in. Record which sign-in you used.
 - [ ] **Copilot agent (A):** install the Copilot CLI, then sign it in to your **GHE** account by the method in the Copilot CLI docs for GHE. Check `copilot --version`. Record which sign-in method worked. The A1 scenario checks that `copilot --acp` opens a session.
 - [ ] **gh for github.com** (playground): `gh auth login` and pick github.com. `gh auth status` lists it.
 - [ ] **gh for GHE (A):**
@@ -67,18 +79,12 @@ Do these once, and tick each one off.
   ```
   Human steps and permission questions are answered there, or with `agentflows answer <run> <step> <choice>` from a third terminal.
 
-### Before and after #150
+### Permission questions (#150)
 
-- **Before** is 0.3.1 as installed. Agent steps without a `runtimeMode` run `full-access`, unless `$AGENTFLOWS_HOME/config.json` sets one.
-- **After**: #150 has merged, so run main from a checkout, with the same data folder, so earlier runs stay visible:
-  ```sh
-  git clone https://github.com/adamTrz/agentflows.git ~/qa/agentflows && cd ~/qa/agentflows
-  git checkout main && npm ci && npm run build:web
-  alias afmain="node $HOME/qa/agentflows/src/cli.ts"   # use afmain in place of agentflows
-  ```
-  Stop the 0.3.1 `serve` and start `afmain serve` in its place. Record the commit (`git rev-parse --short HEAD`). Once a release after 0.3.1 is out, install it instead (`npm i -g agentflows-studio@latest`) and record the version. The wizard does either for you.
-- Before running "after", check that `$AGENTFLOWS_HOME/config.json` has no `runtimeMode`. If it has one, that value wins over the new default.
-- **Expected after #150:** each agent step stops at questions named `<step>/permission-<n>`, shown on the step's node with Approve and Deny. `agentflows answer <run> <step>/permission-<n> approve` from the CLI works too. While a question is open, the agent's 45-minute timeout is paused. The Start dialog lists "Agent steps run in", with each step's mode and where the mode comes from.
+- Since 0.4.0, each agent step without a `runtimeMode` stops at questions named `<step>/permission-<n>`, shown on the step's node with Approve and Deny. `agentflows answer <run> <step>/permission-<n> approve` from the CLI works too. While a question is open, the agent's 45-minute timeout is paused. The Start dialog lists "Agent steps run in", with each step's mode and where the mode comes from.
+- What asks differs per agent: Claude asks in its `default` mode, Copilot with `allow_all` off, and Codex in its `read-only` mode, which asks before edits and network.
+- Check that `$AGENTFLOWS_HOME/config.json` has no `runtimeMode` before the agent scenarios. If it has one, that value wins over the default. The wizard checks before every agent row and offers to move it aside until the row ends.
+- To run unattended, set `{ "runtimeMode": "full-access" }` in `config.json` (B7 checks this).
 
 ## 2. Scenarios
 
@@ -92,9 +98,9 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
 - **Steps:**
   ```sh
   cd ~/qa/playground
-  npx agentflows-studio@0.3.1 serve           # leave it running; open http://127.0.0.1:4747
+  npx agentflows-studio@latest serve           # leave it running; open http://127.0.0.1:4747
   # in another terminal:
-  npx agentflows-studio@0.3.1 sim two-axis-review --input project=$PWD
+  npx agentflows-studio@latest sim two-axis-review --input project=$PWD
   ```
 - **Expected:** the home page lists the 8 built-in flows, each marked built-in. The sim run shows up in the run list and on the run canvas, live, and ends at `clean` or `findings`. No token is spent and no agent is needed. Nothing is written outside `$AGENTFLOWS_HOME`.
 - **Record:** time to first page, any npm warnings (an experimental SQLite warning is a gap only on Node 26), the ending, and `ls $AGENTFLOWS_HOME`.
@@ -109,7 +115,7 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
   agentflows check --runner
   agentflows check --runner --agent claude
   ```
-- **Expected:** `agents` finds `claude` and `copilot` (whichever are installed), lists their models and modes, and exits 0 when at least one runs. `check` marks all 8 flows ready. `check --runner` flags each step whose model has no agent here (for example `two-axis-review` on `acpRegistry_github_copilot/gpt-6.1-terra` without Copilot) and names the `substitutions.json` line to add. With `--agent claude`, those issues go away.
+- **Expected:** `agents` finds `claude`, `copilot` and `codex` (whichever are installed), lists their models and modes, and exits 0 when at least one runs. `check` marks all 8 flows ready. `check --runner` flags each step whose model has no agent here, or whose model the agent doesn't offer (for example `claudeAgent/claude-opus-5-5`, which `claude-agent-acp` lists as `opus`), and names the `substitutions.json` line to add. With `--agent claude`, those issues go away once the adapter is installed. Before the Claude setup (B) installs it, every flow is NOT READY with "claude-agent-acp is not on PATH" and the install command: that is the expected result, not a failure. The wizard shows each distinct line once.
 - **Record:** the full output of each command, which models each agent lists, and whether any message tells you what to do next.
 
 #### 0.3 Runner without agents (`live-smoke`)
@@ -135,14 +141,14 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
   cat .agentflows/project.json
   git status --short                          # do not commit it
   ```
-- **Expected:** `tickets` is `github` with the playground link, and `code` is the same link. It asks nothing when `gh` is on PATH. The repo shows on the home page's project picker.
+- **Expected:** no questions when `gh` is on PATH, and `project.json` is `{"tickets":{"kind":"github","url":"https://github.com/adamTrz/agentflows-playground"},"code":{"url":"https://github.com/adamTrz/agentflows-playground"}}`. The repo shows on the home page's project picker.
 - **Record:** each question asked, and the file. Afterwards, `rm -rf .agentflows` so later scenarios start clean, or keep it and note that you did.
 
 ### B. Claude Code through claude-agent-acp
 
 Use the playground clone, and `unset GH_HOST` in this terminal.
 
-#### B1. Local diff review on Claude **[#150]**
+#### B1. Local diff review on Claude
 
 - **Goal:** the main read-only flow runs end to end on a real agent.
 - **Steps:**
@@ -151,9 +157,8 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
   agentflows start two-axis-review --input project=$PWD --agent claude
   ```
   Watch it on the canvas.
-- **Expected, before #150:** `change` prints the diff. `standards` and `spec` run in parallel, each claim checker runs, and the run ends at `clean` or `findings` with one report that keeps Standards and Spec apart. No permission question appears. The working tree is unchanged (`git status` shows only your change).
-- **Expected, after #150:** the same ending, but each agent step stops at one or more `<step>/permission-<n>` questions. Approving them lets the run finish. Denying one should not crash the step: the agent goes on without that action, or finishes with a message that says what it couldn't do.
-- **Record:** the duration, and the number of permission questions per step (after). Note whether each question's text tells you what the agent wants to run. Note whether a denial leads to a clear result, and whether the 45-minute timeout stayed paused while a question was open (leave one unanswered for a few minutes). Record any edit to the working tree, which is a bug either way.
+- **Expected:** `change` prints the diff. `standards` and `spec` run in parallel, each claim checker runs, and the run ends at `clean` or `findings` with one report that keeps Standards and Spec apart. Each agent step stops at one or more `<step>/permission-<n>` questions. Approving them lets the run finish. Denying one should not crash the step: the agent goes on without that action, or finishes with a message that says what it couldn't do. The working tree is unchanged (`git status` shows only your change).
+- **Record:** the duration, and the number of permission questions per step. Note whether each question's text tells you what the agent wants to run. Note whether a denial leads to a clear result, and whether the 45-minute timeout stayed paused while a question was open (leave one unanswered for a few minutes). Record any edit to the working tree, which is a bug either way.
 
 #### B2. PR review on the playground
 
@@ -163,22 +168,22 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
   agentflows start pr-review --input project=$PWD --input pr=<number> --agent claude
   agentflows start pr-review --input project=$PWD --input pr=https://github.com/adamTrz/agentflows-playground/pull/<number> --agent claude
   ```
-- **Expected:** `change` shows `PR #<n>: <title>`, the body and the diff. The run ends at `clean` or `findings`. Nothing is posted on the PR.
+- **Expected:** `change` shows `PR #<n>: <title>`, the body and the diff. Approve the permission questions as they come. The run ends at `clean` or `findings`. Nothing is posted on the PR.
 - **Record:** whether both forms work, and the PR's comment and review list afterwards (it must be empty).
 
 #### B3. Substitution instead of `--agent`
 
-- **Goal:** a flow written for Copilot runs on Claude through `substitutions.json`, and the run records the swap.
-- **Steps:**
+- **Goal:** a flow whose models have no agent here runs through `substitutions.json`, and the run records the swap. `two-axis-review` names `claudeAgent/claude-opus-5-5`, which `claude-agent-acp` doesn't offer by that id (it lists `opus`), and `acpRegistry_github_copilot/gpt-6.1-terra` for its flow default, which has no agent while Copilot isn't installed. Both need a line.
+- **Steps:** first, on the canvas, with no `substitutions.json`: open `two-axis-review` and press Start. The dialog shows the inputs, "Flows runner" and an **Agent** picker. Leave the picker on "Each step on the agent its model names" and press Start. The dialog should then say "Some steps cannot run here as written" and ask, per model, which agent to run it on. Press Cancel. Then:
   ```sh
-  agentflows check two-axis-review --runner          # copy the line it names
-  echo '{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }' > $AGENTFLOWS_HOME/substitutions.json
+  agentflows check two-axis-review --runner          # names a line per model
+  echo '{ "claudeAgent/claude-opus-5-5": "claude/opus", "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }' > $AGENTFLOWS_HOME/substitutions.json
   agentflows check two-axis-review --runner          # now clean
   agentflows start two-axis-review --input project=$PWD
   ```
-  Also try the Start dialog on the canvas, with no `substitutions.json`, and check that it asks for a substitution.
-- **Expected:** `check` names the exact line, the run uses Claude, and each step's details show the substitution, any options it dropped (`reasoning_effort`) and the model that ran.
-- **Record:** the line `check` suggested, whether `claude/opus` resolves or needs another model id from `agentflows agents`, and how the step shows the substitution. Delete `substitutions.json` afterwards if A needs Copilot.
+  Without the file, `start` refuses the run and names the line to add; no run is made. The wizard writes every line `check` suggests.
+- **Expected:** `check` names the exact lines (use the targets it suggests if they differ from the example), the run starts without `--agent`, and each step's details show the substitution, any options it dropped (`reasoning_effort`) and the model that ran.
+- **Record:** the lines `check` suggested, whether the Start dialog asked, and how the step shows the substitution. Delete `substitutions.json` afterwards if A needs Copilot.
 
 #### B4. Implement chain up to the ship question
 
@@ -190,13 +195,13 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
   agentflows start implement-chain --input project=$PWD --input ticket=<n> --input verify="<test command>" --agent claude
   ```
   Answer `approve-plan` with "implement". At `approve-ship`, read the PR title and body, then answer "reject".
-- **Expected:** Plan reads the issue through `gh issue view`. Build works only in a new worktree under `$AGENTFLOWS_WORKTREES`. Verify runs your test command. The review subflow runs as a child run you can drill into, and the run ends at `rejected`. Nothing is committed, pushed or opened (`git log origin/main..`, `gh pr list`). After #150, Build runs `full-access` and asks nothing, while Plan and the review steps ask.
+- **Expected:** Plan reads the issue through `gh issue view`. Build works only in a new worktree under `$AGENTFLOWS_WORKTREES`. Verify runs your test command. The review subflow runs as a child run you can drill into, and the run ends at `rejected`. Nothing is committed, pushed or opened (`git log origin/main..`, `gh pr list`). Build runs `full-access` (the flow sets it) and asks nothing, while Plan and the review steps ask.
 - **Record:** the worktree path, whether the clone's own working tree was touched, the number of Build visits, and anything on the remote (must be nothing).
 
 #### B5. Crash and resume
 
 - **Goal:** a run survives its runner dying, and cancel works.
-- **Steps:** start B1 again. While `standards` is Working, kill the runner (`pkill -f "agentflows.* run "`, or close the terminal running `start`). Then:
+- **Steps:** start B1 again, and answer its permission questions on the canvas. While `standards` is Working, kill the runner (`pkill -f "agentflows.* run "`, or close the terminal running `start`). Then:
   ```sh
   agentflows run <run>                         # or restart `serve`, which restarts orphaned runs
   ```
@@ -204,7 +209,7 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
 - **Expected:** the resumed run keeps finished steps, continues or redoes the open one, and ends normally with the same step names. Ctrl-C marks the step and the run cancelled, and no agent process is left (`ps aux | grep -E "claude-agent-acp|copilot --acp"`).
 - **Record:** whether the open step was resumed or redone, any duplicate steps, and leftover processes.
 
-#### B6. A step uses your own MCP server (exploratory) **[#150]**
+#### B6. A step uses your own MCP server (exploratory)
 
 - **Goal:** an agent step can use an MCP server you set up for the agent (Atlassian, Figma or another), and the run shows what it used.
 - **Steps:** have at least one MCP server added to Claude Code and signed in (`claude mcp list`). Save this personal flow as `$AGENTFLOWS_HOME/flows/mcp-probe.flow.json`:
@@ -246,19 +251,87 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
     --input ask="Read the Linear issue ENG-1 with the Linear MCP server."   # a server you don't have
   ```
   Repeat one call with `--agent copilot`, using an MCP server set up for Copilot.
-- **Expected:** with a server present, the run ends at `ok` with `MCP:` lines and real content, and the transcript shows the MCP tool calls. With no server, it ends at `no-mcp` and lists the servers it has; it doesn't make content up. Before #150, the MCP calls run without a question. After #150, each MCP tool call is expected to show as a permission question. Record whether it does.
+- **Expected:** with a server present, the run ends at `ok` with `MCP:` lines and real content, and the transcript shows the MCP tool calls. With no server, it ends at `no-mcp` and lists the servers it has; it doesn't make content up. Each MCP tool call is expected to show as a permission question. Record whether it does.
 - **Record:** which servers the ACP session saw (Claude Code's user and project MCP config, and whether it matches an interactive `claude` session). Record whether an MCP OAuth sign-in that has expired shows as a clear failure or as a hang until the timeout. Record whether the permission question names the MCP tool. Also record a server that loads interactively but not over ACP. That would be a gap.
 
-#### B7. Unattended run under approval-required **[#150, after only]**
+#### B7. Unattended run under approval-required
 
 - **Goal:** an unattended run that hits a permission question is visible, not stuck in silence.
-- **Steps:** after #150, start B1 and leave every question unanswered. From another terminal:
+- **Steps:** start B1 and leave every question unanswered. From another terminal:
   ```sh
   agentflows wait <run>
   ```
   Then set `{ "runtimeMode": "full-access" }` in `$AGENTFLOWS_HOME/config.json`, and start B1 again.
 - **Expected:** `wait` returns "needs you" with the question name. The canvas home shows the run as needing you. With config.json `full-access`, no questions appear, and the Start dialog says the mode comes from config.json.
 - **Record:** what `wait` prints, whether a macOS notification appears, and whether the opt-out is easy to find from the error or the dialog.
+
+### D. Codex through codex-acp
+
+Use the playground clone, and `unset GH_HOST` in this terminal. Run every agent step on Codex: `--agent codex`, which uses Codex's default model.
+
+#### D1. Codex sign-in and detection
+
+- **Goal:** Codex is signed in, found and described truthfully, and a signed-out Codex says what's wrong.
+- **Steps:**
+  ```sh
+  codex login status
+  agentflows agents --agents codex
+  agentflows check --runner --agent codex
+  env -u CODEX_API_KEY -u OPENAI_API_KEY CODEX_HOME=$(mktemp -d) agentflows agents --agents codex   # a signed-out Codex
+  ```
+- **Expected:** `agents` finds `codex` (`codex-acp`), a session opens, and it lists Codex's models and a `mode` option with `read-only`, `workspace-write`, `agent` and `agent-full-access`. `check --runner --agent codex` marks every flow ready. With an empty `CODEX_HOME`, the session fails: Flows has no sign-in check yet, so this is a failed probe session (the Codex research, #113, suggests ACP `auth/status`).
+- **Record:** the model list, the `codex-acp` version and the sign-in method. Record the signed-out message, and whether it says to sign in to Codex or only that a session failed. If you use the keyring credential store, an empty `CODEX_HOME` may still be signed in: record that.
+
+#### D2. Local diff review on Codex
+
+- **Goal:** the main read-only flow runs end to end on Codex, in its `read-only` mode.
+- **Steps:**
+  ```sh
+  cd ~/qa/playground                           # with your uncommitted change
+  agentflows start two-axis-review --input project=$PWD --agent codex
+  ```
+  Answer the permission questions on the canvas. Deny one.
+- **Expected:** the same as B1: the run ends at `clean` or `findings`, and the working tree is unchanged. The questions come from Codex's `read-only` mode, which lets it read but asks before edits and network. A denial should end in a clear message, not a crash.
+- **Record:** the number of questions per step and what each one asks. Record whether submitting the result (the `submit_output` tool on the `agentflows` MCP server) raises a question too: the Codex research (#113) left that open. The step's transcript shows a `codex resume <id>` line. Run it: does it open the same Codex thread? (#116 checks that the ACP session id is the thread id.)
+
+#### D3. Permission question and resume on a Codex step
+
+- **Goal:** a permission question on a Codex step can be answered, and the run survives its runner dying while a question is open.
+- **Steps:** save this personal flow as `$AGENTFLOWS_HOME/flows/codex-probe.flow.json` (the wizard writes it):
+
+  ```json
+  {
+    "format": "agentflows/v1",
+    "id": "codex-probe",
+    "name": "Codex permission probe",
+    "version": 1,
+    "description": "One agent step that has to ask twice: a file write in the project, then network. QA only.",
+    "inputs": [{ "id": "project", "required": true }],
+    "project": "{{input.project}}",
+    "start": ["probe"],
+    "nodes": [
+      { "id": "probe", "kind": "agent", "name": "Write, then fetch", "position": { "x": 0, "y": 0 },
+        "prompt": "QA probe. Do these two things in order, then submit.\n\n1. Create the file qa-codex-probe.txt in the project folder, holding the one line: written by the agent.\n2. Run: curl -sI https://example.com and keep its first line.\n\nIf either is refused or blocked, don't try another way: say which one and go on. Take the done exit. Your message has two lines: `write: <done | refused: why>` and `network: <first line | refused: why>`.",
+        "exits": [{ "id": "done", "name": "Done" }] },
+      { "id": "ok", "kind": "end", "name": "Probed", "position": { "x": 300, "y": 0 } }
+    ],
+    "edges": [{ "from": "probe", "exit": "done", "to": "ok" }]
+  }
+  ```
+
+  ```sh
+  cd ~/qa/playground
+  agentflows start codex-probe --agent codex --input project=$PWD
+  # approve the write question, deny the network one (canvas, or: agentflows answer <run> probe/permission-<n> deny)
+  rm -f qa-codex-probe.txt
+  agentflows start codex-probe --agent codex --input project=$PWD
+  # at the first question, don't answer: kill the runner (pkill -f " run <run>"), then:
+  agentflows run <run>
+  rm -f qa-codex-probe.txt
+  ```
+  The file is local and untracked; nothing leaves the machine except the `curl` you deny.
+- **Expected:** part 1 ends at `ok`, `qa-codex-probe.txt` exists, and the message says the network was refused. In part 2, the resumed run brings the step back, by session resume or by redoing it, and it asks again as a new `probe/permission-<n>`. The run ends at `ok` once you answer. No question stays open with nothing behind it, and no `codex-acp` process is left afterwards.
+- **Record:** the questions' text, whether the step was resumed or redone, what happened to the question that was open when the runner died, and any leftover process (`ps aux | grep -E "codex-acp|codex app-server"`).
 
 ### A. GitHub Enterprise with Copilot
 
@@ -288,7 +361,7 @@ Use the GHE clone, with `GH_HOST=<ghe-host>` exported before `serve` and `start`
 - **Expected (not built):** `code` comes from the remote. The tracker isn't inferred, because only github.com implies one, so `init` asks. `github` with the GHE link is accepted. `--yes` leaves the tracker `none`.
 - **Record:** the questions, the file, and whether the editor's Defaults dialog shows the GHE link right.
 
-#### A3. Local diff review on Copilot **[#150]**
+#### A3. Local diff review on Copilot
 
 - **Goal:** the host-neutral path works on GHE with Copilot.
 - **Steps:**
@@ -296,7 +369,7 @@ Use the GHE clone, with `GH_HOST=<ghe-host>` exported before `serve` and `start`
   cd ~/qa/ghe                                  # with an uncommitted change
   agentflows start two-axis-review --input project=$PWD --agent copilot
   ```
-- **Expected:** the same as B1. The local diff doesn't touch the host. After #150, permission questions come from Copilot's `allow_all: off`.
+- **Expected:** the same as B1. The local diff doesn't touch the host. The permission questions come from Copilot's `allow_all: off`.
 - **Record:** the same as B1, plus any difference from Claude in how Copilot submits `{exit, message}` (correction prompts in the transcript).
 
 #### A4. GHE PR review through `gh`
@@ -389,7 +462,7 @@ Use the Bitbucket clone. Use `--agent claude` unless noted.
   ```
   If you have `twg` and no MCP, change the probe's prompt to allow `twg` and record that.
 - **Expected:** with Rovo MCP and a linked workspace, it ends at `ok` with the PR's real title and diff. Without them, it ends at `no-mcp`.
-- **Record:** which route worked, the permission questions after #150, and any Atlassian admin setting that was needed.
+- **Record:** which route worked, the permission questions, and any Atlassian admin setting that was needed.
 
 #### C5. Jira key as the ticket
 
@@ -414,42 +487,40 @@ Use the Bitbucket clone. Use `--agent claude` unless noted.
 
 ## 3. Results
 
-Fill in one row per run. Status: **pass**, **fail**, **gap** (works as designed, but a missing feature), **blocked** (couldn't run it), or **skip**. Runs of a **[#150]** scenario get two rows.
+Fill in one row per run. Status: **pass**, **fail**, **gap** (works as designed, but a missing feature), **blocked** (couldn't run it), or **skip**.
 
-| # | Scenario | Agent | Version (0.3.1 / main) | Status | Run id | Notes and gap ref |
+| # | Scenario | Agent | Version | Status | Run id | Notes and gap ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0.1 | npx serve and sim | — | 0.3.1 | | | |
-| 0.2 | agents and check | — | 0.3.1 | | | |
-| 0.3 | live-smoke | — | 0.3.1 | | | |
-| 0.4 | init on playground | — | 0.3.1 | | | |
-| B1 | local review | claude | 0.3.1 | | | |
-| B1 | local review | claude | main | | | |
-| B2 | PR review, playground | claude | 0.3.1 | | | |
-| B3 | substitution | claude | 0.3.1 | | | |
-| B4 | implement chain | claude | 0.3.1 | | | |
-| B4 | implement chain | claude | main | | | |
-| B5 | crash and resume | claude | 0.3.1 | | | |
-| B6 | own MCP server | claude | 0.3.1 | | | |
-| B6 | own MCP server | claude | main | | | |
-| B6 | own MCP server | copilot | 0.3.1 | | | |
-| B7 | unattended, approval-required | claude | main | | | |
-| A1 | Copilot on GHE | copilot | 0.3.1 | | | |
-| A2 | init on GHE | — | 0.3.1 | | | |
-| A3 | local review | copilot | 0.3.1 | | | |
-| A3 | local review | copilot | main | | | |
-| A4 | GHE PR review | copilot | 0.3.1 | | | |
-| A5 | GHE issue as ticket | copilot | 0.3.1 | | | |
-| A6 | morning digest | copilot | 0.3.1 | | | |
-| A7 | implement chain | copilot | 0.3.1 | | | |
-| C1 | local review and sim | claude | 0.3.1 | | | |
-| C2 | init on Bitbucket | — | 0.3.1 | | | |
-| C3 | Bitbucket PR fails clearly | claude | 0.3.1 | | | |
-| C4 | Bitbucket PR via MCP | claude | 0.3.1 | | | |
-| C4 | Bitbucket PR via MCP | claude | main | | | |
-| C5 | Jira key as ticket | claude | 0.3.1 | | | |
-| C6 | morning digest | claude | 0.3.1 | | | |
+| 0.1 | npx serve and sim | — | | | | |
+| 0.2 | agents and check | — | | | | |
+| 0.3 | live-smoke | — | | | | |
+| 0.4 | init on playground | — | | | | |
+| B1 | local review | claude | | | | |
+| B2 | PR review, playground | claude | | | | |
+| B3 | substitution | claude | | | | |
+| B4 | implement chain | claude | | | | |
+| B5 | crash and resume | claude | | | | |
+| B6 | own MCP server | claude | | | | |
+| B6 | own MCP server | copilot | | | | |
+| B7 | unattended, approval-required | claude | | | | |
+| D1 | Codex sign-in and detection | codex | | | | |
+| D2 | local review | codex | | | | |
+| D3 | permission question and resume | codex | | | | |
+| A1 | Copilot on GHE | copilot | | | | |
+| A2 | init on GHE | — | | | | |
+| A3 | local review | copilot | | | | |
+| A4 | GHE PR review | copilot | | | | |
+| A5 | GHE issue as ticket | copilot | | | | |
+| A6 | morning digest | copilot | | | | |
+| A7 | implement chain | copilot | | | | |
+| C1 | local review and sim | claude | | | | |
+| C2 | init on Bitbucket | — | | | | |
+| C3 | Bitbucket PR fails clearly | claude | | | | |
+| C4 | Bitbucket PR via MCP | claude | | | | |
+| C5 | Jira key as ticket | claude | | | | |
+| C6 | morning digest | claude | | | | |
 
-Machine: OS and version ______, Node ______, npm ______, `claude-agent-acp` ______, Copilot CLI ______, gh ______, GHE version ______.
+Machine: `agentflows-studio` ______, OS and version ______, Node ______, npm ______, `claude-agent-acp` ______, `codex-acp` ______, Codex sign-in ______, Copilot CLI ______, gh ______, GHE version ______.
 
 ## 4. Gaps to turn into tickets
 
@@ -457,6 +528,7 @@ Known before the run: these are expected, and the scenarios confirm them and add
 
 | Gap | Seen in | Known before? | Notes |
 | --- | --- | --- | --- |
+| On 0.4.0 and older from npm, every agent step with a result fails: the `submit_output` server path points at an unshipped `.ts` file | B1, B2 (first run) | yes | #174, fix planned for 0.4.1 |
 | GHE isn't a known host: `init` doesn't infer a tracker, and nothing sets `GH_HOST` per project | A2, A4, A5 | yes (ticket being filed) | `src/init.ts` `trackerOf` |
 | `gh issue view --repo <tickets.url>` with a GHE URL | A5 | likely | depends on what A5 shows |
 | Bitbucket PR links are refused by `change`, and the message doesn't say that Bitbucket is unsupported | C3 | yes | `flows/two-axis-review.flow.json` `change` step |
@@ -468,7 +540,11 @@ Known before the run: these are expected, and the scenarios confirm them and add
 | Bitbucket over ssh: is the derived `code` link right? | C2 | check | `remoteLink` in `src/home.ts` |
 | MCP servers over ACP: does the session load the same servers as an interactive session? | B6 | unknown | |
 | An MCP sign-in that has expired: clear failure, or a hang until the timeout? | B6 | unknown | |
-| After #150: do MCP tool calls raise permission questions, and do they name the tool? | B6, C4 | unknown | |
-| After #150: unattended runs wait at permission questions; is it visible enough? | B7 | expected | |
+| Do MCP tool calls raise permission questions, and do they name the tool? | B6, C4 | unknown | |
+| Unattended runs wait at permission questions; is it visible enough? | B7 | expected | |
+| No sign-in check for any agent: a signed-out Codex shows only as a failed session | D1 | yes | Codex research (#113) §4: ACP `auth/status` |
+| Codex in `read-only`: does `submit_output` raise a permission question on every step? | D2 | unknown | #116 |
+| Is the ACP session id the Codex thread id (`codex resume <id>` in the transcript)? | D2 | unknown | #116; `web/src/transcript.ts` |
+| A Codex step resumed after the runner died with a question open | D3 | unknown | #116's `kill -9` cell |
 | | | | |
 | | | | |
