@@ -244,8 +244,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       writeFileSync(results, "");
       const [command, ...args] = agent.command;
       if (agent.model && agent.modelArg) args.push(agent.modelArg, agent.model);
-      // Its own process group, so closing the session also ends the MCP server and any tool the agent started.
       const env = agentEnv(agent.env);
+      // Its own process group, so closing the session also ends the MCP server and any tool the agent started.
       const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"], env });
       if (child.pid) o.group?.started(child.pid, dir);
       let stderr = "";

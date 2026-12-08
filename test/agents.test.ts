@@ -855,15 +855,20 @@ const onlyAllowedServerEnv = (t: { after: (fn: () => void) => void }) => {
   t.after(() => Object.assign(process.env, Object.fromEntries(saved)));
 };
 
+/** Writes a `codex-acp` into `dir`/bin that runs the fake on `dir`/scenario.json, so the hint is the one Codex gets; returns its path. */
+const codexAcpShim = (dir: string) => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const shim = join(bin, "codex-acp");
+  writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} ${JSON.stringify(join(dir, "scenario.json"))}\n`, { mode: 0o755 });
+  return shim;
+};
+
 test("the check before the run stops a signed-out Codex with how to sign in, even with no model to check (#117)", async (t) => {
   onlyAllowedServerEnv(t);
   const s = setup([SUBMIT], { auth: { push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] } });
   t.after(() => rmSync(s.dir, { recursive: true, force: true }));
-  // A codex-acp on PATH that is the fake, so the hint is the one Codex gets.
-  const bin = join(s.dir, "bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "codex-acp"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} ${JSON.stringify(join(s.dir, "scenario.json"))}\n`, { mode: 0o755 });
-  const codex = { command: [join(bin, "codex-acp")] };
+  const codex = { command: [codexAcpShim(s.dir)] };
   await assert.rejects(
     checkModels({ codex }, { default: { agent: "codex" } }),
     /^Error: checking codex before the run: codex is not signed in; sign in with {2}codex login {2}\(the Codex CLI, or {2}npx @openai\/codex login ; add --device-auth on a machine with no browser\), then try again; the run was not started$/,
@@ -882,10 +887,7 @@ test("a signed-out Codex's check names the shell's withheld tokens after how to 
   });
   const s = setup([SUBMIT], { auth: { answer: "unauthenticated" } });
   t.after(() => rmSync(s.dir, { recursive: true, force: true }));
-  const bin = join(s.dir, "bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "codex-acp"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} ${JSON.stringify(join(s.dir, "scenario.json"))}\n`, { mode: 0o755 });
-  const err = await checkModels({ codex: { command: [join(bin, "codex-acp")] } }, { default: { agent: "codex" } }).then(
+  const err = await checkModels({ codex: { command: [codexAcpShim(s.dir)] } }, { default: { agent: "codex" } }).then(
     () => assert.fail("the check passed"),
     (e: Error) => e,
   );
