@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,17 +179,6 @@ const oneCommand = (id: string, cmd: string, extra: object = {}) =>
   flowOf(id, ["cmd"], [command("cmd", cmd, extra), { id: "passed", kind: "end", name: "Passed" }, { id: "failed", kind: "end", name: "Failed" }], [
     ["cmd", "pass", "passed"], ["cmd", "fail", "failed"],
   ]);
-const gone = async (pid: number) => {
-  for (let i = 0; i < 100; i++) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return true;
-    }
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  return false;
-};
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -196,6 +186,31 @@ const isAlive = (pid: number) => {
   } catch {
     return false;
   }
+};
+/** A killed process stays a zombie until its parent reaps it, and kill(pid, 0) still succeeds on one. */
+const isZombie = (pid: number) => {
+  try {
+    return execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim().startsWith("Z");
+  } catch {
+    return false; // ps exits non-zero when the pid is gone
+  }
+};
+/** Polls ok every 50 ms until it holds or 10 s pass, not a fixed 2 s, so a busy machine has time to kill and reap; says whether it held. */
+const eventually = async (ok: () => boolean) => {
+  const end = Date.now() + 10_000;
+  while (!ok()) {
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return true;
+};
+const isGone = (pid: number) => !isAlive(pid) || isZombie(pid);
+/** Waits for the run's journal to log group_ended for the group led by pids[0], then gives the whole group one 10 s deadline and asserts each pid is gone. */
+const groupGone = async (runsDir: string, runId: string, pids: number[], what: string) => {
+  const [pgid] = pids;
+  assert.ok(await eventually(() => events(runsDir, runId).some((e) => e.event === "group_ended" && e.pgid === pgid)), `${runId} never logged group_ended for pgid ${pgid}`);
+  await eventually(() => pids.every(isGone));
+  for (const pid of pids) assert.ok(isGone(pid), `pid ${pid} of ${what} is still alive`);
 };
 /** Kills what a test left running, so a failed assertion does not leave sleeps behind. */
 const sweep = (pids: number[]) => {
@@ -219,7 +234,7 @@ test("cancel during a command kills its whole process group", async () => {
     const live = start("long", lib(oneCommand("long", groupCommand(runsDir))), {}, script({}), runsDir, "long");
     await until(runsDir, "long", groupUp(runsDir));
     cancelRun(runsDir, "long", "Stop it.");
-    for (const pid of pidsIn(join(runsDir, "pids"))) assert.ok(await gone(pid), `pid ${pid} of the command's group is still alive`);
+    await groupGone(runsDir, "long", pidsIn(join(runsDir, "pids")), "the command's group");
     await live;
     const detail = read(runsDir, "long");
     assert.equal(detail.run.status, "cancelled");
@@ -243,7 +258,7 @@ test("a resumed runner kills the group its dead predecessor left before it redoe
     const detail = read(runsDir, "resume-cmd");
     assert.equal(detail.run.status, "completed", String(detail.run.detail));
     assert.equal((detail.run.result as { ending: string }).ending, "passed");
-    for (const pid of [shell, sleeper]) assert.ok(await gone(pid), `pid ${pid} of the old group is still alive`);
+    await groupGone(runsDir, "resume-cmd", [shell, sleeper], "the old group");
     const log = events(runsDir, "resume-cmd");
     const killed = log.findIndex((e) => e.event === "group_ended" && e.pgid === shell && e.killed);
     const redone = log.findLastIndex((e) => e.event === "step_started" && e.step === "cmd");
@@ -261,8 +276,8 @@ test("a cancel after the runner died kills the command group it left", async () 
     await kill(runsDir, "orphan-cmd");
     await first;
     cancelRun(runsDir, "orphan-cmd", "Gone.");
+    await groupGone(runsDir, "orphan-cmd", pidsIn(join(runsDir, "pids")), "the old group");
     await until(runsDir, "orphan-cmd", (d) => d.run.status === "cancelled");
-    for (const pid of pidsIn(join(runsDir, "pids"))) assert.ok(await gone(pid), `pid ${pid} of the old group is still alive`);
   } finally {
     sweep(pidsIn(join(runsDir, "pids")));
   }

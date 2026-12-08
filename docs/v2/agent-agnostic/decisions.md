@@ -77,7 +77,7 @@ Adam approved the plan on 2026-12-02; implementation started with #20, #21 and #
 - Answer: yes, a non-blocking readiness warning computed from each agent's known skill folders (spec section 3). It fires only when a prompt names a skill that exists for some agent on this machine but not for the step's resolved agent.
 - Who: Adam (2026-12-02).
 - Why: cheap, and it catches the real `pr-body` case. Matching only names that exist somewhere avoids false warnings on ordinary words.
-- Known consequence, accepted: `flows/implement-chain.flow.json` (now committed) moves the PR draft step to Copilot (`gpt-6.1-terra`) with a fallback to `~/.claude/skills/pr-body/SKILL.md`, so the warning fires on it today even though the step copes.
+- Known consequence, accepted: `flows/implement-chain.flow.json` (now committed) moves the PR draft step to Copilot (`gpt-6.1-terra`), so the warning fires on it today even though the step copes: it carries the pr-body steps inline for an agent without the skill (#160; before that it fell back to `~/.claude/skills/pr-body/SKILL.md`).
 - Turned down: no check; a blocking error; detecting skills through an agent session.
 
 ## 10. Cost display

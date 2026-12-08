@@ -2,7 +2,7 @@
 // Usage: node agent.ts <scenario.json>. It spends no tokens and calls no real agent.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { peer, RpcError, type Peer } from "../../../src/runner/jsonrpc.ts";
 
 /** What the fake does on one prompt. The last turn of a session repeats. */
@@ -60,8 +60,21 @@ export const FAKE_MODES = { "approval-required": { option: "mode", value: "ask" 
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
  * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
+ * `auth` makes the fake offer `auth/status` as codex-acp does: it answers `answer` (by default "unknown") and, with
+ * `push`, sends each state as `auth/status_update` just after `initialize`, 5 ms apart. `methods` are the sign-in methods it lists.
  */
-export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[]; options?: Record<string, string[]>; modes?: false; setConfig?: "no-options" | "ignore" };
+export type Scenario = {
+  log?: string;
+  state?: string;
+  continues?: "resume" | "load";
+  sessions: SessionScript[];
+  flows?: Record<string, FlowScript>;
+  models?: string[];
+  options?: Record<string, string[]>;
+  modes?: false;
+  setConfig?: "no-options" | "ignore";
+  auth?: { answer?: string; push?: string[]; methods?: string[] };
+};
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
 type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
@@ -86,7 +99,11 @@ if (import.meta.main) {
     if (!scenario.state) return;
     const s = saved();
     change(s);
-    writeFileSync(scenario.state, JSON.stringify(s));
+    // Write a temp file beside it, then rename it over the state file: rename is atomic, so a reader (the test, or the
+    // next fake) never sees it empty or half written, even when this process is killed mid-write.
+    const tmp = `${scenario.state}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(s));
+    renameSync(tmp, scenario.state);
   };
   const keep = (s: Session) => save((all) => (all.sessions[s.id] = { cwd: s.cwd, script: s.script?.name, turns: s.turns, prompts: s.prompts }));
 
@@ -111,13 +128,24 @@ if (import.meta.main) {
       if (s) s.cancelled ? s.cancelled() : (s.cancelSeen = true);
     },
     request: async (method, params) => {
-      if (method === "initialize")
+      if (method === "initialize") {
+        (scenario.auth?.push ?? []).forEach((state, i) => setTimeout(() => acp.notify("auth/status_update", { state }), 5 * (i + 1)));
         return {
           protocolVersion: 1,
-          agentCapabilities: { loadSession: scenario.continues === "load", mcpCapabilities: {}, sessionCapabilities: scenario.continues === "resume" ? { resume: {} } : {} },
+          agentCapabilities: {
+            loadSession: scenario.continues === "load",
+            mcpCapabilities: {},
+            sessionCapabilities: scenario.continues === "resume" ? { resume: {} } : {},
+            ...(scenario.auth ? { auth: { status: {} } } : {}),
+          },
           agentInfo: { name: "fake-acp", version: "0" },
-          authMethods: [],
+          authMethods: (scenario.auth?.methods ?? []).map((name) => ({ id: name, name })),
         };
+      }
+      if (method === "auth/status" && scenario.auth) {
+        logLine({ auth: "status" });
+        return { state: scenario.auth.answer ?? "unknown" };
+      }
       const tools = async () => new Map<string, Peer>((await Promise.all((params.mcpServers ?? []).map((s: never) => startMcp(s, params.cwd)))).flat());
       if (method === "session/new") {
         const id = `fake-${process.pid}-${++n}`;

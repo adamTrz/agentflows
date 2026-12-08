@@ -1057,3 +1057,65 @@ test("a sim run journaled before steps kept their session still continues one; o
     }
   }
 });
+
+/**
+ * Opens a session on the fake with `auth` as its sign-in setup and closes it again; resolves to the session id and the
+ * fake's log. `seen` gets that log too, even when the open throws.
+ */
+async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>, signal = new AbortController().signal, seen?: (log: any[]) => void) {
+  const agent = fakeAgent([{ name: "any", turns: [{}] }], { auth });
+  const backend = acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, join(agent.dir, "scenario.json")], ...(env ? { env } : {}) });
+  try {
+    const session = await backend.open(
+      { runId: "r", step: "a", nodeId: "a", cwd: agent.dir, options: { project: agent.dir }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
+      signal,
+    );
+    await session.close();
+    return { id: session.id, log: agent.log() };
+  } finally {
+    seen?.(agent.log());
+    await assertNoLeaks(agent);
+    rmSync(agent.dir, { recursive: true, force: true });
+  }
+}
+
+test("a signed-out agent fails the session open with how to sign in (#117)", async () => {
+  // As codex-acp 2.13.0 does: auth/status answers "unknown" until its first read, then the state comes as a push.
+  await assert.rejects(
+    openSignedIn({ push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] }),
+    /^Error: fake-acp is not signed in; sign fake-acp in \(it offers API Key, ChatGPT\), then try again$/,
+  );
+  await assert.rejects(openSignedIn({ answer: "unauthenticated" }), /fake-acp is not signed in; sign fake-acp in, then try again$/);
+  // A push that is still "unknown" waits on for the next one.
+  await assert.rejects(openSignedIn({ push: ["unknown", "unauthenticated"] }), /fake-acp is not signed in/);
+});
+
+test("a signed-in agent, one that needs no sign-in, opens its session; DEFAULT_AUTH_REQUEST skips the check (#117)", async () => {
+  for (const auth of [{ push: ["authenticated"] }, { answer: "authenticated" }, { answer: "not_required" }]) {
+    const opened = await openSignedIn(auth);
+    assert.match(opened.id, /^fake-/, JSON.stringify(auth));
+    assert.ok(opened.log.some((l) => l.auth === "status"), "it asked auth/status");
+  }
+  // codex-acp signs in itself at session open with DEFAULT_AUTH_REQUEST set, so its unauthenticated is not the last word.
+  const opened = await openSignedIn({ answer: "unauthenticated" }, { DEFAULT_AUTH_REQUEST: '{"methodId":"api-key"}' });
+  assert.match(opened.id, /^fake-/);
+  assert.ok(!opened.log.some((l) => l.auth === "status"), "it did not ask");
+});
+
+test("a caller that already aborted leaves no unhandled rejection behind the sign-in check (#117)", async () => {
+  // auth/status answers a known state, so the wait never runs, and the aborted caller rejects its timer.
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  let log: any[] = [];
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // Signed out, so only the sign-in check stops this open: without it the fake opens the session. The caller aborted,
+    // so the open reports the abort rather than the sign-in message.
+    await assert.rejects(openSignedIn({ answer: "unauthenticated" }, undefined, AbortSignal.abort(), (l) => (log = l)), /^Error: opening the session was aborted/);
+    await wait(50);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.ok(log.some((l) => l.auth === "status"), "it asked auth/status");
+  assert.deepEqual(unhandled, []);
+});

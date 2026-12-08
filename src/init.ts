@@ -1,21 +1,22 @@
 // `agentflows init`: sets a repo up as a project. Writes `.agentflows/project.json` and adds the repo to the known projects.
-import { existsSync, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
+import { which } from "./which.ts";
 import { gitRoot, isDataFolder, openHome, originOf, projectFile, readProject, rememberProject, writeProject } from "./home.ts";
 import type { ProjectDefaults, Tracker } from "./server/server.ts";
+import { hostKind } from "./model/host.ts";
 
 const KINDS = ["none", "azure", "github"] as const;
 const CLI = { github: "gh", azure: "az" } as const;
 
-export const onPath = (cmd: string, path = process.env.PATH ?? "") =>
-  path.split(delimiter).some((dir) => dir && existsSync(join(dir, cmd)) && statSync(join(dir, cmd)).isFile());
+export const onPath = (cmd: string, path = process.env.PATH) => which(cmd, path) !== undefined;
 
-// shortcut: only github.com and Azure DevOps hosts imply a tracker; GitHub Enterprise and GitLab are asked, add them with the platform tables.
-/** The ticket tracker a repo link implies, or null. */
+// shortcut: only github.com and Azure DevOps hosts imply a tracker; a GitHub Enterprise host is asked until #154 gates it on `gh auth status --hostname`.
+/** The ticket tracker a repo link implies, or null. The host's kind comes from the shared host table (src/model/host.ts). */
 export function trackerOf(code: string): (Tracker & { kind: keyof typeof CLI }) | null {
-  if (/^https:\/\/github\.com\/[^/]+\/[^/]+$/i.test(code)) return { kind: "github", url: code };
-  const azure = /^(https:\/\/(?:dev\.azure\.com\/[^/]+|[^/]+\.visualstudio\.com)\/[^/]+)\/_git\//i.exec(code);
+  const host = /^https:\/\/([^/]+)\//i.exec(code)?.[1] ?? "";
+  const kind = hostKind(host);
+  if (kind === "github" && /^https:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(code)) return { kind: "github", url: code };
+  const azure = kind === "azure" ? /^(https:\/\/(?:dev\.azure\.com\/[^/]+|[^/]+\.visualstudio\.com)\/[^/]+)\/_git\//i.exec(code) : null;
   return azure ? { kind: "azure", url: azure[1] } : null;
 }
 

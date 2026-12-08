@@ -302,3 +302,32 @@ test("two-axis-review marks a long change as cut and names the file that holds a
   assert.equal(whole.length, Number(cut[1]));
   assert.ok(whole.includes("BIG-START") && whole.includes("BIG-END"));
 });
+
+// #162: ci-gate maps `agentflows checks --wait`'s exit codes to its three endings. A stand-in `agentflows` exits as the real one would.
+test("ci-gate ends Pass, Fail or Timeout from agentflows checks --wait, and hands the shell its inputs quoted", async (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "t3f-bin-"));
+  const log = join(bin, "calls.log");
+  const fake = [
+    `printf '%s\\n' "$*" >> "${log}"`,
+    `case "$2" in`,
+    `  pass) echo "checks: passing" ;;`,
+    `  fail) printf 'checks: failing\\nci\\tfailure\\thttps://ci.invalid/1\\n'; exit 1 ;;`,
+    `  none) echo "checks: none"; exit 3 ;;`,
+    `  slow) printf 'checks: timeout\\nci\\tin_progress\\n'; exit 4 ;;`,
+    `  *) echo "Not a PR number, PR link, branch or SHA" >&2; exit 3 ;;`,
+    `esac`,
+  ];
+  writeFileSync(join(bin, "agentflows"), `#!/bin/sh\n${fake.join("\n")}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => void (process.env.PATH = path));
+  const project = mkdtempSync(join(tmpdir(), "t3f-repo-"));
+  for (const [pr, ending] of [["pass", "pass"], ["fail", "fail"], ["none", "fail"], ["slow", "timeout"], ["x'; touch pwned.txt; '", "fail"]]) {
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+    const detail = await simulate("ci-gate", library, { project, pr, timeout: "2h" }, { agents: {} }, runsDir, "r");
+    assert.equal(detail.run.status, "completed", `${pr}: ${detail.run.detail}`);
+    assert.equal((detail.run.result as { ending: string }).ending, ending, pr);
+  }
+  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n").map((l) => l.split(" ").slice(-4).join(" ")).slice(0, 4), ["pass --wait --timeout 2h", "fail --wait --timeout 2h", "none --wait --timeout 2h", "slow --wait --timeout 2h"]);
+  assert.ok(!existsSync(join(project, "pwned.txt")));
+});

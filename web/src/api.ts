@@ -5,6 +5,7 @@ import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Us
 import type { Transcript } from "../../src/server/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import type { Question } from "./substitution.ts";
+import type { AgentModels } from "../../src/server/agent-models.ts";
 
 export type Usage = {
   available: boolean;
@@ -43,6 +44,7 @@ export const api = {
   setProject: (project: string) => call<Pick<Settings, "project" | "projectFile" | "defaults">>("PUT", "/api/settings", { project }),
   setDefaults: (defaults: ProjectDefaults) => call<{ defaults: ProjectDefaults; file: string }>("PUT", "/api/settings/defaults", defaults),
   flows: () => call<FlowLibrary>("GET", "/api/flows"),
+  agentModels: (fresh = false) => call<{ agents: AgentModels[] }>("GET", `/api/agents/models${fresh ? "?fresh=1" : ""}`),
   save: (flow: Flow, to: SaveTarget) => call<{ flow: Flow; source: FlowSource; file: string; issues: Issue[] }>("PUT", `/api/flows/${flow.id}?to=${to}`, flow),
   runnerNotes: (id: string, body: { agent?: string; project?: string }) => call<{ notes: Issue[] }>("POST", `/api/flows/${id}/runner-notes`, body),
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
