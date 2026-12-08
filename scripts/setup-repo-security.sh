@@ -389,7 +389,7 @@ else
   if confirm "Is the trusted publisher now tied to environment npm, with npm publish still not allowed?"; then
     NPM_TP_OK=true
   else
-    still_off "npm trusted publisher" "npm trusted publisher: not confirmed as tied to environment npm (docs/publishing.md, section 6, step 5, item 2)"
+    still_off "npm trusted publisher" "not confirmed as tied to environment npm (docs/publishing.md, section 6, step 5, item 2)"
   fi
 fi
 pause
