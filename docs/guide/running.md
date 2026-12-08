@@ -22,6 +22,8 @@ agentflows start two-axis-review --input project=$PWD                # Flows run
 agentflows start two-axis-review --input project=$PWD --agent claude --model sonnet
 ```
 
+`two-axis-review` reviews your uncommitted changes by default. Pass `--input pr=<number or link>` to review a PR instead, or `--input base=<ref>` to review a branch against that ref.
+
 `start` blocks until the run ends or pauses, and Ctrl-C cancels it. A run started from the terminal shows on the canvas of any `agentflows serve` that uses the same data folder.
 
 ## Watch it live

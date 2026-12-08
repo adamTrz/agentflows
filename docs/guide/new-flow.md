@@ -55,7 +55,7 @@ You can save a flow that isn't ready, but you can't run it. The rules are in [Re
 
 Select **Fix** and fill in the inspector:
 
-- **Prompt:** `Fix this bug: {{input.bug}}` and `Add a test that fails without the fix.` For `{{input.bug}}`, add an input called `bug` in the flow settings (click the empty canvas, then **+ Add input**).
+- **Prompt:** `Fix this bug: {{input.bug}}`, then `Add a test that fails without the fix. If the incoming message holds failing test output, fix that.` For `{{input.bug}}`, add an input called `bug` in the flow settings (click the empty canvas, then **+ Add input**).
 - **Model:** pick the agent and model, such as Claude Opus 5.5. The list shows the models of the agents detected on this machine. **Detect agents again** refreshes it after you install one. "Flow default" uses the flow's own model.
 - **Exits:** rename the default exit to Fixed, and describe it so the agent knows when to pick it.
 

@@ -11,4 +11,4 @@ Flows lets you draw a graph of steps for coding agents and run it. Agents, peopl
 7. [The Copilot app canvas](copilot-app.md): the canvas next to the Copilot chat
 8. [Reference](reference.md): CLI commands, the data folder, `agents.json`, `substitutions.json`, block types
 
-The images come from `npm run docs:capture`; see [assets/README.md](assets/README.md).
+The screenshots come from `npm run docs:capture`. The recordings and the real Claude run were made by hand. [assets/README.md](assets/README.md) has the details.

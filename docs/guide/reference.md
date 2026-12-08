@@ -11,7 +11,7 @@ agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
 agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
 agentflows sim <flow> [--input k=v ...]
 agentflows answer <run> <step> <choice> [reason]
-agentflows run <run>
+agentflows run <run> [--runs dir]
 agentflows serve [--port 4747]
 agentflows wait <run> [--port 4747]
 agentflows compile <flow> [--out file] [--force]
@@ -131,4 +131,4 @@ Flows doesn't need T3 Code. To run flows in T3 instead:
 2. Point `T3CODE_WORKFLOWS` at that T3's workflows folder.
 3. Set `AGENTFLOWS_T3_CLI` to the `t3` command, in the server's environment.
 
-Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. With T3 set up, the editor shows **Install in T3**, and the Start dialog offers **Run in T3**. To open the editor inside T3, ask an agent in a thread to run `preview_open` with `{ target: { kind: "environment-port", port: 4747 } }`.
+Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. `install` and `compile --out` also refuse to replace a changed flow while T3 has open runs of it, because replacing it retires those runs. `--force` replaces it anyway. With T3 set up, the editor shows **Install in T3**, and the Start dialog offers **Run in T3**. To open the editor inside T3, ask an agent in a thread to run `preview_open` with `{ target: { kind: "environment-port", port: 4747 } }`.
