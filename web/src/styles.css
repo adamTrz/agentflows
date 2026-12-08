@@ -87,9 +87,9 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .muted { color: var(--muted-foreground); }
 .error { color: var(--destructive); margin: 6px 0; }
 /* ErrorNote: the raw text of a failed request, behind Details (#259). */
-.error details { margin-top: 4px; color: var(--muted-foreground); }
-.error details summary { cursor: pointer; }
-.error details code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.error-note details { margin-top: 4px; color: var(--muted-foreground); }
+.error-note details summary { cursor: pointer; }
+.error-note details code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Over every view, since each lays out its own full-height page. */
 .server-refused { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 100; max-width: min(720px, calc(100vw - 32px)); margin: 0; padding: 10px 14px; background: var(--background); border: 1px solid var(--destructive); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.15); }
 h2 { font-size: 15px; margin: 0 0 10px; }

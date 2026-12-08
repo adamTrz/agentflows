@@ -49,3 +49,10 @@ test("api calls throw only RequestErrors: no fetch, no JSON, a refusal, each map
   const refused = await failWith(async () => Response.json({ error: "No such project folder." }, { status: 400 }));
   assert.deepEqual(refused, { message: "No such project folder." });
 });
+
+test("the message a toast or tooltip shows alone is never the caught error's own text", () => {
+  for (const e of [new TypeError("Failed to fetch"), new SyntaxError("Unexpected token '<'"), "Failed to fetch", unreachable(new TypeError("Failed to fetch")), unreadable(502, "Bad Gateway", new SyntaxError("Unexpected token '<'"))]) {
+    const { message } = shown(e);
+    assert.doesNotMatch(message, /Failed to fetch|Unexpected token/, String(e));
+  }
+});

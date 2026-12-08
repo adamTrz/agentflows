@@ -4,7 +4,11 @@
 // shown instead (#259). The server's own refusal text is written for people, so it is shown as is.
 // This module stays free of React so the tests can load it under `node --test`.
 
-/** An error as the page shows it: a plain message, and the raw text that goes behind Details, if any. */
+/**
+ * An error as the page shows it: a plain message, and the raw text that goes behind Details, if any. `message` is
+ * only ever text this module or the server wrote for people, never a caught error's own text, so a toast or a
+ * tooltip, which has no room for Details, may show it alone.
+ */
 export type ShownError = { message: string; detail?: string };
 
 /** A failed request, already in plain words. `api.ts` throws only these. */
