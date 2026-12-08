@@ -64,7 +64,8 @@ which uses the folder it was started with.
 repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
 serve then falls back to the project last picked in the editor. Flows come from three layers: the
 built-in examples, your personal flows (<data>/flows) and the project's .agentflows/flows; on the same
-id, project wins over personal, personal over built-in.
+id, personal wins over built-in. A project flow can't take a built-in or personal id: it is refused and
+listed with both paths, and the flow you know stays.
 
 Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3,
