@@ -61,7 +61,7 @@ export const FAKE_MODES = { "approval-required": { option: "mode", value: "ask" 
  * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
  * `auth` makes the fake offer `auth/status` as codex-acp does: it answers `answer` (by default "unknown") and, with
- * `push`, sends that state as `auth/status_update` just after `initialize`. `methods` are the sign-in methods it lists.
+ * `push`, sends each state as `auth/status_update` just after `initialize`, 5 ms apart. `methods` are the sign-in methods it lists.
  */
 export type Scenario = {
   log?: string;
@@ -73,7 +73,7 @@ export type Scenario = {
   options?: Record<string, string[]>;
   modes?: false;
   setConfig?: "no-options" | "ignore";
-  auth?: { answer?: string; push?: string; methods?: string[] };
+  auth?: { answer?: string; push?: string[]; methods?: string[] };
 };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
@@ -125,8 +125,7 @@ if (import.meta.main) {
     },
     request: async (method, params) => {
       if (method === "initialize") {
-        const push = scenario.auth?.push;
-        if (push) setTimeout(() => acp.notify("auth/status_update", { state: push }), 5);
+        (scenario.auth?.push ?? []).forEach((state, i) => setTimeout(() => acp.notify("auth/status_update", { state }), 5 * (i + 1)));
         return {
           protocolVersion: 1,
           agentCapabilities: {

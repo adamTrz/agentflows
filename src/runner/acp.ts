@@ -48,22 +48,22 @@ const AUTH_WAIT_MS = 10_000;
 
 /** How to sign each adapter in, by its command; any other agent gets the sign-in methods it lists. */
 const SIGN_IN: Record<string, string> = {
-  "codex-acp": "sign in with  codex login  (the Codex CLI, or  npx @openai/codex login ), then try again",
+  "codex-acp": "sign in with  codex login  (the Codex CLI, or  npx @openai/codex login ; add --device-auth on a machine with no browser), then try again",
 };
 
 /** Why the agent cannot run signed out, with the way to sign in. */
 const notSignedIn = (agent: AcpAgent, methods: unknown) => {
   const names = (Array.isArray(methods) ? methods : []).map((m) => m?.name).filter((n): n is string => typeof n === "string" && n !== "");
   const how = SIGN_IN[basename(agent.command[0])] ?? `sign ${agent.id} in${names.length ? ` (it offers ${names.join(", ")})` : ""}, then try again`;
-  return `${agent.id} is not signed in (its auth/status says unauthenticated); ${how}`;
+  return `${agent.id} is not signed in; ${how}`;
 };
 
 /**
  * The agent's sign-in state from ACP `auth/status` (unstable in ACP; codex-acp offers it). codex-acp answers `unknown`
  * until its first read, about 5 ms after `initialize`, then pushes `auth/status_update`, so an `unknown` waits for that
- * push. An agent that refuses the request reports nothing, and the session opens as before.
+ * push; a push that is still `unknown` waits on. An agent that refuses the request, or never says, opens its session as before.
  */
-async function authState(rpc: Peer, reported: { state?: string; next: Promise<void> }, signal: AbortSignal) {
+async function authState(rpc: Peer, reported: { state?: string; next: () => Promise<void> }, signal: AbortSignal) {
   let state: string | undefined;
   try {
     state = (await rpc.request("auth/status", {}))?.state;
@@ -73,13 +73,23 @@ async function authState(rpc: Peer, reported: { state?: string; next: Promise<vo
   }
   // A push that came first is as new as the answer, and one that came after it is newer.
   state = reported.state ?? state;
-  if (state !== "unknown") return state;
   const done = new AbortController();
-  await Promise.race([reported.next, sleep(AUTH_WAIT_MS, undefined, { signal: AbortSignal.any([signal, done.signal]) }).catch((e) => {
-    if (signal.aborted) throw e;
-  })]);
-  done.abort();
-  return reported.state ?? state;
+  let waited = false;
+  const timer = sleep(AUTH_WAIT_MS, undefined, { signal: AbortSignal.any([signal, done.signal]) }).then(
+    () => (waited = true),
+    (e) => {
+      if (signal.aborted) throw e;
+    },
+  );
+  try {
+    while (state === "unknown" && !waited) {
+      await Promise.race([reported.next(), timer]);
+      state = reported.state ?? state;
+    }
+  } finally {
+    done.abort();
+  }
+  return state;
 }
 
 /** The transcript's "model" line: what a step asked for, what it ran on and how the flow's options landed. */
@@ -242,13 +252,16 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       };
       let turn: { reply: string; signal: AbortSignal; cut?: string } | undefined;
       let lastCost: Usage["cost"] | undefined;
+      // The latest auth/status_update, and a promise of the next one.
       let pushed = () => {};
-      const auth: { state?: string; next: Promise<void> } = { next: new Promise((r) => (pushed = r)) };
+      let nextPush = new Promise<void>((r) => (pushed = r));
+      const auth = { state: undefined as string | undefined, next: () => nextPush };
       const rpc = peer(child.stdout, child.stdin, {
         notification: (method, params) => {
           if (method === "auth/status_update" && typeof params?.state === "string") {
             auth.state = params.state;
             pushed();
+            nextPush = new Promise<void>((r) => (pushed = r));
           }
           if (method !== "session/update") return;
           // A tool call's own `kind` is kept as toolKind, since `kind` names the update in the transcript.

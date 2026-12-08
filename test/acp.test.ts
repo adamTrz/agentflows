@@ -1056,14 +1056,16 @@ async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>
 test("a signed-out agent fails the session open with how to sign in (#117)", async () => {
   // As codex-acp 2.13.0 does: auth/status answers "unknown" until its first read, then the state comes as a push.
   await assert.rejects(
-    openSignedIn({ push: "unauthenticated", methods: ["API Key", "ChatGPT"] }),
-    /^Error: fake-acp is not signed in \(its auth\/status says unauthenticated\); sign fake-acp in \(it offers API Key, ChatGPT\), then try again$/,
+    openSignedIn({ push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] }),
+    /^Error: fake-acp is not signed in; sign fake-acp in \(it offers API Key, ChatGPT\), then try again$/,
   );
-  await assert.rejects(openSignedIn({ answer: "unauthenticated" }), /fake-acp is not signed in .*; sign fake-acp in, then try again$/);
+  await assert.rejects(openSignedIn({ answer: "unauthenticated" }), /fake-acp is not signed in; sign fake-acp in, then try again$/);
+  // A push that is still "unknown" waits on for the next one.
+  await assert.rejects(openSignedIn({ push: ["unknown", "unauthenticated"] }), /fake-acp is not signed in/);
 });
 
-test("a signed-in agent, one that needs no sign-in, or one that never says opens its session; DEFAULT_AUTH_REQUEST skips the check (#117)", async () => {
-  for (const auth of [{ push: "authenticated" }, { answer: "authenticated" }, { answer: "not_required" }, { answer: "unknown", push: "unknown" }]) {
+test("a signed-in agent, one that needs no sign-in, opens its session; DEFAULT_AUTH_REQUEST skips the check (#117)", async () => {
+  for (const auth of [{ push: ["authenticated"] }, { answer: "authenticated" }, { answer: "not_required" }]) {
     const opened = await openSignedIn(auth);
     assert.match(opened.id, /^fake-/, JSON.stringify(auth));
     assert.ok(opened.log.some((l) => l.auth === "status"), "it asked auth/status");

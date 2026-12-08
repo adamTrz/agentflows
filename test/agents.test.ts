@@ -821,7 +821,7 @@ test("check --runner prints the skill note for the implement chain's PR draft st
 });
 
 test("the check before the run stops a signed-out Codex with how to sign in, even with no model to check (#117)", async (t) => {
-  const s = setup([SUBMIT], { auth: { push: "unauthenticated", methods: ["API Key", "ChatGPT"] } });
+  const s = setup([SUBMIT], { auth: { push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] } });
   t.after(() => rmSync(s.dir, { recursive: true, force: true }));
   // A codex-acp on PATH that is the fake, so the hint is the one Codex gets.
   const bin = join(s.dir, "bin");
@@ -830,7 +830,7 @@ test("the check before the run stops a signed-out Codex with how to sign in, eve
   const codex = { command: [join(bin, "codex-acp")] };
   await assert.rejects(
     checkModels({ codex }, { default: { agent: "codex" } }),
-    /^Error: checking codex before the run: codex is not signed in \(its auth\/status says unauthenticated\); sign in with {2}codex login {2}\(the Codex CLI, or {2}npx @openai\/codex login \), then try again; the run was not started$/,
+    /^Error: checking codex before the run: codex is not signed in; sign in with {2}codex login {2}\(the Codex CLI, or {2}npx @openai\/codex login ; add --device-auth on a machine with no browser\), then try again; the run was not started$/,
   );
   assert.ok(s.lines().some((l) => l.auth === "status"), "the check asked auth/status");
   await noneLeft(s.pids());
