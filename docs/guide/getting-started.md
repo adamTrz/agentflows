@@ -2,7 +2,7 @@
 
 ## Install
 
-Flows needs Node 26. The npm package is `agentflows-studio`, and its command is `agentflows`. Use 0.4.1 or later. In 0.4.0, agent steps fail when the package comes from npm (#174); the simulator still works. Until 0.4.1 is on npm, run real agents from a checkout instead: `git clone https://github.com/adamTrz/agentflows && cd agentflows && npm ci`, then `node src/cli.ts <command>` in place of `agentflows <command>`.
+Flows needs Node 26. The npm package is `agentflows-studio`, and its command is `agentflows`. Use 0.5.0 or later: in 0.4.0, agent steps fail when the package comes from npm (#174).
 
 ```sh
 npm i -g agentflows-studio@latest     # then run `agentflows <command>`
