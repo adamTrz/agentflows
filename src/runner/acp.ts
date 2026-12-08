@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
@@ -14,7 +14,8 @@ import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
 
-const SUBMIT_MCP = fileURLToPath(new URL("./submit-mcp.ts", import.meta.url));
+// By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no `.ts` (#174).
+export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
 const PROTOCOL_VERSION = 1;
 const KILL_GRACE_MS = 2000;
 const STDERR_KEEP = 4000;
