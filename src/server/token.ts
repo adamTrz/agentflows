@@ -39,12 +39,12 @@ export function sameToken(given: string, token: string) {
   return timingSafeEqual(digest(given), digest(token));
 }
 
-/**
- * The token a request carries: `Authorization: Bearer <token>`, or, on a GET only, `?token=` for what the page cannot
- * send a header with (the run's event stream, and output files shown as images, videos and links).
- */
+/** The GET routes the page cannot send a header to: the run's event stream, and output files shown as images, videos and links. */
+const HEADERLESS = /^\/api\/(?:file|runs\/[^/]+\/events)$/;
+
+/** The token a request carries: `Authorization: Bearer <token>`, or `?token=` on a GET to a route in HEADERLESS. */
 export function tokenOf(req: Pick<IncomingMessage, "method" | "headers">, url: URL): string | null {
   const auth = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "")?.[1];
   if (auth) return auth;
-  return req.method === "GET" ? url.searchParams.get("token") : null;
+  return req.method === "GET" && HEADERLESS.test(url.pathname) ? url.searchParams.get("token") : null;
 }

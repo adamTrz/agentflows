@@ -60,12 +60,16 @@ export function takeToken() {
   addEventListener("hashchange", () => tokenFromHash() && location.reload());
 }
 
-const lockedListeners = new Set<(message: string) => void>();
-/** Calls `listen` with the server's message whenever it refuses the page's token (a missing one, or one from an earlier serve). */
-export function onTokenRefused(listen: (message: string) => void) {
-  lockedListeners.add(listen);
-  return () => void lockedListeners.delete(listen);
+const refusedListeners = new Set<(message: string) => void>();
+/**
+ * Calls `listen` with the server's message whenever it refuses the page as a whole: the token is missing or from an
+ * earlier serve, or too many run views are open.
+ */
+export function onRefused(listen: (message: string) => void) {
+  refusedListeners.add(listen);
+  return () => void refusedListeners.delete(listen);
 }
+const refused = (message: string) => refusedListeners.forEach((l) => l(message));
 
 /** Adds the token to a GET URL the page cannot send a header with: the event stream, and output files. */
 export const withToken = (url: string) => (token ? `${url}${url.includes("?") ? "&" : "?"}token=${token}` : url);
@@ -76,7 +80,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   const headers: Record<string, string> = { ...(change ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) };
   const res = await fetch(url, { method, headers, body: change ? JSON.stringify(body ?? {}) : undefined });
   const data = await res.json();
-  if (res.status === 401 && data.auth === "token") lockedListeners.forEach((l) => l(data.error));
+  if (res.status === 401 && data.auth === "token") refused(data.error);
   if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined, question: data.question as Question | undefined });
   return data as T;
 }
@@ -103,7 +107,18 @@ export const api = {
 };
 
 export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {
-  const source = new EventSource(withToken(`/api/runs/${encodeURIComponent(id)}/events`));
+  const url = withToken(`/api/runs/${encodeURIComponent(id)}/events`);
+  const source = new EventSource(url);
   source.onmessage = (e) => onDetail(JSON.parse(e.data));
+  // EventSource gives up on a refused stream without its body; ask once more to say why (token, or the stream cap).
+  source.onerror = async () => {
+    if (source.readyState !== EventSource.CLOSED) return;
+    try {
+      const res = await fetch(url);
+      if (res.ok) return void res.body?.cancel();
+      const data = await res.json();
+      if ((res.status === 401 && data.auth === "token") || res.status === 429) refused(data.error);
+    } catch {}
+  };
   return () => source.close();
 }

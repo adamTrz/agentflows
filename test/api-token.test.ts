@@ -55,8 +55,8 @@ test("/api/* is refused without the token or with a wrong one, and answered with
   assert.equal(await status("/api/settings", { headers: { authorization: `Bearer ${token}x` } }), 401);
   assert.equal(await status("/api/settings", { headers: { authorization: token } }), 401, "not a Bearer header");
   assert.equal(await status("/api/settings", { headers: { authorization: `Bearer ${token}` } }), 200);
-  // A GET may carry it as ?token=, for the event stream and output files; a change may not.
-  assert.equal(await status(`/api/settings?token=${token}`), 200);
+  // Only the event stream and output files take it as ?token=, since the page cannot send them a header.
+  assert.equal(await status(`/api/settings?token=${token}`), 401);
   assert.equal(await status(`/api/file?path=/nope.png&token=${token}`), 404);
   assert.equal(await status("/api/file?path=/nope.png"), 401);
   const change = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
@@ -152,5 +152,5 @@ test("the CLI reads the token from the data folder, and says what to pass when i
   const { dir: other } = await serve(t);
   const wrong = await cli(["install", "x", "--port", String(port), "--root", other]);
   assert.equal(wrong.code, 1);
-  assert.ok(wrong.out.includes(`refused the token in ${tokenFile(other)}. It serves another data folder`), wrong.out);
+  assert.ok(wrong.out.includes(`refused the token in ${tokenFile(other)}. Either it serves another data folder`), wrong.out);
 });

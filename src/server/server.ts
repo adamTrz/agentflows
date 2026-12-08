@@ -55,8 +55,8 @@ export const MAX_BODY = 2_000_000;
 export const MAX_STREAMS = 32;
 
 /**
- * Reads a request body, refusing it once it passes `limit` bytes, before the rest arrives. It pauses rather than
- * leaving a `for await`, which would destroy the socket before the 413 could be sent.
+ * Reads a request body, refusing it once it passes `limit` bytes, before the rest arrives. It listens for chunks rather
+ * than leaving a `for await` early, which would destroy the socket before the 413 could be sent.
  */
 export function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string> {
   const tooLarge = () => Object.assign(new Error(`The request body is over ${limit / 1_000_000} MB; Flows takes at most that.`), { status: 413 });

@@ -104,7 +104,7 @@ async function callServer(path: string, init: RequestInit = {}) {
     throw new Error(`Nothing answers on ${server}: start agentflows serve, or pass the --port it uses. (${(e as Error).message})`);
   }
   const out = await res.json();
-  if (res.status === 401) throw new Error(`The server on ${server} refused the token in ${tokenFile(dir)}. It serves another data folder: pass the --root and --port that serve uses.`);
+  if (res.status === 401) throw new Error(`The server on ${server} refused the token in ${tokenFile(dir)}. Either it serves another data folder, so pass the --root and --port it uses, or another serve on that folder wrote a newer token; stop the extra serves and try again.`);
   if (!res.ok) throw new Error(out.error);
   return out;
 }
