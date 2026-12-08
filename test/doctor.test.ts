@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkAgents, checkFolderModes, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, report } from "../src/doctor.ts";
+import { checkAgents, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report } from "../src/doctor.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
 import { sourceFiles, writeStamp } from "../src/server/web-build.ts";
 
@@ -210,7 +210,7 @@ test("folder modes: a loose folder warns with its chmod 700, a 0700 one passes, 
   chmodSync(loose, 0o755);
   mkdirSync(tight);
   chmodSync(tight, 0o700);
-  const findings = checkFolderModes([
+  const findings = checkFolderPermissions([
     { name: "data folder", path: loose },
     { name: "runs root", path: tight },
     { name: "worktrees root", path: join(root, "worktrees") },
@@ -225,9 +225,25 @@ test("folder modes: group-only access warns too, and a path with a space is quot
   const dir = join(temp("doctor-modes-"), "my data");
   mkdirSync(dir);
   chmodSync(dir, 0o710);
-  const [f] = checkFolderModes([{ name: "data folder", path: dir }]);
+  const [f] = checkFolderPermissions([{ name: "data folder", path: dir }]);
   assert.equal(f.status, "warn");
   assert.equal(f.fix, `chmod 700 '${dir}'`);
+});
+
+test("folder modes: a folder whose mode can't be read warns with the error code instead of being skipped", () => {
+  const root = temp("doctor-modes-");
+  const loop = join(root, "loop");
+  symlinkSync(join(root, "back"), loop);
+  symlinkSync(loop, join(root, "back"));
+  const [f] = checkFolderPermissions([{ name: "data folder", path: loop }]);
+  assert.equal(f.check, `data folder ${loop}`);
+  assert.equal(f.status, "warn");
+  assert.match(f.message, /could not read its mode \(ELOOP\)/);
+});
+
+test("octalMode prints the four-digit permission bits", () => {
+  assert.equal(octalMode(0o40755), "0755");
+  assert.equal(octalMode(0o600), "0600");
 });
 
 test("folder modes: a loose folder is a warning, so doctor does not fail on it", () => {
@@ -241,7 +257,7 @@ test("folder modes: a loose folder is a warning, so doctor does not fail on it",
     agents: DEFAULT_AGENTS,
     configuredAgents: ["claude"],
     folders: [],
-    privateFolders: [{ name: "worktrees root", path: dir }],
+    ownerOnlyFolders: [{ name: "worktrees root", path: dir }],
   });
   assert.equal(findings.at(-1)!.status, "warn");
   assert.equal(failed(findings), false);

@@ -21,7 +21,7 @@ import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
-import { configuredAgentIds, doctor, failed, MIN_NODE, report } from "./doctor.ts";
+import { configuredAgentIds, doctor, failed, MIN_NODE, octalMode, report } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 
@@ -167,7 +167,7 @@ const preflight = (folders: string[]) => {
     configuredAgents: values.agents ? Object.keys(agentConfig()) : configuredAgentIds(file),
     folders: [{ path: worktrees, kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
     tickets: active ? readProject(active)?.tickets?.kind : undefined,
-    privateFolders: [
+    ownerOnlyFolders: [
       { name: "data folder", path: home().dir },
       { name: "runs root", path: home().runsDir },
       { name: "worktrees root", path: worktrees },
@@ -201,7 +201,7 @@ try {
       const agentsPath = agentsFile(home().dir);
       const permissions = readableMode(agentsPath);
       // agents.json can hold env keys (F7, #134).
-      if (permissions !== null) console.log(`warning agents_file_readable: ${agentsPath} is readable by its group or other users (mode ${permissions.toString(8).padStart(4, "0")}); it can hold env keys, so run chmod 600 on it.`);
+      if (permissions !== null) console.log(`warning agents_file_readable: ${agentsPath} is readable by its group or other users (mode ${octalMode(permissions)}); it can hold env keys, so run chmod 600 on it.`);
       let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunner>) | undefined;
       if (values.runner) {
         const config = agentConfig();
