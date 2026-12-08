@@ -89,7 +89,7 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
   for (const flow of loadLibrary(join(root, "flows")).values())
     for (const n of flow.nodes) {
       const text = n.kind === "agent" ? n.prompt : n.kind === "command" ? n.command : "";
-      assert.doesNotMatch(text.replace(/never from `statusCheckRollup`|Never read CI from `statusCheckRollup`/g, ""), /statusCheckRollup/, `${flow.id}/${n.id}`);
+      assert.doesNotMatch(text.replaceAll("never from `statusCheckRollup`", ""), /statusCheckRollup/, `${flow.id}/${n.id}`);
       if (/agentflows checks <(number|pr)>/.test(text)) readers.push(`${flow.id}/${n.id}`);
     }
   assert.deepEqual(readers.sort(), ["morning-digest/prs", "verify-ticket/verify"]);

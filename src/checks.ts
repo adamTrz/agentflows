@@ -62,7 +62,7 @@ export function renderChecks({ state, checks }: ChecksResult): string {
 export type Repo = { host: string; owner: string; name: string };
 
 // The one place that maps a project's origin to a host adapter. Only GitHub is read today; another host adds its adapter here.
-/** The GitHub repo behind an https origin link (as `originOf` gives it), or null when the origin is not a GitHub-style repo link. */
+/** The GitHub repo behind an https origin link (as `originOf` gives it), or null for a known non-GitHub host. Any other host counts as GitHub Enterprise, which gh reads once `gh auth login --hostname <host>` has run. */
 export function repoOf(origin: string): Repo | null {
   const m = /^https:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(origin);
   if (!m || /(^|\.)(dev\.azure\.com|visualstudio\.com|gitlab\.com|bitbucket\.org)$/i.test(m[1])) return null;
@@ -92,7 +92,8 @@ export const runGh: Gh = (args) =>
 const failed = (what: string, r: { stderr: string; stdout: string }): never => {
   throw new Error(`${what} failed: ${(r.stderr || r.stdout).trim() || "no output"}`);
 };
-const lines = (out: string) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+const jsonLines = (out: string) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+const NO_REPO = "No GitHub repo: the project's origin is not a GitHub repo link. Pass --project <repo>";
 
 /**
  * Reads the checks for `target` from GitHub, read only. A PR link names its own repo; a PR number, branch or SHA needs `repo`,
@@ -100,18 +101,23 @@ const lines = (out: string) => out.split("\n").filter((l) => l.trim()).map((l) =
  */
 export async function readChecks(target: Target, repo: Repo | null, gh: Gh = runGh): Promise<ChecksResult> {
   if (target.kind === "pr") {
-    const where = target.pr.startsWith("https://") || !repo ? [] : ["-R", `${repo.host}/${repo.owner}/${repo.name}`];
-    if (!where.length && !target.pr.startsWith("https://")) throw new Error("No GitHub repo: the project's origin is not a GitHub repo link. Pass --project <repo> or a PR link.");
+    const link = target.pr.startsWith("https://");
+    if (!link && !repo) throw new Error(`${NO_REPO} or a PR link.`);
+    const where = link ? [] : ["-R", `${repo!.host}/${repo!.owner}/${repo!.name}`];
     const r = await gh(["pr", "checks", target.pr, ...where, "--json", "name,state,bucket,link"]);
-    if (r.code !== 0) return /no checks reported/i.test(r.stderr) ? summarize([]) : failed(`gh pr checks ${target.pr}`, r);
+    if (r.code !== 0) {
+      if (/no checks reported/i.test(r.stderr)) return summarize([]);
+      failed(`gh pr checks ${target.pr}`, r);
+    }
     return summarize(fromPrChecks(JSON.parse(r.stdout || "[]")));
   }
-  if (!repo) throw new Error("No GitHub repo: the project's origin is not a GitHub repo link. Pass --project <repo>.");
+  if (!repo) throw new Error(`${NO_REPO}.`);
   const base = ["api", "--hostname", repo.host, "-H", "Accept: application/vnd.github+json"];
   const path = `repos/${repo.owner}/${repo.name}/commits/${encodeURIComponent(target.ref)}`;
   const runs = await gh([...base, "--paginate", "--jq", ".check_runs[] | {name, status, conclusion, html_url}", `${path}/check-runs?per_page=100`]);
   if (runs.code !== 0) failed(`reading the check runs of ${target.ref}`, runs);
+  // shortcut: the combined status lists at most 100 contexts per page; paginate it if a repo ever posts more.
   const status = await gh([...base, "--jq", "{state, statuses: [.statuses[] | {context, state, target_url}]}", `${path}/status?per_page=100`]);
   if (status.code !== 0) failed(`reading the commit status of ${target.ref}`, status);
-  return summarize(fromCommit(lines(runs.stdout), JSON.parse(status.stdout)));
+  return summarize(fromCommit(jsonLines(runs.stdout), JSON.parse(status.stdout)));
 }
