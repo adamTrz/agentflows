@@ -3,7 +3,8 @@
 Status: built, not yet tried on a live T3 run. Where the build differs from the design below:
 
 - Simulator leases: simlock forbids agents from setting their own agent id under Claude Code, so the server cannot tell which leases a run holds and releases none. Agents lease with `--ttl 2h` and release when done; a forgotten lease expires.
-- Retention goes by worktree state, not by run outcome: idle 7 days and clean removes the worktree (and its `flows/*` branch when it has no commit of its own); idle 14 days with uncommitted work deletes node_modules only. "Idle" means no file outside node_modules and .git changed in that time. A worktree with uncommitted work is never removed, so no patch is saved. The one exception is the untracked top-level `.env` / `.env.*` copies: the sweep deletes them from an idle worktree before it decides, so a worktree whose only change was such a copy counts as clean (#133).
+- Retention goes by worktree state, not by run outcome: idle 7 days and clean removes the worktree (and its `flows/*` branch when it has no commit of its own); idle 14 days with uncommitted work deletes node_modules only. "Idle" means no file outside node_modules and .git changed in that time. A worktree with uncommitted work is never removed, so no patch is saved.
+- Untracked top-level `.env` / `.env.*` copies are the one exception: an idle worktree loses them before the sweep decides, so a worktree whose only change was such a copy counts as clean (#133).
 - No ownership record: the sweep only looks inside the flows' own worktrees folder (`AGENTFLOWS_WORKTREES`, default `~/.agentflows/worktrees`), which nothing else writes to.
 - Not built: the worktree size and the "Delete now" button on the run page.
 - `.env` and `.env.local` are copied from the checkout only when `project.json` sets `"copyEnv": true` (#133); `.wayfinder` is not linked.
