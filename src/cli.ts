@@ -15,10 +15,11 @@ import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
+import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, readProject, resolveHome, runtimeModeOf, simScriptFile, worktreesRoot } from "./home.ts";
+import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, resolveHome, runtimeModeOf, simScriptFile, worktreesRoot } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
 import { configuredAgentIds, doctor, failed, MIN_NODE, report } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
@@ -41,7 +42,15 @@ const USAGE = `agentflows <command>
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
-                                  project's .agentflows/sims for a project flow, else the package's sims/)
+                                  project's .agentflows/sims for a project flow, else the package's sims/).
+                                  "save" is reserved here for sim save, so a flow with the id save can't be
+                                  simulated by name
+  sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
+                                  order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json
+                                  for a project flow, else --out (required for a built-in or personal flow).
+                                  Will not replace an existing file unless --force. Replaying it with sim
+                                  reaches the same ending when Human steps get the same answers and command
+                                  steps the same exit codes and output, since commands run for real
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
                                   run a flow on real agents on the Flows runner and wait for it to end or
@@ -229,6 +238,35 @@ try {
       break;
     }
     case "sim": {
+      if (rest[0] === "save") {
+        if (!rest[1]) throw new Error("Which run? agentflows sim save <run> [--out file] [--force]");
+        const { flowId, script } = simFromRun(values.runs ?? home().runsDir, rest[1]);
+        const proj = project();
+        if (!values.out && !proj) throw new Error("No project here to save into; run from one, or pass --project <folder> or --out <file>.");
+        if (!values.out) {
+          // sim reads the project's sims folder only for the project's own flows (#189), so a script saved there for
+          // a built-in or personal flow would never replay and would fail check as a shadow.
+          const lib = library();
+          const source = lib.sourceOf(flowId);
+          // A project flow file that doesn't load is on the invalid list, not in the library, so sourceOf misses it.
+          const broken = source ? undefined : lib.invalid.find((f) => f.id === flowId && f.source === "project");
+          if (broken)
+            throw new Error(
+              `${flowId} is a project flow, but ${broken.file} doesn't load: ${broken.issues[0]?.message.replace(/\.$/, "")}. Fix it and run sim save again, or pass --out <path> to save the script elsewhere.`,
+            );
+          if (source !== "project")
+            throw new Error(
+              source
+                ? `${flowId} is a ${source} flow (${lib.fileOf(flowId)}), and sim reads the project's .agentflows/sims only for the project's own flows; pass --out <path> to save it elsewhere.`
+                : `${flowId} is not a flow in this project, and sim reads the project's .agentflows/sims only for the project's own flows; pass --out <path> to save it elsewhere.`,
+            );
+        }
+        // Where simScriptFile looks first; home.ts is a one-way door, so the path is built here rather than shared.
+        const file = values.out ?? join(projectFolder(projectRoot(proj!)), "sims", `${flowId}.sim.json`);
+        writeSimScript(file, script, values.force === true);
+        console.log(`wrote ${file}`);
+        break;
+      }
       const lib = library();
       const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
