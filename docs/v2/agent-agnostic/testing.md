@@ -164,7 +164,7 @@ The tests named "every runtime mode" and "a parallel flow" run for every agent i
 
 ### Skill folders
 
-`DEFAULT_AGENTS.codex.skills` lists `~/.codex/skills`, `.codex/skills` and `.agents/skills`. Read from the strings in the `codex` 0.172.0 binary that codex-acp 2.13.0 brings (no session run): it names `$CODEX_HOME/skills` (default `~/.codex/skills`, labelled `codex-home-skills`) and `.agents/skills` (labelled `user-agent-skills`), and a project `.codex` folder for `config.toml`, `agents` and `hooks`, but no `.codex/skills` string. So two of the three are backed, and `.codex/skills` is not shown either way. To settle it on the live run: put a skill with a codeword in each folder of the fixture and ask the step to name the skills it has.
+`DEFAULT_AGENTS.codex.skills` lists `~/.codex/skills`, `.codex/skills` and `.agents/skills`. Read from the strings in the `codex` 0.172.0 binary that codex-acp 2.13.0 brings (no session run): it names `$CODEX_HOME/skills` (default `~/.codex/skills`, labelled `codex-home-skills`) and `.agents/skills` (labelled `user-agent-skills`), and a project `.codex` folder for `config.toml`, `agents` and `hooks`, but no `.codex/skills` string. So `~/.codex/skills` is backed only while `CODEX_HOME` is unset or points at `~/.codex`. The `.agents/skills` string carries a user-level label, so it backs `~/.agents/skills`, which the list does not have, not the project-level `.agents/skills` that it does. Neither project-level entry, `.codex/skills` or `.agents/skills`, is shown either way. To settle it on the live run: put a skill with a codeword in each folder of the fixture and ask the step to name the skills it has.
 
 ### The ChatGPT plan usage limit
 
