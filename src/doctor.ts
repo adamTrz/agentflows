@@ -1,7 +1,7 @@
 // The environment preflight (#100): `agentflows doctor`, also run by `serve` before it starts unless --skip-doctor.
 // Each check says what it found and, when it warns or fails, the fix. Only failures stop serve.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { commandProblem, type AgentConfig } from "./runner/agents.ts";
 import { staleReason, webBuildState } from "./server/web-build.ts";
@@ -133,6 +133,37 @@ export function checkTrackerEnv(tickets: string | undefined, env: NodeJS.Process
   return { check: "tracker env", status: "fail", message: "AZURE_DEVOPS_EXT_PAT is set, but this project's ticket tracker is GitHub", fix: "unset AZURE_DEVOPS_EXT_PAT in the shell that starts serve" };
 }
 
+/** A folder that holds run journals, transcripts or agent env, which only its owner should be able to open. */
+export type OwnerOnlyFolder = { name: string; path: string };
+
+/** Permission bits as the four-digit octal a person reads and passes to chmod, such as `0755`. */
+export const octalMode = (mode: number) => (mode & 0o777).toString(8).padStart(4, "0");
+
+/** The path as one shell word: bare when it is only safe characters, else single-quoted. */
+const shellWord = (path: string) => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
+
+/**
+ * Folders made before #201 keep their old mode, so a group or other bit may still let others in. Each such folder
+ * warns and names the chmod; doctor never changes a mode itself (#237). A folder that doesn't exist yet (ENOENT) is
+ * skipped: agentflows makes it at 0700. Any other stat failure, such as EACCES from a parent it can't enter, warns
+ * that the mode couldn't be read.
+ */
+export function checkFolderPermissions(folders: OwnerOnlyFolder[]): Finding[] {
+  return folders.flatMap(({ name, path }): Finding[] => {
+    const check = `${name} ${path}`;
+    let mode: number;
+    try {
+      mode = statSync(path).mode;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return [];
+      return [{ check, status: "warn", message: `could not read its mode (${code ?? (error as Error).message})`, fix: "make sure you can open every folder above it, then run doctor again" }];
+    }
+    if (!(mode & 0o077)) return [{ check, status: "ok", message: "only you can open it" }];
+    return [{ check, status: "warn", message: `mode ${octalMode(mode)} lets group or other users in`, fix: `chmod 700 ${shellWord(path)}` }];
+  });
+}
+
 export type DoctorInput = {
   env: NodeJS.ProcessEnv;
   /** The Node version running agentflows. */
@@ -144,6 +175,8 @@ export type DoctorInput = {
   folders: WorkFolder[];
   /** The active project's ticket tracker kind, when it has one. */
   tickets?: string;
+  /** The data folder, runs root and worktrees root, checked for loose modes. */
+  ownerOnlyFolders?: OwnerOnlyFolder[];
 };
 
 export function doctor(input: DoctorInput): Finding[] {
@@ -153,6 +186,7 @@ export function doctor(input: DoctorInput): Finding[] {
     ...checkAgents(input.agents, input.configuredAgents, input.env),
     checkWebBuild(input.packageDir, input.env),
     ...checkFolders(input.folders),
+    ...checkFolderPermissions(input.ownerOnlyFolders ?? []),
     ...(tracker ? [tracker] : []),
   ];
 }
