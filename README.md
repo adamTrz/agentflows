@@ -43,7 +43,7 @@ agentflows start two-axis-review --input project=$PWD
 
 ## User guide
 
-[docs/guide](docs/guide/README.md) covers the rest, with screenshots:
+[docs/guide](docs/guide/README.md) covers the rest, with screenshots. It's also the site at <https://adamtrz.github.io/agentflows/>.
 
 1. [Getting started](docs/guide/getting-started.md)
 2. [A tour of a flow](docs/guide/tour.md)
@@ -67,6 +67,7 @@ npm run serve                                 # http://127.0.0.1:4747, data in .
 scripts/serve-isolated.sh                     # same, wired to the isolated T3 build in research/t3home
 npm run screenshots:readme                    # regenerate the README's run canvas screenshots in docs/img
 npm run docs:capture                          # regenerate the user guide's screenshots in docs/guide/assets
+npm run site:dev                              # the docs site (docs/.vitepress) on http://localhost:5173/agentflows/
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
