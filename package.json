@@ -37,7 +37,9 @@
     "screenshots:readme": "npm run build:web && node scripts/readme-screenshots.ts",
     "verify": "npm run typecheck && npm test && npm run build:web && npm run test:package",
     "prepare": "[ -d .githooks ] && git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
-    "docs:capture": "npm run build:web && node scripts/docs-capture.ts"
+    "docs:capture": "npm run build:web && node scripts/docs-capture.ts",
+    "site:dev": "vitepress dev docs",
+    "site:build": "vitepress build docs"
   },
   "dependencies": {
     "effect": "4.1.5"
@@ -53,7 +55,8 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "5.9.3",
-    "vite": "8.3.0"
+    "vite": "8.3.0",
+    "vitepress": "1.6.4"
   },
   "engines": {
     "node": ">=26"

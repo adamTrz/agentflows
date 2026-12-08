@@ -1,0 +1,20 @@
+/* Prototype A's clean docs look on VitePress's default theme, with prototype D's block colours for the diagram. */
+:root {
+  --vp-c-brand-1: #5b5bd6;
+  --vp-c-brand-2: #4b4bc4;
+  --vp-c-brand-3: #5b5bd6;
+  --vp-c-brand-soft: rgba(91, 91, 214, 0.14);
+  --flows-agent: #7c6cff;
+  --flows-human: #ff8a5c;
+  --flows-cmd: #2bb5a0;
+  --flows-cond: #f5b82e;
+  --flows-end: #e5487a;
+  --flows-ink: #1d1b2e;
+}
+.dark {
+  --vp-c-brand-1: #8f8ff0;
+  --vp-c-brand-2: #a5a5f4;
+  --vp-c-brand-3: #5b5bd6;
+  --flows-ink: #e8e6f5;
+}
+.vp-doc img { border: 1px solid var(--vp-c-divider); border-radius: 8px; }
