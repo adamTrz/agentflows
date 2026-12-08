@@ -82,3 +82,15 @@ test("every shipped agent step runs in approval-required by default, except Buil
   assert.ok(chain.edges.some((e) => e.from === "approve-plan" && e.exit === "implement" && e.to === "build"), "Build follows the plan approval");
   assert.ok(modes.some((s) => s.flowId === "two-axis-review" && s.nodeId === "standards" && s.mode === "approval-required" && s.from === "default"));
 });
+
+// #155: CI state reaches a flow through `agentflows checks`, one normalized line, never an agent's reading of the raw rollup.
+test("no shipped step reads statusCheckRollup; the steps that report CI state read it with agentflows checks", () => {
+  const readers: string[] = [];
+  for (const flow of loadLibrary(join(root, "flows")).values())
+    for (const n of flow.nodes) {
+      const text = n.kind === "agent" ? n.prompt : n.kind === "command" ? n.command : "";
+      assert.doesNotMatch(text.replace(/never from `statusCheckRollup`|Never read CI from `statusCheckRollup`/g, ""), /statusCheckRollup/, `${flow.id}/${n.id}`);
+      if (/agentflows checks <(number|pr)>/.test(text)) readers.push(`${flow.id}/${n.id}`);
+    }
+  assert.deepEqual(readers.sort(), ["morning-digest/prs", "verify-ticket/verify"]);
+});
