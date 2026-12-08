@@ -133,7 +133,7 @@ Where results go: `docs/v2/agent-agnostic/e2e-log.md`, committed with the step 1
 
 ### Cells
 
-The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` ("Fast and affordable model for easier tasks" in the models list of the `codex` 0.172.0 that codex-acp 2.13.0 brings). Not checked yet: that codex-acp offers it on this account. If it does not, the run says which models it offers; change the cell's model in `test/contract/agents.test.ts`.
+The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` ("Fast and affordable model for easier tasks" in the models list of the `codex` 0.172.0 that codex-acp 2.13.0 brings). No Codex cell has run yet: on 2026-12-08 every one stopped at `session/new` with "Authentication required", before codex-acp lists any model, so whether this account is offered `gpt-6-luna` is unknown. If it is not, the run's failure lists the models it offers; change the cell's model in `test/contract/agents.test.ts`.
 
 The tests named "every runtime mode" and "a parallel flow" run for every agent in `CELLS`, Claude and Copilot too; the mode one opens sessions without a prompt, so it spends no tokens.
 
@@ -147,11 +147,11 @@ The tests named "every runtime mode" and "a parallel flow" run for every agent i
 | every runtime mode sets its Codex mode and Codex confirms it | `codex: every runtime mode sets ...` |
 | a parallel flow: two agent steps at once, each in its own session, then a join | `codex: a flow with two agent steps in parallel ...` |
 
-`npm test` covers the same mode mapping without tokens: the fake ACP agent offers codex-acp's four `mode` values, `agent` first as in codex-acp, and every runtime mode must set and confirm the value from `DEFAULT_AGENTS.codex` before the prompt (`test/agents.test.ts`, "codex's default entry, on a fake offering codex-acp's mode values").
+#116 asks that the contract tests pass in `npm run verify`. They do not run there: they spend tokens and need each agent signed in, so they stay opt-in (`npm run test:contract`), like the Claude and Copilot ones. What `verify` does cover for Codex: `npm run typecheck` checks `test/contract/agents.test.ts`, and `npm test` runs the mode mapping without tokens: the fake ACP agent offers codex-acp's four `mode` values, `agent` first as in codex-acp, and every runtime mode must set and confirm the value from `DEFAULT_AGENTS.codex` before the prompt (`test/agents.test.ts`, "codex's default entry, on a fake offering codex-acp's mode values").
 
 ### Running them
 
-1. Codex signed in for codex-acp, not only for the `codex` CLI. `codex login status` reads the CLI's login file and can say "Logged in using ChatGPT" while codex-acp answers every `session/new` with "Authentication required" (seen 2026-12-08 on a login file last refreshed 2026-08-29). The check that counts: `node src/cli.ts agents --agents codex` lists Codex's models and modes. If it says "Authentication required", sign in again with `codex logout && codex login`, then check again (not tried yet: this is the usual fix for a stale login file, and the step that #116's live run waits on).
+1. Codex signed in for codex-acp, not only for the `codex` CLI. `codex login status` reads the CLI's login file and can say "Logged in using ChatGPT" while codex-acp answers every `session/new` with "Authentication required" (seen 2026-12-08 on a login file last refreshed 2026-08-29). The check that counts: `node src/cli.ts agents --agents codex` lists Codex's models and modes. It reads `<data folder>/agents.json`, so without a global codex-acp, put the npx entry from step 2 there (or pass `--root` to a folder that has it). If it says "Authentication required", sign in again with `codex logout && codex login`, then check again (not tried yet: this is the usual fix for a stale login file, and the step that #116's live run waits on).
 2. Run, with Node 26 first on PATH:
 
    ```sh
@@ -162,9 +162,13 @@ The tests named "every runtime mode" and "a parallel flow" run for every agent i
    With codex-acp installed (`npm install -g @agentclientprotocol/codex-acp@2.13.0`), leave out `AGENTFLOWS_CONTRACT_AGENTS`.
 3. Post the results as a comment on #116, and add one row per cell to `e2e-log.md`.
 
+### Skill folders
+
+`DEFAULT_AGENTS.codex.skills` lists `~/.codex/skills`, `.codex/skills` and `.agents/skills`. Read from the strings in the `codex` 0.172.0 binary that codex-acp 2.13.0 brings (no session run): it names `$CODEX_HOME/skills` (default `~/.codex/skills`, labelled `codex-home-skills`) and `.agents/skills` (labelled `user-agent-skills`), and a project `.codex` folder for `config.toml`, `agents` and `hooks`, but no `.codex/skills` string. So two of the three are backed, and `.codex/skills` is not shown either way. To settle it on the live run: put a skill with a codeword in each folder of the fixture and ask the step to name the skills it has.
+
 ### The ChatGPT plan usage limit
 
-Not triggered on purpose; read from codex-acp 2.13.0 (`dist/index.js`, `CodexEventHandler`). Plus and Business plans have five-hour limits per model, and weekly limits may apply; Pro has no five-hour limit.
+Not triggered on purpose; read from codex-acp 2.13.0 (`dist/index.js`, `CodexEventHandler`).
 
 - A rate limit that Codex retries itself (`willRetry`) shows as a message and the turn goes on.
 - A spent usage limit (`usageLimitExceeded`) ends the turn: codex-acp sends the readable reason as an agent message, which lands in the step's transcript, then answers the prompt with JSON-RPC error -32603 "Internal error". The runner keeps only the error's message, not its `data`, so the step fails with "Internal error". The run pauses, as after any failed step, and can be resumed once the limit resets. It does not hang.

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
-import { RUNTIME_MODES, type Flow } from "../../src/model/flow.ts";
+import { RUNTIME_MODES, nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
 import { isActiveRun } from "../../src/model/run.ts";
 import type { RuntimeMode, SessionUpdate } from "../../src/runner/agent.ts";
 import { agentsBackend, loadAgents, modelKey } from "../../src/runner/agents.ts";
@@ -62,6 +62,9 @@ function skipReason(id: string): string | undefined {
 let fixture: string | undefined;
 const fixtureRepo = () => (fixture ??= execFileSync("bash", [join(repo, "scripts/make-sample-repo.sh"), join(mkdtempSync(join(tmpdir(), "agentflows-contract-")), "fixture")], { encoding: "utf8" }).trim());
 const aliasOf = (id: string) => config[id].aliases?.[0] ?? id;
+
+/** The step of node `node`, whatever branch path or visit suffix its name carries (`a`, `a@0`, `a#2`). */
+const stepNamed = <S extends { name: string }>(steps: S[], node: string) => steps.find((s) => nodeIdOfStep(s.name) === node);
 
 /** Process groups of `groups` that are still alive. */
 const aliveGroups = (groups: Iterable<number>) =>
@@ -119,7 +122,7 @@ async function runStep(id: string, model: string, brief: string, more: { returns
     const [detail] = await Promise.all([Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) })), more.during?.(runDir)]);
     for (let i = 0; i < 30 && liveGroups(runDir).length; i++) await wait(100);
     assert.deepEqual(liveGroups(runDir), [], "agent processes left after the step");
-    return { detail, step: detail.steps.find((s) => s.name === "a")!, transcript: readLines(join(runDir, "steps", "a.jsonl")) };
+    return { detail, step: stepNamed(detail.steps, "a")!, transcript: readLines(join(runDir, "steps", "a.jsonl")) };
   } finally {
     rmSync(runsDir, { recursive: true, force: true });
   }
@@ -162,7 +165,7 @@ for (const { id, model } of CELLS) {
     const runDir = await startFlow(t, id, flow);
     const detail = readRun(runDir)!;
     assert.equal(detail.run.status, "completed", String(detail.run.detail));
-    const step = detail.steps.find((s) => s.name === "a")!;
+    const step = stepNamed(detail.steps, "a")!;
     assert.equal((step.result as { value?: { exit?: string } }).value?.exit, "done");
     assert.ok((step.usage?.totalTokens ?? 0) > 0, `usage recorded: ${JSON.stringify(step.usage)}`);
     // Decision 10: Claude reports USD over ACP, Copilot does not.
@@ -279,10 +282,11 @@ for (const { id, model } of CELLS) {
       await session.close();
       const mode = updates.find((u) => u.kind === "mode");
       const wanted = config[id].modes?.[runtimeMode];
-      assert.equal(mode?.runtimeMode, runtimeMode);
-      assert.deepEqual(mode?.set, wanted, `${runtimeMode}: the mode set`);
+      assert.ok(mode, `${runtimeMode}: the session reported no mode line`);
+      assert.equal(mode.runtimeMode, runtimeMode);
+      assert.deepEqual(mode.set, wanted, `${runtimeMode}: the mode set`);
       // The agent's own report after the set: it confirms the value, as the runner requires.
-      if (wanted) assert.equal((mode?.agentMode as Record<string, unknown>)[wanted.option], wanted.value, `${runtimeMode}: the agent confirms ${wanted.option}=${wanted.value}`);
+      if (wanted) assert.equal((mode.agentMode as Record<string, unknown> | undefined)?.[wanted.option], wanted.value, `${runtimeMode}: the agent confirms ${wanted.option}=${wanted.value}`);
     }
     assert.deepEqual(aliveGroups(groups), [], "agent processes left after the sessions");
   });
@@ -298,9 +302,10 @@ for (const { id, model } of CELLS) {
     const runDir = await startFlow(t, id, flow);
     const detail = readRun(runDir)!;
     assert.equal(detail.run.status, "completed", String(detail.run.detail));
-    // A step on a parallel branch may be named <node>@<n>.
-    const [a, b] = ["a", "b"].map((n) => detail.steps.find((s) => s.name.replace(/@\d+$/, "") === n)!);
-    assert.ok(a && b, `steps: ${detail.steps.map((s) => s.name).join(", ")}`);
+    // Two nodes in `start` fork like any exit with two wires: each runs on its own branch path, so the steps are a@0 and b@1
+    // (SPEC.md, step names), not a root `a` and `b` that would share a step record.
+    const [a, b] = ["a", "b"].map((n) => stepNamed(detail.steps, n)!);
+    assert.deepEqual([a?.name, b?.name], ["a@0", "b@1"], `steps: ${detail.steps.map((s) => s.name).join(", ")}`);
     assert.deepEqual([a.status, b.status], ["completed", "completed"]);
     assert.ok(a.threadId && b.threadId && a.threadId !== b.threadId, `each step has its own session: ${a.threadId} ${b.threadId}`);
     // Both turns were open at once: each step started before the other ended.
