@@ -47,15 +47,17 @@ export function retriedSteps(steps: RunStep[]): Set<string> {
 }
 
 /**
- * Attempts that failed into the node's wired failed exit (#74), with their permission questions: a failed `<attempt>/outcome`
- * that no later attempt replaced. Their failure is not the node's, and the node took its failed exit.
+ * Journaled steps of a failed, final attempt (#74): every attempt whose `<attempt>/outcome` completed with `ok: false` and that
+ * no later attempt of the same step replaced, plus that attempt's permission questions. Reads only the journal, not the flow:
+ * a run journals a failed outcome only when it caught the failure into the node's failed exit, but whether today's flow still
+ * wires that exit is the caller's question.
  */
-export function failedIntoExit(steps: RunStep[], retried = retriedSteps(steps)): Set<string> {
-  const key = (name: string) => JSON.stringify(attemptOf(name));
-  const attempts = steps.flatMap((s) => {
-    const outcome = outcomeOf(s);
-    return outcome?.failed && !retried.has(outcome.attempt) ? [outcome.attempt] : [];
-  });
+export function failedAttemptSteps(steps: RunStep[], retried = retriedSteps(steps)): Set<string> {
+  const key = (name: string) => {
+    const { step, attempt } = attemptOf(name);
+    return `${step}#${attempt}`;
+  };
+  const attempts = steps.map(outcomeOf).filter((o) => o?.failed && !retried.has(o.attempt)).map((o) => o!.attempt);
   const keys = new Set(attempts.map(key));
   return new Set([...attempts, ...steps.filter((s) => keys.has(key(s.name))).map((s) => s.name)]);
 }
@@ -65,7 +67,7 @@ export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, N
   if (!detail) return runs;
   const retried = retriedSteps(detail.steps);
   // A failure that a retry or the failed exit handled does not make the node a problem.
-  const handled = new Set([...retried, ...failedIntoExit(detail.steps, retried)]);
+  const handled = new Set([...retried, ...failedAttemptSteps(detail.steps, retried)]);
   for (const step of detail.steps) {
     if (isLaunchStep(step.name)) continue;
     const id = nodeIdOfStep(step.name);
@@ -95,7 +97,7 @@ export function toReactFlow(
       const exit = retried.has(step.name) ? undefined : exitOfStep(node, step);
       if (exit) taken.add(`${node.id}/${exit}`);
     }
-  for (const name of failedIntoExit(opts.detail?.steps ?? [], retried)) taken.add(`${nodeIdOfStep(name)}/${FAILED_EXIT.id}`);
+  for (const name of failedAttemptSteps(opts.detail?.steps ?? [], retried)) taken.add(`${nodeIdOfStep(name)}/${FAILED_EXIT.id}`);
   const nodes: RFNode[] = [
     {
       id: START_ID,
