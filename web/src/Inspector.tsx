@@ -14,7 +14,8 @@ import { idHint, kindHint, runThreadWord, threadWord, timeoutHint } from "./host
 import { KIND_LABEL } from "./nodes.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
-import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, RUNTIME_MODE_HINT, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
+import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
 
 // Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
 // isn't kept, so the next inspector asks again.

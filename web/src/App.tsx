@@ -24,7 +24,7 @@ import { firstPicks, substitutionsBody, type Picks, type Question } from "./subs
 import { autoLayout } from "./layout.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
-import { RUNTIME_MODE_HINT } from "./step-options.ts";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 

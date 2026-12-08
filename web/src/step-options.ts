@@ -12,9 +12,6 @@ export const DEFAULT_BASE_REF = "main";
 /** The base to save when the box loses focus: the typed ref without surrounding spaces, or the default when none is left. */
 export const committedBaseRef = (typed: string): string => typed.trim() || DEFAULT_BASE_REF;
 
-/** What the runtime modes do; the inspector and the Start dialog both say it. */
-export const RUNTIME_MODE_HINT = "approval-required asks you on the step's node before the agent acts; the other modes approve every request.";
-
 /** The "Default" option's label: the mode a step without one runs in, and where that mode comes from. */
 export function runtimeModeDefault(settings: ModeSettings): string {
   if (!settings) return `Default (${DEFAULT_RUNTIME_MODE} unless config.json names another)`;
