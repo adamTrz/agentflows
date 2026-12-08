@@ -9,8 +9,16 @@ export const NODE_WIDTH = 240;
 export const START_NODE = { width: 130, height: 56 };
 /** How far an exit dot (`.react-flow__handle.out`, right: -15px, 9px plus a 2px border) sticks out past the node's right edge. */
 export const EXIT_DOT_OVERHANG = 20;
-/** A new block before it is measured: the tallest kinds as they render (human and command, 129px). */
-export const NEW_BLOCK = { width: NODE_WIDTH, height: 130 };
+/**
+ * A `.node` block's rendered height (styles.css), measured in the editor: 57px of border, padding, kind
+ * chip and name, 17px for each text line under the name (the subtitle, and an agent's model line), and,
+ * when it has exits, an 11px divider plus 22px for each exit. An End node is 74px; Human and Command with
+ * two exits are 129px.
+ */
+export const blockHeight = ({ exits, lines = 1 }: { exits: number; lines?: number }) =>
+  57 + lines * 17 + (exits > 0 ? 11 + exits * 22 : 0);
+/** A new block before it is measured: the tallest kinds as they render (human and command, two exits). */
+export const NEW_BLOCK = { width: NODE_WIDTH, height: blockHeight({ exits: 2 }) };
 
 const GAP = 20;
 const STEP = 20;

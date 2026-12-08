@@ -1,11 +1,9 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import { exitsOf, type Flow } from "../../src/model/flow.ts";
-import { START_ID } from "./graph.ts";
-import { EXIT_DOT_OVERHANG, NODE_WIDTH, START_NODE } from "./placement.ts";
+import { START_ID, textLinesOf } from "./graph.ts";
+import { blockHeight, EXIT_DOT_OVERHANG, NODE_WIDTH, START_NODE } from "./placement.ts";
 
 const elk = new ELK();
-
-export const nodeHeight = (exitCount: number) => 64 + Math.max(exitCount, 1) * 22;
 
 // ELK options: layered, left to right, orthogonal wires.
 const OPTIONS = {
@@ -37,7 +35,7 @@ export async function autoLayout(flow: Flow, library: Map<string, Flow>): Promis
     children: [
       // The start node as it renders, plus its exit dot, so the next layer leaves the dot free to drag from.
       { id: START_ID, width: START_NODE.width + EXIT_DOT_OVERHANG, height: START_NODE.height },
-      ...order.map((id) => ({ id, width: NODE_WIDTH, height: nodeHeight(exitsOf(byId.get(id)!, library).length) })),
+      ...order.map((id) => ({ id, width: NODE_WIDTH, height: blockHeight({ exits: exitsOf(byId.get(id)!, library).length, lines: textLinesOf(flow, byId.get(id)!).length }) })),
     ],
     edges: [
       ...flow.start.map((to, i) => ({ id: `s${i}`, sources: [START_ID], targets: [to] })),
