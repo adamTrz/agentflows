@@ -3,8 +3,14 @@
 // on every keystroke and every frame of a drag. Measuring inside a ResizeObserver callback
 // while the next change re-observes the nodes is what logs "ResizeObserver loop completed with
 // undelivered notifications" (#241). So the canvases keep the sizes React Flow reports and put
-// them back on the rebuilt nodes. The hook that does it is in useMeasured.ts; this module stays
-// free of React (type imports only) so the tests can load it under `node --test`.
+// them back on the rebuilt nodes.
+//
+// The pieces: `recordSizes` stores each size React Flow reports, `liveSizes` filters out the ids
+// no longer on the canvas, and `withSizes` puts the sizes on the nodes. `useMeasured`
+// (useMeasured.ts) runs them: it prunes with `liveSizes` in the same render the nodes change,
+// before `withSizes`, so a deleted or renamed block's size can't reach a new block that takes its
+// id. This module stays free of React (type imports only) so the tests can load it under
+// `node --test`.
 import type { Node, NodeChange } from "@xyflow/react";
 
 export type Size = { width: number; height: number };
@@ -24,9 +30,9 @@ export function recordSizes(sizes: Sizes, changes: NodeChange[]): Sizes {
 }
 
 /**
- * The sizes of these nodes only; the same map when every size still has its node. This is how a
- * size goes when its block is deleted or renamed (a rename sends no `remove` change), so it can't
- * go to the next block that takes that id.
+ * The sizes whose id is one of these nodes; the same map when none was dropped. A deleted or
+ * renamed block's size is dropped only here (a rename sends no `remove` change), so the caller
+ * must prune before `withSizes` runs on nodes that may reuse that id, as `useMeasured` does.
  */
 export function liveSizes(sizes: Sizes, nodes: readonly Node[]): Sizes {
   const ids = new Set(nodes.map((n) => n.id));
