@@ -3,6 +3,9 @@ import type { Flow, FlowSource } from "../../src/model/flow.ts";
 import type { FlowLibrary } from "./api.ts";
 import type { SaveTarget } from "./layers.ts";
 
+/** What the form reads from the library: which ids are taken, by loaded or broken files. */
+type Ids = Pick<FlowLibrary, "sources" | "invalid">;
+
 /** The id a typed name becomes: lower case, runs of anything but a-z, 0-9 and "-" turned into one dash, no dash at either end (#207). */
 export const cleanFlowId = (typed: string) =>
   typed
@@ -13,14 +16,14 @@ export const cleanFlowId = (typed: string) =>
     .replace(/^-+|-+$/g, "");
 
 /** Why the id can't be used for a new flow, or null when it is free: any flow file that has it, loaded or broken, would be overwritten or hidden (#206). */
-export function takenNote(id: string, lib: Pick<FlowLibrary, "sources" | "invalid">): string | null {
+export function takenNote(id: string, lib: Ids): string | null {
   if (!id) return null;
-  const source = lib.sources[id] ?? lib.invalid.find((f) => f.id === id)?.source;
+  const source = lib.sources[id] ?? lib.invalid.findLast((f) => f.id === id)?.source;
   return source ? `A ${source} flow already uses "${id}". Pick another id.` : null;
 }
 
 /** What the create button says when it is off, or null when it is on. */
-export function createHint(id: string, lib: Pick<FlowLibrary, "sources" | "invalid">): string | null {
+export function createHint(id: string, lib: Ids): string | null {
   if (!id) return "Type an id";
   return takenNote(id, lib);
 }

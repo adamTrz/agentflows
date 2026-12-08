@@ -11,6 +11,7 @@ import { openHome, packageDir, readConfig, writeConfig, type Home } from "../src
 import { startServer, type ServerOptions } from "../src/server/server.ts";
 import type { FlowLibrary, Settings } from "../web/src/api.ts";
 import type { RunView } from "../src/model/run.ts";
+import { emptyFlow } from "../web/src/new-flow.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
@@ -182,7 +183,7 @@ test("a built-in or personal id cannot be saved to the project; a personal copy 
 test("a new flow refuses any id a flow file already has, and leaves that file alone (#206)", async (t) => {
   const root = repo();
   const { call, home } = await serve(t, { projectFlag: root });
-  const empty = (id: string) => ({ format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] });
+  const empty = emptyFlow;
   const before = packageFlows();
 
   const builtIn = await call<{ error: string }>("PUT", "/api/flows/pr-review?to=personal&new=1", empty("pr-review"));
