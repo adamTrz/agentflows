@@ -81,7 +81,7 @@ A server job, not a flow step: a step cannot run after a run fails, gets stuck o
 
 ### Related bug
 
-Fixed: the worktree step now copies `.env` and `.env.local` (`src/runtime/interpreter.ts`). Before that, the interpreter's `git worktree add` did not copy `.env`, which `mi-worktrees add` does, so `bun install` got a 401 from the private registry and Build in a flow worktree failed on the mobile repo. Retry build depends on Build working at all.
+Fixed: the worktree step copies `.env` and `.env.local` (`src/runtime/interpreter.ts`), since #133 only when the project's `.agentflows/project.json` sets `"copyEnv": true`. A repo like this one, whose install needs a token from `.env`, has to set it, or Build in a flow worktree fails again and Retry build has nothing to retry. Before that, the interpreter's `git worktree add` did not copy `.env`, which `mi-worktrees add` does, so `bun install` got a 401 from the private registry and Build in a flow worktree failed on the mobile repo. Retry build depends on Build working at all.
 
 ## Open questions (defaults unconfirmed)
 
