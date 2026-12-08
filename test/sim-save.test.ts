@@ -26,7 +26,7 @@ function writeRun(runs: string, runId: string, status: string, step: Record<stri
 }
 
 test("a run's agent answers become its flow's sim script, per node in visit order, subflow runs included", () => {
-  const { flowId, script, skipped } = simFromRun(join(fixture, "runs"), "run-loop");
+  const { flowId, script } = simFromRun(join(fixture, "runs"), "run-loop");
   assert.equal(flowId, "loop");
   assert.deepEqual(script, {
     agents: {
@@ -39,13 +39,15 @@ test("a run's agent answers become its flow's sim script, per node in visit orde
       polish: [{ exit: "done", message: "Shipped after one retry." }],
     },
   });
-  assert.deepEqual(skipped, []);
 });
 
-test("an agent step with no answer to replay is listed as skipped", () => {
+test("a run with an agent step that has no answer is refused, and a look-alike run id is not taken for a child", () => {
   const runs = runsCopy();
   writeRun(runs, "run-failed", "stopped", { status: "failed", result: null });
-  assert.deepEqual(simFromRun(runs, "run-failed"), { flowId: "loop", script: { agents: {} }, skipped: ["run-failed/draft (failed)"] });
+  assert.throws(() => simFromRun(runs, "run-failed"), /^Error: run run-failed has agent steps with no answer to replay, so a replay can't reach its ending: run-failed\/draft \(failed\)$/);
+  writeRun(runs, "run-stopped", "stopped");
+  writeRun(runs, "run-stopped.other", "completed", { result: { value: { exit: "retry", message: "Not a child." } } });
+  assert.deepEqual(simFromRun(runs, "run-stopped").script, { agents: { draft: [{ exit: "ok", message: "Done." }] } });
 });
 
 test("only a finished run can be saved", () => {

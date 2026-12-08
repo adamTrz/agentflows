@@ -7,7 +7,7 @@ import { readRun } from "../runner/host.ts";
 import { flowIdOf } from "../server/server.ts";
 import type { SimScript } from "./run.ts";
 
-type Answer = { exit: string; message: string };
+type Answer = SimScript["agents"][string][number];
 const answerOf = (step: RunStep): Answer | null => {
   const value = (step.result as { value?: { exit?: unknown; message?: unknown } } | null)?.value;
   return typeof value?.exit === "string" ? { exit: value.exit, message: typeof value.message === "string" ? value.message : "" } : null;
@@ -15,34 +15,32 @@ const answerOf = (step: RunStep): Answer | null => {
 
 /**
  * The sim script that replays run `runId`: each agent node's answers in the order its steps started, child runs
- * (folders `<runId>.<step>`) included, since the sim backend counts a node's visits across a run and its subflows.
- * Throws when the run is missing or not finished, or a cancelled run, whose ending a replay can't reach.
+ * included, since the sim backend counts a node's visits across a run and its subflows. Throws when the run is
+ * missing, not finished, cancelled, or has an agent step with no answer: a replay can't reach those endings.
  */
-export function simFromRun(runsDir: string, runId: string): { flowId: string; script: SimScript; skipped: string[] } {
+export function simFromRun(runsDir: string, runId: string): { flowId: string; script: SimScript } {
   const top = readRun(join(runsDir, runId));
   if (!top) throw new Error(`no run "${runId}" in ${runsDir}`);
   const { status } = top.run;
   if (isOpenRun(status)) throw new Error(`run ${runId} is ${status}; save it once it has finished`);
   if (status === "cancelled") throw new Error(`run ${runId} was cancelled, so a replay can't reach its ending`);
-  const runs = readdirSync(runsDir)
+  // A child run's folder is `<parentRunId>.<step>`; its parentRunId confirms it belongs to this run.
+  const candidates = readdirSync(runsDir)
     .filter((name) => name.startsWith(`${runId}.`))
     .map((name) => readRun(join(runsDir, name)))
-    .filter((d) => d !== undefined);
-  const steps = [top, ...runs]
+    .filter((d) => d !== undefined)
+    .sort((a, b) => a.run.runId.length - b.run.runId.length);
+  const family = [top];
+  for (const d of candidates) if (family.some((f) => f.run.runId === d.run.parentRunId)) family.push(d);
+  const steps = family
     .flatMap((d) => d.steps.map((s) => ({ ...s, run: d.run.runId })))
     .filter((s) => s.kind === "agent")
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const unanswered = steps.filter((s) => s.status !== "completed" || !answerOf(s)).map((s) => `${s.run}/${s.name} (${s.status})`);
+  if (unanswered.length) throw new Error(`run ${runId} has agent steps with no answer to replay, so a replay can't reach its ending: ${unanswered.join(", ")}`);
   const agents: SimScript["agents"] = {};
-  const skipped: string[] = [];
-  for (const step of steps) {
-    const answer = step.status === "completed" ? answerOf(step) : null;
-    if (!answer) {
-      skipped.push(`${step.run}/${step.name} (${step.status})`);
-      continue;
-    }
-    (agents[nodeIdOfStep(step.name)] ??= []).push(answer);
-  }
-  return { flowId: flowIdOf(top.run.workflow), script: { agents }, skipped };
+  for (const step of steps) (agents[nodeIdOfStep(step.name)] ??= []).push(answerOf(step)!);
+  return { flowId: flowIdOf(top.run.workflow), script: { agents } };
 }
 
 /** Writes `script` to `file`, refusing to replace an existing file unless `force`. */

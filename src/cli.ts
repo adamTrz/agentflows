@@ -205,12 +205,12 @@ try {
     case "sim": {
       if (rest[0] === "save") {
         if (!rest[1]) throw new Error("Which run? agentflows sim save <run> [--out file] [--force]");
-        const { flowId, script, skipped } = simFromRun(values.runs ?? home().runsDir, rest[1]);
+        const { flowId, script } = simFromRun(values.runs ?? home().runsDir, rest[1]);
         const proj = project();
         if (!values.out && !proj) throw new Error("No project here to save into; run from one, or pass --project <folder> or --out <file>.");
+        // Where simScriptFile looks first; home.ts is a one-way door, so the path is built here rather than shared.
         const file = values.out ?? join(projectFolder(projectRoot(proj!)), "sims", `${flowId}.sim.json`);
         writeSimScript(file, script, values.force === true);
-        for (const s of skipped) console.log(`skipped ${s}: no answer to replay`);
         console.log(`wrote ${file}`);
         break;
       }
