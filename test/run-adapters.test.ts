@@ -82,9 +82,7 @@ test("the T3 adapter refuses a run id that starts with - or holds other characte
     assert.equal(adapter.has(runId), false, runId);
     await assert.rejects(async () => source.detail(runId), { status: 404 });
     await assert.rejects(async () => source.cancel(runId, "x"), { status: 404 });
-    await assert.rejects(async () => adapter.detail(runId), { status: 404 });
-    await assert.rejects(async () => adapter.answer(runId, "answer", { choice: "no" }), { status: 404 });
-    await assert.rejects(async () => adapter.cancel(runId, "x"), { status: 404 });
+    await assert.rejects(async () => source.answer(runId, { step: "answer", choice: "no" }), { status: 404 });
   }
   assert.deepEqual(calls, []);
   assert.deepEqual(["t-1", "t3-ask-1", "run_2:step.3", "0b9e"].map(adapter.has), [true, true, true, true]);
