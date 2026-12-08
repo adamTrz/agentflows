@@ -11,6 +11,7 @@ import { openHome, packageDir, readConfig, writeConfig, type Home } from "../src
 import { startServer, type ServerOptions } from "../src/server/server.ts";
 import type { FlowLibrary, Settings } from "../web/src/api.ts";
 import type { RunView } from "../src/model/run.ts";
+import { emptyFlow, takenNote } from "../web/src/new-flow.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
@@ -177,6 +178,42 @@ test("a built-in or personal id cannot be saved to the project; a personal copy 
   assert.deepEqual(lib.invalid.map((f) => [f.file, f.issues[0].code]), [[join(root, ".agentflows", "flows", "ours.flow.json"), "shadows"]]);
   const again = await call<{ error: string }>("PUT", "/api/flows/ours?to=project", ours);
   assert.deepEqual([again.status, again.data.error.startsWith(`A personal flow already uses the id "ours" (${join(home.flowsDir, "ours.flow.json")})`)], [409, true]);
+});
+
+test("a new flow refuses any id a flow file already has, and leaves that file alone (#206)", async (t) => {
+  const root = repo();
+  const { call, home } = await serve(t, { projectFlag: root });
+  const before = packageFlows();
+
+  const builtIn = await call<{ error: string; file: string }>("PUT", "/api/flows/pr-review?to=personal&new=1", emptyFlow("pr-review"));
+  assert.deepEqual([builtIn.status, builtIn.data.error, builtIn.data.file], [409, `A built-in flow already uses the id "pr-review". Pick another id for the new flow.`, join(packageDir, "flows", "pr-review.flow.json")]);
+  assert.ok(!existsSync(join(home.flowsDir, "pr-review.flow.json")));
+  assert.deepEqual(packageFlows(), before);
+
+  assert.equal((await call("PUT", "/api/flows/mine?to=personal&new=1", { ...emptyFlow("mine"), name: "Mine" })).status, 200);
+  const personal = join(home.flowsDir, "mine.flow.json");
+  const kept = readFileSync(personal, "utf8");
+  for (const to of ["personal", "project"]) {
+    const again = await call<{ error: string; file: string }>("PUT", `/api/flows/mine?to=${to}&new=1`, emptyFlow("mine"));
+    assert.deepEqual([again.status, again.data.error, again.data.file], [409, `A personal flow already uses the id "mine". Pick another id for the new flow.`, personal]);
+  }
+  assert.equal(readFileSync(personal, "utf8"), kept);
+
+  assert.equal((await call("PUT", "/api/flows/shared?to=project&new=1", emptyFlow("shared"))).status, 200);
+  const shadow = await call<{ error: string; file: string }>("PUT", "/api/flows/shared?to=personal&new=1", emptyFlow("shared"));
+  assert.deepEqual([shadow.status, shadow.data.error, shadow.data.file], [409, `A project flow already uses the id "shared". Pick another id for the new flow.`, join(root, ".agentflows", "flows", "shared.flow.json")]);
+  assert.ok(!existsSync(join(home.flowsDir, "shared.flow.json")));
+
+  writeFileSync(join(home.flowsDir, "broken.flow.json"), "{ not json");
+  const broken = await call<{ error: string }>("PUT", "/api/flows/broken?to=personal&new=1", emptyFlow("broken"));
+  assert.equal(broken.status, 409);
+  // The library the form reads lists the broken personal file too, so the form warns before the server refuses.
+  const lib = (await call<FlowLibrary>("GET", "/api/flows")).data;
+  assert.equal(takenNote("broken", lib), 'A personal flow already uses "broken". Pick another id.');
+  assert.equal(readFileSync(join(home.flowsDir, "broken.flow.json"), "utf8"), "{ not json");
+
+  // An edit is not a create: saving over your own flow still works.
+  assert.equal((await call("PUT", "/api/flows/mine?to=personal", { ...emptyFlow("mine"), name: "Renamed" })).status, 200);
 });
 
 test("the library API labels project flows and lists a shadowing project flow or sim; a simulated run uses neither (#129)", async (t) => {
