@@ -1,11 +1,11 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { CHECKS_EXIT, fromCommit, fromPrChecks, type Gh, readChecks, renderChecks, repoOf, summarize, targetOf } from "../src/checks.ts";
+import { CHECKS_EXIT, durationMs, fromCommit, fromPrChecks, type Gh, readChecks, renderChecks, repoOf, summarize, targetOf, WAIT, type WaitClock, waitForChecks, waitOptions } from "../src/checks.ts";
 
 // Recorded gh output, see test/fixtures/checks/README.md.
 const dir = new URL("fixtures/checks/", import.meta.url).pathname;
@@ -160,4 +160,171 @@ test("on a GitHub Enterprise origin, checks reads that host and repo through gh,
   assert.equal(loggedOut.code, CHECKS_EXIT.error);
   assert.equal(loggedOut.stdout, "", "no checks: line on error");
   assert.match(loggedOut.stderr, /gh pr checks 111 failed: HTTP 401: Bad credentials.*\(is gh logged in to ghe\.example\.com\? gh auth login --hostname ghe\.example\.com\)/s);
+});
+
+// #162: --wait. Every wait test runs on a fake clock: sleep only moves `now` and records how long it was asked to sleep.
+const fakeClock = () => {
+  let t = 0;
+  const sleeps: number[] = [];
+  const clock: WaitClock = {
+    now: () => t,
+    sleep: async (ms, signal) => {
+      signal?.throwIfAborted();
+      sleeps.push(ms);
+      t += ms;
+    },
+  };
+  return { clock, sleeps };
+};
+/** A gh that answers `pr checks` from recorded files in turn, repeating the last one. */
+const ghSequence = (files: string[]) => {
+  const calls: string[][] = [];
+  const gh: Gh = async (args) => {
+    calls.push(args);
+    const file = files[Math.min(calls.length, files.length) - 1];
+    return file.endsWith(".txt") ? { code: 1, stdout: "", stderr: text(file) } : { code: 0, stdout: text(file), stderr: "" };
+  };
+  return { gh, calls };
+};
+const minute = 60_000;
+
+test("--wait reads, sleeps one interval, and reads again until pending turns passing or failing", async () => {
+  for (const [last, state] of [["pr-passing.json", "passing"], ["pr-failing.json", "failing"]] as const) {
+    const { gh, calls } = ghSequence(["pr-pending.json", "pr-pending.json", last]);
+    const { clock, sleeps } = fakeClock();
+    const result = await waitForChecks(() => readChecks(targetOf("12"), ghe, gh), { timeoutMs: 30 * minute, intervalMs: 30_000, clock });
+    assert.equal(result.state, state);
+    assert.equal(CHECKS_EXIT[result.state], state === "passing" ? 0 : 1);
+    assert.deepEqual(sleeps, [30_000, 30_000], "one sleep between reads, never a read without a sleep before it");
+    assert.equal(calls.length, 3, "one gh call per read");
+    for (const call of calls) assert.deepEqual(call.slice(0, 2), ["pr", "checks"], "a read, never a write");
+  }
+});
+
+test("--wait stops on none at the first read, without sleeping", async () => {
+  const { gh, calls } = ghSequence(["pr-none.stderr.txt"]);
+  const { clock, sleeps } = fakeClock();
+  assert.deepEqual(await waitForChecks(() => readChecks(targetOf("12"), ghe, gh), { timeoutMs: minute, intervalMs: 10_000, clock }), { state: "none", checks: [] });
+  assert.deepEqual([calls.length, sleeps], [1, []]);
+});
+
+test("--wait that runs out while pending reads once more at the deadline, then prints checks: timeout and the pending checks", async () => {
+  const { gh, calls } = ghSequence(["pr-pending.json"]);
+  const { clock, sleeps } = fakeClock();
+  const result = await waitForChecks(() => readChecks(targetOf("12"), ghe, gh), { timeoutMs: 70_000, intervalMs: 30_000, clock });
+  assert.equal(result.state, "timeout");
+  assert.equal(CHECKS_EXIT.timeout, 4);
+  assert.deepEqual(sleeps, [30_000, 30_000, 10_000], "the last sleep ends at the deadline, not past it");
+  assert.equal(calls.length, 4);
+  assert.equal(renderChecks(result), "checks: timeout\nreview\tin_progress\thttps://github.com/adamTrz/agentflows/actions/runs/48037952393/job/147379575928");
+});
+
+test("--wait backs off on a rate-limit reply, doubling up to a ceiling, and fails at once on any other error", async () => {
+  const limited = new Error("gh pr checks 12 failed: HTTP 403: API rate limit exceeded for user");
+  let reads = 0;
+  const { clock, sleeps } = fakeClock();
+  const read = async () => {
+    reads++;
+    if (reads <= 6) throw limited;
+    return summarize(fromPrChecks(json(reads === 7 ? "pr-pending.json" : "pr-passing.json")));
+  };
+  assert.equal((await waitForChecks(read, { timeoutMs: 6 * 60 * minute, intervalMs: 30_000, clock })).state, "passing");
+  assert.deepEqual(sleeps, [60_000, 120_000, 240_000, WAIT.maxBackoffMs, WAIT.maxBackoffMs, WAIT.maxBackoffMs, 30_000], "a read that works puts the interval back");
+  const broken = fakeClock();
+  await assert.rejects(waitForChecks(async () => { throw new Error("gh pr checks 12 failed: Could not resolve"); }, { timeoutMs: minute, intervalMs: 10_000, clock: broken.clock }), /Could not resolve/);
+  assert.deepEqual(broken.sleeps, []);
+});
+
+test("an aborted --wait stops in the middle of its sleep, with no read after it", async () => {
+  const ctrl = new AbortController();
+  let reads = 0;
+  const clock: WaitClock = {
+    now: () => 0,
+    // Never resolves by itself: only the abort ends it, as node:timers/promises does.
+    sleep: (_ms, signal) => new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true })),
+  };
+  const waiting = waitForChecks(async () => (reads++, summarize(fromPrChecks(json("pr-pending.json")))), { timeoutMs: minute, intervalMs: 10_000, signal: ctrl.signal, clock });
+  await new Promise((r) => setImmediate(r));
+  ctrl.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.equal(reads, 1);
+});
+
+test("--wait needs --timeout, capped at 6h; the interval defaults to 30s with a 10s floor; neither goes without --wait", () => {
+  assert.equal(waitOptions({}), null);
+  assert.deepEqual(waitOptions({ wait: true, timeout: "30m" }), { timeoutMs: 30 * minute, intervalMs: 30_000 });
+  assert.deepEqual(waitOptions({ wait: true, timeout: "6h", interval: "10s" }), { timeoutMs: 6 * 60 * minute, intervalMs: 10_000 });
+  assert.deepEqual(waitOptions({ wait: true, timeout: "1h30m", interval: "1m" }), { timeoutMs: 90 * minute, intervalMs: minute });
+  assert.throws(() => waitOptions({ wait: true }), /--wait needs --timeout <duration>, such as 30m or 2h, at most 6h\./);
+  assert.throws(() => waitOptions({ wait: true, timeout: "6h1s" }), /--timeout 6h1s is over the cap of 6h\./);
+  assert.throws(() => waitOptions({ wait: true, timeout: "0m" }), /is not a duration/);
+  assert.throws(() => waitOptions({ wait: true, timeout: "30" }), /is not a duration/);
+  assert.throws(() => waitOptions({ wait: true, timeout: "30m", interval: "5s" }), /--interval 5s is under the floor of 10s\./);
+  assert.throws(() => waitOptions({ timeout: "30m" }), /only go with --wait/);
+  assert.throws(() => waitOptions({ interval: "30s" }), /only go with --wait/);
+  assert.deepEqual(["90s", "2h", "1h30m", "x", "", "h"].map(durationMs), [90_000, 2 * 60 * minute, 90 * minute, null, null, null]);
+});
+
+// --wait through the CLI on a GHE origin, with the same gh stub as above: a settled state ends at once, a bad flag is refused
+// before any gh call, and SIGINT stops a pending wait in its sleep (the stub's branch is always pending; the interval is 10s+).
+test("checks --wait on a GitHub Enterprise origin: ends on the first settled read, refuses bad flags, and Ctrl-C stops it at once", async () => {
+  const project = mkdtempSync(join(tmpdir(), "flows-ghe-"));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: project, stdio: "ignore" });
+  execFileSync("git", ["remote", "add", "origin", "https://ghe.example.com/team/app.git"], { cwd: project, stdio: "ignore" });
+  const bin = mkdtempSync(join(tmpdir(), "flows-gh-bin-"));
+  const repoRoot = new URL("..", import.meta.url).pathname;
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${join(repoRoot, "test", "fake-gh-checks.ts")}" "$@"\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const calls = join(bin, "calls.jsonl");
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_GH_CALLS: calls, FAKE_GH_HOST: "ghe.example.com" };
+  const recorded = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const checks = (args: string[]) => {
+    const child = execFile(process.execPath, [join(repoRoot, "src", "cli.ts"), "checks", ...args, "--project", project], { env }, () => {});
+    let stdout = "";
+    let stderr = "";
+    child.stdout!.on("data", (d) => (stdout += d));
+    child.stderr!.on("data", (d) => (stderr += d));
+    const done = new Promise<{ code: number | null; stdout: string; stderr: string }>((r) => child.on("close", (code) => r({ code, stdout, stderr })));
+    return { child, done };
+  };
+
+  const pr = await checks(["111", "--wait", "--timeout", "30m"]).done;
+  assert.equal(pr.code, CHECKS_EXIT.failing, pr.stderr);
+  assert.match(pr.stdout, /^checks: failing\nreview\tfailure\t/);
+  assert.equal(recorded().length, 1);
+
+  for (const [args, message] of [
+    [["111", "--wait"], /--wait needs --timeout/],
+    [["111", "--wait", "--timeout", "7h"], /over the cap of 6h/],
+    [["111", "--wait", "--timeout", "1h", "--interval", "1s"], /under the floor of 10s/],
+    [["111", "--timeout", "1h"], /only go with --wait/],
+  ] as const) {
+    const r = await checks([...args]).done;
+    assert.equal(r.code, CHECKS_EXIT.error, args.join(" "));
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, message);
+  }
+  assert.equal(recorded().length, 1, "a refused flag makes no gh call");
+
+  // Wait for the first read of the pending branch (its two gh calls), then Ctrl-C it in its sleep.
+  const watcher = watch(bin);
+  const run = checks(["t3/some-branch", "--wait", "--timeout", "30m", "--interval", "10s"]);
+  await new Promise<void>((r) => {
+    const look = () => {
+      try {
+        if (recorded().length >= 3) (watcher.close(), r());
+      } catch {} // a line still being written; the next change event reads it whole
+    };
+    watcher.on("change", look);
+    look();
+  });
+  const sent = Date.now();
+  run.child.kill("SIGINT");
+  const cancelled = await run.done;
+  assert.ok(Date.now() - sent < 5_000, "it stopped before the 10s interval was up");
+  assert.equal(cancelled.code, CHECKS_EXIT.cancelled, cancelled.stderr);
+  assert.equal(cancelled.stdout, "");
+  assert.match(cancelled.stderr, /^checks: cancelled$/m);
+  assert.equal(recorded().length, 3, "no read after the cancel");
+  assert.ok(recorded().every((c) => c.host === "ghe.example.com" && c.repo === "team/app"), "every call reads the GHE host and the origin's repo");
 });

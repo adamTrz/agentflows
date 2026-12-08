@@ -1,0 +1,114 @@
+{
+  "format": "agentflows/v1",
+  "id": "ci-gate",
+  "name": "CI gate",
+  "version": 1,
+  "description": "Waits for a PR's or branch's CI with agentflows checks --wait and ends Pass, Fail or Timeout. Drop it in as a subflow and wire the three endings. Read only.",
+  "inputs": [
+    {
+      "id": "project",
+      "description": "Local checkout of the repo; its origin names the GitHub host and repo",
+      "required": true
+    },
+    {
+      "id": "pr",
+      "description": "PR number or link, or a branch or SHA",
+      "required": true
+    },
+    {
+      "id": "timeout",
+      "description": "How long to wait while checks are pending, such as 30m or 2h (at most 6h)",
+      "default": "30m"
+    }
+  ],
+  "project": "{{input.project}}",
+  "start": [
+    "wait"
+  ],
+  "nodes": [
+    {
+      "id": "wait",
+      "kind": "command",
+      "name": "Wait for CI",
+      "command": "agentflows checks {{input.pr|sh}} --wait --timeout {{input.timeout|sh}}",
+      "timeout": "7 hours",
+      "notes": "Exits 0 passing, 1 failing, 3 none or error, 4 timeout. The step timeout is above the 6h cap, so --timeout always runs out first.",
+      "position": {
+        "x": 222,
+        "y": 150
+      }
+    },
+    {
+      "id": "why",
+      "kind": "condition",
+      "name": "Timed out?",
+      "rules": [
+        {
+          "exit": "timed-out",
+          "name": "Exit code 4",
+          "matches": "\nexit code 4\n"
+        }
+      ],
+      "position": {
+        "x": 552,
+        "y": 250
+      }
+    },
+    {
+      "id": "pass",
+      "kind": "end",
+      "name": "Pass",
+      "description": "Every check passed (skipped and neutral count)",
+      "position": {
+        "x": 552,
+        "y": 50
+      }
+    },
+    {
+      "id": "fail",
+      "kind": "end",
+      "name": "Fail",
+      "description": "A check failed, there are no checks, or CI could not be read; the message says which",
+      "position": {
+        "x": 882,
+        "y": 320
+      }
+    },
+    {
+      "id": "timeout",
+      "kind": "end",
+      "name": "Timeout",
+      "description": "Checks were still pending when the timeout ran out",
+      "position": {
+        "x": 882,
+        "y": 180
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "wait",
+      "exit": "pass",
+      "to": "pass"
+    },
+    {
+      "from": "wait",
+      "exit": "fail",
+      "to": "why"
+    },
+    {
+      "from": "why",
+      "exit": "timed-out",
+      "to": "timeout"
+    },
+    {
+      "from": "why",
+      "exit": "otherwise",
+      "to": "fail"
+    }
+  ],
+  "startPosition": {
+    "x": 12,
+    "y": 150
+  }
+}

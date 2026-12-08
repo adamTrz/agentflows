@@ -98,3 +98,15 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
     }
   assert.deepEqual(readers.sort(), ["morning-digest/prs", "verify-ticket/verify"]);
 });
+
+// #162: the CI gate a flow drops in as a subflow: read only, its inputs quoted for the shell, and three endings.
+test("ci-gate waits with agentflows checks --wait and ends pass, fail or timeout", () => {
+  const library = loadLibrary(join(root, "flows"));
+  const gate = library.get("ci-gate")!;
+  assert.deepEqual(gate.nodes.filter((n) => n.kind === "end").map((n) => n.id).sort(), ["fail", "pass", "timeout"]);
+  assert.deepEqual(gate.inputs.map((i) => i.id), ["project", "pr", "timeout"]);
+  const commands = gate.nodes.filter((n) => n.kind === "command");
+  assert.deepEqual(commands.map((n) => n.command), ["agentflows checks {{input.pr|sh}} --wait --timeout {{input.timeout|sh}}"]);
+  assert.equal(commands[0].timeout, "7 hours", "the step outlasts the 6h cap, so --timeout runs out first");
+  assert.ok(gate.nodes.every((n) => n.kind === "command" || n.kind === "condition" || n.kind === "end"), "no agent step");
+});

@@ -1,6 +1,8 @@
 // `agentflows checks <pr|branch>`: one normalized CI state for a PR or a branch, read from the host and never written to it.
 // The normalizing functions are pure, so a CI wait step (#162) and a babysit-ci flow (#163) can reuse them on their own reads.
+// `--wait` (#162) reads again after a sleep while the state is pending, until it settles or the timeout runs out.
 import { execFile } from "node:child_process";
+import { setTimeout as sleepFor } from "node:timers/promises";
 import { isGitHubHost } from "./model/host.ts";
 
 /** The one answer: every check passed (skipped and neutral count), one failed, one still runs, or there are none. */
@@ -8,13 +10,19 @@ export type ChecksState = "passing" | "failing" | "pending" | "none";
 /** One check, normalized: `state` is the host's own word for it, kept for the printed line. */
 export type Check = { name: string; outcome: "pass" | "fail" | "pending"; state: string; link: string };
 export type ChecksResult = { state: ChecksState; checks: Check[] };
+/** What `--wait` ends with: a settled state, or `timeout` with the checks still pending at the last read. */
+export type WaitResult = { state: ChecksState | "timeout"; checks: Check[] };
 
 /**
  * Exit codes, so a command step's `pass` and `fail` exits work without parsing the output. `error` (the host could not be read)
  * shares 3 with `none` on purpose (#155): a step routes "no CI" and "could not read CI" alike, and tells them apart by stdout,
- * which has a `checks: none` line only for none; on error stdout is empty and the reason is on stderr.
+ * which has a `checks: none` line only for none; on error stdout is empty and the reason is on stderr. `timeout` (#162) is `--wait`
+ * running out while still pending, and `cancelled` is Ctrl-C or a cancelled run stopping the wait (128 + SIGINT, as shells do).
  */
-export const CHECKS_EXIT = { passing: 0, failing: 1, pending: 2, none: 3, error: 3 } as const satisfies Record<ChecksState | "error", number>;
+export const CHECKS_EXIT = { passing: 0, failing: 1, pending: 2, none: 3, error: 3, timeout: 4, cancelled: 130 } as const satisfies Record<
+  WaitResult["state"] | "error" | "cancelled",
+  number
+>;
 
 /** One row of `gh pr checks <pr> --json name,state,bucket,link`. */
 export type PrCheckRow = { name: string; state: string; bucket: string; link?: string };
@@ -56,7 +64,7 @@ export function summarize(checks: Check[]): ChecksResult {
 }
 
 /** The printed answer: `checks: <state>`, then one line per failing or pending check, failures first. */
-export function renderChecks({ state, checks }: ChecksResult): string {
+export function renderChecks({ state, checks }: WaitResult): string {
   const shown = [...checks.filter((c) => c.outcome === "fail"), ...checks.filter((c) => c.outcome === "pending")];
   return [`checks: ${state}`, ...shown.map((c) => `${c.name}\t${c.state.toLowerCase()}\t${c.link}`.trimEnd())].join("\n");
 }
@@ -82,11 +90,11 @@ export function targetOf(arg: string): Target {
   return { kind: "ref", ref: value };
 }
 
-/** Runs gh with `args` and resolves with its exit code and output; it never rejects. */
+/** Runs gh with `args` and resolves with its exit code and output; it never rejects. An aborted `signal` kills gh. */
 export type Gh = (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
-export const runGh: Gh = (args) =>
+export const runGh = (args: string[], signal?: AbortSignal): ReturnType<Gh> =>
   new Promise((resolve) => {
-    execFile("gh", args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("gh", args, { maxBuffer: 16 * 1024 * 1024, signal }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === "number" ? error.code : 127) : 0;
       resolve({ code, stdout, stderr: stderr || (error && code === 127 ? `gh could not run: ${error.message}` : "") });
     });
@@ -126,4 +134,72 @@ export async function readChecks(target: Target, repo: Repo | null, gh: Gh = run
   const status = await gh([...base, "--jq", "{state, statuses: [.statuses[] | {context, state, target_url}]}", `${path}/status?per_page=100`]);
   if (status.code !== 0) failed(`reading the commit status of ${target.ref}`, status, repo.host);
   return summarize(fromCommit(jsonLines(runs.stdout), JSON.parse(status.stdout)));
+}
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+/** `--wait`'s bounds: the timeout is required and capped, the interval has a default and a floor, and rate-limit backoff a ceiling. */
+export const WAIT = { maxTimeoutMs: 6 * 60 * MINUTE, defaultIntervalMs: 30 * SECOND, minIntervalMs: 10 * SECOND, maxBackoffMs: 5 * MINUTE } as const;
+
+/** A duration such as `90s`, `30m`, `2h` or `1h30m` in milliseconds, or null when it does not read as one. */
+export function durationMs(text: string): number | null {
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text.trim());
+  if (!m || !(m[1] || m[2] || m[3])) return null;
+  return (Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * MINUTE + Number(m[3] ?? 0) * SECOND;
+}
+const shown = (ms: number) => (ms % MINUTE ? `${ms / SECOND}s` : ms % (60 * MINUTE) ? `${ms / MINUTE}m` : `${ms / (60 * MINUTE)}h`);
+
+/** The `--wait`, `--timeout` and `--interval` flags as numbers, or null without `--wait`. Throws on a flag that cannot be used. */
+export function waitOptions(flags: { wait?: boolean; timeout?: string; interval?: string }): { timeoutMs: number; intervalMs: number } | null {
+  if (!flags.wait) {
+    if (flags.timeout !== undefined || flags.interval !== undefined) throw new Error("--timeout and --interval only go with --wait.");
+    return null;
+  }
+  if (flags.timeout === undefined) throw new Error(`--wait needs --timeout <duration>, such as 30m or 2h, at most ${shown(WAIT.maxTimeoutMs)}.`);
+  const timeoutMs = durationMs(flags.timeout);
+  if (!timeoutMs) throw new Error(`--timeout ${JSON.stringify(flags.timeout)} is not a duration; write it like 90s, 30m, 2h or 1h30m.`);
+  if (timeoutMs > WAIT.maxTimeoutMs) throw new Error(`--timeout ${flags.timeout} is over the cap of ${shown(WAIT.maxTimeoutMs)}.`);
+  const intervalMs = flags.interval === undefined ? WAIT.defaultIntervalMs : durationMs(flags.interval);
+  if (!intervalMs) throw new Error(`--interval ${JSON.stringify(flags.interval)} is not a duration; write it like 30s or 1m.`);
+  if (intervalMs < WAIT.minIntervalMs) throw new Error(`--interval ${flags.interval} is under the floor of ${shown(WAIT.minIntervalMs)}.`);
+  return { timeoutMs, intervalMs };
+}
+
+/** True when a failed read is the host's rate limit, which `--wait` backs off from instead of failing. */
+export const isRateLimit = (error: unknown) => /rate limit|HTTP 429/i.test((error as Error)?.message ?? "");
+
+export type WaitClock = { now: () => number; sleep: (ms: number, signal?: AbortSignal) => Promise<void> };
+const realClock: WaitClock = { now: Date.now, sleep: (ms, signal) => sleepFor(ms, undefined, { signal }) };
+
+/**
+ * Reads with `read` until the state is not pending, sleeping `intervalMs` between reads (never a busy loop: one read per sleep).
+ * When the time runs out while pending it reads once more at the deadline, then ends with `timeout`. A rate-limited read doubles
+ * the interval, up to `WAIT.maxBackoffMs`, and the next read that works puts it back. Any other failed read throws. An aborted
+ * `signal` stops the sleep at once and throws its reason.
+ */
+export async function waitForChecks(
+  read: () => Promise<ChecksResult>,
+  opts: { timeoutMs: number; intervalMs: number; signal?: AbortSignal; clock?: WaitClock },
+): Promise<WaitResult> {
+  const { now, sleep } = opts.clock ?? realClock;
+  const deadline = now() + opts.timeoutMs;
+  let interval = opts.intervalMs;
+  let pending: Check[] = [];
+  for (;;) {
+    opts.signal?.throwIfAborted();
+    try {
+      const result = await read();
+      opts.signal?.throwIfAborted();
+      if (result.state !== "pending") return result;
+      pending = result.checks;
+      interval = opts.intervalMs;
+    } catch (e) {
+      opts.signal?.throwIfAborted();
+      if (!isRateLimit(e)) throw e;
+      interval = Math.min(interval * 2, WAIT.maxBackoffMs);
+    }
+    const left = deadline - now();
+    if (left <= 0) return { state: "timeout", checks: pending };
+    await sleep(Math.min(interval, left), opts.signal);
+  }
 }
