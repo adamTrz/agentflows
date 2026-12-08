@@ -1,10 +1,10 @@
 // Turns a finished run's agent answers into a sim script, so a real run can be replayed for free (#73).
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { flowIdOf } from "../compiler/compile.ts";
 import { nodeIdOfStep } from "../model/flow.ts";
 import { isOpenRun, type RunStep } from "../model/run.ts";
 import { readRun } from "../runner/host.ts";
-import { flowIdOf } from "../server/server.ts";
 import type { SimScript } from "./run.ts";
 
 type Answer = SimScript["agents"][string][number];
@@ -16,7 +16,8 @@ const answerOf = (step: RunStep): Answer | null => {
 /**
  * The sim script that replays run `runId`: each agent node's answers in the order its steps started, child runs
  * included, since the sim backend counts a node's visits across a run and its subflows. Throws when the run is
- * missing, not finished, cancelled, or has an agent step with no answer: a replay can't reach those endings.
+ * missing, not finished, cancelled, or has an agent step with no answer: a replay can't reach those endings. Also
+ * throws when two visits of one node started in the same millisecond (parallel branches), since their order is unknown.
  */
 export function simFromRun(runsDir: string, runId: string): { flowId: string; script: SimScript } {
   const top = readRun(join(runsDir, runId));
@@ -38,8 +39,12 @@ export function simFromRun(runsDir: string, runId: string): { flowId: string; sc
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const unanswered = steps.filter((s) => s.status !== "completed" || !answerOf(s)).map((s) => `${s.run}/${s.name} (${s.status})`);
   if (unanswered.length) throw new Error(`run ${runId} has agent steps with no answer to replay, so a replay can't reach its ending: ${unanswered.join(", ")}`);
+  const visits = new Map<string, typeof steps>();
+  for (const step of steps) visits.set(nodeIdOfStep(step.name), [...(visits.get(nodeIdOfStep(step.name)) ?? []), step]);
+  const ties = [...visits.values()].flatMap((v) => v.filter((s, i) => i > 0 && s.startedAt === v[i - 1].startedAt));
+  if (ties.length) throw new Error(`run ${runId} visited a node twice in the same millisecond, so the order to replay its answers is unknown: ${ties.map((s) => `${s.run}/${s.name}`).join(", ")}`);
   const agents: SimScript["agents"] = {};
-  for (const step of steps) (agents[nodeIdOfStep(step.name)] ??= []).push(answerOf(step)!);
+  for (const [node, v] of visits) agents[node] = v.map((s) => answerOf(s)!);
   return { flowId: flowIdOf(top.run.workflow), script: { agents } };
 }
 

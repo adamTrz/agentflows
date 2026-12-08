@@ -86,6 +86,9 @@ export const hashOf = (body: string) => createHash("sha256").update(body).digest
 
 export const workflowName = (flowId: string) => `flow-${flowId}`;
 
+/** The flow id a workflow name stands for: the inverse of `workflowName`, also for a bundled subflow (`flow-<root>--<id>`). */
+export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
+
 /** Subflows first, root last, each once. */
 function bundleOrder(root: Flow, library: Map<string, Flow>): string[] {
   const order: string[] = [];

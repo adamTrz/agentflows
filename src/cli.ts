@@ -40,11 +40,13 @@ const USAGE = `agentflows <command>
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
-                                  project's .agentflows/sims, else the package's sims/)
+                                  project's .agentflows/sims, else the package's sims/). "save" is reserved
+                                  here for sim save, so a flow with the id save can't be simulated by name
   sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
                                   order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json,
                                   or --out. Will not replace an existing file unless --force. Replaying it with sim
-                                  reaches the same ending when Human steps get the same answers
+                                  reaches the same ending when Human steps get the same answers and command
+                                  steps the same exit codes and output, since commands run for real
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
                                   run a flow on real agents on the Flows runner and wait for it to end or

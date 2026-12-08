@@ -50,6 +50,16 @@ test("a run with an agent step that has no answer is refused, and a look-alike r
   assert.deepEqual(simFromRun(runs, "run-stopped").script, { agents: { draft: [{ exit: "ok", message: "Done." }] } });
 });
 
+test("two visits of one node in the same millisecond are refused, since their replay order is unknown", () => {
+  const runs = runsCopy();
+  writeRun(runs, "run-tie", "completed");
+  const file = join(runs, "run-tie", "run.json");
+  const detail = JSON.parse(readFileSync(file, "utf8"));
+  detail.steps.push({ ...detail.steps[0], name: "draft#2" });
+  writeFileSync(file, JSON.stringify(detail));
+  assert.throws(() => simFromRun(runs, "run-tie"), /^Error: run run-tie visited a node twice in the same millisecond, so the order to replay its answers is unknown: run-tie\/draft#2$/);
+});
+
 test("only a finished run can be saved", () => {
   const runs = runsCopy();
   for (const status of ["running", "waiting", "paused", "cancelled"]) writeRun(runs, `run-${status}`, status);
@@ -100,6 +110,13 @@ test("sim save writes the project's sim script from a run, refuses to overwrite 
   const replay = await inRepo(["sim", "loop", "--run-id", "replay", "--input", `project=${root}`], root, data);
   assert.equal(replay.code, 0, replay.out);
   assert.deepEqual(JSON.parse(readFileSync(join(runs, "replay", "run.json"), "utf8")).run.result, original);
+
+  // "save" is reserved as sim's first argument, even when a flow has that id.
+  const flow = JSON.parse(readFileSync(join(fixture, "flows", "loop.flow.json"), "utf8"));
+  writeFileSync(join(root, ".agentflows", "flows", "save.flow.json"), JSON.stringify({ ...flow, id: "save" }));
+  const reserved = await inRepo(["sim", "save"], root, data);
+  assert.equal(reserved.code, 1, reserved.out);
+  assert.match(reserved.out, /Which run\? agentflows sim save <run>/);
 
   const out = join(root, "elsewhere.sim.json");
   const elsewhere = await inRepo(["sim", "save", "run-loop", "--out", out], root, data);
