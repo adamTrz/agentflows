@@ -6,7 +6,7 @@ Status: built, not yet tried on a live T3 run. Where the build differs from the 
 - Retention goes by worktree state, not by run outcome: idle 7 days and clean removes the worktree (and its `flows/*` branch when it has no commit of its own); idle 14 days with uncommitted work deletes node_modules only. "Idle" means no file outside node_modules and .git changed in that time. A worktree with uncommitted work is never removed, so no patch is saved.
 - No ownership record: the sweep only looks inside the flows' own worktrees folder (`AGENTFLOWS_WORKTREES`, default `~/.agentflows/worktrees`), which nothing else writes to.
 - Not built: the worktree size and the "Delete now" button on the run page.
-- `.env` and `.env.local` are copied from the checkout; `.wayfinder` is not linked.
+- `.env` and `.env.local` are copied from the checkout only when `project.json` sets `"copyEnv": true` (#133); `.wayfinder` is not linked.
 
 ## Part 1: Retry build
 

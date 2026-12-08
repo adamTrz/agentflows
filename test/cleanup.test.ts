@@ -38,6 +38,35 @@ test("sweep removes idle clean worktrees, keeps uncommitted work and branches wi
   assert.ok(fresh.every((r) => r.action === "kept"), "recently used worktrees are left alone");
 });
 
+test("sweep removes untracked .env files from idle worktrees it keeps or removes, and leaves tracked ones and recently used worktrees alone", () => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const wts = mkdtempSync(join(tmpdir(), "t3f-wt-"));
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd }).toString().trim();
+  writeFileSync(join(sample, ".env.example"), "TOKEN=\n");
+  git(sample, "add", ".env.example");
+  git(sample, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "example");
+  for (const name of ["clean", "dirty", "fresh"]) {
+    git(sample, "worktree", "add", "-q", "-b", `flows/${name}`, join(wts, name));
+    // Not gitignored in the sample repo, so each copy shows as untracked.
+    for (const f of [".env", ".env.local"]) writeFileSync(join(wts, name, f), "TOKEN=secret\n");
+  }
+  writeFileSync(join(wts, "dirty", "slugify.js"), "changed\n");
+
+  const idle = sweepWorktrees(wts, { cleanDays: 0, dirtyDays: 0, keep: new Set([join(wts, "fresh")]) });
+  const action = (name: string) => idle.find((r) => r.path === join(wts, name))?.action;
+  assert.equal(action("clean"), "removed", "an untracked .env no longer blocks the removal");
+  assert.ok(!existsSync(join(wts, "clean")));
+  assert.equal(action("dirty"), "kept");
+  assert.ok(existsSync(join(wts, "dirty", "slugify.js")), "uncommitted work stays");
+  assert.ok(!existsSync(join(wts, "dirty", ".env")) && !existsSync(join(wts, "dirty", ".env.local")), "a kept worktree loses its .env copies");
+  assert.ok(existsSync(join(wts, "dirty", ".env.example")), "a tracked .env file stays");
+  assert.ok(existsSync(join(wts, "fresh", ".env")), "a worktree an open run works in keeps its .env");
+
+  const recent = sweepWorktrees(wts);
+  assert.ok(recent.every((r) => r.action === "kept"));
+  assert.ok(existsSync(join(wts, "fresh", ".env")), "a recently used worktree keeps its .env");
+});
+
 test("sweep keeps the worktrees an open runner run works in, and takes them once the run has ended", () => {
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
   const wts = mkdtempSync(join(tmpdir(), "t3f-wt-"));

@@ -134,6 +134,18 @@ export function readProject(root: string): Partial<ProjectDefaults> | null {
   return { ...(tickets && { tickets }), ...(code && { code }) };
 }
 
+/** The gitignored files a run worktree gets from the project, only when `project.json` sets `"copyEnv": true` (#133). */
+export const ENV_FILES = [".env", ".env.local"];
+
+/** Whether the project opted in to `ENV_FILES` in its run worktrees. Off when `project.json` is missing, unreadable, or sets anything but `true`. */
+export function copiesEnv(root: string) {
+  try {
+    return JSON.parse(readFileSync(projectFile(root), "utf8"))?.copyEnv === true;
+  } catch {
+    return false;
+  }
+}
+
 /** A link without the user name and password a clone URL can carry, so a token never reaches a committed file. Fails closed: when the link does not parse, or still has an `@` after parsing, everything up to its last `@` goes. */
 export function withoutCredentials(url: string) {
   let u: URL;
@@ -173,12 +185,13 @@ export function originOf(folder: string) {
   return remotes.get(folder) ?? null;
 }
 
-/** Writes `.agentflows/project.json`, creating the folder; returns the file written. Links lose any credentials. */
+/** Writes `.agentflows/project.json`, creating the folder; returns the file written. Links lose any credentials; a `copyEnv` opt-in stays. */
 export function writeProject(root: string, data: ProjectDefaults) {
   const file = projectFile(root);
+  const copyEnv = copiesEnv(root);
   mkdirSync(dirname(file), { recursive: true });
   const tickets = { ...data.tickets, url: withoutCredentials(data.tickets.url) };
-  writeFileSync(file, JSON.stringify({ tickets, code: { url: withoutCredentials(data.code.url) } }, null, 2) + "\n");
+  writeFileSync(file, JSON.stringify({ tickets, code: { url: withoutCredentials(data.code.url) }, ...(copyEnv && { copyEnv }) }, null, 2) + "\n");
   return file;
 }
 

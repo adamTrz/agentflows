@@ -104,7 +104,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Joins:** after a fork's branches return, a join whose distinct source nodes have all delivered fires: it takes one arrival per source, first in first out, and continues within that fork. A join still waiting at the top level stops the run (`join "<name>" never got input from every source`).
 - **Endings:** the first `end` arrival is the run result `{ ending: <end node id>, message }`. Sibling branches still run to completion; they are not cancelled. Readiness does not warn about an end inside a parallel branch yet (#140).
 - **Conditions:** a condition counts its arrivals per run (`fromVisit`) and can match the incoming message (`matches`, a regex). Rules are checked in order; `otherwise` is last.
-- **Worktree:** with `worktree: true` the run makes a git worktree of `project` (copying `.env` and `.env.local`), and its agents, commands and subflows work in it.
+- **Worktree:** with `worktree: true` the run makes a git worktree of `project`, and its agents, commands and subflows work in it. Run worktrees, this one and an agent step's own, get the project's gitignored `.env` and `.env.local` only when `project.json` sets `"copyEnv": true`; the sweep removes untracked `.env*` files from an idle worktree before it keeps or removes it.
 - **Failures:** a failed step pauses the run for a person. Agent nodes have no `failed` exit yet (#74).
 - **Human steps:** a question shows on the run canvas, and on T3's Workflows page for a T3 run. The server checks the choice and any required reason. On timeout the node takes its `timeout` exit when wired; otherwise the run stops.
 

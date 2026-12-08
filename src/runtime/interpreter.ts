@@ -221,7 +221,9 @@ const makeBody = (flow, defs) =>
     yield* title(`${flow.name}: ${runSubject(flow, input)}`);
     if (flow.worktree && !ctx.worktree && input.project) {
       // Starts from the fetched remote default branch so a stale checkout does not leak in; an explicit base wins.
-      // .env is gitignored, so git does not carry it; without it a private registry install fails.
+      // .env is gitignored, so git does not carry it; without it a private registry install fails. It is copied only when the
+      // project's project.json (in its main checkout, as home.ts copiesEnv reads it) sets "copyEnv": true (#133).
+      // shortcut: grep, not a JSON parse, since the walker has no fs here; a nested "copyEnv": true also matches. Parse it if that bites.
       // The base reaches the shell as one single-quoted word after `--`, so it never runs or reads as an option.
       // This check only gives a clear stop; like two-axis-review, it refuses every control character.
       if (input.base && input.base !== "HEAD" && (/^\s*-/.test(input.base) || !input.base.trim() || /[\x00-\x1f\x7f]/.test(input.base)))
@@ -232,7 +234,7 @@ const makeBody = (flow, defs) =>
         { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },
         Effect.promise(() =>
           runShell(
-            `dir="\${AGENTFLOWS_WORKTREES:-$HOME/.agentflows/worktrees}/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-$$" && git worktree add -q -b "flows/$(basename "$dir")" -- "$dir" ${base} && { for f in .env .env.local; do [ -f "$f" ] && cp "$f" "$dir/"; done; echo "$dir"; }`,
+            `dir="\${AGENTFLOWS_WORKTREES:-$HOME/.agentflows/worktrees}/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-$$" && git worktree add -q -b "flows/$(basename "$dir")" -- "$dir" ${base} && { grep -Eqs '"copyEnv"[[:space:]]*:[[:space:]]*true' "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.agentflows/project.json" && for f in .env .env.local; do [ -f "$f" ] && cp "$f" "$dir/"; done; echo "$dir"; }`,
             input.project,
           ),
         ),

@@ -868,6 +868,28 @@ test("two worktrees of one step made in the same second get their own folder and
   }
 });
 
+test("run worktrees get the project's .env files only when project.json sets copyEnv, in the walker's flow worktree and an agent step's", async (t) => {
+  tempWorktrees(t);
+  for (const optIn of [false, true]) {
+    const { dir, repo } = gitRepo();
+    try {
+      for (const f of [".env", ".env.local"]) writeFileSync(join(repo, f), "TOKEN=secret\n");
+      if (optIn) {
+        mkdirSync(join(repo, ".agentflows"));
+        writeFileSync(join(repo, ".agentflows", "project.json"), JSON.stringify({ copyEnv: true }));
+      }
+      const { detail } = await runLoop(buildLoop(repo, { worktree: true }), repo, { continues: "resume" });
+      assert.equal(detail.run.status, "completed", String(detail.run.detail));
+      const flowWorktree = detail.steps.find((s) => s.kind === "agent")!.session!.cwd!;
+      const stepWorktree = await newWorktree(repo, "plan", "main", false);
+      for (const wt of [flowWorktree, stepWorktree])
+        for (const f of [".env", ".env.local"]) assert.equal(existsSync(join(wt, f)), optIn, `${wt}/${f} with copyEnv ${optIn}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("a sim run of a worktree step makes no worktree and runs no git in the project", async () => {
   const { dir, repo, git } = gitRepo();
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
