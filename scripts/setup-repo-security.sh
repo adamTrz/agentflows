@@ -200,20 +200,25 @@ finish() {
 
 # Repo settings for outsider intake (D15, docs/research/external-contributions.md section 4.5).
 # Adam runs this; agents never change repo settings. Each stage opens the settings page, says what
-# to set, then reads the setting back with `gh api` and says what is still off.
+# to set, then reads the setting back with `gh api` and says what is still off. The npm stage is the
+# exception: GitHub's API can't read npm's settings, so it asks Adam to confirm instead.
 # Run: scripts/setup-repo-security.sh [owner/repo]   (default adamTrz/agentflows)
-# Re-running only checks: a stage whose setting already holds says so and moves on.
+# Re-running only checks: a stage whose setting already holds says so and moves on (the npm stage asks).
 
 R="${1:-adamTrz/agentflows}"
 SETTINGS="https://github.com/$R/settings"
+PKG="agentflows-studio"
 STILL_OFF=()
+NPM_TP_OK=false # true once Adam confirms the npm stage: the GitHub API can't read npm's settings
 
 # still_off NAME OUT: note a setting as still off, once per name. Every STILL_OFF read is guarded by
 # its length: on bash 3.2 (macOS) and 4.3, set -u treats an empty array's [@] and [*] as unbound.
 still_off() {
   local s
   if (( ${#STILL_OFF[@]} )); then
-    for s in "${STILL_OFF[@]}"; do [[ "$s" == "$1: "* ]] && return 0; done
+    for s in "${STILL_OFF[@]}"; do
+      if [[ "$s" == "$1: "* ]]; then return 0; fi
+    done
   fi
   STILL_OFF+=("$1: $2")
 }
@@ -295,7 +300,7 @@ already() {
 
 run_wizard() {
 
-TOTAL_STAGES=7
+TOTAL_STAGES=8
 
 if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
   echo "This wizard checks each setting with gh: install gh and run gh auth login first." >&2
@@ -368,6 +373,27 @@ if ! already "Environment npm" check_npm_env; then
   pause
 fi
 
+stage "npm trusted publisher: tie it to environment npm"
+say "Until it's tied, npm accepts release.yml's token from any environment, so a job can stage a"
+say "release without waiting for your review. Only you can change this, on npmjs.com."
+note "The GitHub API can't read npm's settings, so this stage asks you instead of checking."
+if confirm "Is the trusted publisher for $PKG already tied to environment npm, with npm publish still not allowed?"; then
+  NPM_TP_OK=true
+else
+  open_url "https://www.npmjs.com/package/$PKG/access"
+  step "Package settings → Trusted Publisher → the GitHub Actions entry for $R, workflow release.yml."
+  step "Set Environment name to npm. Leave \"Allow npm publish\" unticked, so it still allows stage publish only."
+  note "If npm won't edit the entry, delete it and add it again: same repository and workflow, environment npm."
+  note "Don't re-run npm trust with --allow-publish for this (docs/publishing.md, section 6, step 4)."
+  pause "Enter once it's saved"
+  if confirm "Is the trusted publisher now tied to environment npm, with npm publish still not allowed?"; then
+    NPM_TP_OK=true
+  else
+    still_off "npm trusted publisher" "npm trusted publisher: not confirmed as tied to environment npm (docs/publishing.md, section 6, step 5, item 2)"
+  fi
+fi
+pause
+
 stage "Private vulnerability reporting"
 say "SECURITY.md sends security reports here, so they never land in a public issue."
 if ! already "Private vulnerability reporting" check_pvr; then
@@ -386,6 +412,11 @@ for pair in "Pull requests:check_prs" "Fork PR approval:check_fork_approval" "Ac
   if out=$("$fn" 2>&1); then printf '  %s✓ %s%s\n' "$GREEN" "$out" "$RESET"
   else warn "$out"; still_off "$name" "$out"; fi
 done
+if [[ "$NPM_TP_OK" == true ]]; then
+  printf '  %s✓ npm trusted publisher: tied to environment npm (you confirmed it; npm is not read back)%s\n' "$GREEN" "$RESET"
+else
+  warn "npm trusted publisher: not confirmed as tied to environment npm; run this wizard again once it is"
+fi
 say ""
 say "Then try, once: merge the next agent PR as usual (the merge gate's gh pr merge), and"
 say "check the release-please PR still offers a merge to you. If gh refuses a merge as blocked by"

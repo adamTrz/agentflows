@@ -71,9 +71,11 @@ jobs:
     # never run with the token on another branch.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Adam is the environment's required reviewer, and the npm trusted publisher is bound to it; both
-    # are set up by hand (docs/publishing.md, section 6, step 5). scripts/setup-repo-security.sh
-    # also limits its deployment branches to main.
+    # Adam is the environment's required reviewer (docs/publishing.md, section 6, step 5, item 1).
+    # Still to do, by Adam in scripts/setup-repo-security.sh: stage 5 limits the environment's
+    # deployment branches to main, and stage 6 ties the npm trusted publisher to this environment
+    # (same section, item 2). Only Adam can set that binding, on npmjs.com; until he does, npm accepts
+    # this job's token from any environment.
     environment: npm
     permissions:
       contents: read

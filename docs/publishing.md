@@ -85,7 +85,7 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
    **Owner**, before the next release (#132):
 
    1. Done (2026-12-08): the `npm` environment exists with Adam as required reviewer. Its deployment branches are still unrestricted; limiting them to `main` is in the security settings (#216).
-   2. Tie the trusted publisher for `agentflows-studio` to environment `npm`, still allowing only stage publish (npmjs.com package settings → Trusted publishing, or `npm trust` from an interactive terminal).
+   2. Tie the trusted publisher for `agentflows-studio` to environment `npm`, still allowing only stage publish (npmjs.com package settings → Trusted publishing, or `npm trust` from an interactive terminal). `scripts/setup-repo-security.sh` walks through it (stage 6) and asks you to confirm it, since the GitHub API can't read it.
    3. On npmjs.com, set package access to "Require two-factor authentication and disallow tokens".
 
    Until step 1 is done, GitHub creates the environment on the first run with no reviewer, so `publish` runs straight after `build` and the only gate is the staged-version approval below. Until step 2 is done, the trusted publisher accepts the job from any environment.
