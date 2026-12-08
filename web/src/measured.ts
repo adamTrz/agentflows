@@ -3,9 +3,9 @@
 // on every keystroke and every frame of a drag. Measuring inside a ResizeObserver callback
 // while the next change re-observes the nodes is what logs "ResizeObserver loop completed with
 // undelivered notifications" (#241). So the canvases keep the sizes React Flow reports and put
-// them back on the rebuilt nodes.
+// them back on the rebuilt nodes. The hook that does it is in useMeasured.ts; this module stays
+// free of React so the tests can load it.
 import type { Node, NodeChange } from "@xyflow/react";
-import { useCallback, useMemo, useState } from "react";
 
 export type Size = { width: number; height: number };
 export type Sizes = ReadonlyMap<string, Size>;
@@ -25,16 +25,21 @@ export function recordSizes(sizes: Sizes, changes: NodeChange[]): Sizes {
   return next ?? sizes;
 }
 
+/**
+ * The sizes of these nodes only; the same map when every size still has its node. A renamed or
+ * deleted block leaves no `remove` change for its old id, so without this its size would stay
+ * and go to the next block that takes that id.
+ */
+export function liveSizes(sizes: Sizes, nodes: readonly Node[]): Sizes {
+  const ids = new Set(nodes.map((n) => n.id));
+  let next: Map<string, Size> | undefined;
+  for (const id of sizes.keys()) if (!ids.has(id)) (next ??= new Map(sizes)).delete(id);
+  return next ?? sizes;
+}
+
 export function withSizes<N extends Node>(nodes: N[], sizes: Sizes): N[] {
   return nodes.map((n) => {
     const size = sizes.get(n.id);
     return size ? { ...n, measured: size } : n;
   });
-}
-
-/** The nodes with their measured sizes, and the change handler that records them. */
-export function useMeasured<N extends Node>(nodes: N[]): [N[], (changes: NodeChange[]) => void] {
-  const [sizes, setSizes] = useState<Sizes>(() => new Map());
-  const record = useCallback((changes: NodeChange[]) => setSizes((s) => recordSizes(s, changes)), []);
-  return [useMemo(() => withSizes(nodes, sizes), [nodes, sizes]), record];
 }
