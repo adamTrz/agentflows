@@ -320,9 +320,10 @@ test("--wait needs --timeout, capped at 6h; the interval defaults to 30s with a 
   assert.deepEqual(waitOptions({ wait: true, timeout: "1h30m", interval: "1m" }), { timeoutMs: 90 * minute, intervalMs: minute });
   assert.throws(() => waitOptions({ wait: true }), /--wait needs --timeout <duration>, such as 30m or 2h, at most 6h\./);
   assert.throws(() => waitOptions({ wait: true, timeout: "6h1s" }), /--timeout 6h1s is over the cap of 6h\./);
-  assert.throws(() => waitOptions({ wait: true, timeout: "0m" }), /is not a duration/);
+  assert.throws(() => waitOptions({ wait: true, timeout: "0m" }), /--timeout 0m is zero, so there is no wait; give it at least 1s\./);
   assert.throws(() => waitOptions({ wait: true, timeout: "30" }), /is not a duration/);
   assert.throws(() => waitOptions({ wait: true, timeout: "30m", interval: "5s" }), /--interval 5s is under the floor of 10s\./);
+  assert.throws(() => waitOptions({ wait: true, timeout: "30m", interval: "0s" }), /--interval 0s is under the floor of 10s\./);
   assert.throws(() => waitOptions({ timeout: "30m" }), /only go with --wait/);
   assert.throws(() => waitOptions({ interval: "30s" }), /only go with --wait/);
   assert.deepEqual(["90s", "2h", "1h30m", "x", "", "h"].map(durationMs), [90_000, 2 * 60 * minute, 90 * minute, null, null, null]);

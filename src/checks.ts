@@ -168,10 +168,11 @@ export function waitOptions(flags: { wait?: boolean; timeout?: string; interval?
   }
   if (flags.timeout === undefined) throw new Error(`--wait needs --timeout <duration>, such as 30m or 2h, at most ${durationText(WAIT.maxTimeoutMs)}.`);
   const timeoutMs = durationMs(flags.timeout);
-  if (!timeoutMs) throw new Error(`--timeout ${JSON.stringify(flags.timeout)} is not a duration; write it like 90s, 30m, 2h or 1h30m.`);
+  if (timeoutMs === null) throw new Error(`--timeout ${JSON.stringify(flags.timeout)} is not a duration; write it like 90s, 30m, 2h or 1h30m.`);
+  if (timeoutMs <= 0) throw new Error(`--timeout ${flags.timeout} is zero, so there is no wait; give it at least 1s.`);
   if (timeoutMs > WAIT.maxTimeoutMs) throw new Error(`--timeout ${flags.timeout} is over the cap of ${durationText(WAIT.maxTimeoutMs)}.`);
   const intervalMs = flags.interval === undefined ? WAIT.defaultIntervalMs : durationMs(flags.interval);
-  if (!intervalMs) throw new Error(`--interval ${JSON.stringify(flags.interval)} is not a duration; write it like 30s or 1m.`);
+  if (intervalMs === null) throw new Error(`--interval ${JSON.stringify(flags.interval)} is not a duration; write it like 30s or 1m.`);
   if (intervalMs < WAIT.minIntervalMs) throw new Error(`--interval ${flags.interval} is under the floor of ${durationText(WAIT.minIntervalMs)}.`);
   return { timeoutMs, intervalMs };
 }
