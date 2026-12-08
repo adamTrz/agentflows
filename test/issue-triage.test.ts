@@ -556,11 +556,11 @@ test("the agent-config removal deletes .claude, .mcp.json and CLAUDE*.md outside
 
   const dirty = tmp();
   for (const dir of [".claude", "pkg/.claude", ".git/.claude"]) mkdirSync(join(dirty, dir), { recursive: true });
-  for (const file of [".mcp.json", "CLAUDE.md", "pkg/CLAUDE.local.md", "AGENTS.md", ".git/CLAUDE.md"]) {
-    writeFileSync(join(dirty, file), "x");
-  }
+  const files = [".mcp.json", "CLAUDE.md", "pkg/CLAUDE.local.md", "docs/CLAUDE.foo.md", "AGENTS.md", ".git/CLAUDE.md"];
+  mkdirSync(join(dirty, "docs"));
+  for (const file of files) writeFileSync(join(dirty, file), "x");
   run(dirty);
-  for (const gone of [".claude", "pkg/.claude", ".mcp.json", "CLAUDE.md", "pkg/CLAUDE.local.md"]) {
+  for (const gone of [".claude", "pkg/.claude", ".mcp.json", "CLAUDE.md", "pkg/CLAUDE.local.md", "docs/CLAUDE.foo.md"]) {
     assert.ok(!existsSync(join(dirty, gone)), gone);
   }
   for (const kept of ["AGENTS.md", ".git/.claude", ".git/CLAUDE.md"]) assert.ok(existsSync(join(dirty, kept)), kept);

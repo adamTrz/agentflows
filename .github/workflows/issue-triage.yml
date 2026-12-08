@@ -338,7 +338,7 @@ jobs:
         # so a CLAUDE.md can't load as instructions either. AGENTS.md stays readable as a file.
         run: |
           set -euo pipefail
-          find . -path ./.git -prune -o \( -name .claude -o -name .mcp.json -o -name CLAUDE.md -o -name CLAUDE.local.md \) -print0 \
+          find . -path ./.git -prune -o \( -name .claude -o -name .mcp.json -o -name 'CLAUDE*.md' \) -print0 \
             | xargs -0 -r rm -rf --
 
       - name: Save the issue for the agent
