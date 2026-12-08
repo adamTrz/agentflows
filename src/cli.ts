@@ -39,7 +39,7 @@ const USAGE = `agentflows <command>
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
-                                  project's .agentflows/sims, else the package's sims/)
+                                  project's .agentflows/sims for a project flow, else the package's sims/)
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
                                   run a flow on real agents on the Flows runner and wait for it to end or
@@ -198,12 +198,14 @@ try {
       break;
     }
     case "sim": {
-      const scriptFile = simScriptFile(rest[0], project());
+      const lib = library();
+      const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
+      for (const f of lib.invalid) if (f.id === rest[0] && f.issues.some((i) => i.code === "shadows")) console.error(`warning: ${f.file} is not used: ${f.issues[0].message}`);
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      const detail = await simulate(rest[0], library(), input, script, runsDir, runId, runtimeModeOf(home()));
+      const detail = await simulate(rest[0], lib, input, script, runsDir, runId, runtimeModeOf(home()));
       console.log(JSON.stringify(detail.run, null, 2));
       break;
     }

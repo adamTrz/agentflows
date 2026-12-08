@@ -23,7 +23,7 @@ npm i -g agentflows-studio           # or install it, then run `agentflows <comm
 
 The examples below use `agentflows`; without a global install, run `npx agentflows-studio <command>` instead.
 
-Try a flow in the simulator first, from a git checkout with at least one commit (the example reviews its uncommitted changes). Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
+Try a flow in the simulator first, from a git checkout with at least one commit (the example reviews its uncommitted changes). Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims` for a project flow, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
 
 ```sh
 agentflows sim two-axis-review --input project=$PWD
@@ -72,7 +72,7 @@ my-app/.agentflows/
 
 Run `agentflows serve`, `check`, `compile`, `install` or `sim` anywhere inside the repo (a worktree uses its main checkout's `.agentflows/`), or pass `--project <folder>`. `serve` otherwise opens on the project last picked in the editor. Nothing private goes in `.agentflows/`; runs and the list of known projects stay in the data folder.
 
-Flows come from three layers: the built-in examples, your personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id the project wins over personal, personal over built-in. The editor shows each flow's source; saving keeps a flow in its layer, saves a new flow to the project, and saves an edited built-in as your own copy. A flow file that does not load is listed with its path and hides its id in lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it. A file that does not parse is known by its file name.
+Flows come from three layers: the built-in examples, your personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id personal wins over built-in. A project flow can't take a built-in or personal id, so a cloned repo can't swap a flow you know for its own: `check`, the library and `sim` list such a file (and a project sim script for a flow the project doesn't own) with both paths, and the flow you know stays. The editor shows each flow's source; saving keeps a flow in its layer, saves a new flow to the project, and saves an edited built-in as your own copy. A flow file that does not load is listed with its path and hides its id in lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it. A file that does not parse is known by its file name.
 
 ## Run flows in T3 (optional)
 

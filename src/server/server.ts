@@ -587,9 +587,13 @@ export function startServer(opts: ServerOptions) {
         if (body.id !== m[1]) throw Object.assign(new Error("Flow id does not match the URL."), { status: 400 });
         const to = new URL(req.url ?? "", "http://localhost").searchParams.get("to");
         if (to !== "project" && to !== "personal") throw Object.assign(new Error("Say where to save the flow: ?to=project or ?to=personal."), { status: 400 });
+        const lib = to === "project" ? library() : null;
+        const taken = lib && (lib.sourceOf(body.id) ?? lib.invalid.find((f) => f.id === body.id && f.source !== "project")?.source);
+        if (taken && taken !== "project")
+          throw Object.assign(new Error(`"${body.id}" is ${taken === "built-in" ? "a built-in" : "one of your personal"} flow's id, which a project flow cannot take. Save it to the project under a new id, or to your flows.`), { status: 409 });
         const file = writeFlow(body, to, active);
-        const lib = library();
-        return { flow: body, source: lib.sourceOf(body.id), file, issues: checkReadiness(body, lib) };
+        const after = library();
+        return { flow: body, source: after.sourceOf(body.id), file, issues: checkReadiness(body, after) };
       },
     ],
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],
@@ -721,7 +725,7 @@ export function startServer(opts: ServerOptions) {
           watchRun(runId, flow, "runner");
           return { runId };
         }
-        const scriptFile = simScriptFile(flow.id, active);
+        const scriptFile = simScriptFile(flow.id, active, lib.sourceOf(flow.id));
         const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
         const runId = `sim-${flow.id}-${Date.now().toString(36)}`;
         noteRetry(runId);

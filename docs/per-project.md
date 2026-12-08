@@ -53,7 +53,9 @@ Saving project defaults in the UI writes `.agentflows/project.json` in that repo
 
 ### D-pp-4. Flow library has three layers
 
-Built-in examples (package), user flows (user folder), project flows (`.agentflows/flows`). On an id clash project wins over user, user over built-in. The editor shows each flow's source and saves an edited built-in as a user copy. New flows are saved where the author picks (project or personal; default project when one is active). Saving a project flow as personal warns that the project copy still wins in that project.
+Built-in examples (package), user flows (user folder), project flows (`.agentflows/flows`). On an id clash user wins over built-in. The editor shows each flow's source and saves an edited built-in as a user copy. New flows are saved where the author picks (project or personal; default project when one is active).
+
+Changed by #129 (security audit F2): a project flow can no longer take a built-in or user id, since a cloned repo could otherwise replace a flow the user knows with its own commands. Such a project file, and a project sim script for a flow the project does not own, is refused: it is listed with both files, and the built-in or user flow stays. The editor does not offer to save a built-in or user flow to the project, and saving a project flow as personal warns that the project copy stops loading. The Start dialog labels a project flow and says its commands run on your machine. Adam on 2026-12-08, in the chief-of-staff thread, replying to "Ship the cheap part first: block the name clash and label project flows in the UI. Add the trust prompt later. I recommend (b) today and (a) in a follow-up.": "agree". The trust prompt is #165.
 
 An invalid flow in any layer is reported with its path and skipped; it does not hide the others, and `check` exits non-zero.
 
