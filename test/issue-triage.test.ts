@@ -3,7 +3,7 @@
 // tests pull them out of the YAML and run them. The rest of the file is checked statically.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -539,6 +539,31 @@ test("Claude Code comes from the lockfile, pinned to an exact version with integ
     assert.match(entry.resolved ?? "", /^https:\/\/registry\.npmjs\.org\//, path);
     assert.match(entry.integrity ?? "", /^sha512-/, path);
   }
+});
+
+test("the agent-config removal deletes .claude, .mcp.json and CLAUDE*.md outside .git, and passes on a clean tree", () => {
+  const step = /find \. -path \.\/\.git -prune .*\\\n\s*\| xargs -0 -r rm -rf --\n/.exec(workflow);
+  assert.ok(step, "removal command not found");
+  const command = step[0].replace(/\\\n\s*/, "");
+  const run = (dir: string) => {
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", command], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const clean = tmp();
+  writeFileSync(join(clean, "AGENTS.md"), "x");
+  run(clean);
+  assert.ok(existsSync(join(clean, "AGENTS.md")));
+
+  const dirty = tmp();
+  for (const dir of [".claude", "pkg/.claude", ".git/.claude"]) mkdirSync(join(dirty, dir), { recursive: true });
+  for (const file of [".mcp.json", "CLAUDE.md", "pkg/CLAUDE.local.md", "AGENTS.md", ".git/CLAUDE.md"]) {
+    writeFileSync(join(dirty, file), "x");
+  }
+  run(dirty);
+  for (const gone of [".claude", "pkg/.claude", ".mcp.json", "CLAUDE.md", "pkg/CLAUDE.local.md"]) {
+    assert.ok(!existsSync(join(dirty, gone)), gone);
+  }
+  for (const kept of ["AGENTS.md", ".git/.claude", ".git/CLAUDE.md"]) assert.ok(existsSync(join(dirty, kept)), kept);
 });
 
 test("every action is pinned to a full commit SHA, and the repo comes from github.repository", () => {
