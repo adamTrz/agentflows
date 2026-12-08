@@ -21,6 +21,7 @@ export function suggestionsFor(flow: Flow, nodeId: string): Suggestion[] {
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const steps = upstreamOf(flow, nodeId).flatMap((id) => {
     const n = byId.get(id);
+    // An end step can't be upstream (an edge out of one is an unknown_exit); the check just keeps it out of the list.
     if (!n || n.kind === "end" || !ID.test(id)) return [];
     const fields = n.kind === "human" ? (["message", "exit", "reason"] as const) : (["message", "exit"] as const);
     // A step on a loop through itself has a value from its previous visit only.
@@ -71,6 +72,23 @@ export function matching(all: Suggestion[], query: string): Suggestion[] {
   const starts = all.filter((s) => s.path.toLowerCase().startsWith(q));
   const contains = all.filter((s) => !starts.includes(s) && (s.path.toLowerCase().includes(q) || s.detail.toLowerCase().includes(q)));
   return [...starts, ...contains];
+}
+
+/** What a key does while the field is open at a placeholder. */
+export type KeyAction = "next" | "previous" | "pick" | "close" | "none";
+
+/**
+ * Tab picks only once something has been typed after `{{`, and never with Shift: a bare `{{` with Tab (or any Shift+Tab)
+ * leaves the field as usual, so focus never gets stuck in it. Enter always picks. With no list shown, every key is the field's.
+ */
+export function keyAction(key: { key: string; shiftKey: boolean }, open: { query: string; shown: number }): KeyAction {
+  if (!open.shown) return "none";
+  if (key.key === "ArrowDown") return "next";
+  if (key.key === "ArrowUp") return "previous";
+  if (key.key === "Enter") return "pick";
+  if (key.key === "Tab") return !key.shiftKey && open.query ? "pick" : "none";
+  if (key.key === "Escape") return "close";
+  return "none";
 }
 
 /** A pick as it goes into the field. */

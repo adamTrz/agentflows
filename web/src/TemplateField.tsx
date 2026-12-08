@@ -2,7 +2,7 @@
 // `onChange` like any other edit, so the editor's history records it and Undo takes it back.
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Flow } from "../../src/model/flow.ts";
-import { insert, matching, openPlaceholder, placeholderText, suggestionsFor, type Filter, type OpenPlaceholder } from "./templates.ts";
+import { insert, keyAction, matching, openPlaceholder, placeholderText, suggestionsFor, type Filter, type OpenPlaceholder } from "./templates.ts";
 
 type Props = {
   flow: Flow;
@@ -25,9 +25,11 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
   const ref = useRef<Field>(null);
   const [typing, setTyping] = useState<OpenPlaceholder | null>(null);
   const [active, setActive] = useState(0);
+  // Where the `{{` closed with Esc starts: its list stays closed while you keep typing in it.
+  const [dismissed, setDismissed] = useState<number | null>(null);
   const caretAfter = useRef<number | null>(null);
   const all = useMemo(() => suggestionsFor(flow, nodeId), [flow, nodeId]);
-  const shown = typing ? matching(all, typing.query) : [];
+  const shown = typing && typing.from !== dismissed ? matching(all, typing.query) : [];
   const current = Math.min(active, shown.length - 1);
   const listId = `template-suggestions-${nodeId}`;
 
@@ -41,6 +43,7 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
   const readCaret = (el: Field) => {
     const next = el.selectionStart === el.selectionEnd ? openPlaceholder(el.value, el.selectionStart ?? 0) : null;
     if (next?.from !== typing?.from || next?.query !== typing?.query) setActive(0);
+    if (next?.from !== dismissed) setDismissed(null);
     setTyping(next);
   };
 
@@ -54,17 +57,14 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
   };
 
   const onKeyDown = (e: React.KeyboardEvent<Field>) => {
-    if (!shown.length) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => (i + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length);
-    } else if (e.key === "Enter" || e.key === "Tab") {
-      e.preventDefault();
-      pick(shown[current].path);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
+    const action = keyAction(e, { query: typing?.query ?? "", shown: shown.length });
+    if (action === "none") return;
+    e.preventDefault();
+    if (action === "next" || action === "previous") setActive((i) => (i + (action === "next" ? 1 : shown.length - 1)) % shown.length);
+    else if (action === "pick") pick(shown[current].path);
+    else {
       e.stopPropagation();
-      setTyping(null);
+      setDismissed(typing?.from ?? null);
     }
   };
 
@@ -82,7 +82,7 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
     onKeyDown,
     onKeyUp: (e: React.KeyboardEvent<Field>) => (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") && readCaret(e.currentTarget),
     onClick: (e: React.MouseEvent<Field>) => readCaret(e.currentTarget),
-    onBlur: () => setTyping(null),
+    onBlur: () => (setTyping(null), setDismissed(null)),
   };
 
   return (

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Flow, FlowNode } from "../src/model/flow.ts";
-import { insert, matching, openPlaceholder, suggestionsFor, upstreamOf } from "../web/src/templates.ts";
+import { insert, keyAction, matching, openPlaceholder, suggestionsFor, upstreamOf } from "../web/src/templates.ts";
 
 const cmd = (id: string): FlowNode => ({ id, kind: "command", name: `Step ${id}`, command: "true", position: { x: 0, y: 0 } });
 // plan -> review(human) -> build -> check, check fails back to build; side runs in parallel to review and never reaches build.
@@ -82,4 +82,21 @@ test("insert puts the full placeholder in and moves the caret after it", () => {
 test("insert takes over a }} already after the caret", () => {
   assert.deepEqual(insert("Fix {{}} now", { from: 4, caret: 6 }, "message"), { text: "Fix {{message}} now", caret: 15 });
   assert.deepEqual(insert("Fix {{inp}} now", { from: 4, caret: 9 }, "input.topic"), { text: "Fix {{input.topic}} now", caret: 19 });
+});
+
+test("keyAction lets Tab and Shift+Tab leave the field unless a typed query is open", () => {
+  const tab = { key: "Tab", shiftKey: false };
+  const shiftTab = { key: "Tab", shiftKey: true };
+  // `cd {{` then Tab: nothing typed yet, so focus moves on.
+  assert.equal(keyAction(tab, { query: "", shown: 5 }), "none");
+  assert.equal(keyAction(shiftTab, { query: "", shown: 5 }), "none");
+  assert.equal(keyAction(shiftTab, { query: "mes", shown: 1 }), "none");
+  assert.equal(keyAction(tab, { query: "mes", shown: 1 }), "pick");
+  // No list shown (closed with Esc, or nothing matches): every key is the field's.
+  assert.equal(keyAction(tab, { query: "mes", shown: 0 }), "none");
+  assert.equal(keyAction({ key: "Enter", shiftKey: false }, { query: "", shown: 0 }), "none");
+  assert.equal(keyAction({ key: "Enter", shiftKey: false }, { query: "", shown: 5 }), "pick");
+  assert.equal(keyAction({ key: "Escape", shiftKey: false }, { query: "", shown: 5 }), "close");
+  assert.equal(keyAction({ key: "ArrowDown", shiftKey: false }, { query: "", shown: 5 }), "next");
+  assert.equal(keyAction({ key: "ArrowUp", shiftKey: false }, { query: "", shown: 5 }), "previous");
 });
