@@ -609,6 +609,14 @@ test("a label event the gate skips gets its own concurrency group, so it can't c
   assert.equal(concurrencyGroup(withIssue(labeled(adam, "bug")), 100), "issue-triage-skip-100");
 });
 
+test("the gate checks for a model key before it adds needs-triage, so without one it only logs", () => {
+  const gateJob = job("gate");
+  const decision = gateJob.indexOf('if [ "$decision" != run ]');
+  const keyCheck = gateJob.indexOf('if [ "$has_auth" != "true" ]');
+  const label = gateJob.indexOf('issues/$ISSUE/labels" -f "labels[]=needs-triage"');
+  assert.ok(decision >= 0 && keyCheck > decision && label > keyCheck, `decision ${decision}, key ${keyCheck}, label ${label}`);
+});
+
 test("every action is pinned to a full commit SHA, and the repo comes from github.repository", () => {
   const uses = workflow.match(/uses: \S+/g) ?? [];
   assert.ok(uses.length > 0);

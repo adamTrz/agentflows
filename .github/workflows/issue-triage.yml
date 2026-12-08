@@ -5,7 +5,8 @@
 # COLLABORATOR, or by a bot, are skipped.
 #
 # The issue is an outsider's text, so the jobs are split the way agent-review.yml splits them:
-#   gate    (write token)  checks the author and the issue's state, adds `needs-triage`.
+#   gate    (write token)  checks the author, the issue's state and that a model key is set, then adds
+#                          `needs-triage`. Without a key it only logs a warning and touches nothing.
 #   triage  (read token)   Claude Code reads the issue from a file and the default branch's code, and returns
 #                          structured output only. The model key sits in a proxy that runs as root, so the
 #                          agent's processes get a placeholder. Tools: Read, Grep, Glob, `gh issue list/view`,
@@ -290,13 +291,6 @@ jobs:
             exit 0
           fi
 
-          # Labels are never created here: one the repo lacks is left off.
-          if gh api "repos/$REPO/labels/needs-triage" >/dev/null 2>&1; then
-            gh api "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=needs-triage" >/dev/null
-          else
-            echo "::warning::The repo has no needs-triage label, so the issue isn't marked and triage can't be re-run by label."
-          fi
-
           case "$PROVIDER" in
             apex) secret=APEX_API_KEY; has_auth=$HAS_APEX_KEY; model=$APEX_MODEL ;;
             claude) secret=CLAUDE_CODE_OAUTH_TOKEN; has_auth=$HAS_CLAUDE_TOKEN; model=$CLAUDE_MODEL ;;
@@ -308,6 +302,13 @@ jobs:
             else echo "::warning::REVIEW_PROVIDER is $PROVIDER; use apex or claude. Triage skipped."; fi
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          # Labels are never created here: one the repo lacks is left off.
+          if gh api "repos/$REPO/labels/needs-triage" >/dev/null 2>&1; then
+            gh api "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=needs-triage" >/dev/null
+          else
+            echo "::warning::The repo has no needs-triage label, so the issue isn't marked and triage can't be re-run by label."
           fi
           {
             echo "run=true"
