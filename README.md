@@ -63,7 +63,7 @@ Agents the runner starts don't get the server's whole environment. They get `PAT
 { "claude": { "env": { "ANTHROPIC_API_KEY": "sk-ant-..." } } }
 ```
 
-`env` replaces the default's `env`, so for Codex keep `"DISABLE_MCP_CONFIG_FILTERING": "true"` beside yours. When an agent exits while its session opens, or fails a turn with an error that sounds like a sign-in or a missing setting, the step's error names the withheld variables that look like sign-in or keys, without their values.
+`env` replaces the default's `env`, so for Codex keep `"DISABLE_MCP_CONFIG_FILTERING": "true"` beside yours. When an agent exits while its session opens, or fails a turn with an error that sounds like a sign-in, the step's error names the withheld variables that look like tokens or keys, without their values. A server started without `PATH` or `HOME` (a LaunchAgent, systemd unit or cron job) gives agents a default `PATH` and your home folder.
 
 Everything agentflows writes (`config.json`, `flows/`, `runs/`, `agents.json`, `substitutions.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
 

@@ -6,7 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
 import { acpBackend } from "../src/runner/acp.ts";
-import { agentEnv, isAllowed, withheldHint } from "../src/runner/agent-env.ts";
+import { agentEnv, DEFAULT_PATH, isAllowed, withheldHint, withWithheldEnvHint } from "../src/runner/agent-env.ts";
+import { RpcError } from "../src/runner/jsonrpc.ts";
 import { makeHost, runDefinition } from "../src/runner/host.ts";
 
 const RETURNS = Schema.Struct({ exit: Schema.Literals(["done"]), message: Schema.String });
@@ -79,7 +80,14 @@ test("an agent's process gets only the allowlisted variables plus its agents.jso
 test("agentEnv keeps the base, LC_* and proxy variables, drops the rest, and lets the agent's env win", () => {
   const server = { PATH: "/bin", HOME: "/h", LANG: "C", TERM: "xterm", LC_CTYPE: "UTF-8", NO_PROXY: "localhost", GH_TOKEN: "t", AWS_ACCESS_KEY_ID: "a", UNSET: undefined };
   assert.deepEqual(agentEnv({ TERM: "dumb", GH_TOKEN: "own" }, server), { PATH: "/bin", HOME: "/h", LANG: "C", TERM: "dumb", LC_CTYPE: "UTF-8", NO_PROXY: "localhost", GH_TOKEN: "own" });
-  assert.deepEqual(agentEnv(undefined, {}), {});
+  assert.equal(isAllowed("no_proxy"), true, "NO_PROXY passes in lower case like the other proxies");
+  assert.equal(isAllowed("NO_PROXY"), true);
+});
+
+test("an agent gets a default PATH and the OS user's home when the server has neither", () => {
+  assert.deepEqual(agentEnv(undefined, {}, () => "/Users/me"), { PATH: DEFAULT_PATH, HOME: "/Users/me" });
+  assert.deepEqual(agentEnv(undefined, { PATH: "", HOME: "" }, () => "/Users/me"), { PATH: DEFAULT_PATH, HOME: "/Users/me" }, "an empty one counts as none");
+  assert.deepEqual(agentEnv({ PATH: "/own" }, {}, () => "/Users/me"), { PATH: "/own", HOME: "/Users/me" }, "agents.json still wins");
 });
 
 test("a failed turn names withheld variables only when its error sounds like a sign-in or a missing setting", () => {
@@ -89,4 +97,30 @@ test("a failed turn names withheld variables only when its error sounds like a s
   assert.equal(withheldHint("claude", undefined, "the agent exited (code 1)", false, server), "", "a crash mid turn says nothing unless it sounds like the env");
   assert.match(withheldHint("claude", undefined, "the agent exited (code 1)", true, server), /did not get/, "a crash while the session opens names them");
   assert.equal(withheldHint("claude", { ANTHROPIC_API_KEY: "k", CLAUDE_CODE_OAUTH_TOKEN: "t" }, "not signed in", true, server), "", "nothing to name when agents.json passes them");
+  assert.equal(withheldHint("claude", undefined, "mode not set in session environment", false, server), "", "ordinary config words are not a sign-in");
+});
+
+test("the hint names credentials, then provider switches, and never settings such as AWS_REGION or GH_HOST", () => {
+  const server = { AWS_REGION: "eu", AWS_PROFILE: "p", GH_HOST: "ghe.example", GITHUB_API_URL: "u", GOOGLE_CLOUD_PROJECT: "g", CLAUDE_CODE_USE_BEDROCK: "1", ZED_API_KEY: "k", AWS_ACCESS_KEY_ID: "a", GH_TOKEN: "t" };
+  assert.match(withheldHint("claude", undefined, "not signed in", false, server), /claude did not get AWS_ACCESS_KEY_ID, GH_TOKEN, ZED_API_KEY, CLAUDE_CODE_USE_BEDROCK\./);
+});
+
+test("hinting an error returns a hinted copy of the same class, leaves the original alone, and never hints twice", () => {
+  const server = { ANTHROPIC_API_KEY: "k" };
+  Object.assign(process.env, server);
+  try {
+    const original = new RpcError(-32000, "Authentication required");
+    const hinted = withWithheldEnvHint(original, "claude", undefined, false);
+    assert.notEqual(hinted, original);
+    assert.equal(original.message, "Authentication required", "the caller's error is not changed");
+    assert.ok(hinted instanceof RpcError);
+    assert.equal(hinted.code, -32000);
+    assert.match(hinted.message, /^Authentication required \(agents get only an allowlist[^]*ANTHROPIC_API_KEY/);
+    assert.match(String(hinted.stack), /did not get/);
+    const again = withWithheldEnvHint(hinted, "claude", undefined, true);
+    assert.equal(again, hinted, "an already hinted error comes back as is");
+    assert.equal(again.message.split("did not get").length, 2);
+  } finally {
+    delete process.env.ANTHROPIC_API_KEY;
+  }
 });
