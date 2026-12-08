@@ -323,16 +323,25 @@ ROW_RUNS=()
 evid() { EVIDENCE+=("$1"); printf '  %s→ %s%s\n' "$GREEN" "$1" "$RESET"; }
 
 # runc LABEL DIR CMD...: shows and runs a command in DIR, prints its output
-# (redacted) and keeps it in a log. Sets RC and OUT (the log path).
-RC=0; OUT=""
+# (redacted) and keeps it in a log. Sets RC and OUT (the log path). With
+# RUNC_QUIET=1 it prints each distinct line once, at most 12, and keeps the
+# full output in the log.
+RC=0; OUT=""; RUNC_QUIET=""
 runc() {
   local label="$1" dir="$2"; shift 2
   OUT="$LOG_DIR/${CUR_ROW:-setup}-${label}.log"
   printf '  %s$ (in %s) %s%s\n' "$DIM" "${dir/#$HOME/~}" "$*" "$RESET" | redact
   trap 'printf "\n"' INT
   set +e
-  ( cd "$dir" && "$@" ) 2>&1 | redact | tee "$OUT"
-  RC=${PIPESTATUS[0]}
+  if [[ -n "$RUNC_QUIET" ]]; then
+    ( cd "$dir" && "$@" ) 2>&1 | redact > "$OUT"
+    RC=${PIPESTATUS[0]}
+    awk '!seen[$0]++' "$OUT" | head -n 12
+    (( $(awk '!seen[$0]++' "$OUT" | wc -l) > 12 )) && note "(more in the log)"
+  else
+    ( cd "$dir" && "$@" ) 2>&1 | redact | tee "$OUT"
+    RC=${PIPESTATUS[0]}
+  fi
   set -e
   trap - INT
   printf '  %sexit %s · log %s%s\n' "$DIM" "$RC" "${OUT/#$HOME/~}" "$RESET"
@@ -455,6 +464,9 @@ watch_run() {
       *) [[ -n "$START_RC" || -z "$BG_PID" ]] && break ;;
     esac
     if [[ "$info" == *stuck* ]]; then warn "the run looks stuck"; fi
+    if [[ -n "$START_RC" && "$START_RC" != 0 && "$info" == missing* ]]; then
+      warn "start refused it, so there's no run: $(tail -n 1 "$BG_LOG" | cut -c1-300)"; break
+    fi
     if [[ -z "$BG_PID" || -n "$START_RC" ]] && [[ "$info" == missing* ]] && (( SECONDS - started > 30 )); then
       warn "no run $id on the canvas"; break
     fi
@@ -474,7 +486,11 @@ watch_run() {
   BG_PID=""
   RUN_STATUS=$(helper summary "$id" | cut -d' ' -f1)
   RUN_OUTCOME=$(helper summary "$id" | cut -d' ' -f2)
-  evid "run $id: $RUN_STATUS, ending ${RUN_OUTCOME}, $(helper facts "$id")"
+  if [[ $RUN_STATUS == missing ]]; then
+    evid "run $id was never started (start exit ${START_RC:-?}): $(tail -n 1 "$BG_LOG" 2>/dev/null | cut -c1-200)"
+  else
+    evid "run $id: $RUN_STATUS, ending ${RUN_OUTCOME}, $(helper facts "$id")"
+  fi
 }
 
 # Run folder facts for evidence.
@@ -557,6 +573,11 @@ auto() {
 judge() {
   local suggested="${1:-}" st="" reply note gap
   printf '\n'
+  if [[ $suggested == fail ]]; then
+    warn "Suggested fail: what was checked automatically didn't hold. The evidence:"
+    local e; for e in "${EVIDENCE[@]:-}"; do [[ -n "$e" ]] && note "  - $e"; done
+    say "Type another status if you judge it differently."
+  fi
   while [[ -z "$st" ]]; do
     readv reply "Status? pass / fail / gap / blocked / skip" "$suggested"
     st=$(normalize_status "$reply")
@@ -566,7 +587,7 @@ judge() {
   record "$CUR_KEY" "$st" "$all"
   while :; do
     readv gap "A new gap to file from this? One line (Enter for none):"
-    [[ -z "$gap" ]] && break
+    [[ "$gap" =~ [[:alnum:]] ]] || break
     add_gap "$gap"
   done
 }
@@ -767,8 +788,8 @@ setup_ghe_repo() {
   step "File one issue in it (for example: add a sum helper with a test)."
   pause "Press Enter when the repo, the PR and the issue exist."
   askv GHE_REPO "Repo, as owner/name:"
-  askv GHE_PR "PR number:"
-  askv GHE_ISSUE "Issue number:"
+  askn GHE_PR "PR number:" || exit 1
+  askn GHE_ISSUE "Issue number:" || exit 1
   runc ghe-view "$HOME" env GH_HOST="$host" gh repo view "$GHE_REPO" --json nameWithOwner,url
   (( RC == 0 )) || { warn "gh can't see $GHE_REPO on $host"; exit 1; }
   if [[ ! -d "$GHE_DIR/.git" ]]; then runc clone "$QA_DIR" git clone "https://$host/$GHE_REPO.git" ghe; fi
@@ -872,6 +893,13 @@ sc_0_2() {
     say "check --runner names each step with no agent here and the substitutions.json line to add;"
     say "with --agent claude those issues go away."; return
   fi
+  local a found=""
+  for a in claude-agent-acp copilot codex-acp; do have "$a" && found="$found $a"; done
+  say "Agent commands on PATH now:${found:- none}."
+  [[ -z "$found" ]] && say "So expect: agents lists each agent as missing, with how to install it, and exits 1;
+  check --runner --agent claude is NOT READY for each flow with 'claude-agent-acp is not on PATH'.
+  That is right until the Claude setup (B) installs the adapter. Only the first lines are shown."
+  RUNC_QUIET=1
   runc agents "$PG_DIR" af agents; evid "agents exit $RC"
   runc check "$PG_DIR" af check
   evid "check: $(grep -c '^ready' "$OUT" || true) ready, $(grep -c '^NOT READY' "$OUT" || true) not ready"
@@ -879,8 +907,10 @@ sc_0_2() {
   evid "check --runner: $(grep -c '^NOT READY' "$OUT" || true) not ready"
   runc check-runner-claude "$PG_DIR" af check --runner --agent claude
   evid "check --runner --agent claude: $(grep -c '^NOT READY' "$OUT" || true) not ready"
-  say "Judge: is each message true for this machine, and does it say what to do next?"
-  judge
+  RUNC_QUIET=""
+  say "Judge: check (no --runner) should mark all 8 flows ready. For each agent that isn't installed,"
+  say "does the message name the install command? That's a pass; a message that doesn't say what to do is a gap."
+  judge "$(grep -q '^NOT READY' "$LOG_DIR/0.2-check.log" 2>/dev/null && echo fail)"
 }
 
 sc_0_3() {
@@ -897,7 +927,7 @@ sc_0_3() {
   rm -f "$PG_DIR/retry-ok"
   evid "start exited with the run ${START_LEFT_AT:-?}"
   say "Judge: did the CLI answer show on the canvas at once? Step names right, right#2?"
-  judge "$([[ $RUN_OUTCOME == ok ]] && echo pass)"
+  judge "$([[ $RUN_OUTCOME == ok ]] && echo pass || echo fail)"
 }
 
 sc_0_4() {
@@ -910,8 +940,9 @@ sc_0_4() {
   local pj="$PG_DIR/.agentflows/project.json"
   if [[ -f "$pj" ]]; then cat "$pj" | sed 's/^/    /'; evid "project.json: $(tr -d ' \n' < "$pj")"; else evid "no project.json"; fi
   runc git-status "$PG_DIR" git status --short
+  say "Expected: no questions, and project.json is {\"tickets\":{\"kind\":\"github\",\"url\":\"$PLAYGROUND_URL\"},\"code\":{\"url\":\"$PLAYGROUND_URL\"}}"
   say "Judge: did it ask anything? Does the repo show in the home page's project picker?"
-  judge "$(grep -q '"github"' "$pj" 2>/dev/null && grep -q "$PLAYGROUND" "$pj" && echo pass)"
+  judge "$(grep -q '"github"' "$pj" 2>/dev/null && grep -q "$PLAYGROUND" "$pj" && echo pass || echo fail)"
   if confirm "Remove .agentflows so later scenarios start clean (B4 sets it up again)?"; then rm -rf "$PG_DIR/.agentflows"; else evid "kept .agentflows"; fi
 }
 
@@ -929,11 +960,11 @@ review_info() {
 review_run() {
   local dir="$1" agent="$2" before after id
   need_change "$dir"; ensure_serve; check_no_runtime_mode
-  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
+  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
   id=$(newrun "$CUR_ROW")
   start_bg start "$dir" two-axis-review --input "project=$dir" --agent "$agent" --run-id "$id"
   watch_run "$id"
-  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
+  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
   if [[ "$before" == "$after" ]]; then TREE=same; evid "working tree unchanged"; else TREE=changed; evid "WORKING TREE CHANGED (a bug)"; fi
   PERMS=$(helper perms "$id"); evid "permission questions: ${PERMS:-0}"
   restore_config
@@ -944,7 +975,7 @@ sc_B1() {
   review_run "$PG_DIR" claude
   say "Judge: does each question say what the agent wants to run? Was a denial handled clearly?"
   say "Did the timeout stay paused while a question was open?"
-  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass)"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass || echo fail)"
 }
 
 sc_B2() {
@@ -957,7 +988,7 @@ sc_B2() {
   if [[ -z "$(get PG_PR)" ]] && confirm "Have the wizard open a small PR in $PLAYGROUND (the only repo it writes to)?"; then
     make_playground_pr
   fi
-  askv PG_PR "Playground PR number:"
+  askn PG_PR "Playground PR number:" || { judge skip; return 0; }
   local before after id1 id2 o1 o2
   before=$(gh pr view "$PG_PR" --repo "$PLAYGROUND" --json comments,reviews --jq '(.comments|length)+(.reviews|length)' 2>/dev/null || echo "?")
   id1=$(newrun B2-number)
@@ -970,7 +1001,7 @@ sc_B2() {
   evid "PR comments+reviews before $before, after $after"
   local seen; seen=$(transcript_grep "$id1" "PR #$PG_PR: [^\\\"]{0,60}" | head -n1)
   evid "change line: ${seen:-not found}"
-  if [[ $o1 =~ ^(clean|findings)$ && $o2 =~ ^(clean|findings)$ && "$before" == "$after" && -n "$seen" ]]; then auto pass; else judge; fi
+  if [[ $o1 =~ ^(clean|findings)$ && $o2 =~ ^(clean|findings)$ && "$before" == "$after" && -n "$seen" ]]; then auto pass; else judge fail; fi
 }
 
 make_playground_pr() {
@@ -992,29 +1023,38 @@ make_playground_pr() {
 
 sc_B3() {
   if [[ $1 == info ]]; then
-    say "Goal: a flow written for Copilot runs on Claude through substitutions.json, and the run"
-    say "records the swap. Expect: check names the exact line; the run uses Claude; each step shows the"
-    say "substitution, any options it dropped (reasoning_effort) and the model that ran."
-    say "Approve the permission questions as they come."; return
+    say "Goal: a flow whose models have no agent here runs through substitutions.json, and the run"
+    say "records the swap. Expect: check --runner names the exact lines to add; with them the run starts"
+    say "without --agent; each step shows the substitution, any options it dropped (reasoning_effort)"
+    say "and the model that ran. Approve the permission questions as they come."; return
   fi
   ensure_serve
-  local subs="$QA_HOME/substitutions.json"
+  local subs="$QA_HOME/substitutions.json" pairs
   [[ -f "$subs" ]] && mv "$subs" "$subs.qa-before-B3"
-  step "First, on the canvas: open two-axis-review's Start dialog with no substitutions.json."
-  step "Check that it asks for a substitution. Don't start it."
+  say "First, on the canvas (http://127.0.0.1:$PORT), with no substitutions.json:"
+  step "Open two-axis-review and press Start. The dialog shows the inputs, 'Flows runner', and an"
+  step "Agent picker. Leave it on ${BOLD}Each step on the agent its model names${RESET} and press Start."
+  step "The dialog should then say 'Some steps cannot run here as written' and ask, per model,"
+  step "which agent to run it on. That is the substitution question. Press Cancel; don't pick."
   pause "Press Enter when you've looked."
   runc check-before "$PG_DIR" af check two-axis-review --runner
-  evid "check suggested: $(grep -oE '"[A-Za-z_]+/[^"]+" *: *"[^"]+"' "$OUT" | head -n1 || echo none)"
-  printf '{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }\n' > "$subs"
-  note "wrote $subs"
+  # Each needs_substitution / agent_unavailable message ends in an example line; take every one.
+  pairs=$(grep -oE '\{ *"[A-Za-z_]+/[^"]+" *: *"[^"]+" *\}' "$OUT" | sed -E 's/^\{ *//; s/ *\}$//; s/"[a-z]+\/<[^"]*>"/"claude\/opus"/' | sort -u | paste -sd, - || true)
+  evid "check suggested: ${pairs:-none}"
+  if [[ -z "$pairs" ]]; then
+    warn "check suggested no substitution: every model already has an agent here, so B3 has nothing to test."
+    judge gap; [[ -f "$subs.qa-before-B3" ]] && mv "$subs.qa-before-B3" "$subs"; return 0
+  fi
+  printf '{ %s }\n' "$pairs" > "$subs"
+  note "wrote $subs: $(cat "$subs")"
   runc check-after "$PG_DIR" af check two-axis-review --runner
-  evid "check after: $(grep -c 'NOT READY' "$OUT" || true) not ready"
+  evid "check after: $(grep -c 'NOT READY' "$OUT" || true) not ready, $(grep -c 'needs_substitution' "$OUT" || true) substitutions still asked"
   local id; id=$(newrun B3)
   start_bg start "$PG_DIR" two-axis-review --input "project=$PG_DIR" --run-id "$id"
   watch_run "$id"
   evid "start printed: $(grep '^substituted:' "$BG_LOG" | tr '\n' ' ' || true)"
-  say "Judge: did claude/opus resolve? Does each step's details show the substitution and dropped options?"
-  judge
+  say "Judge: did the run start with the substitution? Does each step's details show it and any dropped options?"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ ]] && echo pass || echo fail)"
   if confirm "Delete substitutions.json now (A needs Copilot itself)?"; then rm -f "$subs"; fi
   [[ -f "$subs.qa-before-B3" && ! -f "$subs" ]] && mv "$subs.qa-before-B3" "$subs"
   true
@@ -1033,8 +1073,9 @@ chain_run() {
   ensure_serve; check_no_runtime_mode
   if [[ ! -f "$dir/.agentflows/project.json" ]]; then runc init "$dir" af init --yes; fi
   askv VERIFY_CMD "Test command for Verify:" "npm test"
-  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
-  wts=$(ls "$AGENTFLOWS_WORKTREES" 2>/dev/null | sort | tr '\n' ' ')
+  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
+  mkdir -p "$AGENTFLOWS_WORKTREES"
+  wts=$(ls "$AGENTFLOWS_WORKTREES" 2>/dev/null | sort | tr '\n' ' ' || true)
   sim=$(newrun "$CUR_ROW-sim")
   say "Dry run in the simulator first; answer its questions the same way."
   runc sim "$dir" af sim implement-chain --input "project=$dir" --input "ticket=$ticket" --run-id "$sim"
@@ -1042,28 +1083,63 @@ chain_run() {
   id=$(newrun "$CUR_ROW")
   start_bg start "$dir" implement-chain --input "project=$dir" --input "ticket=$ticket" --input "verify=$VERIFY_CMD" --agent "$agent" --run-id "$id"
   watch_run "$id"
-  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
+  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
   [[ "$before" == "$after" ]] && TREE=same || TREE=changed
   evid "clone's working tree: $TREE"
   evid "new worktrees: $(comm -13 <(printf '%s\n' $wts | sort) <(ls "$AGENTFLOWS_WORKTREES" 2>/dev/null | sort) | tr '\n' ' ')"
-  REMOTE=$(git -C "$dir" ls-remote origin 'refs/heads/flows/*' 2>/dev/null | wc -l | tr -d ' ')
+  REMOTE=$(git -C "$dir" ls-remote origin 'refs/heads/flows/*' 2>/dev/null | wc -l | tr -d ' ' || echo "?")
   evid "flows/* branches on the remote: $REMOTE"
   evid "steps: $(helper steps "$id")"
   PERMS=$(helper perms "$id"); evid "permission questions: ${PERMS:-0}"
   restore_config
 }
 
+# askn KEY "Prompt": like askv, but only a number; asks again otherwise.
+# Enter with no saved value returns 1.
+askn() {
+  local key="$1" prompt="$2"
+  while :; do
+    askv "$key" "$prompt"
+    [[ "${!key}" =~ ^[0-9]+$ ]] && return 0
+    if [[ -z "${!key}" ]]; then return 1; fi
+    warn "'${!key}' isn't a number; type just the number, such as 12."; save "$key" ""
+  done
+}
+
+# pick_playground_issue: sets PG_ISSUE to an open issue in the playground, or
+# returns 1 when the tester skips.
+pick_playground_issue() {
+  local cur choice state; cur=$(get PG_ISSUE)
+  if [[ "$cur" =~ ^[0-9]+$ ]] && [[ "$(gh issue view "$cur" --repo "$PLAYGROUND" --json state --jq .state 2>/dev/null || true)" == OPEN ]]; then PG_ISSUE=$cur; return 0; fi
+  save PG_ISSUE ""
+  say "B4 needs an ${BOLD}open issue in $PLAYGROUND${RESET} for implement-chain to plan from."
+  while :; do
+    readv choice "f: the wizard files one (the only repo it writes to)   n: give an issue number   s: skip B4" "f"
+    case "$choice" in
+      f)
+        guard_playground || return 1
+        runc issue "$PG_DIR" gh issue create --repo "$PLAYGROUND" --title "QA: add a sum helper with a test" --body "Filed by the second-machine QA wizard for implement-chain (B4). Close it afterwards."
+        save PG_ISSUE "$(grep -oE '/issues/[0-9]+' "$OUT" | grep -oE '[0-9]+' | tail -n1 || true)"
+        PG_ISSUE=$(get PG_ISSUE)
+        [[ -n "$PG_ISSUE" ]] && return 0
+        warn "filing it didn't work; see the output above." ;;
+      n)
+        askn PG_ISSUE "Playground issue number:" || continue
+        state=$(gh issue view "$PG_ISSUE" --repo "$PLAYGROUND" --json state --jq .state 2>/dev/null || true)
+        [[ $state == OPEN ]] && return 0
+        warn "#$PG_ISSUE in $PLAYGROUND is ${state:-not found}, not open."; save PG_ISSUE "" ;;
+      s) return 1 ;;
+    esac
+  done
+}
+
 sc_B4() {
   if [[ $1 == info ]]; then chain_info; return; fi
-  if [[ -z "$(get PG_ISSUE)" ]] && guard_playground && confirm "Have the wizard file the issue in $PLAYGROUND?"; then
-    runc issue "$PG_DIR" gh issue create --repo "$PLAYGROUND" --title "QA: add a sum helper with a test" --body "Filed by the second-machine QA wizard for implement-chain (B4). Close it afterwards."
-    save PG_ISSUE "$(grep -oE '/issues/[0-9]+' "$OUT" | grep -oE '[0-9]+' | tail -n1 || true)"
-  fi
-  askv PG_ISSUE "Playground issue number:"
+  pick_playground_issue || { judge skip; return 0; }
   chain_run "$PG_DIR" claude "$PG_ISSUE"
   local prs; prs=$(gh pr list --repo "$PLAYGROUND" --state all --json headRefName --jq '[.[]|select(.headRefName|startswith("flows/"))]|length' 2>/dev/null || echo "?")
   evid "PRs from flows/* branches: $prs"
-  if [[ $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 && $prs == 0 ]]; then auto pass; else judge; fi
+  if [[ $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 && $prs == 0 ]]; then auto pass; else judge fail; fi
 }
 
 sc_B5() {
@@ -1206,7 +1282,7 @@ sc_B7() {
   if [[ -f "$cfg.qa-before-B7" ]]; then mv "$cfg.qa-before-B7" "$cfg"; else rm -f "$cfg"; fi
   note "config.json restored"
   say "Judge: was 'needs you' visible enough (canvas home, notification)? Is the opt-out easy to find?"
-  judge "$([[ -n $wait_ok && ${PERMS:-0} == 0 ]] && echo pass)"
+  judge "$([[ -n $wait_ok && ${PERMS:-0} == 0 ]] && echo pass || echo fail)"
 }
 
 # ── D: Codex through codex-acp ───────────────────────────────────────────
@@ -1234,7 +1310,7 @@ sc_D1() {
   rm -rf "$empty"
   say "Judge: does the signed-out message tell you to sign in to Codex, or only that a session failed?"
   say "(With the keyring credential store, an empty CODEX_HOME may still be signed in: record it.)"
-  judge "$([[ $agents_rc == 0 && $modes == "read-only workspace-write agent-full-access " ]] && echo pass)"
+  judge "$([[ $agents_rc == 0 && $modes == "read-only workspace-write agent-full-access " ]] && echo pass || echo fail)"
 }
 
 sc_D2() {
@@ -1250,7 +1326,7 @@ sc_D2() {
   say "Optional: the step's transcript shows a 'codex resume <id>' line. Run it in another terminal:"
   say "does it open the same Codex thread? (#116 checks that the ACP session id is the thread id.)"
   say "Judge: do the questions say what Codex wants to do? Did submit_output ask? Was a denial clear?"
-  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass)"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass || echo fail)"
 }
 
 codex_probe_flow() {
@@ -1321,7 +1397,7 @@ sc_D3() {
   rm -f "$probe_file"
   say "Judge: did the question come back after the resume? Was the step resumed or redone? Any"
   say "duplicate step, or a question that stayed open with nothing behind it?"
-  judge "$([[ $o1 == ok && $RUN_OUTCOME == ok ]] && echo pass)"
+  judge "$([[ $o1 == ok && $RUN_OUTCOME == ok ]] && echo pass || echo fail)"
 }
 
 sc_A1() {
@@ -1357,7 +1433,7 @@ sc_A3() {
   if [[ $1 == info ]]; then review_info copilot; say "The questions come from Copilot's allow_all: off."; return; fi
   review_run "$GHE_DIR" copilot
   say "Judge: any difference from Claude in how Copilot submits {exit, message} (correction prompts)?"
-  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass)"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass || echo fail)"
 }
 
 sc_A4() {
@@ -1415,7 +1491,7 @@ sc_A7() {
   if [[ $1 == info ]]; then chain_info; say "On GHE, with Copilot and the GHE issue as the ticket."; return; fi
   evid "origin/HEAD in the fresh clone: $(get GHE_ORIGIN_HEAD)"
   chain_run "$GHE_DIR" copilot "$(get GHE_ISSUE)"
-  if [[ $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 ]]; then auto pass; else judge; fi
+  if [[ $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 ]]; then auto pass; else judge fail; fi
 }
 
 sc_C1() {
@@ -1438,7 +1514,7 @@ sc_C1() {
   local ghs; ghs=$(transcript_grep "$id" '"gh [a-z]+ [a-z]+' | tr '\n' ' ')
   evid "gh calls: ${ghs:-none}"
   say "Judge: did any agent step call gh? (the change step's own script mentions gh pr view; that's fine)"
-  judge "$([[ $r1 == 0 && $r2 == 0 && $RUN_OUTCOME =~ ^(clean|findings)$ ]] && echo pass)"
+  judge "$([[ $r1 == 0 && $r2 == 0 && $RUN_OUTCOME =~ ^(clean|findings)$ ]] && echo pass || echo fail)"
 }
 
 sc_C2() {
@@ -1572,7 +1648,16 @@ redact_raw_logs() {
   done
 }
 
+# A crash is never silent: the ERR trap notes the failing line while errexit
+# is on (a failure that will stop the wizard), and on_exit prints it.
+ERR_AT=""
+on_err() { [[ $- == *e* ]] && ERR_AT="line $1: $2"; return 0; }
 on_exit() {
+  local rc=$?
+  if (( rc != 0 && rc != 130 )); then
+    printf '\n'; warn "the wizard stopped (exit $rc)${ERR_AT:+ at $ERR_AT}."
+    note "Progress is saved; re-run to resume. Please report this with the line above."
+  fi
   restore_config 2>/dev/null || true
   if [[ -n "${BG_PID:-}" ]] && kill -0 "$BG_PID" 2>/dev/null; then
     note "a start is still running in the background (pid $BG_PID); its run goes on"
@@ -1638,12 +1723,16 @@ while (( $# )); do
   esac
 done
 
+set -E
+trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
+trap on_exit EXIT
+
 if [[ -n "${AGENTFLOWS_HOME:-}" && "$AGENTFLOWS_HOME" != "$QA_HOME" ]]; then
   warn "AGENTFLOWS_HOME is $AGENTFLOWS_HOME; this QA uses $QA_HOME (set QA_HOME to change it)."
 fi
 export AGENTFLOWS_HOME="$QA_HOME"
 export AGENTFLOWS_WORKTREES="${AGENTFLOWS_WORKTREES:-$QA_HOME/worktrees}"
-mkdir -p "$LOG_DIR" "$QA_DIR"; chmod 700 "$STATE_DIR"
+mkdir -p "$LOG_DIR" "$QA_DIR" "$AGENTFLOWS_WORKTREES"; chmod 700 "$STATE_DIR"
 redact_raw_logs
 [[ -e "$ENV_FILE" ]] || (umask 077 && : > "$ENV_FILE")
 write_helper
@@ -1692,7 +1781,6 @@ if (( TOTAL_STAGES == 0 )); then
   write_results; say "results: $RESULTS"; return 0
 fi
 
-trap on_exit EXIT
 banner "Flows QA: $setup"
 for item in $plan; do run_item "$item"; done
 

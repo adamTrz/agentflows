@@ -113,7 +113,7 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
   agentflows check --runner
   agentflows check --runner --agent claude
   ```
-- **Expected:** `agents` finds `claude`, `copilot` and `codex` (whichever are installed), lists their models and modes, and exits 0 when at least one runs. `check` marks all 8 flows ready. `check --runner` flags each step whose model has no agent here (for example `two-axis-review` on `acpRegistry_github_copilot/gpt-6.1-terra` without Copilot) and names the `substitutions.json` line to add. With `--agent claude`, those issues go away.
+- **Expected:** `agents` finds `claude`, `copilot` and `codex` (whichever are installed), lists their models and modes, and exits 0 when at least one runs. `check` marks all 8 flows ready. `check --runner` flags each step whose model has no agent here, or whose model the agent doesn't offer (for example `claudeAgent/claude-opus-5-5`, which `claude-agent-acp` lists as `opus`), and names the `substitutions.json` line to add. With `--agent claude`, those issues go away once the adapter is installed. Before the Claude setup (B) installs it, every flow is NOT READY with "claude-agent-acp is not on PATH" and the install command: that is the expected result, not a failure. The wizard shows each distinct line once.
 - **Record:** the full output of each command, which models each agent lists, and whether any message tells you what to do next.
 
 #### 0.3 Runner without agents (`live-smoke`)
@@ -139,7 +139,7 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
   cat .agentflows/project.json
   git status --short                          # do not commit it
   ```
-- **Expected:** `tickets` is `github` with the playground link, and `code` is the same link. It asks nothing when `gh` is on PATH. The repo shows on the home page's project picker.
+- **Expected:** no questions when `gh` is on PATH, and `project.json` is `{"tickets":{"kind":"github","url":"https://github.com/adamTrz/agentflows-playground"},"code":{"url":"https://github.com/adamTrz/agentflows-playground"}}`. The repo shows on the home page's project picker.
 - **Record:** each question asked, and the file. Afterwards, `rm -rf .agentflows` so later scenarios start clean, or keep it and note that you did.
 
 ### B. Claude Code through claude-agent-acp
@@ -171,17 +171,17 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
 
 #### B3. Substitution instead of `--agent`
 
-- **Goal:** a flow written for Copilot runs on Claude through `substitutions.json`, and the run records the swap.
-- **Steps:**
+- **Goal:** a flow whose models have no agent here runs through `substitutions.json`, and the run records the swap. `two-axis-review` names `claudeAgent/claude-opus-5-5`, which `claude-agent-acp` doesn't offer by that id (it lists `opus`), so it needs one.
+- **Steps:** first, on the canvas, with no `substitutions.json`: open `two-axis-review` and press Start. The dialog shows the inputs, "Flows runner" and an **Agent** picker. Leave the picker on "Each step on the agent its model names" and press Start. The dialog should then say "Some steps cannot run here as written" and ask, per model, which agent to run it on. Press Cancel. Then:
   ```sh
-  agentflows check two-axis-review --runner          # copy the line it names
-  echo '{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }' > $AGENTFLOWS_HOME/substitutions.json
+  agentflows check two-axis-review --runner          # names the line, e.g. { "claudeAgent/claude-opus-5-5": "claude/opus" }
+  echo '{ "claudeAgent/claude-opus-5-5": "claude/opus" }' > $AGENTFLOWS_HOME/substitutions.json
   agentflows check two-axis-review --runner          # now clean
   agentflows start two-axis-review --input project=$PWD
   ```
-  Also try the Start dialog on the canvas, with no `substitutions.json`, and check that it asks for a substitution.
-- **Expected:** `check` names the exact line, the run uses Claude, and each step's details show the substitution, any options it dropped (`reasoning_effort`) and the model that ran.
-- **Record:** the line `check` suggested, whether `claude/opus` resolves or needs another model id from `agentflows agents`, and how the step shows the substitution. Delete `substitutions.json` afterwards if A needs Copilot.
+  Without the file, `start` refuses the run and names the line to add; no run is made. The wizard writes every line `check` suggests.
+- **Expected:** `check` names the exact line, the run starts without `--agent`, and each step's details show the substitution, any options it dropped (`reasoning_effort`) and the model that ran.
+- **Record:** the lines `check` suggested, whether the Start dialog asked, and how the step shows the substitution. Delete `substitutions.json` afterwards if A needs Copilot.
 
 #### B4. Implement chain up to the ship question
 
