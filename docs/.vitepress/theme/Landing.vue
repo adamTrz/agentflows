@@ -11,16 +11,17 @@ import waitingShot from "../../guide/assets/05-run-waiting.png";
 import projectShot from "../../guide/assets/06-project-flows.png";
 
 // The hero diagram's blocks, drawn twice: one row on wide screens, stacked at phone width. Each block takes its kind's colour token.
-// `at` is a block's top-left corner (blocks are `w` wide, 50 high), or the condition diamond's centre and half-width (it is 70 high).
+// `at` is a block's top-left corner (blocks are `w` wide, 50 high), or the condition diamond's centre and half-width
+// (it is 70 high, and its width differs per layout, so its `w` is 0 and unused).
 const nodes = [
   { label: "Implement", kind: "agent", w: 120, wide: [30, 35], stacked: [110, 35] },
   { label: "npm test", kind: "cmd", w: 120, wide: [230, 35], stacked: [110, 125] },
-  { label: "pass?", kind: "cond", wide: [490, 60, 60], stacked: [170, 240, 35] },
+  { label: "pass?", kind: "cond", w: 0, wide: [490, 60, 60], stacked: [170, 240, 35] },
   { label: "Approve", kind: "human", w: 120, wide: [560, 140], stacked: [110, 315] },
   { label: "Done", kind: "end", w: 110, wide: [750, 140], stacked: [115, 405] },
 ];
 
-const FlowNode = (p: { label: string; kind: string; w?: number; at: number[] }) => {
+const FlowNode = (p: { label: string; kind: string; w: number; at: number[] }) => {
   const [x, y, r] = p.at, fill = { fill: `var(--flows-${p.kind})` };
   if (p.kind === "cond") {
     return h("g", { class: "node" }, [
@@ -29,8 +30,8 @@ const FlowNode = (p: { label: string; kind: string; w?: number; at: number[] }) 
     ]);
   }
   return h("g", { class: "node" }, [
-    h("rect", { x, y, width: p.w!, height: 50, rx: p.kind === "end" ? 25 : 12, style: fill }),
-    h("text", { x: x + p.w! / 2, y: y + 30, "text-anchor": "middle" }, p.label),
+    h("rect", { x, y, width: p.w, height: 50, rx: p.kind === "end" ? 25 : 12, style: fill }),
+    h("text", { x: x + p.w / 2, y: y + 30, "text-anchor": "middle" }, p.label),
   ]);
 };
 FlowNode.props = ["label", "kind", "w", "at"];
