@@ -24,6 +24,7 @@ import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
+import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
@@ -783,7 +784,12 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   const addNode = (kind: NodeKind, position: { x: number; y: number }) => {
     let n = 1;
     while (flow.nodes.some((x) => x.id === `${kind}-${n}`)) n++;
-    const node = newNode(kind, `${kind}-${n}`, position);
+    const taken = rf.getNodes().map((x) => ({ ...x.position, width: x.measured?.width ?? NEW_BLOCK.width, height: x.measured?.height ?? NEW_BLOCK.height }));
+    const box = wrapper.current?.getBoundingClientRect();
+    const corner = box && rf.screenToFlowPosition({ x: box.x, y: box.y });
+    const far = box && rf.screenToFlowPosition({ x: box.right, y: box.bottom });
+    const visible = corner && far ? { ...corner, width: far.x - corner.x, height: far.y - corner.y } : undefined;
+    const node = newNode(kind, `${kind}-${n}`, freeSpot(position, taken, NEW_BLOCK, visible));
     change({ ...flow, nodes: [...flow.nodes, node] });
     setSelected(node.id);
   };
@@ -890,7 +896,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
                 e.dataTransfer.setData("application/agentflows-kind", kind);
                 e.dataTransfer.effectAllowed = "move";
               }}
-              onDoubleClick={() => addNode(kind, rf.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }))}
+              onDoubleClick={() => wrapper.current && addNode(kind, rf.screenToFlowPosition(canvasCentre(wrapper.current.getBoundingClientRect(), NEW_BLOCK, rf.getZoom())))}
             >
               <strong>{KIND_LABEL[kind]}</strong>
               <span className="small">{kindHint(kind, t3Cli)}</span>
@@ -908,7 +914,9 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           onDrop={(e) => {
             e.preventDefault();
             const kind = e.dataTransfer.getData("application/agentflows-kind") as NodeKind;
-            if (kind) addNode(kind, rf.screenToFlowPosition({ x: e.clientX - 100, y: e.clientY - 30 }));
+            if (!kind) return;
+            const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            addNode(kind, { x: at.x - NEW_BLOCK.width / 2, y: at.y - NEW_BLOCK.height / 2 });
           }}
         >
           <ReactFlow
