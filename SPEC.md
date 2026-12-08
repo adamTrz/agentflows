@@ -122,7 +122,7 @@ These hold on every engine; they live in the inlined graph walker.
 
 ## 7. Editor and run canvas
 
-`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`.
+`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`, after the `agentflows doctor` environment preflight passes (`--skip-doctor` skips it).
 
 - **Home:** flow cards with their layer, a "new flow" field, the run list (runner, simulator and T3 runs) with live status, usage by flow and by run, and the project settings.
 - **Editor:**

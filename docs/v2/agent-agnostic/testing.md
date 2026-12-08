@@ -116,6 +116,7 @@ Where results go: `docs/v2/agent-agnostic/e2e-log.md`, committed with the step 1
 
 ## 4. Environment notes
 
+- Before any live check (contract tests, end to end cells, the browser checklist), run `node src/cli.ts doctor <fixture folder>` from the shell the check runs in, and fix every FAIL line first. It checks Node 26 (running and first on PATH), the agents' commands on PATH, `web/dist` against `web/src`, that neither the fixture nor the worktrees folder sits under an `AGENTS.md` or `CLAUDE.md` (Claude Code would load it), and that `AZURE_DEVOPS_EXT_PAT` is unset for a GitHub tracker. `npm run serve` runs it too.
 - Node 26 is needed (`engines`); this machine's default shell Node is 22.13.1. Contract and end to end scripts check for Node 26 and say how to put it first on PATH.
 - `claude-agent-acp` 0.113.0 is installed globally under Node 26 and answers `initialize` (protocol 1, `loadSession` and `resume`).
 - `copilot` 1.0.118, `claude` 2.1.319, `codex` 0.133.0 and `gh` (account adamTrz, `repo` scope) are on PATH.
