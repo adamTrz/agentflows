@@ -47,11 +47,14 @@ const USAGE = `agentflows <command>
                                   "save" is reserved here for sim save, so a flow with the id save can't be
                                   simulated by name
   sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
-                                  order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json
-                                  for a project flow, else --out (required for a built-in or personal flow).
-                                  Will not replace an existing file unless --force. Replaying it with sim
-                                  reaches the same ending when Human steps get the same answers and command
-                                  steps the same exit codes and output, since commands run for real
+                                  order as the flow's sim script, each failed attempt it retried or took the failed
+                                  exit after as a fail answer (an attempt that paused the run is saved as the answer
+                                  its resume finished with): the project's .agentflows/sims/<flow>.sim.json for
+                                  a project flow, else --out (required for a built-in or personal flow). Will not
+                                  replace an existing file unless --force.
+                                  Replaying it with sim reaches the same ending when Human steps get the same
+                                  answers and command steps the same exit codes and output, since commands run
+                                  for real
   answer <run> <step> <choice> [reason]   answer a simulated run's question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
                                   run a flow on real agents on the Flows runner and wait for it to end or
