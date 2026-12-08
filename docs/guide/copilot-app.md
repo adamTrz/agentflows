@@ -17,7 +17,7 @@ An app launched from the Dock doesn't see your shell's PATH, so tell the extensi
 { "cli": ["/path/to/node", "/path/to/agentflows"], "port": 4747, "root": "/path/to/data", "project": null }
 ```
 
-`cli` defaults to `agentflows`, `port` to 4747, `root` to serve's default data folder, and `project` to the session's repo. The env vars `AGENTFLOWS_CLI`, `AGENTFLOWS_PORT` and `AGENTFLOWS_HOME` win over the file. In a checkout of agentflows, `scripts/copilot-canvas-check.sh` writes the file and walks you through the checks in the app.
+`cli` defaults to `agentflows`, `port` to 4747, `root` to serve's default data folder, and `project` to the session's repo. The env vars `AGENTFLOWS_CLI`, `AGENTFLOWS_PORT` and `AGENTFLOWS_HOME` win over the file. The extension reads serve's API token from `server.token` in `root` on every use, so `root` must be the data folder the running serve uses; otherwise its actions fail with `token_refused`. Links the agent gets back in the chat leave the token out: open them from the canvas panel, or in a tab that already has the page open. In a checkout of agentflows, `scripts/copilot-canvas-check.sh` writes the file and walks you through the checks in the app.
 
 ## Use it
 

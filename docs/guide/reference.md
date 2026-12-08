@@ -39,7 +39,7 @@ agentflows install <flow> [--force] [--port 4747]
 
 Global flags:
 
-- `--root <folder>`: the data folder. `install` and `wait` talk to the running server and use its folder instead.
+- `--root <folder>`: the data folder. `install` and `wait` talk to the running server with the API token it wrote there (`server.token`), so give them the `--root` serve uses.
 - `--project <folder>`: the repo to use. Without it, commands use the repo you run them in, when it has a committed `.agentflows/`.
 - `--agents id,...`: use only these agents. `--agent id [--model m]`: run every step on one agent.
 
@@ -108,15 +108,17 @@ A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The 
 
 | Kind | Fields | Exits | Does |
 | --- | --- | --- | --- |
-| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?` | its `exits` | Runs one agent turn, which must finish with `{exit, message}` |
+| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?` | its `exits`, plus `failed` when wired | Runs one agent turn, which must finish with `{exit, message}` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | Asks a person; the run waits |
-| `command` | `command`, `cwd?`, `timeout?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
+| `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | Picks an exit by visit count or by a regex on the message |
 | `join` | none | `output` | Waits for every source, then passes their messages on together |
 | `subflow` | `flow` (another flow's id) | the child flow's end node ids | Runs another flow as a child run |
 | `end` | `description?` | none | Ends the run with `{ending, message}` |
 
 Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. An agent timeout defaults to 45 minutes and a command timeout to 30.
+
+`retries` (0 to 10) gives an agent or command step that many more attempts, `retryDelay` (such as `"30 seconds"`) apart. After an agent step's last attempt fails, it takes its `failed` exit if that is wired; otherwise the run pauses. Set both in the flow file; the inspector doesn't show them. They run on the Flows runner and the simulator, and a T3 compile refuses them.
 
 ### Templates
 
@@ -140,4 +142,4 @@ Flows doesn't need T3 Code. To run flows in T3 instead:
 2. Point `T3CODE_WORKFLOWS` at that T3's workflows folder.
 3. Set `AGENTFLOWS_T3_CLI` to the `t3` command, in the server's environment.
 
-Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. `install` and `compile --out` also refuse to replace a changed flow while T3 has open runs of it, because replacing it retires those runs. `--force` replaces it anyway. With T3 set up, the editor shows **Install in T3**, and the Start dialog offers **Run in T3**. To open the editor inside T3, ask an agent in a thread to run `preview_open` with `{ target: { kind: "environment-port", port: 4747 } }`.
+Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. `install` and `compile --out` also refuse to replace a changed flow while T3 has open runs of it, because replacing it retires those runs. `--force` replaces it anyway. With T3 set up, the editor shows **Install in T3**, and the Start dialog offers **Run in T3**. To open the editor inside T3, ask an agent in a thread to open the link `serve` printed in T3's Browser panel. It needs the `#token=…` at its end, which changes on every start.

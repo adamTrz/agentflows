@@ -16,12 +16,12 @@ T3 Code is optional. Without it, flows run on the built-in Flows runner or in th
 ## Open the editor
 
 ```sh
-agentflows serve                      # http://127.0.0.1:4747
+agentflows serve                      # prints http://127.0.0.1:4747/#token=…
 ```
 
 `serve` runs `agentflows doctor` first: Node 26, the agents' commands on PATH, and a few other checks. It stops when no agent can start here, and each failure names its fix. To try the editor and the simulator before you install an agent, run `agentflows serve --skip-doctor`.
 
-Open <http://127.0.0.1:4747>. The home page lists the flows, and the runs under them.
+Open the link `serve` prints. It ends in `#token=…`, the API token, which changes on every start, so a bookmark from an earlier start stops working. The home page lists the flows, and the runs under them.
 
 ![The home page: nine built-in flow cards, a new-flow field set to save to project my-app, and two simulated runs in the Runs table, one ended Clean and one waiting with "Needs you: Approve commit, push and PR?"](assets/01-home.png)
 
