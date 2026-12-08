@@ -1,0 +1,77 @@
+# Run a flow
+
+![A simulated two-axis-review run on the live canvas: the steps go from Working to Done, the exits taken turn green, and the run ends at Clean](assets/rec-05-run.gif)
+
+([MP4](assets/rec-05-run.mp4))
+
+## Start a run
+
+Open a flow and click **Run…**:
+
+![The Start dialog for Two-axis code review: the project /tmp/flows-demo/my-app, the inputs base and pr, and the choice between "Run on the Flows runner" and "Simulate (scripted agents, real commands)", with Simulate picked](assets/05-start-dialog.png)
+
+- **Inputs:** the flow's inputs, with their defaults filled in. Required ones are starred. The `project` input comes from the project picked at the top of the page.
+- **Run on the Flows runner:** real agents over ACP. By default each step runs on the agent its model names. "Every step on claude" puts the whole run on one agent. When a model has no agent here, the dialog asks what to run it on ([substitutions](readiness.md#a-model-you-dont-have-substitutions)). It also lists each agent step's runtime mode.
+- **Simulate:** agents answer from `<flow>.sim.json`, commands run for real, and Human steps wait for you. It spends no tokens.
+
+From a terminal it's the same thing:
+
+```sh
+agentflows sim two-axis-review --input project=$PWD                  # simulator
+agentflows start two-axis-review --input project=$PWD                # Flows runner
+agentflows start two-axis-review --input project=$PWD --agent claude --model sonnet
+```
+
+`start` blocks until the run ends or pauses, and Ctrl-C cancels it. A run started from the terminal shows on the canvas of any `agentflows serve` that uses the same data folder.
+
+## Watch it live
+
+The run canvas is read only and updates as the run goes. Each step gets a badge: Queued, Working, Needs you, Done (×N for a step visited more than once), or Problem. The exits taken turn bold, with green wires, and the rest are dimmed.
+
+![A finished two-axis-review run: Read the change, both reviews, both claim checks, Merge findings and Verify against the codebase all Done, ending at Clean, with the taken wires green](assets/05-run-done.png)
+
+Click a step to see each visit's output on the right, and the files and links it produced. A subflow step opens its child run. The run's own panel (nothing selected) shows its status, its ending and the final message.
+
+## Answer a Human step
+
+When a run reaches a Human step, its status turns to `needs you` and the step's badge to **Needs you**:
+
+![implement-chain waiting at "Approve commit, push and PR?": the step is marked Needs you, Draft PR text and Review rounds are Done, and the inspector shows the question with an "Open the question" button](assets/05-run-waiting.png)
+
+Click **Open the question**, pick a choice, and add a reason when the choice asks for one. From a terminal:
+
+```sh
+agentflows answer <run> <step> <choice> [reason]
+agentflows answer sim-implement-chain-mxemm0ck approve-ship approve
+```
+
+Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve or deny.
+
+## Read an agent's transcript
+
+On the Flows runner, select an agent step and click **Transcript (Flows)**. It shows the agent, its model and session, the prompt it got, what it said, and the tools it called. It also gives the command to resume that session in the agent's own CLI, such as `claude --resume <session>`:
+
+![A finished fix-and-test run with the Fix step selected: completed, tokens and cost, "ran on claude (claude-opus-5-5)", the step's message, and the open transcript with the resume command and the prompt](assets/05-transcript.png)
+
+## Cancel, resume, run again
+
+- **Cancel run** in the run's panel, or Ctrl-C on `agentflows start`, cancels the run. The agent's turn is cancelled, and a running command's process group is killed.
+- A failed step pauses the run for you. `agentflows run <run>` resumes a run: finished steps stay done, and the open step continues or starts again. `agentflows serve` also restarts runs whose runner died, such as after a reboot.
+- **Run again** starts a new run of the same flow with the same inputs. **Edit flow** opens the flow in the editor.
+- `agentflows wait <run>` blocks until the run ends, pauses or needs you, then prints its summary.
+
+## Your first real run
+
+Here is `fix-and-test` from [Create a new flow](new-flow.md) on real Claude, on a small repo whose `slugify` left a dash at each end:
+
+```sh
+agentflows start fix-and-test --input project=$PWD \
+  --input 'bug=slugify("Hello, World!") gives "hello-world-": it should not end with a dash' \
+  --agent claude --model sonnet
+```
+
+![The real run on the canvas: Fix done on claude (sonnet), cost $0.155, Command done, ended at Done. The Fix step's message says it trimmed the dashes with a .replace in slugify.js and added a test that fails without the fix](assets/real-claude-run.png)
+
+Claude fixed `slugify.js`, added a test that fails without the fix, and finished with the `done` exit. The tests passed, so the run ended at Done. It cost $0.16. The Fix box still shows the flow's model, Opus 5.5, but the step ran on Sonnet because `--model` overrode it. The inspector shows what actually ran.
+
+Next: [use Flows in your repo](your-repo.md).
