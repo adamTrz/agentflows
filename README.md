@@ -93,7 +93,8 @@ agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model
 agentflows sim <flow> [--input k=v ...]
 agentflows sim save <run> [--out file] [--force]
 agentflows answer <run> <step> <choice> [reason]
-agentflows serve [--port 4747]
+agentflows doctor [folder ...] [--agents id,...]
+agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
 ```
 
@@ -111,6 +112,8 @@ scripts/serve-isolated.sh                     # same, wired to the isolated T3 b
 npm run screenshots:readme                    # regenerate the README's run canvas screenshots in docs/img
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
+
+`serve` runs `agentflows doctor` first and stops on a failure: Node below 26 (running, or first on PATH), an agent's command missing from PATH (only agents named in `agents.json` or `--agents` fail; a missing default warns, and fails only when no default agent can start), a fixture or the worktrees folder under an `AGENTS.md` or `CLAUDE.md`, `AZURE_DEVOPS_EXT_PAT` set when the project's tracker is GitHub, or a stale, missing or unstamped `web/dist` while `AGENTFLOWS_NO_WEB_BUILD=1` keeps serve from rebuilding it (run `npm run build:web` first). Each failure names its fix. `--skip-doctor` starts it anyway (`npm run serve -- --skip-doctor`).
 
 In a checkout, `serve` rebuilds `web/dist` once it is listening when the build no longer matches the source, such as after a pull, and warns loudly if that rebuild fails. Pages show "Rebuilding" until it ends; `AGENTFLOWS_NO_WEB_BUILD=1` turns the rebuild off.
 

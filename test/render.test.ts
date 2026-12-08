@@ -26,3 +26,11 @@ test("render replaces in one pass: a value holding {{ is not expanded again", ()
   assert.equal(render("{{input.missing|sh}}", ctx, ""), "''", "a missing input is an empty word");
   assert.equal(render("{{message|sh}}", ctx, "it's"), `'it'\\''s'`);
 });
+
+test("{{x|raw}} renders the value as is, like a bare {{x}}", () => {
+  const ctx = { input: { verify: "npm test && echo ok" }, nodes: { plan: { message: "it's" } } };
+  assert.equal(render("{{input.verify|raw}}", ctx, ""), "npm test && echo ok");
+  assert.equal(render("{{ nodes.plan.message | raw }}", ctx, ""), "it's");
+  assert.equal(render("{{message|raw}}", ctx, "$(x)"), "$(x)");
+  assert.equal(render("{{input.verify|nope}}", ctx, ""), "{{input.verify|nope}}", "an unknown filter is left alone");
+});

@@ -75,7 +75,7 @@ A correction loop is a wire back to an earlier node. Readiness requires every lo
 
 - Every node outputs `{ exit, message }`. The message flows along the chosen exit's edges.
 - An agent's brief is its rendered `prompt`, then "Incoming message", then "How to finish", which lists the exits and asks for `{exit, message}` through the `submit_output` tool. A wrong shape gets up to two correction prompts. Agents that create files or links list them as `Produced: <path or URL>` lines, which the run canvas shows.
-- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given.
+- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given. `{{<any of these>|raw}}` renders it as is. In `command` and `cwd`, each of these must carry `|sh` or `|raw`; a bare one is a readiness error, so a flow says on purpose when it runs a value as shell code.
 - A human answer passes on its reason, a `---` line and the incoming message, or just the incoming message when there is no reason.
 - A join's output is one Markdown section per source node, in source order (`## From <name>`).
 - Messages are cut at 60,000 characters.
@@ -92,7 +92,7 @@ Names are a pure function of the graph and the journaled results, so a replay af
 
 **Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_retries`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
 
-**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
+**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `bare_placeholder` (bare `{{message}}`, `{{input.*}}` or `{{nodes.*}}` in `command` or `cwd`), `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
 
 **Compile (T3 only):** `t3_no_retries`, `t3_no_failed_exit`. Retries and the failed exit are caught inside a step by the walker, so a T3 compile refuses them; `check` still reports such a flow as ready (section 3.1).
 
@@ -126,7 +126,7 @@ These hold on every engine; they live in the inlined graph walker.
 
 ## 7. Editor and run canvas
 
-`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`.
+`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`, after the `agentflows doctor` environment preflight passes (`--skip-doctor` skips it).
 
 - **Home:** flow cards with their layer, a "new flow" field, the run list (runner, simulator and T3 runs) with live status, usage by flow and by run, and the project settings.
 - **Editor:**
