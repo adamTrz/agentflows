@@ -16,10 +16,10 @@ test("the installed package starts the submit_output server", { timeout: 180_000
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const npm = (args: string[], cwd: string) => execFileSync("npm", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   // `prepack` builds, so the tarball is the one `npm publish` and CI's `npm pack` make. Its build output goes to stdout
-  // too, so the tarball is found in the folder rather than in `--json`.
-  npm(["pack", "--pack-destination", dir], root);
-  const tarball = readdirSync(dir).find((f) => f.endsWith(".tgz"));
-  assert.ok(tarball, "npm pack wrote no tarball");
+  // too, so `--json` can't be parsed; npm pack prints the tarball's name as its last line, and the fresh folder must hold
+  // only that file.
+  const tarball = npm(["pack", "--pack-destination", dir], root).trim().split("\n").at(-1) ?? "";
+  assert.deepEqual(readdirSync(dir), [tarball], "npm pack wrote exactly the tarball it named");
   const app = join(dir, "app");
   mkdirSync(app);
   npm(["init", "-y"], app);
@@ -35,10 +35,12 @@ test("the installed package starts the submit_output server", { timeout: 180_000
   writeFileSync(join(dir, "schema.json"), JSON.stringify({ type: "object", properties: { exit: { type: "string", enum: ["done"] } }, required: ["exit"] }));
   const child = spawn(process.execPath, [serverPath, join(dir, "schema.json"), join(dir, "results.jsonl")], { cwd: app, stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => child.kill());
-  // As in acp.ts: a server that fails to start or exits fails every pending and later request at once, not at the timeout.
+  // A server that fails to start or exits fails every pending and later request at once, not at the timeout. acp.ts waits
+  // for stdout to end after `exit`, so the last lines are read, and skips `close` because an agent's tool can hold stderr
+  // open. Here stderr is inherited and the server starts no tools, so `close` gives the same order without the wait.
   const mcp = peer(child.stdout, child.stdin);
   child.on("error", (e) => mcp.fail(e));
-  child.on("exit", (code, sig) => mcp.fail(new Error(`the submit server exited (${sig ?? `code ${code}`})`)));
+  child.on("close", (code, sig) => mcp.fail(new Error(`the submit server exited (${sig ?? `code ${code}`})`)));
   child.stdin.on("error", () => {});
   await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
   const { tools } = await mcp.request("tools/list");
