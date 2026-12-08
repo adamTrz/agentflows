@@ -18,6 +18,8 @@ npm i -g agentflows-studio@latest    # or run `npx agentflows-studio@latest <com
 agentflows serve                     # editor and run canvas: open the link it prints (http://127.0.0.1:4747/#token=…)
 ```
 
+`serve` checks the machine first and stops when no agent can start here; `agentflows serve --skip-doctor` opens it anyway, for the simulator.
+
 Try a flow in the simulator first. It spends no tokens: agents answer from a script, commands run for real, and Human steps wait for you. Run it from a git repo with at least one commit and an uncommitted change:
 
 ```sh
@@ -52,7 +54,7 @@ agentflows start two-axis-review --input project=$PWD
 7. [The Copilot app canvas](docs/guide/copilot-app.md)
 8. [Reference](docs/guide/reference.md): CLI, data folder, `agents.json`, `substitutions.json`, block types, T3 Code
 
-Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), plus `live-smoke` (no agents). Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
+Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), `ci-gate` (wait for a PR's CI, then end pass, fail or timeout; a subflow to drop in), plus `live-smoke` (no agents). Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## Run it from a checkout
 
@@ -67,6 +69,8 @@ npm run screenshots:readme                    # regenerate the README's run canv
 npm run docs:capture                          # regenerate the user guide's screenshots in docs/guide/assets
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
+
+`serve` runs `agentflows doctor` first and stops on a failure: Node below 26 (running, or first on PATH), an agent's command missing from PATH (only agents named in `agents.json` or `--agents` fail; a missing default warns, and fails only when no default agent can start), a fixture or the worktrees folder under an `AGENTS.md` or `CLAUDE.md`, `AZURE_DEVOPS_EXT_PAT` set when the project's tracker is GitHub, or a stale, missing or unstamped `web/dist` while `AGENTFLOWS_NO_WEB_BUILD=1` keeps serve from rebuilding it (run `npm run build:web` first). Each failure names its fix. `--skip-doctor` starts it anyway (`npm run serve -- --skip-doctor`).
 
 In a checkout, `serve` rebuilds `web/dist` once it is listening when the build no longer matches the source, such as after a pull, and warns loudly if that rebuild fails. Pages show "Rebuilding" until it ends; `AGENTFLOWS_NO_WEB_BUILD=1` turns the rebuild off.
 

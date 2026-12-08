@@ -10,10 +10,13 @@ agentflows agents [--agents id,...]
 agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
 agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
 agentflows sim <flow> [--input k=v ...]
+agentflows sim save <run> [--out file] [--force]
 agentflows answer <run> <step> <choice> [reason]
 agentflows run <run> [--runs dir]
-agentflows serve [--port 4747]
+agentflows doctor [folder ...] [--agents id,...]
+agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
+agentflows checks <pr|branch> [--wait --timeout <dur> [--interval <dur>]]
 agentflows compile <flow> [--out file] [--force]
 agentflows install <flow> [--force] [--port 4747]
 ```
@@ -25,10 +28,13 @@ agentflows install <flow> [--force] [--port 4747]
 | `check` | Validation and readiness for one or all flows, with their layer. `--runner` also checks each step against its agent here |
 | `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it |
 | `sim` | Runs a flow in the simulator |
+| `sim save` | Writes a finished run's agent answers as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`) |
 | `answer` | Answers a waiting Human step |
 | `run` | Runs or resumes one run (the server starts it too) |
-| `serve` | The editor and run canvas on `http://127.0.0.1:<port>` |
-| `wait` | Blocks until a run ends, pauses or needs you, then prints its summary |
+| `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix |
+| `serve` | The editor and run canvas on `http://127.0.0.1:<port>`. It runs `doctor` first and stops on a failure, unless `--skip-doctor` |
+| `wait` | Blocks until a run ends, pauses, is stuck or needs you, then prints its summary |
+| `checks` | Reads a PR's or branch's CI checks on GitHub: passing, failing, pending or none. `--wait` polls until they settle or the timeout runs out. The `ci-gate` flow wraps it as a subflow |
 | `compile`, `install` | T3 only: see [T3 Code](#t3-code-optional) |
 
 Global flags:
@@ -122,6 +128,9 @@ In `prompt`, `title`, `command`, `cwd` and `project`:
 | `{{message}}` | The incoming message |
 | `{{nodes.<id>.message}}`, `{{nodes.<id>.exit}}` | That step's latest output and exit |
 | `{{<any of these>\|sh}}` | The value as one single-quoted shell word, for a command that must not run what it's given |
+| `{{<any of these>\|raw}}` | The value as is |
+
+In `command` and `cwd`, every template must carry `|sh` or `|raw`; a bare one is a readiness error, so a flow says on purpose when it runs a value as shell code.
 
 ## T3 Code (optional)
 
