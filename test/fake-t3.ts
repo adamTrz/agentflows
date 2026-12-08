@@ -4,7 +4,9 @@ import { existsSync } from "node:fs";
 
 const args = process.argv.slice(2);
 if (args[0] === "--down-if" && existsSync(args.splice(0, 2)[1])) process.exit(1);
-const [, command, runId] = args;
+const [, command] = args;
+// A positional run id follows `--`.
+const runId = args.includes("--") ? args[args.indexOf("--") + 1] : undefined;
 const run = {
   runId: "t3-ask-1",
   workflow: "flow-investigate-and-decide",
