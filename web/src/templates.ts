@@ -7,6 +7,13 @@ export type Suggestion = { path: string; detail: string };
 
 // An id `render` can reach: its path is [a-zA-Z0-9_.-] split on dots, so an id with a dot or another character is left as written.
 const ID = /^[a-zA-Z0-9_-]+$/;
+// The characters of a placeholder path, as in `render`.
+const PATH_CHARS = "[a-zA-Z0-9_.-]";
+const TYPED = new RegExp(`^\\s*${PATH_CHARS}*$`);
+const REST_OF_PLACEHOLDER = new RegExp(`^${PATH_CHARS}*\\s*(\\|\\s*(sh|raw)\\s*)?\\}\\}`);
+
+/** How a pick is written: bare, `|sh` (one quoted shell word) or `|raw` (as is, on purpose). */
+export type Filter = "sh" | "raw";
 
 /** The placeholders a step can use, in order: the incoming message, the flow's inputs, then the steps upstream of it, nearest first. */
 export function suggestionsFor(flow: Flow, nodeId: string): Suggestion[] {
@@ -16,7 +23,9 @@ export function suggestionsFor(flow: Flow, nodeId: string): Suggestion[] {
     const n = byId.get(id);
     if (!n || n.kind === "end" || !ID.test(id)) return [];
     const fields = n.kind === "human" ? (["message", "exit", "reason"] as const) : (["message", "exit"] as const);
-    return fields.map((f) => ({ path: `nodes.${id}.${f}`, detail: `${n.name}: ${FIELD_DETAIL[f]}` }));
+    // A step on a loop through itself has a value from its previous visit only.
+    const when = id === nodeId ? " (from its previous visit)" : "";
+    return fields.map((f) => ({ path: `nodes.${id}.${f}`, detail: `${n.name}: ${FIELD_DETAIL[f]}${when}` }));
   });
   return [{ path: "message", detail: "the message this step receives" }, ...inputs, ...steps];
 }
@@ -42,13 +51,16 @@ export function upstreamOf(flow: Flow, nodeId: string): string[] {
   return order;
 }
 
-/** The open `{{` the caret sits in, if any: where it starts and what has been typed after it. */
-export function openPlaceholder(text: string, caret: number): { from: number; query: string } | null {
+/** An open `{{` the caret sits in: where it starts and what has been typed after it. */
+export type OpenPlaceholder = { from: number; query: string };
+
+/** The open placeholder at the caret, if any. */
+export function openPlaceholder(text: string, caret: number): OpenPlaceholder | null {
   const before = text.slice(0, caret);
   const from = before.lastIndexOf("{{");
   if (from < 0) return null;
   const typed = before.slice(from + 2);
-  if (!/^\s*[a-zA-Z0-9_.-]*$/.test(typed)) return null;
+  if (!TYPED.test(typed)) return null;
   return { from, query: typed.trim() };
 }
 
@@ -61,15 +73,19 @@ export function matching(all: Suggestion[], query: string): Suggestion[] {
   return [...starts, ...contains];
 }
 
+/** A pick as it goes into the field. */
+export const placeholderText = (path: string, filter?: Filter) => `{{${path}${filter ? `|${filter}` : ""}}}`;
+
 /**
- * The text with the open placeholder at `from` replaced by the full pick, and the caret after it. A command field
- * inserts `{{x|sh}}`, so the value reaches the shell as one quoted word, as validation asks (bare_placeholder).
+ * The text with the open placeholder from `from` to the caret replaced by the full pick, and the caret after it.
+ * A command inserts `{{x|sh}}`, so the value reaches the shell as one quoted word, and a working folder `{{x|raw}}`,
+ * since it is a path, not shell code; both are what validation asks for there (bare_placeholder).
  * A `}}` already right after the caret is taken over, so the field doesn't end up with `}}}}`.
  */
-export function insert(text: string, from: number, caret: number, path: string, shell = false): { text: string; caret: number } {
-  const placeholder = `{{${path}${shell ? "|sh" : ""}}}`;
-  const rest = text.slice(caret);
-  const closed = rest.match(/^[a-zA-Z0-9_.-]*\s*(\|\s*(sh|raw)\s*)?\}\}/);
+export function insert(text: string, at: { from: number; caret: number }, path: string, filter?: Filter): { text: string; caret: number } {
+  const placeholder = placeholderText(path, filter);
+  const rest = text.slice(at.caret);
+  const closed = rest.match(REST_OF_PLACEHOLDER);
   const after = closed ? rest.slice(closed[0].length) : rest;
-  return { text: text.slice(0, from) + placeholder + after, caret: from + placeholder.length };
+  return { text: text.slice(0, at.from) + placeholder + after, caret: at.from + placeholder.length };
 }

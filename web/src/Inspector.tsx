@@ -165,7 +165,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "agent" && (
         <>
           <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in; type {{ for a list">
-            <TemplateField multiline rows={9} flow={flow} nodeId={n.id} value={n.prompt} onChange={(prompt) => update({ prompt })} />
+            <TemplateField multiline rows={9} aria-label="Prompt" flow={flow} nodeId={n.id} value={n.prompt} onChange={(prompt) => update({ prompt })} />
           </Field>
           <Field label="Model" hint={[detectionHint, picker.hint].filter(Boolean).join(" ") || undefined}>
             <select
@@ -217,7 +217,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "human" && (
         <>
           <Field label="Question">
-            <TemplateField flow={flow} nodeId={n.id} value={n.title} onChange={(title) => update({ title })} />
+            <TemplateField aria-label="Question" flow={flow} nodeId={n.id} value={n.title} onChange={(title) => update({ title })} />
           </Field>
           <Field label="Choices">
             <ExitsEditor noun="choice" withReason exits={n.choices} onChange={(choices) => update({ choices })} />
@@ -230,10 +230,10 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "command" && (
         <>
           <Field label="Command" hint="Runs in the project folder; exit code 0 = pass">
-            <TemplateField shell className="mono" flow={flow} nodeId={n.id} value={n.command} onChange={(command) => update({ command })} />
+            <TemplateField filter="sh" aria-label="Command" className="mono" flow={flow} nodeId={n.id} value={n.command} onChange={(command) => update({ command })} />
           </Field>
           <Field label="Working folder">
-            <TemplateField shell className="mono" flow={flow} nodeId={n.id} value={n.cwd ?? ""} placeholder="flow project" onChange={(cwd) => update({ cwd: cwd || undefined })} />
+            <TemplateField filter="raw" aria-label="Working folder" className="mono" flow={flow} nodeId={n.id} value={n.cwd ?? ""} placeholder="flow project" onChange={(cwd) => update({ cwd: cwd || undefined })} />
           </Field>
           <Field label="Timeout" hint={timeoutHint(t3Cli)}>
             <input value={n.timeout ?? ""} placeholder="30 minutes" onChange={(e) => update({ timeout: e.target.value || undefined })} />

@@ -51,6 +51,7 @@ test("suggestionsFor skips ids the runtime cannot substitute and gives a human s
   assert.ok(!all.some((s) => s.path === "nodes.plan.reason"), "only a human step answers with a reason");
   assert.equal(all.find((s) => s.path === "input.topic")?.detail, "What to work on");
   assert.equal(all.find((s) => s.path === "nodes.review.exit")?.detail, "Review: the exit it took");
+  assert.equal(all.find((s) => s.path === "nodes.build.message")?.detail, "Step build: its message (from its previous visit)", "a step on a loop through itself");
 });
 
 test("openPlaceholder finds an unclosed {{ before the caret", () => {
@@ -73,11 +74,12 @@ test("matching puts prefix matches first, then other matches on the path or deta
 });
 
 test("insert puts the full placeholder in and moves the caret after it", () => {
-  assert.deepEqual(insert("Fix {{nod and go", 4, 9, "nodes.plan.message"), { text: "Fix {{nodes.plan.message}} and go", caret: 26 });
-  assert.deepEqual(insert("echo {{", 5, 7, "input.topic", true), { text: "echo {{input.topic|sh}}", caret: 23 });
+  assert.deepEqual(insert("Fix {{nod and go", { from: 4, caret: 9 }, "nodes.plan.message"), { text: "Fix {{nodes.plan.message}} and go", caret: 26 });
+  assert.deepEqual(insert("echo {{", { from: 5, caret: 7 }, "input.topic", "sh"), { text: "echo {{input.topic|sh}}", caret: 23 });
+  assert.deepEqual(insert("{{", { from: 0, caret: 2 }, "input.repo", "raw"), { text: "{{input.repo|raw}}", caret: 18 });
 });
 
 test("insert takes over a }} already after the caret", () => {
-  assert.deepEqual(insert("Fix {{}} now", 4, 6, "message"), { text: "Fix {{message}} now", caret: 15 });
-  assert.deepEqual(insert("Fix {{inp}} now", 4, 9, "input.topic"), { text: "Fix {{input.topic}} now", caret: 19 });
+  assert.deepEqual(insert("Fix {{}} now", { from: 4, caret: 6 }, "message"), { text: "Fix {{message}} now", caret: 15 });
+  assert.deepEqual(insert("Fix {{inp}} now", { from: 4, caret: 9 }, "input.topic"), { text: "Fix {{input.topic}} now", caret: 19 });
 });
