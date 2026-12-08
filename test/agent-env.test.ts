@@ -124,3 +124,14 @@ test("hinting an error returns a hinted copy of the same class, leaves the origi
     delete process.env.ANTHROPIC_API_KEY;
   }
 });
+
+test("an agent id with $ patterns stays literal in the hinted message and stack", () => {
+  process.env.ANTHROPIC_API_KEY = "k";
+  try {
+    const hinted = withWithheldEnvHint(new Error("Authentication required"), "a$&b$1", undefined, false);
+    assert.match(hinted.message, /a\$&b\$1 did not get ANTHROPIC_API_KEY/);
+    assert.ok(String(hinted.stack).includes(hinted.message), "the stack carries the message as is");
+  } finally {
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});

@@ -98,6 +98,6 @@ export function withWithheldEnvHint<E>(e: E, agentId: string, agentsJsonEnv: Rec
   const copy = Object.create(Object.getPrototypeOf(e), Object.getOwnPropertyDescriptors(e)) as Error;
   copy.message = e.message + hint;
   const stack = e.stack;
-  if (typeof stack === "string") Object.defineProperty(copy, "stack", { value: stack.replace(e.message, copy.message), writable: true, configurable: true });
+  if (typeof stack === "string") Object.defineProperty(copy, "stack", { value: stack.replace(e.message, () => copy.message), writable: true, configurable: true });
   return copy as E;
 }
