@@ -108,6 +108,7 @@ node src/cli.ts check --root .sandbox/home    # readiness of every flow
 npm run serve                                 # http://127.0.0.1:4747, data in .sandbox/home
 scripts/serve-isolated.sh                     # same, wired to the isolated T3 build in research/t3home
 npm run screenshots:readme                    # regenerate the README's run canvas screenshots in docs/img
+npm run docs:capture                          # regenerate the user guide's screenshots in docs/guide/assets
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
