@@ -4,7 +4,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 
 /** Whether `file` is an executable file. */
-export const runnable = (file: string) => {
+const runnable = (file: string) => {
   try {
     accessSync(file, constants.X_OK);
     return statSync(file).isFile();
