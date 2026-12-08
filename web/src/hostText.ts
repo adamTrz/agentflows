@@ -38,6 +38,12 @@ export const kindHint = (kind: NodeKind, t3Cli: boolean): string => (kind === "a
 /** The agent inspector's word for a step's conversation: T3 calls it a thread, the runner's agents a session. */
 export const threadWord = (t3Cli: boolean) => (t3Cli ? "thread" : "session");
 
+/** A run's word for a step's conversation, from the run's source: only T3 runs have threads (#104). */
+export const runThreadWord = (source: RunSource) => (source === "t3" ? "thread" : "session");
+
+/** The canvas block's word: in the run view it follows the run's source, as the inspector does; the editor, with no run, follows the host (#104). */
+export const blockThreadWord = (t3Cli: boolean, source?: RunSource) => (source ? runThreadWord(source) : threadWord(t3Cli));
+
 /** The inspector's hints for a step's id and a command's timeout. */
 export const idHint = (t3Cli: boolean) => (t3Cli ? "Step name in T3; renaming rewires edges" : "Step name; renaming rewires edges");
 export const timeoutHint = (t3Cli: boolean) => (t3Cli ? 'e.g. "10 minutes"; runner only (T3 stops at 30 minutes); ends in "fail"' : 'e.g. "10 minutes"; ends in "fail"');

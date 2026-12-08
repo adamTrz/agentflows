@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { agentStepModes, isLaunchStep, nodeIdOfStep, type Flow } from "../src/model/flow.ts";
 import { isActiveRun, isOpenRun, type RunStep, type RunView } from "../src/model/run.ts";
-import { nodeRuns } from "../web/src/graph.ts";
+import { nodeRuns, toReactFlow, type FlowNodeData } from "../web/src/graph.ts";
 
 test("a step name maps back to the node it ran", () => {
   assert.equal(nodeIdOfStep("digest"), "digest");
@@ -28,6 +28,14 @@ test("an invoke's launch entry is not a visit of its subflow node", () => {
   const step = (name: string): RunStep => ({ name, kind: "step", status: "completed", attempts: 1, detail: null, threadId: null, result: null, startedAt: "", endedAt: "" });
   const detail = { steps: [step("implement/start"), step("implement")] } as RunView;
   assert.deepEqual(nodeRuns(flow, detail).get("implement")?.steps.map((s) => s.name), ["implement"]);
+});
+
+test("a block's thread word follows the run's source in the run view and the host in the editor (#104)", () => {
+  const flow = { nodes: [{ id: "fix", kind: "agent", name: "Fix", prompt: "p", exits: [], continueThreadOf: "fix" }], edges: [], start: [], inputs: [] } as unknown as Flow;
+  const word = (t3Cli: boolean, source?: RunView["source"]) =>
+    (toReactFlow(flow, new Map(), { t3Cli, detail: source && ({ source, steps: [] } as unknown as RunView) }).nodes[1].data as FlowNodeData).threadWord;
+  assert.deepEqual([word(true), word(false)], ["thread", "session"], "editor: the host");
+  assert.deepEqual([word(true, "runner"), word(true, "sim"), word(true, "t3"), word(false, "runner")], ["session", "session", "thread", "session"], "run view: the run's source");
 });
 
 test("a permission question shows on its agent step's node, as waiting while open, and is not a visit", () => {
