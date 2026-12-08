@@ -1,6 +1,7 @@
 // `agentflows checks <pr|branch>`: one normalized CI state for a PR or a branch, read from the host and never written to it.
 // The normalizing functions are pure, so a CI wait step (#162) and a babysit-ci flow (#163) can reuse them on their own reads.
 import { execFile } from "node:child_process";
+import { isGitHubHost } from "./model/host.ts";
 
 /** The one answer: every check passed (skipped and neutral count), one failed, one still runs, or there are none. */
 export type ChecksState = "passing" | "failing" | "pending" | "none";
@@ -8,10 +9,12 @@ export type ChecksState = "passing" | "failing" | "pending" | "none";
 export type Check = { name: string; outcome: "pass" | "fail" | "pending"; state: string; link: string };
 export type ChecksResult = { state: ChecksState; checks: Check[] };
 
-/** Exit codes, so a command step's `pass` and `fail` exits work without parsing the output. */
-export const CHECKS_EXIT: Record<ChecksState, number> = { passing: 0, failing: 1, pending: 2, none: 3 };
-/** Also the exit code when the host could not be read. */
-export const CHECKS_ERROR_EXIT = 3;
+/**
+ * Exit codes, so a command step's `pass` and `fail` exits work without parsing the output. `error` (the host could not be read)
+ * shares 3 with `none` on purpose (#155): a step routes "no CI" and "could not read CI" alike, and tells them apart by stdout,
+ * which has a `checks: none` line only for none; on error stdout is empty and the reason is on stderr.
+ */
+export const CHECKS_EXIT = { passing: 0, failing: 1, pending: 2, none: 3, error: 3 } as const satisfies Record<ChecksState | "error", number>;
 
 /** One row of `gh pr checks <pr> --json name,state,bucket,link`. */
 export type PrCheckRow = { name: string; state: string; bucket: string; link?: string };
@@ -61,11 +64,11 @@ export function renderChecks({ state, checks }: ChecksResult): string {
 /** A GitHub repo: the host (github.com or a GitHub Enterprise host) and owner/name. */
 export type Repo = { host: string; owner: string; name: string };
 
-// The one place that maps a project's origin to a host adapter. Only GitHub is read today; another host adds its adapter here.
-/** The GitHub repo behind an https origin link (as `originOf` gives it), or null for a known non-GitHub host. Any other host counts as GitHub Enterprise, which gh reads once `gh auth login --hostname <host>` has run. */
+// Only GitHub is read today; another host adds its adapter here. Which hosts count as GitHub is the shared table in src/model/host.ts.
+/** The GitHub repo behind an https origin link (as `originOf` gives it), or null when the host is not GitHub. */
 export function repoOf(origin: string): Repo | null {
   const m = /^https:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(origin);
-  if (!m || /(^|\.)(dev\.azure\.com|visualstudio\.com|gitlab\.com|bitbucket\.org)$/i.test(m[1])) return null;
+  if (!m || !isGitHubHost(m[1])) return null;
   return { host: m[1].toLowerCase(), owner: m[2], name: m[3] };
 }
 
@@ -89,8 +92,11 @@ export const runGh: Gh = (args) =>
     });
   });
 
-const failed = (what: string, r: { stderr: string; stdout: string }): never => {
-  throw new Error(`${what} failed: ${(r.stderr || r.stdout).trim() || "no output"}`);
+const failed = (what: string, r: { stderr: string; stdout: string }, host?: string): never => {
+  const text = (r.stderr || r.stdout).trim() || "no output";
+  // A GitHub Enterprise host needs its own gh login; say so when gh's error reads like a missing or wrong login.
+  const login = host && host !== "github.com" && /auth|log ?in|token|401|403/i.test(text) ? ` (is gh logged in to ${host}? gh auth login --hostname ${host})` : "";
+  throw new Error(`${what} failed: ${text}${login}`);
 };
 const jsonLines = (out: string) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 const NO_REPO = "No GitHub repo: the project's origin is not a GitHub repo link. Pass --project <repo>";
@@ -107,7 +113,7 @@ export async function readChecks(target: Target, repo: Repo | null, gh: Gh = run
     const r = await gh(["pr", "checks", target.pr, ...where, "--json", "name,state,bucket,link"]);
     if (r.code !== 0) {
       if (/no checks reported/i.test(r.stderr)) return summarize([]);
-      failed(`gh pr checks ${target.pr}`, r);
+      failed(`gh pr checks ${target.pr}`, r, link ? /^https:\/\/([^/]+)/.exec(target.pr)![1].toLowerCase() : repo!.host);
     }
     return summarize(fromPrChecks(JSON.parse(r.stdout || "[]")));
   }
@@ -115,9 +121,9 @@ export async function readChecks(target: Target, repo: Repo | null, gh: Gh = run
   const base = ["api", "--hostname", repo.host, "-H", "Accept: application/vnd.github+json"];
   const path = `repos/${repo.owner}/${repo.name}/commits/${encodeURIComponent(target.ref)}`;
   const runs = await gh([...base, "--paginate", "--jq", ".check_runs[] | {name, status, conclusion, html_url}", `${path}/check-runs?per_page=100`]);
-  if (runs.code !== 0) failed(`reading the check runs of ${target.ref}`, runs);
+  if (runs.code !== 0) failed(`reading the check runs of ${target.ref}`, runs, repo.host);
   // shortcut: the combined status lists at most 100 contexts per page; paginate it if a repo ever posts more.
   const status = await gh([...base, "--jq", "{state, statuses: [.statuses[] | {context, state, target_url}]}", `${path}/status?per_page=100`]);
-  if (status.code !== 0) failed(`reading the commit status of ${target.ref}`, status);
+  if (status.code !== 0) failed(`reading the commit status of ${target.ref}`, status, repo.host);
   return summarize(fromCommit(jsonLines(runs.stdout), JSON.parse(status.stdout)));
 }

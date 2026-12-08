@@ -1,6 +1,9 @@
+import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFile, execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { CHECKS_EXIT, fromCommit, fromPrChecks, type Gh, readChecks, renderChecks, repoOf, summarize, targetOf } from "../src/checks.ts";
 
@@ -24,6 +27,7 @@ test("a PR's checks: passing, failing, pending and skipped-only each give one st
   }
   assert.equal(summarize([]).state, "none");
   assert.equal(CHECKS_EXIT.none, 3);
+  assert.equal(CHECKS_EXIT.error, CHECKS_EXIT.none, "error shares none's code; stdout tells them apart");
 });
 
 test("the printed answer is the state line, then each failing, then each pending check with its state and link", () => {
@@ -71,6 +75,8 @@ test("the repo comes from the origin link on github.com or a GitHub Enterprise h
   assert.deepEqual(repoOf("https://GHE.Example.com/team/app"), { host: "ghe.example.com", owner: "team", name: "app" });
   assert.equal(repoOf("https://dev.azure.com/org/project/_git/repo"), null);
   assert.equal(repoOf("https://gitlab.com/group/repo"), null);
+  assert.deepEqual(repoOf("https://acme.ghe.com/o/r"), { host: "acme.ghe.com", owner: "o", name: "r" });
+  assert.equal(repoOf("https://org.visualstudio.com/proj/_git/repo"), null);
   assert.equal(repoOf(""), null);
 });
 
@@ -119,4 +125,39 @@ test("a branch reads its head commit's check runs and status on the origin's hos
   const failing = fakeGh({ "/check-runs": { code: 1, stderr: "gh: No commit found for SHA: nope (HTTP 422)\n" } });
   await assert.rejects(readChecks(targetOf("nope"), ghe, failing.gh), /reading the check runs of nope failed: gh: No commit found/);
   await assert.rejects(readChecks(targetOf("main"), null, gh), /No GitHub repo/);
+});
+
+// #155 on a GHE host, end to end through the CLI: a project whose origin is a GHE clone, and the `gh` stub #154 prescribes when no
+// GHE instance is at hand (test/fake-gh-checks.ts), which answers only for that host and records the host and repo of every call.
+test("on a GitHub Enterprise origin, checks reads that host and repo through gh, and a gh not logged in there says how to fix it", async () => {
+  const project = mkdtempSync(join(tmpdir(), "flows-ghe-"));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: project, stdio: "ignore" });
+  execFileSync("git", ["remote", "add", "origin", "git@ghe.example.com:team/app.git"], { cwd: project, stdio: "ignore" });
+  const bin = mkdtempSync(join(tmpdir(), "flows-gh-bin-"));
+  const repoRoot = new URL("..", import.meta.url).pathname;
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${join(repoRoot, "test", "fake-gh-checks.ts")}" "$@"\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const calls = join(bin, "calls.jsonl");
+  const checks = (args: string[], host = "ghe.example.com") =>
+    new Promise<{ code: number; stdout: string; stderr: string }>((done) =>
+      execFile(process.execPath, [join(repoRoot, "src", "cli.ts"), "checks", ...args, "--project", project], { env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_GH_CALLS: calls, FAKE_GH_HOST: host } }, (err, stdout, stderr) =>
+        done({ code: err ? Number(err.code ?? 1) : 0, stdout, stderr }),
+      ),
+    );
+
+  const pr = await checks(["111"]);
+  assert.equal(pr.code, CHECKS_EXIT.failing, pr.stderr);
+  assert.match(pr.stdout, /^checks: failing\nreview\tfailure\t/);
+  const branch = await checks(["t3/some-branch"]);
+  assert.equal(branch.code, CHECKS_EXIT.pending, branch.stderr);
+  assert.match(branch.stdout, /^checks: pending\n/);
+  const link = await checks(["https://ghe.example.com/team/app/pull/111"]);
+  assert.equal(link.code, CHECKS_EXIT.failing, link.stderr);
+  const recorded = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(recorded.map((c) => [c.host, c.repo]), Array(4).fill(["ghe.example.com", "team/app"]), "every call names the GHE host and the origin's repo");
+
+  const loggedOut = await checks(["111"], "github.com");
+  assert.equal(loggedOut.code, CHECKS_EXIT.error);
+  assert.equal(loggedOut.stdout, "", "no checks: line on error");
+  assert.match(loggedOut.stderr, /gh pr checks 111 failed: HTTP 401: Bad credentials.*\(is gh logged in to ghe\.example\.com\? gh auth login --hostname ghe\.example\.com\)/s);
 });

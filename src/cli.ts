@@ -20,7 +20,7 @@ import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
 import { checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
-import { CHECKS_ERROR_EXIT, CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
+import { CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
 
 const USAGE = `agentflows <command>
 
@@ -312,7 +312,7 @@ try {
         process.exitCode = CHECKS_EXIT[result.state];
       } catch (e) {
         console.error((e as Error).message);
-        process.exitCode = CHECKS_ERROR_EXIT;
+        process.exitCode = CHECKS_EXIT.error;
       }
       break;
     }
