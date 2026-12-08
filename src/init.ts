@@ -1,4 +1,5 @@
 // `agentflows init`: sets a repo up as a project. Writes `.agentflows/project.json` and adds the repo to the known projects.
+import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -12,23 +13,41 @@ const CLI = { github: "gh", azure: "az" } as const;
 export const onPath = (cmd: string, path = process.env.PATH ?? "") =>
   path.split(delimiter).some((dir) => dir && existsSync(join(dir, cmd)) && statSync(join(dir, cmd)).isFile());
 
-// shortcut: only github.com and Azure DevOps hosts imply a tracker; a GitHub Enterprise host is asked until #154 gates it on `gh auth status --hostname`.
-/** The ticket tracker a repo link implies, or null. The host's kind comes from the shared host table (src/model/host.ts). */
+/**
+ * The ticket tracker a repo link implies, or null. The host's kind comes from the shared host table (src/model/host.ts): github.com
+ * and every host it counts as GitHub Enterprise imply GitHub Issues. For an Enterprise host that is a guess until `detect` confirms it.
+ */
 export function trackerOf(code: string): (Tracker & { kind: keyof typeof CLI }) | null {
   const host = /^https:\/\/([^/]+)\//i.exec(code)?.[1] ?? "";
   const kind = hostKind(host);
-  if (kind === "github" && /^https:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(code)) return { kind: "github", url: code };
+  if (kind.startsWith("github") && /^https:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(code)) return { kind: "github", url: code };
   const azure = kind === "azure" ? /^(https:\/\/(?:dev\.azure\.com\/[^/]+|[^/]+\.visualstudio\.com)\/[^/]+)\/_git\//i.exec(code) : null;
   return azure ? { kind: "azure", url: azure[1] } : null;
 }
 
-export type Detected = { code: string; tracker: ReturnType<typeof trackerOf>; certain: boolean };
+export type Detected = { code: string; tracker: ReturnType<typeof trackerOf>; certain: boolean; host?: string };
 
-/** What a repo tells: its origin as an https link, the tracker that host implies, and whether that is certain (the host's CLI is installed). */
-export function detect(root: string, has: (cmd: string) => boolean = (cmd) => onPath(cmd)): Detected {
+/** True when `gh auth status --hostname <host>` succeeds: gh is installed and logged in to that host. */
+export const ghLoggedIn = (host: string) => {
+  try {
+    execFileSync("gh", ["auth", "status", "--hostname", host], { stdio: "ignore", timeout: 15_000 });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * What a repo tells: its origin as an https link, the tracker that host implies, and whether that is certain. For github.com and
+ * Azure DevOps, certain means the host's CLI is installed. Any other host only might be GitHub Enterprise (a self-hosted GitLab looks
+ * the same), so it is certain only when gh is logged in to it; `host` names it then, so a question can say why.
+ */
+export function detect(root: string, has: (cmd: string) => boolean = (cmd) => onPath(cmd), loggedIn: (host: string) => boolean = ghLoggedIn): Detected {
   const origin = originOf(root);
   const code = origin?.startsWith("https://") ? origin : "";
   const tracker = trackerOf(code);
+  const host = /^https:\/\/([^/]+)/i.exec(code)?.[1].toLowerCase() ?? "";
+  if (tracker?.kind === "github" && hostKind(host) === "github-enterprise") return { code, tracker, certain: loggedIn(host), host };
   return { code, tracker, certain: !!tracker && has(CLI[tracker.kind]) };
 }
 
@@ -61,11 +80,11 @@ const httpsLink = (url: string, what: string) => (!url || /^https:\/\/[^\s/]+/.t
 const show = (p: Partial<ProjectDefaults>) => `  tickets: ${p.tickets ? `${p.tickets.kind}${p.tickets.url ? ` ${p.tickets.url}` : ""}` : "(none)"}\n  code:    ${p.code?.url || "(none)"}`;
 
 /** Writes the project file for the repo at or above `cwd` and registers the repo in the data folder `dataDir`, which is created only once every answer is valid. Flags win; with `yes`, nothing is asked. */
-export async function init({ cwd, dataDir, flags, ask, log, has }: { cwd: string; dataDir: string; flags: InitFlags; ask: Ask; log: (line: string) => void; has?: (cmd: string) => boolean }) {
+export async function init({ cwd, dataDir, flags, ask, log, has, loggedIn }: { cwd: string; dataDir: string; flags: InitFlags; ask: Ask; log: (line: string) => void; has?: (cmd: string) => boolean; loggedIn?: (host: string) => boolean }) {
   const root = gitRoot(cwd) ?? fail(`${cwd} is not in a git repo. Run agentflows init inside the repo to set up.`);
   if (isDataFolder(root, { dir: dataDir })) fail(`${root} holds the agentflows data folder (${dataDir}), so it cannot be a project.`);
   const current = readProject(root);
-  const found = detect(root, has);
+  const found = detect(root, has, loggedIn);
   const prompt: Ask = (question, fallback) => (flags.yes ? Promise.resolve(fallback) : ask(question, fallback));
 
   const given = flags.tickets === undefined ? null : { kind: kindOf(flags.tickets.split("=")[0]), url: flags.tickets.includes("=") ? flags.tickets.slice(flags.tickets.indexOf("=") + 1).trim() : undefined };
@@ -73,7 +92,11 @@ export async function init({ cwd, dataDir, flags, ask, log, has }: { cwd: string
   const suggested = current?.tickets?.kind ?? found.tracker?.kind ?? "none";
   if (current) log(`${projectFile(root)} has:\n${show(current)}\n${flags.yes ? "Keeping these values, except what flags change." : "A blank answer keeps each value."}`);
   else if (asked) {
-    const why = found.tracker ? `The remote is on ${found.tracker.kind}, but ${CLI[found.tracker.kind]} is not installed` : `Cannot tell the ticket tracker from ${found.code || "this repo (no https origin remote)"}`;
+    const why = found.host
+      ? `The remote may be GitHub Enterprise on ${found.host}, but gh is not logged in to it (gh auth login --hostname ${found.host})`
+      : found.tracker
+        ? `The remote is on ${found.tracker.kind}, but ${CLI[found.tracker.kind]} is not installed`
+        : `Cannot tell the ticket tracker from ${found.code || "this repo (no https origin remote)"}`;
     log(`${why}${flags.yes ? `; using ${suggested}.` : "."}`);
   }
   const kind = given?.kind ?? (asked ? kindOf(await prompt(`Ticket tracker (${KINDS.join(", ")})`, suggested)) : found.tracker!.kind);

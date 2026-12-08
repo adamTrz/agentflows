@@ -1,5 +1,5 @@
 import { Marked } from "marked";
-import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
+import { decodeSafe, fileUrl, linkLabel, outputsIn, PATH, splitVerdict } from "./outputs.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
 import { isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
@@ -441,12 +441,6 @@ function Result({ title, text, raw }: { title: string; text: string; raw?: boole
     </>
   );
 }
-
-const linkLabel = (url: string) => {
-  const pr = /\/pull\/(\d+)/.exec(url)?.[1];
-  const item = /_workitems\/edit\/(\d+)/.exec(url)?.[1];
-  return pr ? `Pull request #${pr}` : item ? `Work item ${item}` : url.replace(/^https?:\/\//, "");
-};
 
 function Produced({ items }: { items: { target: string; step: string; how: string }[] }) {
   const files = items.filter((i) => i.target.startsWith("/"));

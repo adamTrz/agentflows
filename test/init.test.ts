@@ -55,6 +55,46 @@ test("detect: a GitLab remote, or none, gives no tracker; a token in the remote 
   assert.deepEqual(detect(fixture(), () => true), { code: "", tracker: null, certain: false });
 });
 
+test("detect: a GitHub Enterprise remote implies GitHub Issues on that host, certain only when gh is logged in to it (#154)", () => {
+  for (const [remote, code, host] of [
+    ["https://ghe.example.com/o/r", "https://ghe.example.com/o/r", "ghe.example.com"],
+    ["git@ghe.example.com:o/r.git", "https://ghe.example.com/o/r", "ghe.example.com"],
+    ["ssh://git@ghe.example.com:2222/o/r.git", "https://ghe.example.com/o/r", "ghe.example.com"],
+    ["https://acme.ghe.com/o/r", "https://acme.ghe.com/o/r", "acme.ghe.com"],
+    ["git@acme.ghe.com:o/r.git", "https://acme.ghe.com/o/r", "acme.ghe.com"],
+  ]) {
+    const asked: string[] = [];
+    const yes = detect(fixture(remote), () => false, (h) => (asked.push(h), true));
+    assert.deepEqual(yes, { code, tracker: { kind: "github", url: code }, certain: true, host }, remote);
+    assert.deepEqual(asked, [host], `${remote}: gh auth status is asked about the remote's host`);
+    assert.equal(detect(fixture(remote), () => true, () => false).certain, false, `${remote}: gh on PATH is not enough`);
+  }
+});
+
+/** A folder holding a fake `gh` whose `auth status` fails, as when gh is not logged in to the host. */
+function loggedOutGh() {
+  const bin = temp("bin");
+  writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ "$1 $2" = "auth status" ] && exit 1\nexit 0\n');
+  chmodSync(join(bin, "gh"), 0o755);
+  return bin;
+}
+
+test("init --yes on a GitHub Enterprise clone writes its GitHub tracker when gh is logged in, and says why it asks when not (#154)", async () => {
+  const root = fixture("git@ghe.example.com:o/r.git");
+  const data = join(temp("home"), "data");
+  const yes = await cli(["--yes"], root, data, { env: { PATH: `${fakeGh()}${delimiter}${process.env.PATH}` } });
+  assert.equal(yes.code, 0, yes.out);
+  assert.deepEqual(project(root), { tickets: { kind: "github", url: "https://ghe.example.com/o/r" }, code: { url: "https://ghe.example.com/o/r" } });
+
+  const other = fixture("https://acme.ghe.com/o/r");
+  const no = await cli([], other, data, { stdin: "\n\n\n", env: { PATH: `${loggedOutGh()}${delimiter}${process.env.PATH}` } });
+  assert.equal(no.code, 0, no.out);
+  assert.match(no.out, /may be GitHub Enterprise on acme\.ghe\.com, but gh is not logged in to it \(gh auth login --hostname acme\.ghe\.com\)/);
+  assert.match(no.out, /Ticket tracker \(none, azure, github\) \[github\]: /);
+  assert.match(no.out, /GitHub repo link for tickets \[https:\/\/acme\.ghe\.com\/o\/r\]: /);
+  assert.deepEqual(project(other), { tickets: { kind: "github", url: "https://acme.ghe.com/o/r" }, code: { url: "https://acme.ghe.com/o/r" } });
+});
+
 test("init --yes in a repo with a GitHub remote and gh installed writes the GitHub tracker and code link without prompts", async () => {
   const root = fixture("https://x-access-token:ghp_secret@github.com/o/r.git");
   const data = join(temp("home"), "data");

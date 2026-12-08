@@ -37,6 +37,8 @@ test("every shipped step that gets a ticket either reads it from the project's t
       assert.ok(/`gh issue view <(n|id)> --repo <tickets\.url>`/.test(github) && !github.includes("az "), `${id}: github maps to gh`);
       assert.ok(/`az boards work-item show --id <(n|id)>/.test(azure) && /--org .*tickets\.url/.test(azure) && !azure.includes("gh "), `${id}: azure maps to az`);
       assert.ok(fallback.includes("`origin` remote") && fallback.includes("Any other host, or no remote: do not guess"), `${id}: the fallback never guesses`);
+      assert.ok(fallback.includes("a `*.ghe.com` host") && fallback.includes("`gh auth status --hostname <host>` succeeds") && fallback.includes("--repo https://<host>/<owner>/<repo>"), `${id}: a GitHub Enterprise origin reads like github (#154)`);
+      assert.ok(lines.some((l) => l.startsWith("If it is a link, read it with `gh` for github.com, a `*.ghe.com` host or another host gh is logged in to")), `${id}: a GitHub Enterprise link is read with gh (#154)`);
     }
   assert.deepEqual(readers.sort(), ["implement-chain/plan", "investigate-and-decide/investigate", "ticket-to-fix/triage", "two-axis-review/spec", "verify-ticket/verify"]);
 });

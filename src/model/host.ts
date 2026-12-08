@@ -9,7 +9,7 @@ export type HostKind = "github" | "github-enterprise" | "azure" | "other";
 
 const AZURE = /(^|\.)(dev\.azure\.com|visualstudio\.com)$/i;
 // shortcut: hosts known not to be GitHub. Any host not listed counts as GitHub Enterprise, unchecked; gh reads it only if it
-// really is one and `gh auth login --hostname <host>` has run. #154 may confirm it with `gh auth status`.
+// really is one and `gh auth login --hostname <host>` has run. `init` confirms it with `gh auth status --hostname` (#154).
 const NOT_GITHUB = /(^|\.)(gitlab\.com|bitbucket\.org)$/i;
 
 /** The kind of a bare host name, such as `github.com` or `ghe.example.com`. */
@@ -22,3 +22,18 @@ export function hostKind(host: string): HostKind {
 
 /** True for github.com and any GitHub Enterprise host. */
 export const isGitHubHost = (host: string) => hostKind(host).startsWith("github");
+
+// GitHub Enterprise Cloud with data residency: every `<sub>.ghe.com` host is GitHub, so it needs no other sign.
+const GHE_CLOUD = /\.ghe\.com$/i;
+
+/**
+ * The settings page's name for a code host. A host the table only guesses is GitHub Enterprise is named that only when something
+ * says it is GitHub: a `*.ghe.com` host, or a project whose ticket tracker is GitHub Issues. Otherwise it is just the host name.
+ */
+export function hostLabel(host: string, trackerKind?: string): string {
+  const kind = hostKind(host);
+  if (kind === "github") return "GitHub";
+  if (kind === "azure") return "Azure DevOps";
+  if (kind === "github-enterprise" && (GHE_CLOUD.test(host) || trackerKind === "github")) return `GitHub Enterprise (${host})`;
+  return host;
+}

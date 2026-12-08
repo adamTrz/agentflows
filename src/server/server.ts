@@ -118,7 +118,7 @@ export function aboutRun(flow: Flow | undefined, input: Record<string, unknown>)
   return parts.join(" · ");
 }
 
-const ticketId = (v: string) => /\/edit\/(\d+)/.exec(v)?.[1] ?? /[?&]workitem=(\d+)/i.exec(v)?.[1] ?? /^(?:AB)?#?(\d+)$/.exec(v)?.[1] ?? null;
+const ticketId = (v: string) => /\/edit\/(\d+)/.exec(v)?.[1] ?? /\/issues\/(\d+)/.exec(v)?.[1] ?? /[?&]workitem=(\d+)/i.exec(v)?.[1] ?? /^(?:AB)?#?(\d+)$/.exec(v)?.[1] ?? null;
 
 export type Tracker = { kind: "none" | "azure" | "github"; url: string };
 export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
