@@ -28,7 +28,7 @@ export const t3Command =
     });
 
 /** The run ids passed to the `t3` CLI: no leading `-`, so an id can't read as an option, and no path characters. */
-export const isT3RunId = (runId: string) => /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(runId);
+const isT3RunId = (runId: string) => /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(runId);
 
 export function t3Runs(t3: T3Deps): RunAdapter {
   const json = async (args: string[]) => JSON.parse(await t3.cli(args));
@@ -42,7 +42,7 @@ export function t3Runs(t3: T3Deps): RunAdapter {
     source: "t3",
     poll: { watch: 5000, canvas: 1500 },
     // T3 is asked about any run no other adapter has, when its id is safe to pass to the CLI.
-    // The run source picks an adapter only through `has`, so this is the one gate before `detail`, `answer` and `cancel`.
+    // Inside the run source (`createRunSource` in run-source.ts), `has` is the only gate before `detail`, `answer` and `cancel`.
     has: isT3RunId,
     async list() {
       const all = t3.connected() ? await listRuns().catch(() => []) : [];
