@@ -70,22 +70,32 @@ export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
   const [libLoaded, setLibLoaded] = useState(false);
+  const [libError, setLibError] = useState<string | null>(null);
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
   // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
   const [refusedBy, setRefusedBy] = useState<string | null>(null);
   useEffect(() => onRefused(setRefusedBy), []);
   // `libLoaded` is true only once the latest load has answered, so the editor route doesn't say
-  // a flow is missing while a project switch is still loading it.
+  // a flow is missing while a project switch is still loading it. A failed load answers too, with
+  // `libError`, so the route says the list could not be read instead of staying blank.
   const loads = useRef(0);
   const reload = () => {
     const load = ++loads.current;
     setLibLoaded(false);
-    return api.flows().then((l) => {
-      if (load !== loads.current) return;
-      setLib(l);
-      setLibLoaded(true);
-    });
+    return api.flows().then(
+      (l) => {
+        if (load !== loads.current) return;
+        setLib(l);
+        setLibError(null);
+        setLibLoaded(true);
+      },
+      (e: Error) => {
+        if (load !== loads.current) return;
+        setLibError(e.message);
+        setLibLoaded(true);
+      },
+    );
   };
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
@@ -109,7 +119,7 @@ export function App() {
       )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
-      {route.view === "flow" && !library.get(route.id) && libLoaded && <NoFlow id={route.id} invalid={lib.invalid} go={go} />}
+      {route.view === "flow" && !library.get(route.id) && libLoaded && <NoFlow id={route.id} invalid={lib.invalid} loadError={libError} go={go} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
           key={route.id}
@@ -128,7 +138,7 @@ export function App() {
 }
 
 /** The editor link for a flow the library doesn't have: say which file did not load and why (#257). */
-function NoFlow({ id, invalid, go }: { id: string; invalid: FlowLibrary["invalid"]; go: (h: string) => void }) {
+function NoFlow({ id, invalid, loadError, go }: { id: string; invalid: FlowLibrary["invalid"]; loadError: string | null; go: (h: string) => void }) {
   const missing = missingFlow(id, invalid);
   return (
     <div className="home">
@@ -136,7 +146,11 @@ function NoFlow({ id, invalid, go }: { id: string; invalid: FlowLibrary["invalid
         <button className="ghost" onClick={() => go("#/")}>
           ← Flows
         </button>
-        {missing.kind === "invalid" ? (
+        {loadError ? (
+          <p className="error" role="alert">
+            The list of flows could not be read, so the editor can't open this flow. Reload the page to try again. ({loadError})
+          </p>
+        ) : missing.kind === "invalid" ? (
           <div className="error" role="alert">
             <p>This flow's file has a mistake, so the editor can't open it. Fix the file, then reload this page.</p>
             {missing.files.map((f) => (
@@ -147,21 +161,26 @@ function NoFlow({ id, invalid, go }: { id: string; invalid: FlowLibrary["invalid
                     <li key={k}>{p.message}</li>
                   ))}
                 </ul>
-                <details>
-                  <summary>Details</summary>
+              </div>
+            ))}
+            <details>
+              <summary>Details</summary>
+              <p>
+                Flow id <code>{id}</code>
+              </p>
+              {missing.files.map((f) => (
+                <div key={f.file}>
+                  {missing.files.length > 1 && <code>{f.file}</code>}
                   <ul>
-                    <li>
-                      Flow id <code>{id}</code>
-                    </li>
                     {f.problems.map((p, k) => (
                       <li key={k}>
                         <code>{p.detail}</code>
                       </li>
                     ))}
                   </ul>
-                </details>
-              </div>
-            ))}
+                </div>
+              ))}
+            </details>
           </div>
         ) : (
           <p className="error" role="alert">
