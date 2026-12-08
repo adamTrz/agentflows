@@ -18,3 +18,31 @@ export function missingFlow(id: string, invalid: readonly InvalidFlow[]): Missin
     .map((f) => ({ file: f.file, problems: f.issues.map((i) => ({ message: i.message, detail: i.path ? `${i.code} at ${i.path}` : i.code })) }));
   return files.length ? { kind: "invalid", id, files } : { kind: "unknown", id };
 }
+
+/**
+ * The outcome of the latest flow-list load, which alone decides what the route shows for a flow
+ * id the library doesn't have. Each load takes a number; an older load that answers after a newer
+ * one started is ignored, so a stale success or failure can't outrank the latest one.
+ */
+export type LatestLoad =
+  | { seq: number; state: "pending" }
+  | { seq: number; state: "ok"; invalid: readonly InvalidFlow[] }
+  | { seq: number; state: "failed"; error: string };
+
+export const noLoad: LatestLoad = { seq: 0, state: "pending" };
+
+/** A new load starts: nothing is said until it answers. */
+export const startLoad = (l: LatestLoad): LatestLoad => ({ seq: l.seq + 1, state: "pending" });
+
+/** Load `seq` answered; ignored unless it is still the latest. */
+export function settleLoad(l: LatestLoad, seq: number, outcome: { invalid: readonly InvalidFlow[] } | { error: string }): LatestLoad {
+  if (seq !== l.seq) return l;
+  return "error" in outcome ? { seq, state: "failed", error: outcome.error } : { seq, state: "ok", invalid: outcome.invalid };
+}
+
+/** What the editor route shows for `id` when the library lacks it: nothing yet, a failed load, or why. */
+export function noFlowView(id: string, l: LatestLoad): null | { kind: "failed"; error: string } | MissingFlow {
+  if (l.state === "pending") return null;
+  if (l.state === "failed") return { kind: "failed", error: l.error };
+  return missingFlow(id, l.invalid);
+}

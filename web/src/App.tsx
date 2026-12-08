@@ -25,7 +25,7 @@ import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
-import { missingFlow } from "./missingFlow.ts";
+import { noFlowView, noLoad, settleLoad, startLoad, type LatestLoad } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
@@ -69,32 +69,28 @@ function newNode(kind: NodeKind, id: string, position: { x: number; y: number })
 export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
-  const [libLoaded, setLibLoaded] = useState(false);
-  const [libError, setLibError] = useState<string | null>(null);
+  const [latest, setLatest] = useState<LatestLoad>(noLoad);
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
   // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
   const [refusedBy, setRefusedBy] = useState<string | null>(null);
   useEffect(() => onRefused(setRefusedBy), []);
-  // `libLoaded` is true only once the latest load has answered, so the editor route doesn't say
-  // a flow is missing while a project switch is still loading it. A failed load answers too, with
-  // `libError`, so the route says the list could not be read instead of staying blank.
-  const loads = useRef(0);
+  // `lib` is the last library that loaded, for the views that show it. `latest` is the outcome of
+  // the newest load only, and it alone decides what the editor route says about a flow the library
+  // lacks: nothing while it is in flight, so a project switch doesn't call a flow missing, and a
+  // failed load says so instead of a blank page or a stale diagnosis (missingFlow.ts).
+  const loads = useRef(noLoad);
+  const settle = (next: LatestLoad) => ((loads.current = next), setLatest(next));
   const reload = () => {
-    const load = ++loads.current;
-    setLibLoaded(false);
+    const started = startLoad(loads.current);
+    settle(started);
     return api.flows().then(
       (l) => {
-        if (load !== loads.current) return;
+        if (started.seq !== loads.current.seq) return;
         setLib(l);
-        setLibError(null);
-        setLibLoaded(true);
+        settle(settleLoad(loads.current, started.seq, { invalid: l.invalid }));
       },
-      (e: Error) => {
-        if (load !== loads.current) return;
-        setLibError(e.message);
-        setLibLoaded(true);
-      },
+      (e: Error) => settle(settleLoad(loads.current, started.seq, { error: e.message })),
     );
   };
   useEffect(() => {
@@ -119,7 +115,7 @@ export function App() {
       )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
-      {route.view === "flow" && !library.get(route.id) && libLoaded && <NoFlow id={route.id} invalid={lib.invalid} loadError={libError} go={go} />}
+      {route.view === "flow" && !library.get(route.id) && <NoFlow id={route.id} latest={latest} go={go} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
           key={route.id}
@@ -138,17 +134,18 @@ export function App() {
 }
 
 /** The editor link for a flow the library doesn't have: say which file did not load and why (#257). */
-function NoFlow({ id, invalid, loadError, go }: { id: string; invalid: FlowLibrary["invalid"]; loadError: string | null; go: (h: string) => void }) {
-  const missing = missingFlow(id, invalid);
+function NoFlow({ id, latest, go }: { id: string; latest: LatestLoad; go: (h: string) => void }) {
+  const missing = noFlowView(id, latest);
+  if (!missing) return null;
   return (
     <div className="home">
       <section>
         <button className="ghost" onClick={() => go("#/")}>
           ← Flows
         </button>
-        {loadError ? (
+        {missing.kind === "failed" ? (
           <p className="error" role="alert">
-            The list of flows could not be read, so the editor can't open this flow. Reload the page to try again. ({loadError})
+            The list of flows could not be read, so the editor can't open this flow. Reload the page to try again. ({missing.error})
           </p>
         ) : missing.kind === "invalid" ? (
           <div className="error" role="alert">
