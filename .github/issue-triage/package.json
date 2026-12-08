@@ -1,0 +1,8 @@
+{
+  "name": "issue-triage-tools",
+  "private": true,
+  "description": "The Claude Code CLI that .github/workflows/issue-triage.yml runs, pinned with integrity hashes in package-lock.json.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.335"
+  }
+}
