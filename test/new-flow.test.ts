@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cleanFlowId, createFlow, createHint, takenNote } from "../web/src/new-flow.ts";
+import { RequestError, unreachable } from "../web/src/request-error.ts";
 
 const lib = { sources: { "pr-review": "built-in" as const, mine: "personal" as const }, invalid: [{ id: "broken", file: "/x/broken.flow.json", source: "project" as const, issues: [] }] };
 
@@ -29,13 +30,14 @@ test("an id that only an object's built-in keys have is free (#206)", () => {
 
 test("a refused create comes back as the server's message and the file it names, not a throw (#205)", async () => {
   const refused = await createFlow("pr-review", "project", async () => {
-    throw Object.assign(new Error('A built-in flow already uses the id "pr-review". Pick another id for the new flow.'), { file: "/pkg/flows/pr-review.flow.json" });
+    throw Object.assign(new RequestError('A built-in flow already uses the id "pr-review". Pick another id for the new flow.'), { file: "/pkg/flows/pr-review.flow.json" });
   });
-  assert.deepEqual(refused, { ok: false, error: 'A built-in flow already uses the id "pr-review". Pick another id for the new flow.', file: "/pkg/flows/pr-review.flow.json" });
+  assert.deepEqual(refused, { ok: false, error: { message: 'A built-in flow already uses the id "pr-review". Pick another id for the new flow.' }, file: "/pkg/flows/pr-review.flow.json" });
+  // A dropped connection says so in plain words; the browser's own text goes behind Details (#259).
   const offline = await createFlow("x", "personal", async () => {
-    throw new TypeError("Failed to fetch");
+    throw unreachable(new TypeError("Failed to fetch"));
   });
-  assert.deepEqual(offline, { ok: false, error: "Failed to fetch" });
+  assert.deepEqual(offline, { ok: false, error: { message: unreachable(null).message, detail: "Failed to fetch" } });
 
   let sent: unknown;
   const made = await createFlow("fresh", "personal", async (flow, to, opts) => ((sent = [flow.id, to, opts]), { flow, source: "personal" }));
