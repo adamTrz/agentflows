@@ -2,7 +2,7 @@
 // Usage: node agent.ts <scenario.json>. It spends no tokens and calls no real agent.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { peer, RpcError, type Peer } from "../../../src/runner/jsonrpc.ts";
 
 /** What the fake does on one prompt. The last turn of a session repeats. */
@@ -86,7 +86,11 @@ if (import.meta.main) {
     if (!scenario.state) return;
     const s = saved();
     change(s);
-    writeFileSync(scenario.state, JSON.stringify(s));
+    // Write a temp file beside it, then rename it over the state file: rename is atomic, so a reader (the test, or the
+    // next fake) never sees it empty or half written, even when this process is killed mid-write.
+    const tmp = `${scenario.state}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(s));
+    renameSync(tmp, scenario.state);
   };
   const keep = (s: Session) => save((all) => (all.sessions[s.id] = { cwd: s.cwd, script: s.script?.name, turns: s.turns, prompts: s.prompts }));
 
