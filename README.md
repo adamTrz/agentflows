@@ -9,96 +9,52 @@ Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condi
 
 A simulated `implement-chain` run on the canvas, wrapped into two rows at the dashed line. Each box is a step: an agent, a command, a condition or a human question. Each line is one of the step's exits, and the exits the run took are green, so the review's findings sent it back to Build once.
 
-- Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
-- Flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), `ci-gate` (wait for a PR's CI, then end pass, fail or timeout; a subflow to drop in), plus `live-smoke` (no agents).
-
 ## Quick start
 
-Needs Node 26. The package is `agentflows-studio`; its command is `agentflows`.
+Needs Node 26. The package is `agentflows-studio`, and its command is `agentflows`. Use 0.5.0 or later: in 0.4.0, agent steps fail when the package comes from npm (#174).
 
 ```sh
-npx agentflows-studio serve          # editor and run canvas: open the link it prints (http://127.0.0.1:4747/#token=…)
-npm i -g agentflows-studio           # or install it, then run `agentflows <command>`
+npm i -g agentflows-studio@latest    # or run `npx agentflows-studio@latest <command>`
+agentflows serve                     # editor and run canvas: open the link it prints (http://127.0.0.1:4747/#token=…)
 ```
 
-The examples below use `agentflows`; without a global install, run `npx agentflows-studio <command>` instead.
+`serve` checks the machine first and stops when no agent can start here; `agentflows serve --skip-doctor` opens it anyway, for the simulator.
 
-Try a flow in the simulator first, from a git checkout with at least one commit (the example reviews its uncommitted changes). Agents answer from `<flow>.sim.json` (the project's `.agentflows/sims` for a project flow, else the package's `sims/`), commands run for real, and Human steps wait for you on the canvas or `agentflows answer`:
+Try a flow in the simulator first. It spends no tokens: agents answer from a script, commands run for real, and Human steps wait for you. Run it from a git repo with at least one commit and an uncommitted change:
 
 ```sh
 agentflows sim two-axis-review --input project=$PWD
 ```
 
-That runs the built-in `two-axis-review` flow: two reviews of your local diff in parallel, each claim checked, then one verified report. Pass `--input pr=<number or link>` to review a PR instead, or `--input base=<ref>` to review a branch.
+That runs the built-in `two-axis-review` flow: two reviews of your local diff in parallel, each claim checked, then one verified report.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/two-axis-review-run-dark.png">
   <img src="docs/img/two-axis-review-run-light.png" width="830" alt="The run canvas after a simulated two-axis-review run, wrapped into two rows. Top row: Flow input, Read the change, then Standards review and Spec review in parallel, Check standards claims and Both axes checked. Bottom row: Check spec claims, Merge findings, Verify against the codebase and the Clean and Has findings endings. Every step is marked Done, and the exits taken, ending at Clean, are green.">
 </picture>
 
-## Run flows on real agents
-
-`agentflows start` runs a flow on the Flows runner, with no T3 needed. Install the agents yourself:
-
-- **Claude Code** through its ACP adapter, `claude-agent-acp`: `npm install -g @agentclientprotocol/claude-agent-acp@0.113.0`.
-- **Copilot** through `copilot --acp`, which is built into the Copilot CLI.
-- **Codex** through its ACP adapter, `codex-acp`, which brings its own `codex`: `npm install -g @agentclientprotocol/codex-acp@2.13.0`.
-
-Then:
+On real agents, install [Claude Code's ACP adapter](docs/guide/readiness.md#which-agents-are-here-agentflows-agents), Copilot or Codex, then:
 
 ```sh
-agentflows agents                    # which agents are found here, and their models and modes
-agentflows check --runner            # check each step's model against those agents
+agentflows agents                    # which agents are here, with their models and modes
+agentflows check --runner            # can each flow's steps run on them
 agentflows start two-axis-review --input project=$PWD
-agentflows start two-axis-review --input project=$PWD --agent claude   # every step on one agent
 ```
 
-`start` blocks until the run ends, or pauses after a failed step. A Human step keeps it waiting until you answer, on the canvas or with `agentflows answer <run> <step> <choice>` from another terminal; Ctrl-C cancels the run. Runs show on the canvas in `agentflows serve` started with the same data folder.
+## User guide
 
-`agents.json` in the data folder can override each agent's command; `--agents id,...` limits a command to some of them. A flow written for an agent or model you lack runs once `substitutions.json` in the data folder maps it, for example `{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }`: the key is the flow's `<instanceId>/<model>`, the value an agent and, optionally, its model. The map applies to every flow; `check --runner` names the line to add, and each step records the substitution, any options it dropped and the model that ran.
+[docs/guide](docs/guide/README.md) covers the rest, with screenshots. It's also the site at <https://adamtrz.github.io/agentflows/>.
 
-Everything agentflows writes (`config.json`, `flows/`, `runs/`, `agents.json`, `substitutions.json`) goes to one data folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`. Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
+1. [Getting started](docs/guide/getting-started.md)
+2. [A tour of a flow](docs/guide/tour.md)
+3. [Create a new flow](docs/guide/new-flow.md)
+4. [Readiness and substitutions](docs/guide/readiness.md)
+5. [Run a flow](docs/guide/running.md)
+6. [Use Flows in your repo](docs/guide/your-repo.md)
+7. [The Copilot app canvas](docs/guide/copilot-app.md)
+8. [Reference](docs/guide/reference.md): CLI, data folder, `agents.json`, `substitutions.json`, block types, T3 Code
 
-## Use it in your repo
-
-A repo with a committed `.agentflows/` folder at its git root is a project. `agentflows init` in the repo sets one up: it writes `.agentflows/project.json` from the git remote, asks only what it cannot tell, and adds the repo to your known projects (`--yes`, or `CI` set, asks nothing):
-
-```
-my-app/.agentflows/
-  project.json      # ticket tracker and code link, written by `agentflows init` or the editor's Defaults dialog
-  flows/            # project flows (optional), *.flow.json
-  sims/             # sim answers for project flows (optional), <flow>.sim.json
-```
-
-Run `agentflows serve`, `check`, `compile`, `install` or `sim` anywhere inside the repo (a worktree uses its main checkout's `.agentflows/`), or pass `--project <folder>`. `serve` otherwise opens on the project last picked in the editor. Run worktrees don't get your gitignored `.env` and `.env.local` unless `project.json` sets `"copyEnv": true`, for a build that needs them (a private registry token, say). Nothing private goes in `.agentflows/`; runs and the list of known projects stay in the data folder.
-
-Flows come from three layers: the built-in examples, your personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id personal wins over built-in. A project flow can't take a built-in or personal id, so a cloned repo can't swap a flow you know for its own: `check`, the library and `sim` list such a file (and a project sim script for a flow the project doesn't own) with both paths, and the flow you know stays. The editor shows each flow's source; saving keeps a flow in its layer, saves a new flow to the project, and saves an edited built-in as your own copy. A flow file that does not load is listed with its path and hides its id in lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it. A file that does not parse is known by its file name.
-
-## Run flows in T3 (optional)
-
-To run flows in T3 Code instead:
-1. Turn on Workflows (Settings, Labs, Workflows).
-2. Point `T3CODE_WORKFLOWS` at that T3's workflows folder.
-3. Set `AGENTFLOWS_T3_CLI` to the `t3` command.
-
-Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. To open the editor inside T3, ask an agent in a thread to open the link `serve` printed in T3's Browser panel: the page needs the API token at its end (`#token=…`), which changes on every start.
-
-## CLI
-
-```
-agentflows init [--yes] [--tickets <kind>[=<url>]] [--code <url>]
-agentflows agents [--agents id,...]
-agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
-agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
-agentflows sim <flow> [--input k=v ...]
-agentflows sim save <run> [--out file] [--force]
-agentflows answer <run> <step> <choice> [reason]
-agentflows doctor [folder ...] [--agents id,...]
-agentflows serve [--port 4747] [--skip-doctor]
-agentflows wait <run> [--port 4747]
-```
-
-`--root <folder>` sets the data folder; `install` and `wait` talk to the running server with the API token it wrote there, so give them the `--root` serve uses. `--project <folder>` picks the repo. `agentflows --help` lists every command, including `compile` and `install` for T3, with the details.
+Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), `ci-gate` (wait for a PR's CI, then end pass, fail or timeout; a subflow to drop in), plus `live-smoke` (no agents). Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## Run it from a checkout
 
@@ -111,6 +67,7 @@ npm run serve                                 # prints http://127.0.0.1:4747/#to
 scripts/serve-isolated.sh                     # same, wired to the isolated T3 build in research/t3home
 npm run screenshots:readme                    # regenerate the README's run canvas screenshots in docs/img
 npm run docs:capture                          # regenerate the user guide's screenshots in docs/guide/assets
+npm run site:dev                              # the docs site (docs/.vitepress) on http://localhost:5173/agentflows/
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
