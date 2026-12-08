@@ -50,7 +50,7 @@ test("every shipped step that gets a ticket either reads it from the project's t
 
 // #229: the trusted read covers a run only when every step it reaches, subflows included, reads the issue no other way.
 test("no shipped step reads a GitHub issue raw, and the steps that work from an earlier read are told not to read the ticket", () => {
-  const noRead = /Do not read the ticket yourself: take it from [^\n]*, and run no `gh issue view`, `gh api` or `az boards` command on it\./;
+  const noRead = /Do not read the ticket yourself: take it from [^\n]*, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments\./;
   for (const flow of loadLibrary(join(root, "flows")).values())
     for (const n of flow.nodes) {
       const id = `${flow.id}/${n.id}`;

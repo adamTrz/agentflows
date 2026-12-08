@@ -84,7 +84,7 @@
       "id": "report",
       "kind": "agent",
       "name": "Report",
-      "prompt": "Write the verification report for work item {{input.workItem}} and the PR named in the code check from the code check and the device pass below.\n\nCode check:\n{{nodes.verify.message}}\n\nDo not read the ticket yourself: take it from the code check above, and run no `gh issue view`, `gh api` or `az boards` command on it.\n\nSections: Passed, Failed, Skipped (each criterion once, with evidence or the reason it was skipped; keep each screenshot markdown image from the device pass), then a one-line verdict. Never count a check that did not run as passed. No em-dashes or en-dashes. Do not post it anywhere.",
+      "prompt": "Write the verification report for work item {{input.workItem}} and the PR named in the code check from the code check and the device pass below.\n\nCode check:\n{{nodes.verify.message}}\n\nDo not read the ticket yourself: take it from the code check above, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments.\n\nSections: Passed, Failed, Skipped (each criterion once, with evidence or the reason it was skipped; keep each screenshot markdown image from the device pass), then a one-line verdict. Never count a check that did not run as passed. No em-dashes or en-dashes. Do not post it anywhere.",
       "exits": [
         {
           "id": "done",
