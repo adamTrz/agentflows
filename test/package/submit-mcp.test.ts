@@ -2,7 +2,7 @@
 // agent step does from an install: the path comes from the installed acp.js, so a path to a file the tarball lacks fails (#174).
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -15,8 +15,11 @@ test("the installed package starts the submit_output server", { timeout: 180_000
   const dir = mkdtempSync(join(tmpdir(), "t3f-pack-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const npm = (args: string[], cwd: string) => execFileSync("npm", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  execFileSync("npm", ["run", "build"], { cwd: root, stdio: ["ignore", process.stderr, "inherit"] });
-  const [{ filename: tarball }] = JSON.parse(npm(["pack", "--json", "--ignore-scripts", "--pack-destination", dir], root));
+  // `prepack` builds, so the tarball is the one `npm publish` and CI's `npm pack` make. Its build output goes to stdout
+  // too, so the tarball is found in the folder rather than in `--json`.
+  npm(["pack", "--pack-destination", dir], root);
+  const tarball = readdirSync(dir).find((f) => f.endsWith(".tgz"));
+  assert.ok(tarball, "npm pack wrote no tarball");
   const app = join(dir, "app");
   mkdirSync(app);
   npm(["init", "-y"], app);
@@ -32,12 +35,15 @@ test("the installed package starts the submit_output server", { timeout: 180_000
   writeFileSync(join(dir, "schema.json"), JSON.stringify({ type: "object", properties: { exit: { type: "string", enum: ["done"] } }, required: ["exit"] }));
   const child = spawn(process.execPath, [serverPath, join(dir, "schema.json"), join(dir, "results.jsonl")], { cwd: app, stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => child.kill());
-  const exited = new Promise<never>((_, reject) => child.once("exit", (code) => reject(new Error(`the submit server exited with ${code}`))));
+  // As in acp.ts: a server that fails to start or exits fails every pending and later request at once, not at the timeout.
   const mcp = peer(child.stdout, child.stdin);
-  await Promise.race([mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }), exited]);
-  const { tools } = await Promise.race([mcp.request("tools/list"), exited]);
+  child.on("error", (e) => mcp.fail(e));
+  child.on("exit", (code, sig) => mcp.fail(new Error(`the submit server exited (${sig ?? `code ${code}`})`)));
+  child.stdin.on("error", () => {});
+  await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+  const { tools } = await mcp.request("tools/list");
   assert.deepEqual(tools.map((tool: { name: string }) => tool.name), ["submit_output"]);
-  const called = await Promise.race([mcp.request("tools/call", { name: "submit_output", arguments: { exit: "done" } }), exited]);
+  const called = await mcp.request("tools/call", { name: "submit_output", arguments: { exit: "done" } });
   assert.equal(called.isError, false);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "results.jsonl"), "utf8")), { output: { exit: "done" } });
 });
