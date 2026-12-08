@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compileFlow, FlowIssues, loadLibrary } from "./compiler/compile.ts";
+import { compileFlow, FlowIssues, loadLibrary, runnerOnly } from "./compiler/compile.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
@@ -195,7 +195,8 @@ try {
         bad += issues.length ? 1 : 0;
         console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version} (${lib.sourceOf(flow.id)})`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);
-        for (const i of [...models.warnings, ...(onRunner?.warnings ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
+        // A T3 compile or install refuses these; the runner runs them, so check only warns (#185).
+        for (const i of [...runnerOnly(flow), ...models.warnings, ...(onRunner?.warnings ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
       }
       for (const flow of lib.invalid) {
         if (rest[0] && flow.id !== rest[0]) continue;

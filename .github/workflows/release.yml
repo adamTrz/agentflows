@@ -3,6 +3,10 @@ name: Release
 # release-please keeps a release PR open on main. Merging it tags the release and stages it on npm
 # through trusted publishing (OIDC), so no npm token is stored. The trusted publisher allows only
 # `npm stage publish`: Adam approves the staged version with 2FA (docs/publishing.md, section 6).
+#
+# Dependency code (install scripts, tests, the build) runs only in `build`, which can't mint the
+# OIDC token. `publish` holds `id-token: write`, waits for the `npm` environment's reviewer once one is set, and
+# only stages the tarball `build` packed; it runs no `npm ci` and no package scripts.
 on:
   push:
     branches: [main]
@@ -21,23 +25,70 @@ jobs:
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
 
-  publish:
+  build:
     needs: release-please
     # workflow_dispatch runs from any branch; only main publishes.
     if: github.ref == 'refs/heads/main' && needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      node-version: ${{ steps.pack.outputs.node-version }}
+      tarball: ${{ steps.pack.outputs.tarball }}
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-          registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm run verify
-      # `npm stage` needs npm 11.15.0 or later. The npm bundled with Node 26 has it; fail early if not.
+      # `npm pack` runs `prepack` (the build), so the tarball holds dist/ and the web bundle.
+      - id: pack
+        name: Pack
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+          tarball=$(cd "$RUNNER_TEMP/pack" && ls agentflows-studio-*.tgz)
+          [ "$(printf '%s\n' "$tarball" | wc -l)" -eq 1 ] || { echo "::error::expected one tarball, got: $tarball"; exit 1; }
+          {
+            echo "tarball=$tarball"
+            echo "version=$(node -p 'require("./package.json").version')"
+            echo "node-version=$(cat .node-version)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack/${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    # build already carries release-please's condition; repeat the branch check so this job can
+    # never run with the token on another branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Meant to have Adam as required reviewer and the npm trusted publisher bound to it; both are
+    # set up by hand (docs/publishing.md, section 6, step 5). Until then this gate is open.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # No checkout: nothing from the repo runs here.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.build.outputs.node-version }}
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack
+      # `npm stage` needs npm 11.15.0 or later (trusted publishing needs 11.5.1 or later). The npm
+      # bundled with Node 26 has it; fail early if not.
       - name: Check npm can stage
         run: |
           v=$(npm --version)
@@ -48,13 +99,16 @@ jobs:
       - name: Stage on npm
         # An explicit bash shell sets pipefail, so a failed stage isn't hidden by `tee`.
         shell: bash
+        working-directory: ${{ runner.temp }}/pack
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           # Both streams go to the log, so the id is found whichever stream npm prints it on.
-          npm stage publish --provenance 2>&1 | tee stage.log
+          npm stage publish "./$TARBALL" --provenance 2>&1 | tee stage.log
           id=$(grep -oE 'staged with id [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' stage.log | grep -oE '[0-9a-f-]{36}$' | head -n 1 || true)
-          version=$(node -p 'require("./package.json").version')
           {
-            echo "## agentflows-studio@$version is staged on npm"
+            echo "## agentflows-studio@$VERSION is staged on npm"
             echo
             if [ -n "$id" ]; then
               echo "Stage id: \`$id\`"

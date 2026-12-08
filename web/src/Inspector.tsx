@@ -1,8 +1,8 @@
-import { Marked } from "marked";
-import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
+import { fileUrl, outputsIn, splitVerdict } from "./outputs.ts";
+import { markdown } from "./markdown.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
-import { isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { attemptOf, isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api } from "./api.ts";
@@ -360,29 +360,6 @@ function resultText(step: RunStep): string {
   return JSON.stringify(r, null, 2);
 }
 
-const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-// Agent output is untrusted: raw HTML is shown as text and only web links and output files survive.
-const markdown = new Marked({
-  renderer: { html: ({ text }) => escapeHtml(text) },
-  extensions: [
-    {
-      name: "path",
-      level: "inline",
-      start: (src) => src.match(PATH)?.index,
-      tokenizer: (src) => {
-        const m = src.match(PATH);
-        return m?.index === 0 ? { type: "path", raw: m[0] } : undefined;
-      },
-      renderer: (t) => `<code class="path">${escapeHtml(t.raw)}</code>`,
-    },
-  ],
-  walkTokens: (t) => {
-    if (t.type !== "link" && t.type !== "image") return;
-    const local = outputsIn(decodeSafe(t.href))[0];
-    t.href = /^(https?:|mailto:)/i.test(t.href) ? t.href : local ? fileUrl(local) : "#";
-  },
-});
-
 function Markdown({ text, className }: { text: string; className: string }) {
   const html = useMemo(() => markdown.parse(text, { async: false }), [text]);
   return (
@@ -562,12 +539,14 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
         <ol className="timeline">
           {detail.steps.filter((s) => !isLaunchStep(s.name)).map((s) => {
             const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
-            const visit = s.name.match(/#(\d+)$/)?.[1];
+            const { step: retried, attempt } = attemptOf(s.name);
+            const visit = retried.match(/#(\d+)$/)?.[1];
             const exit = node && exitOfStep(node, s);
             return (
               <li key={s.name}>
                 {node?.name ?? s.name}
-                {visit && ` (run ${visit})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
+                {visit && ` (run ${visit})`}
+                {attempt > 1 && ` (attempt ${attempt})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
                 <span className={`status status-${s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
                 <span className="muted small">
                   {exit && ` → ${exit}`} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
