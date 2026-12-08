@@ -186,17 +186,17 @@ fi
 
 Run this in the same shell as the checks, so `$head` is the SHA they checked. `--match-head-commit` refuses the merge if a commit landed after them.
 
-**Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR. Whether the merge above still goes through depends on the `main` ruleset's bypass list and the merging login, so try it first. If `gh` refuses it as blocked by the code-owner rule, and for that refusal only, the orchestrator adds `--admin` to the same command, keeping `--match-head-commit`:
+**Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR. Whether the merge above still goes through depends on the `main` ruleset's bypass list and the merging login. So the orchestrator works in this order, in the same shell, so `$head` is the SHA every step checked:
 
-```sh
-gh pr merge <n> --squash --admin --match-head-commit "$head"
-```
+1. **Check it may merge the PR at all.** All 4 conditions hold; the routing check in [One-way doors](#one-way-doors) prints `two-way` on `$head`; the **It is ours** command above prints `true`; and it isn't the release-please PR. If any of these fails, it doesn't merge: Adam merges one-way doors and the release-please PR, and an outsider's PR is never merged as an agent PR.
+2. **Run the merge above.**
+3. **Only if `gh` refuses it as blocked by the code-owner rule**, run the same command with `--admin`, keeping `--match-head-commit`:
 
-`--admin` is allowed only on a two-way PR that passed all 4 conditions. Never use it on:
+   ```sh
+   gh pr merge <n> --squash --admin --match-head-commit "$head"
+   ```
 
-- a [one-way door](#one-way-doors): Adam merges it;
-- the release-please PR;
-- a PR with an outsider author or head repo: one where the **It is ours** command above doesn't print `true`.
+   `--admin` is for that refusal only, never for a PR that failed step 1.
 
 Why: CODEOWNERS guards outsiders' PRs; the gate above guards agent PRs. Adam chose the option "Agents may use --admin" on 2026-12-08, in chat with the chief of staff (as relayed in #247).
 
