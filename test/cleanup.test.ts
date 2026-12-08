@@ -51,6 +51,7 @@ test("sweep removes untracked .env files from idle worktrees it keeps or removes
     for (const f of [".env", ".env.local"]) writeFileSync(join(wts, name, f), "TOKEN=secret\n");
   }
   writeFileSync(join(wts, "dirty", "slugify.js"), "changed\n");
+  writeFileSync(join(wts, "dirty", ".envrc"), "use node\n");
 
   const idle = sweepWorktrees(wts, { cleanDays: 0, dirtyDays: 0, keep: new Set([join(wts, "fresh")]) });
   const action = (name: string) => idle.find((r) => r.path === join(wts, name))?.action;
@@ -60,6 +61,7 @@ test("sweep removes untracked .env files from idle worktrees it keeps or removes
   assert.ok(existsSync(join(wts, "dirty", "slugify.js")), "uncommitted work stays");
   assert.ok(!existsSync(join(wts, "dirty", ".env")) && !existsSync(join(wts, "dirty", ".env.local")), "a kept worktree loses its .env copies");
   assert.ok(existsSync(join(wts, "dirty", ".env.example")), "a tracked .env file stays");
+  assert.ok(existsSync(join(wts, "dirty", ".envrc")), "only .env and .env.* go, not .envrc");
   assert.ok(existsSync(join(wts, "fresh", ".env")), "a worktree an open run works in keeps its .env");
 
   const recent = sweepWorktrees(wts);
