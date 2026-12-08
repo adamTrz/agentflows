@@ -153,6 +153,7 @@ These hold on every engine; they live in the inlined graph walker.
 | `wait <run>` | blocks until the run ends, pauses or needs you |
 | `compile <flow> [--out file]`, `install <flow>` | T3 workflow file (section 9) |
 | `checks <pr\|branch>` | reads a PR's (number or link) or a branch's or SHA's CI checks on the project origin's GitHub host, now and read only. Prints `checks: passing`, `failing`, `pending` or `none`, then each failing or pending check (name, state, link). Exits 0, 1, 2 or 3 (none or error); skipped and neutral checks pass |
+| `checks <pr\|branch> --wait --timeout <dur> [--interval <dur>]` | while pending, sleeps `--interval` (default 30s, at least 10s, doubled up to 5m on a rate-limit reply) and reads again, until `passing`, `failing` or `none`. When `--timeout` (required, at most 6h; `90s`, `30m`, `2h`, `1h30m`) runs out while pending it prints `checks: timeout` and the pending checks and exits 4. If every read was rate-limited until then it ends as an error instead (exit 3, the last reply on stderr); a timeout whose last read was rate-limited says so on stderr. Ctrl-C or SIGTERM stops the sleep at once: it prints `checks: cancelled` and exits 130. A run cancelled on the Flows runner doesn't reach that handler: the runner SIGKILLs the step's process group, so the wait dies at once with no exit code and leaves no orphan, and the run ends cancelled. The `ci-gate` flow (section 10) wraps it |
 
 ## 9. T3 Code (optional)
 
@@ -172,6 +173,7 @@ These hold on every engine; they live in the inlined graph walker.
 | `morning-digest` | Gathers PRs, the board and bugs in parallel, writes a digest, and asks for the day's focus. |
 | `ticket-to-fix` | Triage, then a person picks fix or drop, then `implement-chain` as a subflow. |
 | `investigate-and-decide` | Investigates an unclear ticket, settles decisions one at a time, writes `decisions.md` and `plan.md`, and can hand over to `implement-chain`. |
+| `ci-gate` | Waits for a PR's or branch's CI with `agentflows checks --wait` (inputs `project`, `pr`, `timeout`, default `25m`) and ends Pass, Fail (failing, no checks, or CI not read) or Timeout. A flow drops it in as a subflow and wires the three endings; like any subflow it gets the parent's inputs by id, so the parent needs `project` and `pr` inputs. Read only; needs `agentflows` on PATH. T3 cuts a command step at 30 minutes, so on T3 a `timeout` of 30m or more ends Fail. |
 | `live-smoke` | Command steps only, to test the runner without agents. |
 
 Review, verify and digest prompts are read only on GitHub and Azure: they never post, comment, change state, push or create.
