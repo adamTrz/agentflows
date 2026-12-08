@@ -1,0 +1,101 @@
+import "./git-isolation.ts";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openHome } from "../src/home.ts";
+import type { AgentModels } from "../src/server/agent-models.ts";
+import { startServer } from "../src/server/server.ts";
+import type { Scenario } from "./fixtures/fake-acp/agent.ts";
+import { modelGroups } from "../web/src/model-picker.ts";
+
+process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
+process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
+const FAKE = new URL("fixtures/fake-acp/agent.ts", import.meta.url).pathname;
+
+test("the model picker endpoint lists each agent's detected models, detects once per agents.json, and again on ?fresh=1", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "flows-models-"));
+  const home = openHome(root);
+  const scenario = (name: string, more: Partial<Scenario>) => {
+    const file = join(root, `${name}.json`);
+    writeFileSync(file, JSON.stringify({ log: join(root, `${name}.log`), sessions: [], ...more } satisfies Scenario));
+    return [process.execPath, FAKE, file];
+  };
+  const sessions = (name: string) => (existsSync(join(root, `${name}.log`)) ? readFileSync(join(root, `${name}.log`), "utf8").split("\n").filter((l) => l.includes('"pid"')).length : 0);
+  const agents = {
+    // The built-in agents are pointed at missing commands, so the test never opens a real agent.
+    claude: { command: [join(root, "no-claude")] },
+    codex: { command: [join(root, "no-codex")] },
+    copilot: { command: scenario("copilot", {}), aliases: ["acpRegistry_github_copilot"], modelArg: "--model" },
+    fake: { command: scenario("fake", { models: ["default", "m1", "m2"], options: { reasoning_effort: ["low", "high"] } }), aliases: ["fakeInstance"] },
+  };
+  writeFileSync(join(root, "agents.json"), JSON.stringify(agents));
+  const server = startServer({ home, port: 0, workflowsDir: null, t3Cli: null, runAdapters: [], notify: () => {} });
+  await once(server, "listening");
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const get = async (path: string) => {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { agents: AgentModels[] }).agents;
+  };
+
+  const listed = await get("/api/agents/models");
+  assert.deepEqual(
+    listed.map(({ problem, ...a }) => ({ ...a, problem: problem && /does not exist/.test(problem) })),
+    [
+      { id: "claude", instanceId: "claudeAgent", instanceIds: ["claudeAgent", "claude"], models: null, efforts: [], problem: true },
+      { id: "copilot", instanceId: "acpRegistry_github_copilot", instanceIds: ["acpRegistry_github_copilot", "copilot"], title: "fake-acp", models: null, efforts: [], problem: undefined },
+      { id: "codex", instanceId: "codex", instanceIds: ["codex"], models: null, efforts: [], problem: true },
+      // The agent's own `default` is left out: the picker's "Flow default" stands for it.
+      { id: "fake", instanceId: "fakeInstance", instanceIds: ["fakeInstance", "fake"], title: "fake-acp", models: ["m1", "m2"], efforts: ["low", "high"], problem: undefined },
+    ],
+  );
+  assert.deepEqual([sessions("copilot"), sessions("fake")], [1, 1]);
+
+  await get("/api/agents/models");
+  assert.deepEqual([sessions("copilot"), sessions("fake")], [1, 1], "a second call reuses the detection");
+
+  await get("/api/agents/models?fresh=1");
+  assert.deepEqual([sessions("copilot"), sessions("fake")], [2, 2], "?fresh=1 detects again");
+
+  writeFileSync(join(root, "agents.json"), JSON.stringify({ ...agents, fake: { ...agents.fake, aliases: ["renamed"] } }));
+  const changed = await get("/api/agents/models");
+  assert.deepEqual([sessions("copilot"), sessions("fake")], [3, 3], "a changed agents.json detects again");
+  assert.equal(changed.find((a) => a.id === "fake")?.instanceId, "renamed");
+});
+
+test("the picker groups models by agent, and falls back to the fixed list for an agent that lists none or isn't found", () => {
+  const agent = (a: Partial<AgentModels> & Pick<AgentModels, "id" | "instanceIds">): AgentModels => ({ instanceId: a.instanceIds[0], models: null, efforts: [], ...a });
+  const groups = modelGroups([
+    agent({ id: "claude", instanceIds: ["claudeAgent", "claude"], models: ["claude-opus-5-5", "sonnet"] }),
+    agent({ id: "copilot", instanceIds: ["acpRegistry_github_copilot", "copilot"] }),
+    agent({ id: "codex", instanceIds: ["codex"], models: ["gpt-6.2-sol"], efforts: ["low", "high"] }),
+    agent({ id: "other", instanceIds: ["other"], problem: "not on PATH" }),
+  ]);
+  assert.deepEqual(groups, [
+    { label: "Claude", choices: [{ label: "Opus 5.5", value: "claudeAgent|claude-opus-5-5" }, { label: "sonnet", value: "claudeAgent|sonnet" }] },
+    {
+      label: "Copilot (lists no models; fixed list)",
+      choices: [
+        { label: "Copilot GPT-6.1 Terra, medium effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|medium" },
+        { label: "Copilot GPT-6.1 Terra, high effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|high" },
+      ],
+    },
+    {
+      label: "Codex",
+      choices: [
+        { label: "GPT-6.2 Sol", value: "codex|gpt-6.2-sol" },
+        { label: "GPT-6.2 Sol, low effort", value: "codex|gpt-6.2-sol|low" },
+        { label: "GPT-6.2 Sol, high effort", value: "codex|gpt-6.2-sol|high" },
+      ],
+    },
+    // An agent with no fixed entries and no models has nothing to pick.
+  ]);
+  // Until detection answers, or when it fails, the picker shows the whole fixed list by agent.
+  assert.deepEqual(modelGroups(null).map((g) => [g.label, g.choices.length]), [["Claude", 2], ["Copilot", 2], ["Codex", 2]]);
+  assert.equal(modelGroups([agent({ id: "codex", instanceIds: ["codex"], problem: "missing" })])[0].label, "Codex (not found here)");
+});

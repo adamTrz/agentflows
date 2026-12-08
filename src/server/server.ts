@@ -19,6 +19,7 @@ import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, 
 import { openRunFolders, runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { agentRuns } from "./agent-runs.ts";
+import { agentModelsCache } from "./agent-models.ts";
 import { simRuns } from "./sim-runs.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
 
@@ -508,6 +509,8 @@ export function startServer(opts: ServerOptions) {
   };
   const settingsOf = (project: string | null) => ({ project, projectFile: project ? projectFile(projectRoot(project)) : null, defaults: defaultsOf(project) });
 
+  const detectedModels = agentModelsCache(() => loadAgents(agentsFile(opts.home.dir)), agentsFile(opts.home.dir));
+
   const routes: [string, RegExp, (m: RegExpMatchArray, body: any, req: IncomingMessage, res: ServerResponse) => Promise<unknown> | unknown][] = [
     [
       "GET",
@@ -534,6 +537,8 @@ export function startServer(opts: ServerOptions) {
         return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, runtimeMode, runtimeModeSet, runtimeModeError, projects: projectSuggestions(), ...settingsOf(active) };
       },
     ],
+    // The editor's model picker (#159): each agent's detected models; `?fresh=1` detects again.
+    ["GET", /^\/api\/agents\/models$/, (_m, _body, req) => detectedModels(new URL(req.url ?? "/", "http://localhost").searchParams.get("fresh") === "1").then((agents) => ({ agents }))],
     [
       "PUT",
       /^\/api\/settings$/,

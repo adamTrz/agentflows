@@ -11,17 +11,15 @@ import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
+import { modelGroups, modelValue as toModelValue } from "./model-picker.ts";
+import type { AgentModels } from "../../src/server/agent-models.ts";
 
-const MODELS = [
-  { label: "Flow default", value: "" },
-  { label: "Claude Opus 5.5", value: "claudeAgent|claude-opus-5-5" },
-  { label: "Claude Sonnet 5.5", value: "claudeAgent|claude-sonnet-5-5" },
-  { label: "Copilot GPT-6.1 Terra, medium effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|medium" },
-  { label: "Copilot GPT-6.1 Terra, high effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|high" },
-  // shortcut: the Codex slug and effort values come from Codex's models.json (rust-v0.174.0), not a live codex-acp session; check them in #116.
-  { label: "Codex GPT-6.2 Sol, medium effort", value: "codex|gpt-6.2-sol|medium" },
-  { label: "Codex GPT-6.2 Sol, high effort", value: "codex|gpt-6.2-sol|high" },
-];
+// Detection opens a session per agent, so the page asks once and every inspector shares the answer.
+let detected: Promise<AgentModels[] | null> | undefined;
+const detectModels = (fresh = false) => {
+  if (fresh || !detected) detected = api.agentModels(fresh).then((r) => r.agents, (e) => (console.error(e), null));
+  return detected;
+};
 
 type Props = {
   flow: Flow;
@@ -80,6 +78,15 @@ function ExitsEditor({ exits, onChange, noun, withReason }: { exits: Exit[]; onC
 export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli }: Props) {
   const update = (patch: Partial<FlowNode>) =>
     onChange({ ...flow, nodes: flow.nodes.map((n) => (n.id === selected!.id ? ({ ...n, ...patch } as FlowNode) : n)) });
+  // undefined while the agents are being detected, null when detection failed.
+  const [agents, setAgents] = useState<AgentModels[] | null | undefined>(undefined);
+  const detectAgain = (fresh: boolean) => {
+    let live = true;
+    if (fresh) setAgents(undefined);
+    detectModels(fresh).then((a) => live && setAgents(a));
+    return () => void (live = false);
+  };
+  useEffect(() => detectAgain(false), []);
 
   if (!selected) {
     return (
@@ -122,7 +129,9 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
 
   const n = selected;
   const effort = n.kind === "agent" && n.model?.options?.find((o) => o.id === "reasoning_effort")?.value;
-  const modelValue = n.kind === "agent" && n.model ? [n.model.instanceId, n.model.model, ...(effort ? [effort] : [])].join("|") : "";
+  const modelValue = n.kind === "agent" && n.model ? toModelValue(n.model.instanceId, n.model.model, typeof effort === "string" ? effort : undefined) : "";
+  const groups = modelGroups(agents ?? null);
+  const known = modelValue === "" || groups.some((g) => g.choices.some((c) => c.value === modelValue));
   return (
     <div className="inspector">
       <h2>
@@ -139,21 +148,29 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in">
             <textarea rows={9} value={n.prompt} onChange={(e) => update({ prompt: e.target.value })} />
           </Field>
-          <Field label="Model">
+          <Field label="Model" hint={agents === undefined ? "Finding the agents on this machine…" : agents === null ? "Couldn't detect the agents; showing the fixed list." : undefined}>
             <select
-              value={MODELS.some((m) => m.value === modelValue) ? modelValue : "__custom"}
+              value={known ? modelValue : "__custom"}
               onChange={(e) => {
                 const [instanceId, model, effort] = e.target.value.split("|");
                 update({ model: instanceId ? { instanceId, model, ...(effort && { options: [{ id: "reasoning_effort", value: effort }] }) } : undefined });
               }}
             >
-              {MODELS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
+              <option value="">Flow default</option>
+              {groups.map((g) => (
+                <optgroup key={g.label} label={g.label}>
+                  {g.choices.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
-              {!MODELS.some((m) => m.value === modelValue) && <option value="__custom">{modelValue}</option>}
+              {!known && <option value="__custom">{modelValue} (not listed here)</option>}
             </select>
+            <button className="ghost small" disabled={agents === undefined} onClick={(e) => (e.preventDefault(), detectAgain(true))}>
+              Detect agents again
+            </button>
           </Field>
           <Field label="Mode">
             <select value={n.interactionMode ?? "default"} onChange={(e) => update({ interactionMode: e.target.value === "plan" ? "plan" : undefined })}>
