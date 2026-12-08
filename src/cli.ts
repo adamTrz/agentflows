@@ -46,7 +46,8 @@ const USAGE = `agentflows <command>
                                   simulated by name
   sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
                                   order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json
-                                  for a project flow, else --out (required for a built-in or personal flow). Will not replace an existing file unless --force. Replaying it with sim
+                                  for a project flow, else --out (required for a built-in or personal flow).
+                                  Will not replace an existing file unless --force. Replaying it with sim
                                   reaches the same ending when Human steps get the same answers and command
                                   steps the same exit codes and output, since commands run for real
   answer <run> <step> <choice> [reason]   answer a simulated run's question
@@ -224,6 +225,12 @@ try {
           // a built-in or personal flow would never replay and would fail check as a shadow.
           const lib = library();
           const source = lib.sourceOf(flowId);
+          // A project flow file that doesn't load is on the invalid list, not in the library, so sourceOf misses it.
+          const broken = source ? undefined : lib.invalid.find((f) => f.id === flowId && f.source === "project");
+          if (broken)
+            throw new Error(
+              `${flowId} is a project flow, but ${broken.file} doesn't load: ${broken.issues[0]?.message.replace(/\.$/, "")}. Fix it and run sim save again, or pass --out <path> to save the script elsewhere.`,
+            );
           if (source !== "project")
             throw new Error(
               source

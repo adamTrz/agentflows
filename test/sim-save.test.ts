@@ -146,3 +146,27 @@ test("sim save refuses to put a built-in flow's script in the project's sims, si
   assert.equal(elsewhere.code, 0, elsewhere.out);
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), { agents: { draft: [{ exit: "ok", message: "Done." }] } });
 });
+
+test("sim save names a project flow file that doesn't load, rather than saying the flow is not in the project", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
+  const flows = join(root, ".agentflows", "flows");
+  mkdirSync(flows, { recursive: true });
+  writeFileSync(join(flows, "loop.flow.json"), "{ not json");
+  const data = join(mkdtempSync(join(tmpdir(), "flows-home-")), "data");
+  const runs = join(data, "runs");
+  cpSync(join(fixture, "runs"), runs, { recursive: true });
+
+  const broken = await inRepo(["sim", "save", "run-loop"], root, data);
+  assert.equal(broken.code, 1, broken.out);
+  assert.match(broken.out, new RegExp(`loop is a project flow, but ${join(flows, "loop.flow.json")} doesn't load: .*JSON.*Fix it`));
+  assert.doesNotMatch(broken.out, /not a flow in this project/);
+  assert.equal(existsSync(join(root, ".agentflows", "sims", "loop.sim.json")), false);
+
+  const missing = join(mkdtempSync(join(tmpdir(), "flows-repo-")), "repo");
+  mkdirSync(join(missing, ".agentflows", "flows"), { recursive: true });
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: missing, stdio: "ignore" });
+  const absent = await inRepo(["sim", "save", "run-loop"], realpathSync(missing), data);
+  assert.equal(absent.code, 1, absent.out);
+  assert.match(absent.out, /loop is not a flow in this project/);
+});
