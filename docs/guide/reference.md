@@ -28,7 +28,7 @@ agentflows install <flow> [--force] [--port 4747]
 | `check` | Validation and readiness for one or all flows, with their layer. `--runner` also checks each step against its agent here |
 | `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it |
 | `sim` | Runs a flow in the simulator |
-| `sim save` | Writes a finished run's agent answers as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`) |
+| `sim save` | Writes a finished run's agent answers, its subflows' included, as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`). Each failed attempt the run retried or took the failed exit after becomes a `fail` answer. An attempt that paused the run is saved as the answer its resume finished with |
 | `answer` | Answers a waiting Human step |
 | `run` | Runs or resumes one run (the server starts it too) |
 | `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix |

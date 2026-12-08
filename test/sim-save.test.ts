@@ -5,9 +5,11 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Flow, FlowNode } from "../src/model/flow.ts";
-import { simulate, type SimScript } from "../src/sim/run.ts";
+import type { Flow } from "../src/model/flow.ts";
+import type { RunDetail } from "../src/model/run.ts";
+import type { SimScript } from "../src/sim/run.ts";
 import { simFromRun, writeSimScript } from "../src/sim/save.ts";
+import { agentNode, done, fail, flowOf, run, toGaveUp, toOk } from "./retry-flows.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 const fixture = join(repo, "test", "fixtures", "sim-save");
@@ -174,31 +176,48 @@ test("sim save names a project flow file that doesn't load, rather than saying t
 });
 
 test("failed attempts are saved as fail answers in visit order, so the replay takes the same retries and reaches the same ending", async () => {
-  const project = mkdtempSync(join(tmpdir(), "flows-sim-save-project-"));
-  const nodes: FlowNode[] = [
-    { id: "try", kind: "agent", name: "Try", prompt: "Do it.", exits: [{ id: "done", name: "Done" }], retries: 1 },
-    { id: "ok", kind: "end", name: "OK" },
-    { id: "gave-up", kind: "end", name: "Gave up" },
-  ];
-  const flow: Flow = { format: "agentflows/v1", id: "retry-save", name: "Retry save", version: 1, inputs: [], project, start: ["try"], nodes, edges: [{ from: "try", exit: "done", to: "ok" }, { from: "try", exit: "failed", to: "gave-up" }] };
   const runs = mkdtempSync(join(tmpdir(), "flows-sim-save-runs-"));
-  const sim = (script: SimScript, runId: string) => simulate(flow.id, new Map([[flow.id, flow]]), {}, script, runs, runId);
-  const shape = (d: Awaited<ReturnType<typeof sim>>) => d.steps.map((s) => [s.name, s.status]);
-  const fail = (error: string) => ({ exit: "done", message: "", fail: error, delayMs: 5 });
+  const shape = (d: RunDetail) => d.steps.map((s) => [s.name, s.status]);
+  const saved = (error: string) => ({ fail: error, exit: "", message: "" });
+  const wired = flowOf(agentNode({ retries: 1 }), [toOk, toGaveUp]);
+  // With no failed exit wired, the last attempt runs bare (#74): here it is the one that succeeds.
+  const unwired = flowOf(agentNode({ retries: 2 }), [toOk]);
 
-  // Failed, then retried and done; and failed on every attempt, so the run took the failed exit.
-  const cases: [string, SimScript["agents"][string], SimScript["agents"][string], string][] = [
-    ["retried", [fail("first broke"), { exit: "done", message: "second worked", delayMs: 5 }], [{ fail: "first broke", exit: "", message: "" }, { exit: "done", message: "second worked" }], "ok"],
-    ["gave-up", [fail("boom"), fail("boom again")], [{ fail: "boom", exit: "", message: "" }, { fail: "boom again", exit: "", message: "" }], "gave-up"],
+  // Failed, then retried and done; failed on every attempt, so the run took the failed exit; and #200's shape, unwired.
+  const cases: [string, Flow, SimScript["agents"][string], SimScript["agents"][string], string][] = [
+    ["retried", wired, [fail("first broke"), done("second worked")], [saved("first broke"), { exit: "done", message: "second worked" }], "ok"],
+    ["gave-up", wired, [fail("boom"), fail("boom again")], [saved("boom"), saved("boom again")], "gave-up"],
+    ["unwired", unwired, [fail("first broke"), fail("second broke"), done("third worked")], [saved("first broke"), saved("second broke"), { exit: "done", message: "third worked" }], "ok"],
   ];
-  for (const [runId, answers, saved, ending] of cases) {
-    const original = await sim({ agents: { try: answers } }, runId);
+  for (const [runId, flow, answers, expected, ending] of cases) {
+    const original = await run(flow, { agents: { try: answers } }, runs, runId);
     assert.equal(original.run.status, "completed", String(original.run.detail));
     assert.equal((original.run.result as { ending: string }).ending, ending);
     const { script } = simFromRun(runs, runId);
-    assert.deepEqual(script, { agents: { try: saved } });
-    const replay = await sim(script, `${runId}-replay`);
-    assert.deepEqual(replay.run.result, original.run.result);
-    assert.deepEqual(shape(replay), shape(original));
+    assert.deepEqual(script, { agents: { try: expected } }, runId);
+    const replay = await run(flow, script, runs, `${runId}-replay`);
+    assert.deepEqual(replay.run.result, original.run.result, runId);
+    assert.deepEqual(shape(replay), shape(original), runId);
   }
+});
+
+test("unwired, a bare last attempt that paused the run is saved by its resumed answer, so the replay ends the same without pausing", async () => {
+  const runs = mkdtempSync(join(tmpdir(), "flows-sim-save-runs-"));
+  const flow = flowOf(agentNode({ retries: 1 }), [toOk]);
+  const paused = await run(flow, { agents: { try: [fail("one"), fail("two")] } }, runs, "r1");
+  assert.equal(paused.run.status, "paused");
+  assert.throws(() => simFromRun(runs, "r1"), /is paused; save it once it has finished/);
+  const resumed = await run(flow, { agents: { try: [done("three")] } }, runs, "r1");
+  assert.equal(resumed.run.status, "completed", String(resumed.run.detail));
+
+  // The resume ran the bare attempt again under the same step name, so its journal keeps only the answer that finished.
+  const { script } = simFromRun(runs, "r1");
+  assert.deepEqual(script, { agents: { try: [{ fail: "one", exit: "", message: "" }, { exit: "done", message: "three" }] } });
+  const replay = await run(flow, script, runs, "r1-replay");
+  assert.equal(replay.run.status, "completed", String(replay.run.detail));
+  assert.deepEqual(replay.run.result, resumed.run.result);
+  assert.deepEqual(
+    replay.steps.map((s) => [s.name, s.status]),
+    resumed.steps.map((s) => [s.name, s.status]),
+  );
 });

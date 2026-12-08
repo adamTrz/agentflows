@@ -19,9 +19,11 @@ const failOf = (error: string): Answer => ({ fail: error, exit: "", message: "" 
 /**
  * The sim script that replays run `runId`: each agent node's answers in the order its steps started, child runs
  * included, since the sim backend counts a node's visits across a run and its subflows. An attempt that failed and was
- * retried, or took the failed exit, becomes a `fail` answer, so the replay takes the same retries (#200). Throws when
- * the run is missing, not finished, cancelled, or has an agent step with no answer, such as a failure that paused the
- * run before a resume ran it again: a replay can't reach those endings. Also
+ * retried, or took the failed exit, becomes a `fail` answer, so the replay takes the same retries (#200). With no failed
+ * exit wired, the last attempt runs bare: if it failed, the run paused, and the resume ran that step again under the
+ * same name, so it is saved as the answer it finished with and the replay takes the same retries without pausing.
+ * Throws when the run is missing, not finished, cancelled, or has an agent step with no answer: a replay can't reach
+ * those endings. Also
  * throws when two visits of one node started in the same millisecond (parallel branches), since their order is unknown.
  */
 export function simFromRun(runsDir: string, runId: string): { flowId: string; script: SimScript } {
