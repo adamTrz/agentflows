@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/adamTrz/agentflows/compare/v0.3.1...v0.4.0) (2026-12-08)
+
+
+### Features
+
+* **agents:** add Codex through codex-acp 2.13.0 ([#153](https://github.com/adamTrz/agentflows/issues/153)) ([8848d5c](https://github.com/adamTrz/agentflows/commit/8848d5c59963d709eae133b6dfd40130dc689563))
+
+
+### Bug Fixes
+
+* **agent-review:** recover a finished review the action dropped, and say why a round failed ([#157](https://github.com/adamTrz/agentflows/issues/157)) ([4c59f22](https://github.com/adamTrz/agentflows/commit/4c59f22cd5e81bef1ca831e4b282240400912c69))
+* **security:** agent steps ask before they act by default ([#150](https://github.com/adamTrz/agentflows/issues/150)) ([82bf7ea](https://github.com/adamTrz/agentflows/commit/82bf7eaeee730575b6efc693558b10535e86f124))
+
 ## [0.3.1](https://github.com/adamTrz/agentflows/compare/v0.3.0...v0.3.1) (2026-12-07)
 
 
