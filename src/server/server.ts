@@ -67,7 +67,7 @@ export function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string
     const onData = (c: Buffer) => {
       size += c.length;
       if (size <= limit) return void chunks.push(c);
-      // The rest is read and dropped, not kept: closing with it unread would reset the connection, losing the 413.
+      // The rest is read and dropped, not kept: closing with it unread would reset the connection, losing the 413 (see the 413 answer).
       req.off("data", onData);
       chunks.length = 0;
       reject(tooLarge());
@@ -949,9 +949,16 @@ export function startServer(opts: ServerOptions) {
     } catch (e: any) {
       const status = e instanceof FlowIssues ? 409 : (e.status ?? 500);
       if (status === 413) {
-        // The client may still be sending; the rest is dropped as it comes, and the connection closed soon after the answer.
-        res.setHeader("connection", "close");
-        res.on("finish", () => setTimeout(() => req.socket.destroy(), 1000).unref());
+        // A lingering close. The client may still be sending, and closing a socket with unread data makes Linux reset the
+        // connection, which drops the 413 before the client reads it. So no `connection: close` (Node would destroy the
+        // socket as soon as the answer is written): once the answer is out, send FIN, keep reading and dropping what still
+        // comes, and close when the client does, or after 5 s.
+        const socket = req.socket;
+        res.on("finish", () => {
+          socket.end();
+          socket.resume();
+          setTimeout(() => socket.destroy(), 5000).unref();
+        });
       }
       send(status, { error: e.message, issues: e.issues, question: e.question });
     }

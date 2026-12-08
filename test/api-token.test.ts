@@ -90,7 +90,11 @@ test("a body over the limit is cut off while it streams in, not after it is read
   let sent = 0;
   // Keeps sending until the server answers or hangs up; 40 MB would be the whole upload.
   while (!received && !socket.destroyed && sent < 40 * 1024 * 1024) {
-    const more = socket.write(`${chunk.length.toString(16)}\r\n`) && socket.write(chunk) && socket.write("\r\n");
+    // All three parts every time: `a && b && c` would skip the chunk's closing CRLF when write() asks to wait, and the
+    // server would drop the connection over the broken framing, not the size.
+    socket.write(`${chunk.length.toString(16)}\r\n`);
+    socket.write(chunk);
+    const more = socket.write("\r\n");
     sent += chunk.length;
     if (!more) await Promise.race([new Promise((r) => socket.once("drain", r)), closed]);
     await new Promise((r) => setImmediate(r));
