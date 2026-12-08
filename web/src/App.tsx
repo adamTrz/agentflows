@@ -12,9 +12,10 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
+import { hostKind } from "../../src/model/host.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
-import { defaultTarget, saveNote, sourceBadge, type SaveTarget } from "./layers.ts";
+import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
 import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
@@ -24,6 +25,7 @@ import { firstPicks, substitutionsBody, type Picks, type Question } from "./subs
 import { autoLayout } from "./layout.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 
@@ -92,7 +94,7 @@ export function App() {
           onSaved={saved}
         />
       )}
-      {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} settings={settings} go={go} />}
+      {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} sources={lib.sources} settings={settings} go={go} />}
     </ReactFlowProvider>
   );
 }
@@ -188,7 +190,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
         <label className="field">
           <span className="field-label">Code host</span>
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
-          <span className="field-hint">{host ? `${host === "github.com" ? "GitHub" : `GitHub Enterprise (${host})`}. ` : ""}Filled in from the folder's origin remote.</span>
+          <span className="field-hint">{host ? `${{ github: "GitHub", "github-enterprise": `GitHub Enterprise (${host})`, azure: "Azure DevOps", other: host }[hostKind(host)]}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
         {error && <div className="error">{error}</div>}
         {wrote && (
@@ -328,11 +330,13 @@ function SourceBadge({ source, project }: { source: FlowSource | undefined; proj
 }
 
 /** Where a save goes: the project or the personal flows. */
-function TargetPicker({ target, onChange, project, label }: { target: SaveTarget; onChange: (t: SaveTarget) => void; project: string | null; label: string }) {
+function TargetPicker({ target, onChange, project, label, source }: { target: SaveTarget; onChange: (t: SaveTarget) => void; project: string | null; label: string; source?: FlowSource }) {
+  const allowed = canSaveToProject(project, source);
+  const name = project?.split("/").pop();
   return (
     <select aria-label={label} className="target-picker" value={target} onChange={(e) => onChange(e.target.value as SaveTarget)}>
-      <option value="project" disabled={!project}>
-        {project ? `To project ${project.split("/").pop()}` : "To project (choose one first)"}
+      <option value="project" disabled={!allowed}>
+        {!project ? "To project (choose one first)" : allowed ? `To project ${name}` : `To project ${name} (needs a new id)`}
       </option>
       <option value="personal">To my flows</option>
     </select>
@@ -397,7 +401,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
         </div>
         {invalid.length > 0 && (
           <div className="error" role="alert">
-            {invalid.length === 1 ? "One flow file did not load" : `${invalid.length} flow files did not load`}, so they are left out:
+            {invalid.length === 1 ? "One flow or sim file did not load" : `${invalid.length} flow or sim files did not load`}, so they are left out:
             <ul>
               {invalid.map((f) => (
                 <li key={f.file}>
@@ -754,7 +758,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
         <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)))}>
           Auto-arrange
         </button>
-        <TargetPicker target={target} onChange={setPicked} project={project} label="Save to" />
+        <TargetPicker target={target} onChange={setPicked} project={project} label="Save to" source={source} />
         <button onClick={save} disabled={!dirty}>
           Save
         </button>
@@ -835,9 +839,9 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
-        <EditInspector t3Cli={t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+        <EditInspector t3Cli={t3Cli} settings={settings} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
-      {runDialog && <RunDialog flow={flow} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
+      {runDialog && <RunDialog flow={flow} source={source} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
         <div className="toast" role="status" onClick={() => setToast("")}>
           {toast}
@@ -847,9 +851,10 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   );
 }
 
-function RunDialog({ flow, library, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; library: Map<string, Flow>; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
+function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
+  const fromProject = startNote(source, settings?.project ?? null);
   const [pick] = useState(() => (rerunOf ? rerunPick(settings, rerunOf) : { mode: defaultMode(settings), agent: "", model: "" }));
   const [mode, setMode] = useState<RunSource>(pick.mode);
   const modes = startModes(settings);
@@ -889,7 +894,14 @@ function RunDialog({ flow, library, settings, prefill, rerunOf, note, retryOf, o
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
-        <h2>Run “{flow.name}”</h2>
+        <h2>
+          Run “{flow.name}” <SourceBadge source={source} project={settings?.project ?? null} />
+        </h2>
+        {fromProject && (
+          <p className="small start-warning" role="note">
+            This flow comes from <code>{fromProject.folder}</code>. {fromProject.text}
+          </p>
+        )}
         {note && <p className="small">{note}</p>}
         {shared && (
           <p className="small">
@@ -970,12 +982,12 @@ function StepModes({ flow, library, settings }: { flow: Flow; library: Map<strin
           </li>
         ))}
       </ul>
-      <span className="field-hint">approval-required asks you on the step's node before the agent acts; the other modes approve every request.</span>
+      <span className="field-hint">{RUNTIME_MODE_HINT}</span>
     </div>
   );
 }
 
-function RunView({ runId, library: activeLibrary, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
+function RunView({ runId, library: activeLibrary, sources, settings, go }: { runId: string; library: Map<string, Flow>; sources: Record<string, FlowSource>; settings: Settings | null; go: (h: string) => void }) {
   const t3Cli = !!settings?.t3Cli;
   const [detail, setDetail] = useState<RunView>();
   const [implementing, setImplementing] = useState(false);
@@ -1048,11 +1060,12 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         </button>
       </header>
       {rerunning && rerun && (
-        <RunDialog flow={flow} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={flow} source={sources[flow.id]} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       {retrying && detail.retry && chain && (
         <RunDialog
           flow={chain}
+          source={sources[chain.id]}
           library={library}
           settings={settings}
           prefill={detail.retry.input}
@@ -1066,7 +1079,7 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         />
       )}
       {implementing && plan && chain && (
-        <RunDialog flow={chain} library={library} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={chain} source={sources[chain.id]} library={library} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       <div className="body run">
         <div className="canvas">

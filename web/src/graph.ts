@@ -1,6 +1,7 @@
 import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
 import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, outcomeOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
+import { blockThreadWord, type ThreadWord } from "./hostText.ts";
 
 export const START_ID = "__start";
 
@@ -13,7 +14,7 @@ const modelOf = (flow: Flow, node: FlowNode, seen = new Set<string>()): Flow["mo
   return node.model ?? flow.model;
 };
 
-export type FlowNodeData = { node: FlowNode; exits: Exit[]; run?: NodeRun; issueCount: number; takenExits: Set<string>; model?: Flow["model"]; t3Cli: boolean };
+export type FlowNodeData = { node: FlowNode; exits: Exit[]; run?: NodeRun; issueCount: number; takenExits: Set<string>; model?: Flow["model"]; threadWord: ThreadWord };
 export type StartNodeData = { inputs: string[] };
 
 /** The exit a finished step took, read from its journaled result. */
@@ -118,7 +119,7 @@ export function toReactFlow(
         issueCount: opts.issuesByNode?.get(node.id) ?? 0,
         takenExits: taken,
         model: modelOf(flow, node),
-        t3Cli: opts.t3Cli,
+        threadWord: blockThreadWord(opts.t3Cli, opts.detail?.source),
       } satisfies FlowNodeData,
     })),
   ];

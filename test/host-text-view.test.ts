@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hostStatus, idHint, KIND_HINT, kindHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
+import { blockThreadWord, hostStatus, idHint, KIND_HINT, kindHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
 
 const noT3 = { t3: false, t3Cli: false, t3Detail: "t3 not on PATH", agents: ["claude"], agentsError: null };
 const t3Up = { ...noT3, t3: true, t3Cli: true, t3Detail: "~/.t3/workflows" };
@@ -45,6 +45,16 @@ test("without T3 no hint, thread word or usage note names T3; with it they keep 
   assert.equal(idHint(true), "Step name in T3; renaming rewires edges");
   assert.match(timeoutHint(true), /T3 stops at 30 minutes/);
   assert.match(usageNotes(true).about, /^T3 runs and runs on the Flows runner/);
+});
+
+test("in the run view the block's thread word follows the run's source; the editor's follows the host (#104)", () => {
+  for (const t3Cli of [true, false]) {
+    assert.equal(blockThreadWord(t3Cli, "t3"), "thread");
+    assert.equal(blockThreadWord(t3Cli, "runner"), "session");
+    assert.equal(blockThreadWord(t3Cli, "sim"), "session");
+  }
+  assert.equal(blockThreadWord(true), "thread");
+  assert.equal(blockThreadWord(false), "session");
 });
 
 test("both usage notes make the same claims about how the numbers are counted", () => {

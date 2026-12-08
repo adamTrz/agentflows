@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "morning-digest",
   "name": "Morning digest",
-  "version": 2,
+  "version": 3,
   "description": "PRs, board and bugs in one digest, then you pick the day's focus. Read only.",
   "inputs": [
     {
@@ -35,7 +35,7 @@
       "id": "prs",
       "kind": "agent",
       "name": "Pull requests",
-      "prompt": "READ ONLY: never comment, review, approve, merge or change anything. List open PRs in this repo with `gh pr list --state open --json number,title,author,reviewDecision,isDraft,updatedAt,reviewRequests,statusCheckRollup`. Group: waiting on {{input.me}}'s review, authored by {{input.me}} (with check and review state), others. One line each with number and title.",
+      "prompt": "READ ONLY: never comment, review, approve, merge or change anything. List open PRs in this repo with `gh pr list --state open --json number,title,author,reviewDecision,isDraft,updatedAt,reviewRequests,url`. Read CI for at most the 10 most recently updated PRs authored by {{input.me}}, one `agentflows checks <url>` each (the PR link names its own repo and host); for any more, write `CI not read (over 10)`. Read a PR's CI state only with `agentflows checks <url>`, never from a `gh` field: its first line is `checks: passing`, `failing`, `pending` or `none`, then one line per failing or pending check. If it prints no `checks:` line, write `CI read failed:` and the first line of its error output. If `agentflows` is not on PATH, write `CI not read: agentflows not on PATH`. Group: waiting on {{input.me}}'s review, authored by {{input.me}} (with CI state, the failing checks' names, and review state), others. One line each with number and title.",
       "exits": [
         {
           "id": "done",
