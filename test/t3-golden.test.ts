@@ -103,23 +103,20 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
 // #160: a step that names a skill still works when its agent lacks the skill, so it carries the skill's steps inline.
 test("every shipped step that names a skill also says what to do without it", () => {
   const library = loadLibrary(join(root, "flows"));
-  // "Names a skill" is checkSkills's own matcher, never a copy: every word in a shipped prompt counts as a skill one agent
-  // has and the step's agent lacks, so each step whose prompt names any word as a skill gets a skill_missing note.
+  // "Names a skill" is checkSkills's own answer, never a copy of its matcher or its note format: every word in a shipped
+  // prompt is a skill some other agent has and `lacks` does not, and each agent step is checked alone as a one-step flow,
+  // so a step that gets any skill_missing note names a word as a skill, and the step is in hand without reading the note.
   const words = new Set([...library.values()].flatMap((f) => f.nodes.flatMap((n) => (n.kind === "agent" ? (n.prompt.match(/[\w{}.-]+/g) ?? []) : []))));
-  const skills = { has: new Map([...words].map((w) => [w, "skills"])), lacks: new Map<string, string>() };
-  const config = { has: { command: ["has"] }, lacks: { command: ["lacks"] } };
-  const naming = new Set<string>();
-  for (const flowId of library.keys())
-    for (const { path } of checkSkills(flowId, library, config, skills, { agent: "lacks" })) {
-      const [, owner = flowId, i] = /^(?:(.+): )?nodes\[(\d+)\]/.exec(path)!;
-      naming.add(`${owner}/${library.get(owner)!.nodes[Number(i)].id}`);
+  const skills = { other: new Map([...words].map((w) => [w, "skills"])), lacks: new Map<string, string>() };
+  const config = { lacks: { command: ["lacks"], skills: ["skills"] } };
+  const naming: string[] = [];
+  for (const flow of library.values())
+    for (const n of flow.nodes) {
+      if (n.kind !== "agent" || !checkSkills(flow.id, new Map([[flow.id, { ...flow, nodes: [n] }]]), config, skills, { agent: "lacks" }).length) continue;
+      const id = `${flow.id}/${n.id}`;
+      naming.push(id);
+      assert.match(n.prompt, /skill( \([^)]*\))? if you have it; otherwise follow these steps:/, `${id} says what to do without the skill`);
+      assert.doesNotMatch(n.prompt, /SKILL\.md|~\/\.\w+\/skills/, `${id} names no skill file to read instead`);
     }
-  for (const id of naming) {
-    const [flowId, nodeId] = id.split("/");
-    const n = library.get(flowId)!.nodes.find((x) => x.id === nodeId)!;
-    assert.ok(n.kind === "agent");
-    assert.match(n.prompt, /skill( \([^)]*\))? if you have it; otherwise follow these steps:/, `${id} says what to do without the skill`);
-    assert.doesNotMatch(n.prompt, /SKILL\.md|~\/\.\w+\/skills/, `${id} names no skill file to read instead`);
-  }
-  assert.deepEqual([...naming].sort(), ["implement-chain/pr-draft", "investigate-and-decide/grill", "investigate-and-decide/investigate", "investigate-and-decide/write-up", "verify-ticket/device"]);
+  assert.deepEqual(naming.sort(), ["implement-chain/pr-draft", "investigate-and-decide/grill", "investigate-and-decide/investigate", "investigate-and-decide/write-up", "verify-ticket/device"]);
 });
