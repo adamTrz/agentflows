@@ -12,17 +12,19 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
-import { hostKind } from "../../src/model/host.ts";
+import { hostLabel } from "../../src/model/host.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
+import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
+import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
@@ -201,7 +203,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
         <label className="field">
           <span className="field-label">Code host</span>
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
-          <span className="field-hint">{host ? `${{ github: "GitHub", "github-enterprise": `GitHub Enterprise (${host})`, azure: "Azure DevOps", other: host }[hostKind(host)]}. ` : ""}Filled in from the folder's origin remote.</span>
+          <span className="field-hint">{host ? `${hostLabel(host, d.tickets.kind === "github")}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
         {error && <div className="error">{error}</div>}
         {wrote && (
@@ -361,6 +363,9 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
+  const [createError, setCreateError] = useState<{ error: string; file?: string } | null>(null);
+  const newCleanId = cleanFlowId(newId);
+  const newHint = createHint(newId, lib);
   const [hideSims, setHideSims] = useState(() => {
     try {
       return localStorage.getItem("hideSims") === "1";
@@ -395,19 +400,41 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
             className="card new"
             onSubmit={async (e) => {
               e.preventDefault();
-              const id = newId.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-");
-              if (!id) return;
-              const flow: Flow = { format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] };
-              const saved = await api.save(flow, target);
-              onCreated(saved.flow, saved.source);
+              const id = cleanFlowId(newId);
+              if (createHint(id, lib)) return;
+              setCreateError(null);
+              const made = await createFlow(id, target, api.save);
+              if (!made.ok) return setCreateError(made);
+              onCreated(made.flow, made.source);
               go(`#/flow/${id}`);
             }}
           >
-            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => (setNewId(e.target.value), setCreateError(null))} />
+            {newCleanId && newCleanId !== newId && (
+              <span className="small muted">
+                Id: <code>{newCleanId}</code>
+              </span>
+            )}
             <TargetPicker target={target} onChange={setNewTarget} project={project} label="Save the new flow" />
-            <button type="submit" disabled={!newId.trim()}>
+            <button type="submit" disabled={!!newHint} aria-describedby={newHint ? "new-flow-hint" : undefined}>
               + New flow
             </button>
+            {newHint && (
+              <span id="new-flow-hint" className={`small ${newId.trim() ? "warning" : "muted"}`}>
+                {newHint}
+              </span>
+            )}
+            {createError && (
+              <span className="small error" role="alert">
+                {createError.error}
+                {createError.file && (
+                  <>
+                    {" "}
+                    <code>{createError.file}</code>
+                  </>
+                )}
+              </span>
+            )}
           </form>
         </div>
         {invalid.length > 0 && (
@@ -757,7 +784,12 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   const addNode = (kind: NodeKind, position: { x: number; y: number }) => {
     let n = 1;
     while (flow.nodes.some((x) => x.id === `${kind}-${n}`)) n++;
-    const node = newNode(kind, `${kind}-${n}`, position);
+    const taken = rf.getNodes().map((x) => ({ ...x.position, width: x.measured?.width ?? NEW_BLOCK.width, height: x.measured?.height ?? NEW_BLOCK.height }));
+    const box = wrapper.current?.getBoundingClientRect();
+    const corner = box && rf.screenToFlowPosition({ x: box.x, y: box.y });
+    const far = box && rf.screenToFlowPosition({ x: box.right, y: box.bottom });
+    const visible = corner && far ? { ...corner, width: far.x - corner.x, height: far.y - corner.y } : undefined;
+    const node = newNode(kind, `${kind}-${n}`, freeSpot(position, taken, NEW_BLOCK, visible));
     change({ ...flow, nodes: [...flow.nodes, node] });
     setSelected(node.id);
   };
@@ -864,7 +896,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
                 e.dataTransfer.setData("application/agentflows-kind", kind);
                 e.dataTransfer.effectAllowed = "move";
               }}
-              onDoubleClick={() => addNode(kind, rf.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }))}
+              onDoubleClick={() => wrapper.current && addNode(kind, rf.screenToFlowPosition(canvasCentre(wrapper.current.getBoundingClientRect(), NEW_BLOCK, rf.getZoom())))}
             >
               <strong>{KIND_LABEL[kind]}</strong>
               <span className="small">{kindHint(kind, t3Cli)}</span>
@@ -882,7 +914,9 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           onDrop={(e) => {
             e.preventDefault();
             const kind = e.dataTransfer.getData("application/agentflows-kind") as NodeKind;
-            if (kind) addNode(kind, rf.screenToFlowPosition({ x: e.clientX - 100, y: e.clientY - 30 }));
+            if (!kind) return;
+            const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            addNode(kind, { x: at.x - NEW_BLOCK.width / 2, y: at.y - NEW_BLOCK.height / 2 });
           }}
         >
           <ReactFlow

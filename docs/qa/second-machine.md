@@ -63,7 +63,7 @@ Do these once, and tick each one off.
   export GH_HOST=<ghe-host>                   # only in the terminal you run A scenarios from
   gh repo view <owner>/<ghe-test-repo>        # works without --repo host prefix
   ```
-  `GH_HOST` matters only when `gh` runs outside a clone. Inside a clone, `gh` takes the host from the git remote. Agents get the server's whole environment today (#128), so a `GH_HOST` exported before `agentflows serve` or `start` reaches every step. Note that `GH_HOST` set in the B terminal sends `gh` to GHE. Unset it there: `unset GH_HOST`.
+  `GH_HOST` matters only when `gh` runs outside a clone. Inside a clone, `gh` takes the host from the git remote. Agents get only an allowlist of the server's environment (`PATH`, `HOME`, `LANG`, `TERM`, `LC_*` and the few run and sign-in variables listed in `src/runner/agent-env.ts`) plus their `agents.json` `env` (#128). So a `GH_HOST` exported before `agentflows serve` or `start` reaches `command` steps, which get the whole environment, but not agent steps; keys such as `GH_TOKEN` or `*_API_KEY` reach an agent only when its `agents.json` `env` names them. Note that `GH_HOST` set in the B terminal sends `gh` to GHE. Unset it there: `unset GH_HOST`.
 - [ ] **Bitbucket (C):** a throwaway repo in a workspace you own, cloned over https or ssh. Optional but useful for C4 and C5: the Atlassian Rovo MCP server added to Claude Code (`claude mcp add ...`, as in Atlassian's docs) with the workspace linked to an Atlassian org, or the `twg` CLI with `twg setup bitbucket`.
 - [ ] **Test repos.** Clone each, and in each one leave a small uncommitted change to review (edit one function, add one test):
   ```sh

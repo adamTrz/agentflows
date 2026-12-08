@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openHome, readConfig, resolveHome, writeConfig } from "../src/home.ts";
+import { openHome, readableMode, readConfig, resolveHome, writeConfig } from "../src/home.ts";
 
 test("the data folder comes from --root, then AGENTFLOWS_HOME, then ~/.agentflows", () => {
   assert.equal(resolveHome("/x/flag", { AGENTFLOWS_HOME: "/x/env" }, "/home/me"), "/x/flag");
@@ -38,4 +38,28 @@ test("config reads defaults when missing and merges writes", () => {
   assert.equal(config.project, "/p");
   assert.deepEqual(config.projectDirs, ["/home/me/code", "/abs"]);
   assert.deepEqual(JSON.parse(readFileSync(home.configFile, "utf8")).projectDirs, ["~/code", "/abs"]);
+});
+
+test("a new data folder, its runs and flows folders are made 0700; an existing data folder keeps its mode", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "t3f-home-")), "home");
+  const home = openHome(dir);
+  for (const d of [home.dir, home.runsDir, home.flowsDir]) assert.equal(statSync(d).mode & 0o777, 0o700, d);
+
+  const existing = mkdtempSync(join(tmpdir(), "t3f-home-"));
+  chmodSync(existing, 0o755);
+  openHome(existing);
+  assert.equal(statSync(existing).mode & 0o777, 0o755);
+});
+
+test("readableMode returns the mode of a file its group or other users can read, and is null for a private or missing one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-home-"));
+  const file = join(dir, "agents.json");
+  assert.equal(readableMode(file), null);
+  writeFileSync(file, "{}", { mode: 0o600 });
+  chmodSync(file, 0o600);
+  assert.equal(readableMode(file), null);
+  chmodSync(file, 0o640);
+  assert.equal(readableMode(file), 0o640);
+  chmodSync(file, 0o604);
+  assert.equal(readableMode(file), 0o604);
 });

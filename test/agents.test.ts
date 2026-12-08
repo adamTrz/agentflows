@@ -11,6 +11,7 @@ import { loadSubstitutions, mapOptions, parseTarget, substitutionsFile } from ".
 import { CLAUDE_ACP, CODEX_ACP, DEFAULT_AGENTS, agentOf, commandProblem, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
+import { isAllowed } from "../src/runner/agent-env.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 const FAKE = join(repo, "test/fixtures/fake-acp/agent.ts");
@@ -844,7 +845,18 @@ test("check --runner prints the skill note for the implement chain's PR draft st
   }
 });
 
+/**
+ * Leaves the test process (the server) only variables an agent gets anyway, until the test ends, so a sign-in error's
+ * withheld-variable hint (#128) doesn't depend on the tokens in the developer's shell.
+ */
+const onlyAllowedServerEnv = (t: { after: (fn: () => void) => void }) => {
+  const saved = Object.entries(process.env).filter(([n]) => !isAllowed(n));
+  for (const [n] of saved) delete process.env[n];
+  t.after(() => Object.assign(process.env, Object.fromEntries(saved)));
+};
+
 test("the check before the run stops a signed-out Codex with how to sign in, even with no model to check (#117)", async (t) => {
+  onlyAllowedServerEnv(t);
   const s = setup([SUBMIT], { auth: { push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] } });
   t.after(() => rmSync(s.dir, { recursive: true, force: true }));
   // A codex-acp on PATH that is the fake, so the hint is the one Codex gets.

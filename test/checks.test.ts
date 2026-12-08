@@ -77,8 +77,9 @@ test("the repo comes from the origin link on github.com or a GitHub Enterprise h
   assert.equal(repoOf("https://dev.azure.com/org/project/_git/repo"), null);
   assert.equal(repoOf("https://gitlab.com/group/repo"), null);
   assert.deepEqual(repoOf("https://acme.ghe.com/o/r"), { host: "acme.ghe.com", owner: "o", name: "r" });
-  // Any host the table doesn't list counts as GitHub Enterprise, unchecked: a self-hosted Gitea too.
-  assert.deepEqual([hostKind("acme.ghe.com"), hostKind("gitea.example.com")], ["github-enterprise", "github-enterprise"]);
+  // `*.ghe.com` is always GitHub. Any other host the table doesn't list counts as GitHub Enterprise, unchecked: a self-hosted Gitea too.
+  assert.deepEqual([hostKind("acme.ghe.com"), hostKind("ACME.GHE.COM"), hostKind("gitea.example.com")], ["ghe-cloud", "ghe-cloud", "github-enterprise"]);
+  assert.deepEqual([hostKind("ghe.com.example.org"), hostKind("ghe.com")], ["github-enterprise", "github-enterprise"]);
   assert.equal(repoOf("https://org.visualstudio.com/proj/_git/repo"), null);
   assert.equal(repoOf(""), null);
 });
