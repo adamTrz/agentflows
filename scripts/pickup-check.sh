@@ -1,5 +1,5 @@
 #!/bin/sh
-# Whether the orchestrator may pick up an issue (docs/agents/workflow.md, Implement).
+# Whether the orchestrator may pick up an issue (docs/agents/workflow.md, step 2, Implement).
 # A maintainer's issue: yes. An outsider's issue: only when the last ready-for-agent label event
 # on its timeline is adamTrz adding it, so a label someone else (or a bot) added, or one Adam
 # later removed, doesn't count.
@@ -17,7 +17,12 @@ case ${author#* } in
   OWNER | MEMBER | COLLABORATOR) echo "pick up: #$n is a maintainer's issue ($author)"; exit 0 ;;
 esac
 
-last=$(gh api --paginate "repos/$repo/issues/$n/timeline" --jq '.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == "ready-for-agent") | "\(.event) by \(.actor.login)"' | tail -n 1)
+# --paginate prints one JSON array per page, so slurp the pages into one before taking the last event.
+# Saved to a file first, so a failing gh api stops the script (set -e) instead of reading as "none".
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+gh api --paginate "repos/$repo/issues/$n/timeline" > "$tmp/timeline.json"
+last=$(jq -r -s 'add // [] | map(select((.event == "labeled" or .event == "unlabeled") and .label.name == "ready-for-agent")) | last // empty | "\(.event) by \(.actor.login)"' "$tmp/timeline.json")
 if [ "$last" = "labeled by adamTrz" ]; then
   echo "pick up: #$n is an outsider's issue ($author), and adamTrz added ready-for-agent"
 else
