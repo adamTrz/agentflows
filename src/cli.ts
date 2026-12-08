@@ -18,7 +18,7 @@ import { simOf, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { checkProject, findProject, flowLayers, openHome, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { checkProject, findProject, flowLayers, openHome, packageDir, readableByOthers, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
 
 const USAGE = `agentflows <command>
@@ -123,6 +123,10 @@ try {
       const lib = library();
       const caches = join(t3Home(), "caches");
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
+      const agents = agentsFile(home().dir);
+      const mode = readableByOthers(agents);
+      // agents.json can hold env keys (F7, #134).
+      if (mode !== null) console.log(`warning agents_file_readable: ${agents} is readable by other users (mode ${mode.toString(8).padStart(4, "0")}); it can hold env keys, so run chmod 600 on it.`);
       let runner: ((flow: (typeof flows)[number]) => ReturnType<typeof checkRunner>) | undefined;
       if (values.runner) {
         const config = agentConfig();
