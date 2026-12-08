@@ -14,7 +14,7 @@ import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
 
-// By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no `.ts` (#174).
+// By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no submit-mcp.ts (#174).
 export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
 const PROTOCOL_VERSION = 1;
 const KILL_GRACE_MS = 2000;
