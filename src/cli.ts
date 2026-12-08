@@ -24,6 +24,7 @@ import { ensureWebBuild } from "./server/web-build.ts";
 import { configuredAgentIds, doctor, failed, MIN_NODE, octalMode, report } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
+import { isCI } from "./ci.ts";
 
 const USAGE = `agentflows <command>
 
@@ -182,7 +183,7 @@ const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, k
 try {
   switch (command) {
     case "init": {
-      const ci = !["", "0", "false", "no"].includes((process.env.CI ?? "").trim().toLowerCase());
+      const ci = isCI();
       let asker: ReturnType<typeof lineAsker> | undefined;
       try {
         await init({

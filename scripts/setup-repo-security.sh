@@ -211,7 +211,7 @@ PKG="agentflows-studio"
 STILL_OFF=()
 NPM_TP_OK=false # true once Adam confirms the npm stage: the GitHub API can't read npm's settings
 
-# The non-GitHub actions the Actions allow-list lets run, sorted. Why each is here and the bump rule:
+# The non-GitHub actions the Actions allow-list lets run. Why each is here and the bump rule:
 # docs/research/external-contributions.md section 4.5. test/actions-allowlist.test.ts checks the list.
 ACTION_PATTERNS=(
   "anthropics/claude-code-action@*"
@@ -249,8 +249,9 @@ check_actions() {
   [[ "$p" == "selected pinning=true" ]] || return 1
   s=$(gh api "repos/$R/actions/permissions/selected-actions" --jq '"github_owned=\(.github_owned_allowed) verified=\(.verified_allowed) patterns=\(.patterns_allowed | sort | tojson)"') || return 1
   echo "selected: $s"
-  want=$(printf '"%s",' "${ACTION_PATTERNS[@]}")
-  [[ "$s" == "github_owned=true verified=false patterns=[${want%,}]" ]]
+  # gh's jq sorts by codepoint; LC_ALL=C sort matches it, so the list here can be in any order.
+  want=$(printf '%s\n' "${ACTION_PATTERNS[@]}" | LC_ALL=C sort | sed 's/.*/"&"/' | paste -sd, -)
+  [[ "$s" == "github_owned=true verified=false patterns=[$want]" ]]
 }
 check_ruleset() {
   local id v
