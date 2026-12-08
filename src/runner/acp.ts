@@ -81,7 +81,8 @@ async function authState(rpc: Peer, reported: { state?: string; next: () => Prom
       if (signal.aborted) throw e;
     },
   );
-  // The loop below may never race it (a known state, or a caller already aborted), so its rejection needs a handler here.
+  // The loop below may never race it (a known state, or a caller already aborted) and stops racing it once the wait runs
+  // out with the state still unknown, so its rejection needs a handler here.
   timer.catch(() => {});
   try {
     while (state === "unknown" && !waited) {

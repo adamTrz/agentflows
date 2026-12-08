@@ -1036,8 +1036,11 @@ test("a sim run journaled before steps kept their session still continues one; o
   }
 });
 
-/** Opens a session on the fake with `auth` as its sign-in setup and closes it again; resolves to the session id. */
-async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>, signal = new AbortController().signal) {
+/**
+ * Opens a session on the fake with `auth` as its sign-in setup and closes it again; resolves to the session id and the
+ * fake's log. `seen` gets that log too, even when the open throws.
+ */
+async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>, signal = new AbortController().signal, seen?: (log: any[]) => void) {
   const agent = fakeAgent([{ name: "any", turns: [{}] }], { auth });
   const backend = acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, join(agent.dir, "scenario.json")], ...(env ? { env } : {}) });
   try {
@@ -1048,6 +1051,7 @@ async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>
     await session.close();
     return { id: session.id, log: agent.log() };
   } finally {
+    seen?.(agent.log());
     await assertNoLeaks(agent);
     rmSync(agent.dir, { recursive: true, force: true });
   }
@@ -1080,12 +1084,16 @@ test("a caller that already aborted leaves no unhandled rejection behind the sig
   // auth/status answers a known state, so the wait never runs, and the aborted caller rejects its timer.
   const unhandled: unknown[] = [];
   const onUnhandled = (e: unknown) => unhandled.push(e);
+  let log: any[] = [];
   process.on("unhandledRejection", onUnhandled);
   try {
-    await openSignedIn({ answer: "authenticated" }, undefined, AbortSignal.abort()).catch(() => {});
-    await new Promise((r) => setTimeout(r, 50));
+    // Signed out, so only the sign-in check stops this open: without it the fake opens the session. The caller aborted,
+    // so the open reports the abort rather than the sign-in message.
+    await assert.rejects(openSignedIn({ answer: "unauthenticated" }, undefined, AbortSignal.abort(), (l) => (log = l)), /^Error: opening the session was aborted/);
+    await wait(50);
   } finally {
     process.off("unhandledRejection", onUnhandled);
   }
+  assert.ok(log.some((l) => l.auth === "status"), "it asked auth/status");
   assert.deepEqual(unhandled, []);
 });
