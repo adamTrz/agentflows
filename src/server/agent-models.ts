@@ -10,10 +10,8 @@ export type AgentModels = {
   id: string;
   /** The instance id a flow file names the agent by: its first alias (the T3 instance id), else its id. */
   instanceId: string;
-  /** Every instance id that means this agent, so the editor can keep a step that names it by another one. */
+  /** Every instance id that means this agent, so the editor matches a step that names it by another one. */
   instanceIds: string[];
-  /** The agent's own name, from its ACP handshake, when it gives one. */
-  title?: string;
   /** The models its session lists, without its `default`; null when it lists none (Copilot takes its model as a command flag). */
   models: string[] | null;
   /** The reasoning efforts its session offers through a `reasoning_effort` option; empty when it has none. */
@@ -32,8 +30,7 @@ export function agentModels(config: AgentConfig, detected: Record<string, Detect
     const options = d.options ?? [];
     const models = modelOption(options)?.values.filter((v) => v !== "default") ?? null;
     const efforts = options.find((o) => o.id === "reasoning_effort")?.values ?? [];
-    const title = d.info?.title ?? d.info?.name;
-    return { ...base, ...(title ? { title } : {}), models: models?.length ? models : null, efforts };
+    return { ...base, models: models?.length ? models : null, efforts };
   });
 }
 

@@ -11,13 +11,14 @@ import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
 import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
-import { modelGroups, modelValue as toModelValue } from "./model-picker.ts";
+import { modelGroups, pickerValue } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
 
 // Detection opens a session per agent, so the page asks once and every inspector shares the answer.
-let detected: Promise<AgentModels[] | null> | undefined;
+type Detected = { agents: AgentModels[] } | { error: string };
+let detected: Promise<Detected> | undefined;
 const detectModels = (fresh = false) => {
-  if (fresh || !detected) detected = api.agentModels(fresh).then((r) => r.agents, (e) => (console.error(e), null));
+  if (fresh || !detected) detected = api.agentModels(fresh).then((r) => ({ agents: r.agents }), (e: Error) => ({ error: e.message }));
   return detected;
 };
 
@@ -78,15 +79,19 @@ function ExitsEditor({ exits, onChange, noun, withReason }: { exits: Exit[]; onC
 export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli }: Props) {
   const update = (patch: Partial<FlowNode>) =>
     onChange({ ...flow, nodes: flow.nodes.map((n) => (n.id === selected!.id ? ({ ...n, ...patch } as FlowNode) : n)) });
-  // undefined while the agents are being detected, null when detection failed.
-  const [agents, setAgents] = useState<AgentModels[] | null | undefined>(undefined);
-  const detectAgain = (fresh: boolean) => {
-    let live = true;
-    if (fresh) setAgents(undefined);
-    detectModels(fresh).then((a) => live && setAgents(a));
-    return () => void (live = false);
+  // undefined while the agents are being detected. Only the latest request's answer is kept.
+  const [detection, setDetection] = useState<Detected | undefined>(undefined);
+  const request = useRef(0);
+  const detect = (fresh: boolean) => {
+    const mine = ++request.current;
+    setDetection(undefined);
+    detectModels(fresh).then((d) => mine === request.current && setDetection(d));
   };
-  useEffect(() => detectAgain(false), []);
+  useEffect(() => {
+    detect(false);
+    return () => void request.current++;
+  }, []);
+  const agents = detection && "agents" in detection ? detection.agents : null;
 
   if (!selected) {
     return (
@@ -129,9 +134,9 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
 
   const n = selected;
   const effort = n.kind === "agent" && n.model?.options?.find((o) => o.id === "reasoning_effort")?.value;
-  const modelValue = n.kind === "agent" && n.model ? toModelValue(n.model.instanceId, n.model.model, typeof effort === "string" ? effort : undefined) : "";
-  const groups = modelGroups(agents ?? null);
-  const known = modelValue === "" || groups.some((g) => g.choices.some((c) => c.value === modelValue));
+  const current = n.kind === "agent" && n.model ? pickerValue(agents, n.model.instanceId, n.model.model, typeof effort === "string" ? effort : undefined) : "";
+  const groups = modelGroups(agents);
+  const known = current === "" || groups.some((g) => g.choices.some((c) => c.value === current));
   return (
     <div className="inspector">
       <h2>
@@ -148,9 +153,9 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in">
             <textarea rows={9} value={n.prompt} onChange={(e) => update({ prompt: e.target.value })} />
           </Field>
-          <Field label="Model" hint={agents === undefined ? "Finding the agents on this machine…" : agents === null ? "Couldn't detect the agents; showing the fixed list." : undefined}>
+          <Field label="Model" hint={!detection ? "Finding the agents on this machine…" : "error" in detection ? `Couldn't detect the agents (${detection.error}), so this is the fixed list.` : undefined}>
             <select
-              value={known ? modelValue : "__custom"}
+              value={known ? current : "__custom"}
               onChange={(e) => {
                 const [instanceId, model, effort] = e.target.value.split("|");
                 update({ model: instanceId ? { instanceId, model, ...(effort && { options: [{ id: "reasoning_effort", value: effort }] }) } : undefined });
@@ -166,9 +171,9 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
                   ))}
                 </optgroup>
               ))}
-              {!known && <option value="__custom">{modelValue} (not listed here)</option>}
+              {!known && <option value="__custom">{current} (not listed here)</option>}
             </select>
-            <button className="ghost small" disabled={agents === undefined} onClick={(e) => (e.preventDefault(), detectAgain(true))}>
+            <button className="ghost small" disabled={!detection} onClick={(e) => (e.preventDefault(), detect(true))}>
               Detect agents again
             </button>
           </Field>

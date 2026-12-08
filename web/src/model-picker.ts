@@ -20,14 +20,19 @@ const FIXED: (ModelChoice & { agent: string })[] = [
   { agent: "Codex", label: "Codex GPT-6.2 Sol, high effort", value: "codex|gpt-6.2-sol|high" },
 ];
 
-const fixedFor = (instanceIds: string[]) => FIXED.filter((m) => instanceIds.includes(m.value.split("|")[0])).map(({ label, value }) => ({ label, value }));
+const choice = ({ label, value }: ModelChoice): ModelChoice => ({ label, value });
+const fixedFor = (instanceIds: string[]) => FIXED.filter((m) => instanceIds.includes(m.value.split("|")[0])).map(choice);
+
+/** A step's picker value, under the instance id its agent is listed by, so a step that names the agent by another alias or its id still matches. */
+export const pickerValue = (agents: AgentModels[] | null, instanceId: string, model: string, effort?: string) =>
+  modelValue(agents?.find((a) => a.instanceIds.includes(instanceId))?.instanceId ?? instanceId, model, effort);
 const agentName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
 /** The picker's groups; `agents` is null until detection answers, or when it fails. */
 export function modelGroups(agents: AgentModels[] | null): ModelGroup[] {
   if (!agents) {
     const names = [...new Set(FIXED.map((m) => m.agent))];
-    return names.map((name) => ({ label: name, choices: FIXED.filter((m) => m.agent === name).map(({ label, value }) => ({ label, value })) }));
+    return names.map((name) => ({ label: name, choices: FIXED.filter((m) => m.agent === name).map(choice) }));
   }
   return agents.flatMap((a): ModelGroup[] => {
     const name = agentName(a.id);
@@ -40,6 +45,7 @@ export function modelGroups(agents: AgentModels[] | null): ModelGroup[] {
     }
     const fixed = fixedFor(a.instanceIds);
     if (!fixed.length) return [];
-    return [{ label: a.problem ? `${name} (not found here)` : `${name} (lists no models; fixed list)`, choices: fixed }];
+    // The group says why the fixed list stands in; the full problem is what `agentflows agents` prints.
+    return [{ label: a.problem ? `${name} (can't run here)` : `${name} (doesn't list its models)`, choices: fixed }];
   });
 }

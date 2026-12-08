@@ -10,7 +10,7 @@ import { openHome } from "../src/home.ts";
 import type { AgentModels } from "../src/server/agent-models.ts";
 import { startServer } from "../src/server/server.ts";
 import type { Scenario } from "./fixtures/fake-acp/agent.ts";
-import { modelGroups } from "../web/src/model-picker.ts";
+import { modelGroups, pickerValue } from "../web/src/model-picker.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
 process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
@@ -48,10 +48,10 @@ test("the model picker endpoint lists each agent's detected models, detects once
     listed.map(({ problem, ...a }) => ({ ...a, problem: problem && /does not exist/.test(problem) })),
     [
       { id: "claude", instanceId: "claudeAgent", instanceIds: ["claudeAgent", "claude"], models: null, efforts: [], problem: true },
-      { id: "copilot", instanceId: "acpRegistry_github_copilot", instanceIds: ["acpRegistry_github_copilot", "copilot"], title: "fake-acp", models: null, efforts: [], problem: undefined },
+      { id: "copilot", instanceId: "acpRegistry_github_copilot", instanceIds: ["acpRegistry_github_copilot", "copilot"], models: null, efforts: [], problem: undefined },
       { id: "codex", instanceId: "codex", instanceIds: ["codex"], models: null, efforts: [], problem: true },
       // The agent's own `default` is left out: the picker's "Flow default" stands for it.
-      { id: "fake", instanceId: "fakeInstance", instanceIds: ["fakeInstance", "fake"], title: "fake-acp", models: ["m1", "m2"], efforts: ["low", "high"], problem: undefined },
+      { id: "fake", instanceId: "fakeInstance", instanceIds: ["fakeInstance", "fake"], models: ["m1", "m2"], efforts: ["low", "high"], problem: undefined },
     ],
   );
   assert.deepEqual([sessions("copilot"), sessions("fake")], [1, 1]);
@@ -79,7 +79,7 @@ test("the picker groups models by agent, and falls back to the fixed list for an
   assert.deepEqual(groups, [
     { label: "Claude", choices: [{ label: "Opus 5.5", value: "claudeAgent|claude-opus-5-5" }, { label: "sonnet", value: "claudeAgent|sonnet" }] },
     {
-      label: "Copilot (lists no models; fixed list)",
+      label: "Copilot (doesn't list its models)",
       choices: [
         { label: "Copilot GPT-6.1 Terra, medium effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|medium" },
         { label: "Copilot GPT-6.1 Terra, high effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|high" },
@@ -97,5 +97,9 @@ test("the picker groups models by agent, and falls back to the fixed list for an
   ]);
   // Until detection answers, or when it fails, the picker shows the whole fixed list by agent.
   assert.deepEqual(modelGroups(null).map((g) => [g.label, g.choices.length]), [["Claude", 2], ["Copilot", 2], ["Codex", 2]]);
-  assert.equal(modelGroups([agent({ id: "codex", instanceIds: ["codex"], problem: "missing" })])[0].label, "Codex (not found here)");
+  assert.equal(modelGroups([agent({ id: "codex", instanceIds: ["codex"], problem: "missing" })])[0].label, "Codex (can't run here)");
+  // A step that names the agent by its id rather than its alias still matches the listed choice.
+  const claude = [agent({ id: "claude", instanceIds: ["claudeAgent", "claude"], models: ["sonnet"] })];
+  assert.equal(pickerValue(claude, "claude", "sonnet"), "claudeAgent|sonnet");
+  assert.equal(pickerValue(null, "claude", "sonnet", "high"), "claude|sonnet|high");
 });
