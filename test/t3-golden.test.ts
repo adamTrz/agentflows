@@ -97,7 +97,26 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
       if (ci) assert.ok(viaChecks, `${flow.id}/${n.id} reports CI state without agentflows checks`);
       if (viaChecks) readers.push(`${flow.id}/${n.id}`);
     }
-  assert.deepEqual(readers.sort(), ["morning-digest/prs", "verify-ticket/verify"]);
+  assert.deepEqual(readers.sort(), ["ci-gate/wait", "morning-digest/prs", "verify-ticket/verify"]);
+});
+
+// #162: the CI gate a flow drops in as a subflow: read only, its inputs quoted for the shell, and three endings.
+test("ci-gate waits with agentflows checks --wait and ends pass, fail or timeout", () => {
+  const library = loadLibrary(join(root, "flows"));
+  const gate = library.get("ci-gate")!;
+  assert.deepEqual(gate.nodes.filter((n) => n.kind === "end").map((n) => n.id).sort(), ["fail", "pass", "timeout"]);
+  assert.deepEqual(gate.inputs.map((i) => i.id), ["project", "pr", "timeout"]);
+  const commands = gate.nodes.filter((n) => n.kind === "command");
+  assert.deepEqual(commands.map((n) => n.command), ["agentflows checks {{input.pr|sh}} --wait --timeout {{input.timeout|sh}}"]);
+  // The Flows runner passes a command node's timeout to runShell in place of its 30-minute default, so 7 hours applies there
+  // and outlasts the 6h cap on --timeout: the wait always ends by itself first.
+  assert.equal(commands[0].timeout, "7 hours", "the runner step timeout is over the 6h cap on --timeout");
+  assert.match(compileFlow("ci-gate", library, "runner").source, /runShell\(signal, command, cwd, node\.timeout\)/);
+  assert.match(compileFlow("ci-gate", library, "runner").source, /"timeout": "7 hours"/);
+  // T3 ignores a step timeout and cuts a command step at 30 minutes, so the default wait must end before that.
+  assert.match(compileFlow("ci-gate", library).source, /exec\(command, \{ cwd, timeout: 30 \* 60 \* 1000/);
+  assert.equal(gate.inputs.find((i) => i.id === "timeout")!.default, "25m");
+  assert.ok(gate.nodes.every((n) => n.kind === "command" || n.kind === "condition" || n.kind === "end"), "no agent step");
 });
 
 // #160: a step that names a skill still works when its agent lacks the skill, so it carries the skill's steps inline.
