@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,17 +179,6 @@ const oneCommand = (id: string, cmd: string, extra: object = {}) =>
   flowOf(id, ["cmd"], [command("cmd", cmd, extra), { id: "passed", kind: "end", name: "Passed" }, { id: "failed", kind: "end", name: "Failed" }], [
     ["cmd", "pass", "passed"], ["cmd", "fail", "failed"],
   ]);
-const gone = async (pid: number) => {
-  for (let i = 0; i < 100; i++) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return true;
-    }
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  return false;
-};
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -197,6 +187,27 @@ const isAlive = (pid: number) => {
     return false;
   }
 };
+/** A killed process stays a zombie until its parent reaps it, and kill(pid, 0) still succeeds on one. */
+const isZombie = (pid: number) => {
+  try {
+    return execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim().startsWith("Z");
+  } catch {
+    return false; // ps exits non-zero when the pid is gone
+  }
+};
+/** Polls ok every 50 ms for up to 10 s, not a fixed 2 s, so a busy machine has time to kill and reap. */
+const within10s = async (ok: () => boolean) => {
+  const end = Date.now() + 10_000;
+  while (!ok()) {
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return true;
+};
+const gone = (pid: number) => within10s(() => !isAlive(pid) || isZombie(pid));
+/** Waits for the run's journal to say the group led by pgid has ended; a live runner logs it once the group's shell has exited. */
+const groupEnded = async (runsDir: string, runId: string, pgid: number) =>
+  assert.ok(await within10s(() => events(runsDir, runId).some((e) => e.event === "group_ended" && e.pgid === pgid)), `${runId} never logged group_ended for pgid ${pgid}`);
 /** Kills what a test left running, so a failed assertion does not leave sleeps behind. */
 const sweep = (pids: number[]) => {
   for (const pid of pids)
@@ -219,6 +230,8 @@ test("cancel during a command kills its whole process group", async () => {
     const live = start("long", lib(oneCommand("long", groupCommand(runsDir))), {}, script({}), runsDir, "long");
     await until(runsDir, "long", groupUp(runsDir));
     cancelRun(runsDir, "long", "Stop it.");
+    const [pgid] = pidsIn(join(runsDir, "pids"));
+    await groupEnded(runsDir, "long", pgid);
     for (const pid of pidsIn(join(runsDir, "pids"))) assert.ok(await gone(pid), `pid ${pid} of the command's group is still alive`);
     await live;
     const detail = read(runsDir, "long");
