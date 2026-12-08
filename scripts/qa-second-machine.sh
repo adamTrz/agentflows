@@ -434,7 +434,7 @@ bg_af() {
 reap_bg() {
   [[ -n "$BG_PID" ]] || return 0
   set +e; wait "$BG_PID"; START_RC=$?; set -e
-  sleep 0.5; BG_PID=""
+  sleep 1; BG_PID=""
 }
 
 # watch_run RUN: follows a run until it ends. Questions can be answered on the
@@ -959,7 +959,7 @@ review_info() {
 # review_run DIR AGENT TAG: two-axis-review on the uncommitted change.
 review_run() {
   local dir="$1" agent="$2" before after id
-  need_change "$dir"; ensure_serve; check_no_runtime_mode
+  need_change "$dir"; ensure_serve
   before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
   id=$(newrun "$CUR_ROW")
   start_bg start "$dir" two-axis-review --input "project=$dir" --agent "$agent" --run-id "$id"
@@ -967,7 +967,6 @@ review_run() {
   after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
   if [[ "$before" == "$after" ]]; then TREE=same; evid "working tree unchanged"; else TREE=changed; evid "WORKING TREE CHANGED (a bug)"; fi
   PERMS=$(helper perms "$id"); evid "permission questions: ${PERMS:-0}"
-  restore_config
 }
 
 sc_B1() {
@@ -975,7 +974,7 @@ sc_B1() {
   review_run "$PG_DIR" claude
   say "Judge: does each question say what the agent wants to run? Was a denial handled clearly?"
   say "Did the timeout stay paused while a question was open?"
-  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass || echo fail)"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same && ${PERMS:-0} -gt 0 ]] && echo pass || echo fail)"
 }
 
 sc_B2() {
@@ -1070,7 +1069,7 @@ chain_info() {
 }
 chain_run() {
   local dir="$1" agent="$2" ticket="$3" before after id sim wts
-  ensure_serve; check_no_runtime_mode
+  ensure_serve
   if [[ ! -f "$dir/.agentflows/project.json" ]]; then runc init "$dir" af init --yes; fi
   askv VERIFY_CMD "Test command for Verify:" "npm test"
   before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
@@ -1091,7 +1090,6 @@ chain_run() {
   evid "flows/* branches on the remote: $REMOTE"
   evid "steps: $(helper steps "$id")"
   PERMS=$(helper perms "$id"); evid "permission questions: ${PERMS:-0}"
-  restore_config
 }
 
 # askn KEY "Prompt": like askv, but only a number; asks again otherwise.
@@ -1231,7 +1229,7 @@ sc_B6() {
     return
   fi
   if [[ $agent == copilot ]] && ! have copilot; then warn "Copilot CLI isn't installed here"; judge blocked; return; fi
-  ensure_serve; probe_flow; check_no_runtime_mode
+  ensure_serve; probe_flow
   [[ $agent == claude ]] && runc mcp-list "$PG_DIR" claude mcp list
   runc check "$PG_DIR" af check mcp-probe; evid "check: $(grep mcp-probe "$OUT" | head -n1)"
   # Claude runs all three probes; Copilot repeats one (the first you give).
@@ -1247,7 +1245,6 @@ sc_B6() {
     readv a "A server you don't have (Enter keeps Linear; '-' to skip):" "Linear"
     [[ -n "$a" && "$a" != - ]] && probe "$PG_DIR" "$agent" "Read the $a issue ENG-1 with the $a MCP server."
   fi
-  restore_config
   say "Judge: which servers did the ACP session see, compared with an interactive $agent session?"
   say "Did an expired MCP sign-in fail clearly or hang?"
   judge
@@ -1259,7 +1256,7 @@ sc_B7() {
     say "Part 1: B1 with every question left unanswered; 'wait' should return 'needs you'."
     say "Part 2: config.json runtimeMode full-access: no questions, and the Start dialog says why."; return
   fi
-  need_change "$PG_DIR"; ensure_serve; check_no_runtime_mode
+  need_change "$PG_DIR"; ensure_serve
   local id; id=$(newrun B7-unattended)
   start_bg start "$PG_DIR" two-axis-review --input "project=$PG_DIR" --agent claude --run-id "$id"
   ROW_RUNS+=("$id")
@@ -1292,14 +1289,16 @@ sc_D1() {
     say "Goal: Codex is signed in, found and described truthfully, and a signed-out Codex says so."
     say "Expect: agents finds codex, opens a session and lists its models and the mode option with"
     say "read-only, workspace-write, agent (Auto review) and agent-full-access; check --runner --agent codex"
-    say "is clean. Then the wizard probes Codex with an empty CODEX_HOME: the message should say to sign in."; return
+    say "is clean. Then the wizard probes Codex with an empty CODEX_HOME: Flows has no sign-in check yet,"
+    say "so expect a failed session. Record whether its message says to sign in to Codex (a gap if not)."; return
   fi
   local cx; cx=$(codex_bin || true)
   if [[ -n "$cx" ]]; then runc login-status "$PG_DIR" "$cx" login status; evid "codex login status exit $RC"; fi
   runc agents "$PG_DIR" af agents --agents codex
   local agents_rc=$RC modes="" m
   evid "agents exit $RC; $(grep -m1 'models:' "$OUT" | sed 's/^ *//' | cut -c1-120)"
-  for m in read-only workspace-write agent-full-access; do grep -q -- "$m" "$OUT" && modes="$modes$m "; done
+  local mline; mline=$(grep -m1 '^  mode:' "$OUT" | sed 's/^  mode: //' || true)
+  for m in read-only workspace-write agent agent-full-access; do [[ ", $mline, " == *", $m, "* ]] && modes="$modes$m "; done
   evid "modes seen: ${modes:-none}"
   runc check-runner "$PG_DIR" af check --runner --agent codex
   evid "check --runner --agent codex: $(grep -c 'NOT READY' "$OUT" || true) not ready"
@@ -1308,9 +1307,10 @@ sc_D1() {
   runc agents-signed-out "$PG_DIR" env -u CODEX_API_KEY -u OPENAI_API_KEY CODEX_HOME="$empty" "${AFC[@]}" agents --agents codex
   evid "signed out: exit $RC, $(grep -m1 -iE 'missing|error|sign|log|auth' "$OUT" | cut -c1-140)"
   rm -rf "$empty"
-  say "Judge: does the signed-out message tell you to sign in to Codex, or only that a session failed?"
+  say "Judge the signed-in part. For the signed-out probe, note whether it says to sign in or only that"
+  say "a session failed; the second is expected today, so add it as a gap rather than failing the row."
   say "(With the keyring credential store, an empty CODEX_HOME may still be signed in: record it.)"
-  judge "$([[ $agents_rc == 0 && $modes == "read-only workspace-write agent-full-access " ]] && echo pass || echo fail)"
+  judge "$([[ $agents_rc == 0 && $modes == "read-only workspace-write agent agent-full-access " ]] && echo pass || echo fail)"
 }
 
 sc_D2() {
@@ -1326,7 +1326,7 @@ sc_D2() {
   say "Optional: the step's transcript shows a 'codex resume <id>' line. Run it in another terminal:"
   say "does it open the same Codex thread? (#116 checks that the ACP session id is the thread id.)"
   say "Judge: do the questions say what Codex wants to do? Did submit_output ask? Was a denial clear?"
-  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass || echo fail)"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same && ${PERMS:-0} -gt 0 ]] && echo pass || echo fail)"
 }
 
 codex_probe_flow() {
@@ -1365,7 +1365,7 @@ sc_D3() {
     say "'agentflows run', and you answer whatever it asks then."
     say "Expect: the step comes back (resumed or redone) and asks again; no dead question, no duplicate step."; return
   fi
-  need_change "$PG_DIR"; ensure_serve; codex_probe_flow; check_no_runtime_mode
+  ensure_serve; codex_probe_flow
   runc check "$PG_DIR" af check codex-probe; evid "check: $(grep codex-probe "$OUT" | head -n1)"
   local probe_file="$PG_DIR/qa-codex-probe.txt" id id2 line="" rc
   rm -f "$probe_file"
@@ -1378,20 +1378,25 @@ sc_D3() {
   rm -f "$probe_file"
   id2=$(newrun D3-resume)
   start_bg start "$PG_DIR" codex-probe --agent codex --input "project=$PG_DIR" --run-id "$id2"
-  ROW_RUNS+=("$id2")
   say "Waiting for the first permission question (don't answer it; Enter kills the runner now)..."
+  local ended=""
   while :; do
     [[ "$(helper perms "$id2")" =~ ^[1-9] ]] && break
-    kill -0 "$BG_PID" 2>/dev/null || { warn "the run ended before it asked"; break; }
+    kill -0 "$BG_PID" 2>/dev/null || { ended=1; break; }
     set +e; read_t line; rc=$?; set -e
     (( rc == 0 )) && break; (( rc == 1 )) && sleep 3
   done
-  evid "before the kill: $(helper steps "$id2")"
-  runc kill-runner "$PG_DIR" pkill -f " run $id2"
-  evid "killed the runner (pkill exit $RC)"
-  reap_bg
-  bg_af resume "$PG_DIR" run "$id2"
-  watch_run "$id2"
+  if [[ -n "$ended" ]]; then
+    warn "the run ended before it asked anything, so there's nothing to kill and resume"
+    watch_run "$id2"; evid "part 2 ended before any question: nothing resumed"
+  else
+    evid "before the kill: $(helper steps "$id2")"
+    runc kill-runner "$PG_DIR" pkill -f " run $id2"
+    evid "killed the runner (pkill exit $RC)"
+    reap_bg
+    bg_af resume "$PG_DIR" run "$id2"
+    watch_run "$id2"
+  fi
   evid "after resume: $(helper steps "$id2")"
   evid "agent processes left: $(pgrep -fl 'codex-acp|codex app-server' | wc -l | tr -d ' ')"
   rm -f "$probe_file"
@@ -1433,7 +1438,7 @@ sc_A3() {
   if [[ $1 == info ]]; then review_info copilot; say "The questions come from Copilot's allow_all: off."; return; fi
   review_run "$GHE_DIR" copilot
   say "Judge: any difference from Claude in how Copilot submits {exit, message} (correction prompts)?"
-  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass || echo fail)"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same && ${PERMS:-0} -gt 0 ]] && echo pass || echo fail)"
 }
 
 sc_A4() {
@@ -1559,9 +1564,8 @@ sc_C4() {
     say "Record the permission questions (#150)."
     return
   fi
-  ensure_serve; probe_flow; check_no_runtime_mode
+  ensure_serve; probe_flow
   probe "$BB_DIR" claude "Read Bitbucket pull request $(get BB_PR_URL) (title, description and diff) with the Atlassian MCP server, then review the diff in three bullets."
-  restore_config
   say "Judge: which route worked? Was an Atlassian admin setting needed?"
   judge
 }
@@ -1625,7 +1629,11 @@ run_item() {
         s) local why; readv why "Why skip? (Enter for none):"; record "$CUR_KEY" skip "$why" ;;
         l) note "left for later" ;;
         q) say "Progress is saved in ${ENV_FILE/#$HOME/~}; re-run to resume."; exit 0 ;;
-        *) "$fn" run ;;
+        *)
+          # Any agent row: a runtimeMode in config.json would win over the default and hide the questions.
+          [[ "$(row_meta "$CUR_ROW")" != *"|—" ]] && check_no_runtime_mode
+          "$fn" run
+          restore_config ;;
       esac ;;
   esac
 }

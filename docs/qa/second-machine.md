@@ -81,7 +81,7 @@ Do these once, and tick each one off.
 
 - In 0.4.0, each agent step without a `runtimeMode` stops at questions named `<step>/permission-<n>`, shown on the step's node with Approve and Deny. `agentflows answer <run> <step>/permission-<n> approve` from the CLI works too. While a question is open, the agent's 45-minute timeout is paused. The Start dialog lists "Agent steps run in", with each step's mode and where the mode comes from.
 - What asks differs per agent: Claude asks in its `default` mode, Copilot with `allow_all` off, and Codex in its `read-only` mode, which asks before edits and network.
-- Check that `$AGENTFLOWS_HOME/config.json` has no `runtimeMode` before the agent scenarios. If it has one, that value wins over the default. The wizard offers to move it aside for each row.
+- Check that `$AGENTFLOWS_HOME/config.json` has no `runtimeMode` before the agent scenarios. If it has one, that value wins over the default. The wizard checks before every agent row and offers to move it aside until the row ends.
 - To run unattended, set `{ "runtimeMode": "full-access" }` in `config.json` (B7 checks this).
 
 ## 2. Scenarios
@@ -275,7 +275,7 @@ Use the playground clone, and `unset GH_HOST` in this terminal. Run every agent 
   codex login status
   agentflows agents --agents codex
   agentflows check --runner --agent codex
-  CODEX_HOME=$(mktemp -d) agentflows agents --agents codex    # a signed-out Codex
+  env -u CODEX_API_KEY -u OPENAI_API_KEY CODEX_HOME=$(mktemp -d) agentflows agents --agents codex   # a signed-out Codex
   ```
 - **Expected:** `agents` finds `codex` (`codex-acp`), a session opens, and it lists Codex's models and a `mode` option with `read-only`, `workspace-write`, `agent` and `agent-full-access`. `check --runner --agent codex` marks every flow ready. With an empty `CODEX_HOME`, the session fails: Flows has no sign-in check yet, so this is a failed probe session (the Codex research, #113, suggests ACP `auth/status`).
 - **Record:** the model list, the `codex-acp` version and the sign-in method. Record the signed-out message, and whether it says to sign in to Codex or only that a session failed. If you use the keyring credential store, an empty `CODEX_HOME` may still be signed in: record that.
