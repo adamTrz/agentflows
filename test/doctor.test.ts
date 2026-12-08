@@ -55,7 +55,7 @@ test("agents: an agent agents.json names fails when its command is missing, nami
   const findings = checkAgents(DEFAULT_AGENTS, ["claude", "copilot", "codex"], { PATH: binDir() });
   assert.deepEqual(findings.map((f) => [f.check, f.status]), [["agent claude", "fail"], ["agent copilot", "fail"], ["agent codex", "fail"]]);
   assert.match(findings[0].fix!, /npm install -g @agentclientprotocol\/claude-agent-acp@/);
-  assert.match(findings[1].fix!, /install it, or give copilot an absolute command in agents\.json/);
+  assert.match(findings[1].fix!, /npm install -g @github\/copilot/);
   assert.match(findings[2].fix!, /npm install -g @agentclientprotocol\/codex-acp@/);
 });
 
@@ -98,7 +98,7 @@ test("web build: a web/dist older than web/src warns while serve rebuilds it, an
   writeFileSync(join(root, "web", "src", "App.tsx"), "export const a = 2;");
   const rebuilt = checkWebBuild(root, {});
   assert.equal(rebuilt.status, "warn");
-  assert.match(rebuilt.message, /older than web\/src; serve rebuilds it/);
+  assert.match(rebuilt.message, /web\/dist was built from other source; serve rebuilds it/);
   const off = checkWebBuild(root, { AGENTFLOWS_NO_WEB_BUILD: "1" });
   assert.equal(off.status, "fail");
   assert.equal(off.fix, "npm run build:web");
@@ -182,7 +182,7 @@ test("serve runs the doctor first and stops on a failure, unless --skip-doctor",
   const stopped = await serve([], env);
   assert.equal(stopped.code, 1);
   assert.match(stopped.out, /FAIL {2}worktrees .*would load .*AGENTS\.md\n {6}fix: set AGENTFLOWS_WORKTREES/);
-  assert.match(stopped.out, /serve did not start; fix the FAIL lines above, or pass --skip-doctor/);
+  assert.match(stopped.out, /serve did not start; fix the FAIL lines above, or start it with --skip-doctor/);
   assert.doesNotMatch(stopped.out, /agentflows on http/);
   const skipped = await serve(["--skip-doctor"], env);
   assert.match(skipped.out, /agentflows on http/);

@@ -290,7 +290,7 @@ try {
       if (!values["skip-doctor"]) {
         const findings = preflight([]);
         if (failed(findings)) {
-          console.error(`${report(findings)}\n\nagentflows: serve did not start; fix the FAIL lines above, or pass --skip-doctor (npm run serve -- --skip-doctor).`);
+          console.error(`${report(findings)}\n\nagentflows: serve did not start; fix the FAIL lines above, or start it with --skip-doctor (in a checkout: npm run serve -- --skip-doctor).`);
           process.exit(1);
         }
         const warnings = findings.filter((f) => f.status === "warn");

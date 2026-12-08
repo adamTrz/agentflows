@@ -2,9 +2,9 @@
 // Each check says what it found and, when it warns or fails, the fix. Only failures stop serve.
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { commandProblem, type AgentConfig } from "./runner/agents.ts";
-import { webBuildState } from "./server/web-build.ts";
+import { staleReason, webBuildState } from "./server/web-build.ts";
 
 export type Status = "ok" | "warn" | "fail";
 export type Finding = { check: string; status: Status; message: string; fix?: string };
@@ -47,7 +47,7 @@ const nodeVersionOf = (file: string) => execFileSync(file, ["-p", "process.versi
  */
 export function checkNode(env: NodeJS.ProcessEnv, running: string, versionOf: (file: string) => string = nodeVersionOf): Finding {
   const fix = `put Node ${MIN_NODE} first on PATH (for example \`nvm use ${MIN_NODE}\`) and start again from that shell`;
-  if (major(running) < MIN_NODE) return { check: "node", status: "fail", message: `agentflows runs on Node ${running}, below ${MIN_NODE}`, fix };
+  if (!(major(running) >= MIN_NODE)) return { check: "node", status: "fail", message: `agentflows runs on Node ${running}, below ${MIN_NODE}`, fix };
   const file = which("node", env.PATH);
   if (!file) return { check: "node", status: "fail", message: "no node on PATH, which the agent adapters start with", fix };
   let version: string;
@@ -83,7 +83,9 @@ export function checkAgents(config: AgentConfig, configured: string[] | null, en
       const check = `agent ${id}`;
       if (!problem) return { check, status: "ok", message: `${entry.command[0]} at ${which(entry.command[0], path)}` };
       const [why, fix] = problem.split(/; (.*)/s);
-      return { check, status: configured ? "fail" : "warn", message: why, fix: fix ?? problem };
+      // shortcut: commandProblem names the install for the adapters only; copilot's goes here until agents.ts carries it.
+      const install = basename(entry.command[0]) === "copilot" ? "install the GitHub Copilot CLI (npm install -g @github/copilot), or give copilot an absolute command in agents.json" : fix;
+      return { check, status: configured ? "fail" : "warn", message: why, fix: install ?? problem };
     });
   if (!configured && findings.length && findings.every((f) => f.status !== "ok"))
     findings.push({ check: "agents", status: "fail", message: "none of the default agents can start here", fix: "install one of the agents above, or list the ones you have in agents.json" });
@@ -103,14 +105,7 @@ export function checkWebBuild(packageDir: string, env: NodeJS.ProcessEnv): Findi
   }
   if (state.kind === "packaged") return { check: "web build", status: "ok", message: "packaged build" };
   if (state.kind === "fresh") return { check: "web build", status: "ok", message: "web/dist matches web/src" };
-  const message =
-    state.kind === "unreadable"
-      ? `web/dist can't be checked against web/src (${state.error})`
-      : state.kind === "missing"
-        ? "web/dist has no build"
-        : state.kind === "unstamped"
-          ? "web/dist has no source stamp, so it may predate web/src"
-          : "web/dist is older than web/src";
+  const message = staleReason(state);
   const rebuilds = env.AGENTFLOWS_NO_WEB_BUILD !== "1";
   return { check: "web build", status: rebuilds ? "warn" : "fail", message: rebuilds ? `${message}; serve rebuilds it on start` : message, fix: "npm run build:web" };
 }
