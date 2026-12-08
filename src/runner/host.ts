@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
 import { DEFAULT_RUNTIME_MODE, isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
 import { QUEUED, type AskRequest, type RunDetail, type RunStep } from "../model/run.ts";
-import { copiesEnv, ENV_FILES, projectRoot, worktreesRoot } from "../home.ts";
+import { copiesEnv, ENV_FILES, ensureWorktreesRoot, projectRoot } from "../home.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
 type LogEvent =
@@ -266,8 +266,7 @@ const safe = (part: string) => part.replace(/[^a-z0-9-]/gi, "_");
 export async function newWorktree(project: string, step: string, baseRef: string, fromOrigin: boolean, signal?: AbortSignal) {
   // git would read a leading dash as an option (`--upload-pack=<cmd>` runs a command), with or without the origin/ prefix.
   if (/^(origin\/)?-/.test(baseRef)) throw new Error("a base ref cannot start with -");
-  const root = worktreesRoot();
-  mkdirSync(root, { recursive: true });
+  const root = ensureWorktreesRoot();
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
   // The random part keeps two worktrees of one step in the same second apart (a loop, a fast redo, two folders named alike).
   const dir = join(root, `${safe(basename(project))}-${safe(step)}-${stamp}-${process.pid}-${randomBytes(3).toString("hex")}`);

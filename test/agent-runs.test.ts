@@ -137,12 +137,12 @@ test("the runner adapter reads a run folder made on the fake ACP agent: tags, us
 
 /** Starts the server on its own adapters over the data folder, with no T3. */
 async function serve(t: test.TestContext, { data, stops }: { data: string; stops: string[] }) {
-  const server = startServer({ home: openHome(data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {} });
+  const server = startServer({ home: openHome(data), token: "test-token", port: 0, workflowsDir: null, t3Cli: null, notify: () => {} });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = async <T>(method: string, path: string, body?: unknown) => {
-    const res = await fetch(base + path, { method, headers: method === "GET" ? {} : { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(base + path, { method, headers: { authorization: "Bearer test-token", ...(method === "GET" ? {} : { "content-type": "application/json" }) }, body: body ? JSON.stringify(body) : undefined });
     const data = (await res.json()) as T;
     if (method === "POST" && /\/runs$/.test(path) && res.ok) stops.push((data as { runId: string }).runId);
     return { status: res.status, data };
@@ -251,7 +251,7 @@ test("a caller that goes away during the check before the run closes the agent i
   });
   const { base } = await serve(t, s);
   const leave = new AbortController();
-  const request = fetch(`${base}/api/flows/one/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "runner" }), signal: leave.signal });
+  const request = fetch(`${base}/api/flows/one/runs`, { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify({ mode: "runner" }), signal: leave.signal });
   for (let i = 0; i < 200 && !pid(); i++) await wait(50);
   assert.ok(pid() > 0, "the check started the agent");
   leave.abort();
@@ -346,7 +346,7 @@ const readdirRuns = (runsDir: string) => (existsSync(runsDir) ? readdirSync(runs
 test("a change from another site, or not sent as JSON, is refused before it reaches a route", async (t) => {
   const s = setup(t);
   const { base } = await serve(t, s);
-  const post = (headers: Record<string, string>) => fetch(`${base}/api/flows/one/runs`, { method: "POST", headers, body: JSON.stringify({ mode: "runner", agent: "fake" }) });
+  const post = (headers: Record<string, string>) => fetch(`${base}/api/flows/one/runs`, { method: "POST", headers: { authorization: "Bearer test-token", ...headers }, body: JSON.stringify({ mode: "runner", agent: "fake" }) });
   const own = base.replace("http://", "");
   const foreign: Record<string, string>[] = [
     { origin: "http://evil.example", "content-type": "text/plain" },
@@ -524,11 +524,11 @@ test("runner notes name a skill the step's agent lacks, read from the server's s
   const userHome = join(s.dir, "home");
   mkdirSync(join(userHome, ".claude", "skills", "pr-body"), { recursive: true });
   writeFileSync(join(userHome, ".claude", "skills", "pr-body", "SKILL.md"), "# pr-body\n");
-  const server = startServer({ home: openHome(s.data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, userHome });
+  const server = startServer({ home: openHome(s.data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, userHome, token: "test-token" });
   await once(server, "listening");
   t.after(() => server.close());
   const post = async (body: object) => {
-    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/flows/one/runner-notes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/flows/one/runner-notes`, { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) });
     return (await res.json()) as { notes: { code: string; message: string }[] };
   };
   const notes = await post({});

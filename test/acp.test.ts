@@ -2,7 +2,7 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -903,6 +903,18 @@ test("run worktrees get the project's .env files only when project.json sets cop
       if (existsSync(file)) chmodSync(file, 0o644);
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("a new worktrees root is made 0700, so other users cannot list or read the step worktrees", async (t) => {
+  const worktrees = join(tempWorktrees(t), "nested", "worktrees");
+  process.env.AGENTFLOWS_WORKTREES = worktrees;
+  const { dir, repo } = gitRepo();
+  try {
+    await newWorktree(repo, "plan", "main", false);
+    assert.equal(statSync(worktrees).mode & 0o777, 0o700);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

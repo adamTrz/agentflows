@@ -25,12 +25,12 @@ async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined,
   for (const [name, text] of Object.entries(flowFiles)) writeFileSync(join(root, "flows", name), text);
   const notes: { title: string; text: string; runId: string }[] = [];
   const notify = (title: string, text: string, runId: string) => void notes.push({ title, text, runId });
-  const server = startServer({ home: openHome(root), port: 0, workflowsDir, t3Cli, runAdapters, notify });
+  const server = startServer({ home: openHome(root), token: "test-token", port: 0, workflowsDir, t3Cli, runAdapters, notify });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = async <T>(method: string, path: string, body?: unknown) => {
-    const res = await fetch(base + path, { method, headers: method === "GET" ? {} : { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(base + path, { method, headers: { authorization: "Bearer test-token", ...(method === "GET" ? {} : { "content-type": "application/json" }) }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, data: (await res.json()) as T };
   };
   return { call, root, notes };

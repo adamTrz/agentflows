@@ -69,7 +69,9 @@ async function screenshot(send: (m: string, p?: object) => Promise<any>, runId: 
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
   // Lay the whole flow out at zoom 1 in a wide window, then find its bounds.
   await send("Emulation.setDeviceMetricsOverride", { width: 3200, height: 1200, deviceScaleFactor: SCALE, mobile: false });
-  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/#/run/${runId}` });
+  // serve wrote its API token to the data folder once listening (#130); the page takes it from the link.
+  const token = readFileSync(join(root, "server.token"), "utf8").trim();
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/#/run/${runId}?token=${token}` });
   await sleep(2500);
   await send("Runtime.evaluate", { expression: `document.head.insertAdjacentHTML("beforeend", ${JSON.stringify(`<style>${CANVAS_ONLY}</style>`)})` });
   await sleep(1500);

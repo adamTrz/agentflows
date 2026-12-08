@@ -45,6 +45,12 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
 
 A relative `root` or `project` in `config.json` is relative to this folder.
 
+serve needs its API token on every call (#130). The extension reads it from `server.token` in `root` on each
+use, so `root` must be the data folder the running serve uses; if it is not, actions fail with
+`token_refused` and name the file they read. The canvas panel's URL carries the token for the page. The
+`canvasUrl` that actions return to the agent leaves it out, so the token stays out of the chat: open those
+links from the canvas panel, or in a tab that already has the page open.
+
 `scripts/copilot-canvas-check.sh` writes this file and walks through the in-app checks.
 
 ## Limits
@@ -60,4 +66,4 @@ A relative `root` or `project` in `config.json` is relative to this folder.
   that first repo.
 - `config.json` is read once, on the extension's first use. After editing it, reload extensions (ask the agent
   to, or `/clear`).
-- No zero-setup fallback is needed: without the extension, open `http://127.0.0.1:4747` in the app's Browser canvas.
+- No zero-setup fallback is needed: without the extension, open the link `agentflows serve` printed (`http://127.0.0.1:4747/#token=…`) in the app's Browser canvas.
