@@ -5,6 +5,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { Flow, FlowNode } from "../src/model/flow.ts";
+import { simulate, type SimScript } from "../src/sim/run.ts";
 import { simFromRun, writeSimScript } from "../src/sim/save.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
@@ -169,4 +171,34 @@ test("sim save names a project flow file that doesn't load, rather than saying t
   const absent = await inRepo(["sim", "save", "run-loop"], realpathSync(missing), data);
   assert.equal(absent.code, 1, absent.out);
   assert.match(absent.out, /loop is not a flow in this project/);
+});
+
+test("failed attempts are saved as fail answers in visit order, so the replay takes the same retries and reaches the same ending", async () => {
+  const project = mkdtempSync(join(tmpdir(), "flows-sim-save-project-"));
+  const nodes: FlowNode[] = [
+    { id: "try", kind: "agent", name: "Try", prompt: "Do it.", exits: [{ id: "done", name: "Done" }], retries: 1 },
+    { id: "ok", kind: "end", name: "OK" },
+    { id: "gave-up", kind: "end", name: "Gave up" },
+  ];
+  const flow: Flow = { format: "agentflows/v1", id: "retry-save", name: "Retry save", version: 1, inputs: [], project, start: ["try"], nodes, edges: [{ from: "try", exit: "done", to: "ok" }, { from: "try", exit: "failed", to: "gave-up" }] };
+  const runs = mkdtempSync(join(tmpdir(), "flows-sim-save-runs-"));
+  const sim = (script: SimScript, runId: string) => simulate(flow.id, new Map([[flow.id, flow]]), {}, script, runs, runId);
+  const shape = (d: Awaited<ReturnType<typeof sim>>) => d.steps.map((s) => [s.name, s.status]);
+  const fail = (error: string) => ({ exit: "done", message: "", fail: error, delayMs: 5 });
+
+  // Failed, then retried and done; and failed on every attempt, so the run took the failed exit.
+  const cases: [string, SimScript["agents"][string], SimScript["agents"][string], string][] = [
+    ["retried", [fail("first broke"), { exit: "done", message: "second worked", delayMs: 5 }], [{ fail: "first broke", exit: "", message: "" }, { exit: "done", message: "second worked" }], "ok"],
+    ["gave-up", [fail("boom"), fail("boom again")], [{ fail: "boom", exit: "", message: "" }, { fail: "boom again", exit: "", message: "" }], "gave-up"],
+  ];
+  for (const [runId, answers, saved, ending] of cases) {
+    const original = await sim({ agents: { try: answers } }, runId);
+    assert.equal(original.run.status, "completed", String(original.run.detail));
+    assert.equal((original.run.result as { ending: string }).ending, ending);
+    const { script } = simFromRun(runs, runId);
+    assert.deepEqual(script, { agents: { try: saved } });
+    const replay = await sim(script, `${runId}-replay`);
+    assert.deepEqual(replay.run.result, original.run.result);
+    assert.deepEqual(shape(replay), shape(original));
+  }
 });
