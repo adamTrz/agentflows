@@ -21,11 +21,20 @@ export function sourceBadge(source: FlowSource | undefined, project: string | nu
   return null;
 }
 
+/** A built-in or personal flow's id is taken: a project flow cannot reuse it (#129), so saving it to the project is off. */
+export const canSaveToProject = (project: string | null, source: FlowSource | undefined) => !!project && (source === undefined || source === "project");
+
 /** What saving to `target` does that the author might not expect, or null when nothing. */
 export function saveNote(source: FlowSource | undefined, target: SaveTarget, project: string | null): { text: string; warning: boolean } | null {
   if (source === "project" && target === "personal")
-    return { text: `The project copy still wins in ${project ? folderName(project) : "this project"}, so your personal copy will not show there.`, warning: true };
+    return { text: `Your personal copy takes this id, so the copy in ${project ? folderName(project) : "the project"}/.agentflows/flows stops loading: a project flow cannot replace your own.`, warning: true };
   if (source === "built-in" && target === "personal") return { text: "Saves your own copy; the built-in example stays as shipped.", warning: false };
-  if (source !== "project" && target === "project" && project) return { text: `Saves to ${folderName(project)}/.agentflows/flows, which wins over any other copy in that project. Commit it to share it.`, warning: false };
+  if (source !== "project" && target === "project" && project) return { text: `Saves to ${folderName(project)}/.agentflows/flows. Commit it to share it.`, warning: false };
   return null;
+}
+
+/** What the Start dialog says about a project flow: the folder it comes from (shown as a path), and that it is the repo's code whose commands run here. */
+export function startNote(source: FlowSource | undefined, project: string | null): { folder: string; text: string } | null {
+  if (source !== "project") return null;
+  return { folder: `${project ? folderName(project) : "the project"}/.agentflows/flows`, text: "Committed in the repo, not from agentflows or your own flows. Its commands run on your machine, even in a simulated run." };
 }
