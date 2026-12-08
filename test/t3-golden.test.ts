@@ -101,6 +101,7 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
 
 // #160: a step that names a skill still works when its agent lacks the skill, so it carries the skill's steps inline.
 test("every shipped step that names a skill also says what to do without it", () => {
+  // "<name> skill" (a templated name like to-{{input.format}} ends in `}`), "skill <name>", or a skills/<name> path.
   const namesSkill = /[\w}-][`'"]?\s+skill\b|\bskill[`'":]?\s+[`'"]?[\w{-]|skills\/[\w-]/i;
   const naming: string[] = [];
   for (const flow of loadLibrary(join(root, "flows")).values())
