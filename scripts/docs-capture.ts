@@ -6,7 +6,7 @@
 // no image shows your own projects, paths or agents. Runs use the simulator, or the Flows runner on the fake ACP agent
 // from the tests, so every take is the same and spends no tokens. T3 is left unconfigured, so no T3 text shows.
 // The recordings and the Copilot app clips are made by hand; see docs/guide/assets/README.md.
-import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chrome, type Send } from "./cdp.ts";
@@ -228,19 +228,20 @@ function page(send: Send) {
     await click(find);
     await send("Input.insertText", { text });
   };
-  const select = async (find: string, value: string) => {
-    await waitFor(find);
-    await evaluate(
-      `(() => { const s = ${find}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event("change", { bubbles: true })); })()`,
-    );
-    await sleep(300);
-  };
   // A fresh load each time, so the page reads flows changed on disk.
   const go = async (hash: string, ready: string) => {
     await send("Page.navigate", { url: "about:blank" });
     await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/${hash}` });
     await waitFor(ready);
     await sleep(800);
+  };
+  /** Terminal output as an image: the command and what it printed, in a dark box, wrapped at the viewport width. */
+  const terminal = async (name: string, command: string, output: string) => {
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const html = `<body style="margin:0;background:#fff"><pre id="t" style="margin:16px;padding:16px 20px;background:#1d1b2e;color:#e8e6f5;border-radius:10px;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;width:${VIEW.width - 72}px"><span style="color:#8f8ff0">$ ${esc(command)}</span>\n${esc(output.trimEnd())}</pre></body>`;
+    await send("Page.navigate", { url: `data:text/html;base64,${Buffer.from(html).toString("base64")}` });
+    await sleep(500);
+    await shot(name, `document.getElementById("t")`, 0);
   };
   /** Fits the canvas to its nodes, then zooms in `zoomIns` steps around the middle, so a wide flow's blocks stay readable. */
   const fit = async (zoomIns = 0) => {
@@ -293,6 +294,7 @@ function page(send: Send) {
     writeFileSync(file, Buffer.from(data, "base64"));
     // Quantise to a palette: about a third of the size, no visible change.
     execFileSync("npx", ["-y", "pngquant-bin@9.0.0", "--quality=70-90", "--speed=1", "--force", "--ext=.png", file], { stdio: "ignore" });
+    written.add(`${name}.png`);
     console.log(`wrote ${file}`);
   };
   return {
@@ -301,21 +303,21 @@ function page(send: Send) {
     waitFor,
     click,
     type,
-    select,
     go,
     fit,
     tall,
     shot,
+    terminal,
   };
 }
 
+const written = new Set<string>();
 let server: ChildProcess | undefined;
 let browser: ChildProcess | undefined;
 const sims: ChildProcess[] = [];
 try {
   setUp();
   mkdirSync(OUT, { recursive: true });
-  for (const f of readdirSync(OUT)) if (f.endsWith(".png") && !/^(rec|real)-/.test(f)) rmSync(join(OUT, f));
 
   // Two simulated runs for scene 5: one finished, and one waiting at its last Human step.
   const finished = await simulate("two-axis-review", { project: DEMO });
@@ -384,6 +386,10 @@ try {
   await p.click(node("fix"));
   await p.shot("03-new-flow-done");
 
+  // Scene 4: `check --runner` names what a flow lacks here, then the Start dialog asks which model to use for one the agent lacks.
+  // check exits non-zero when a flow is not ready, which is the point here, so its output is read either way.
+  const check = spawnSync(process.execPath, [resolve("src/cli.ts"), "check", "implement-chain", "--runner", "--root", HOME], { env, encoding: "utf8" });
+  await p.tall(() => p.terminal("04-check", "agentflows check implement-chain --runner", check.stdout + check.stderr));
   // Scene 4: the Start dialog asks which model to use for one the agent lacks.
   await p.go("#/flow/implement-chain", node("build"));
   await p.tall(async () => {
@@ -431,6 +437,8 @@ try {
   // Scene 6: the project's flows on the home page.
   await p.go("#/", p.byText(".card strong", "Fix and test"));
   await p.shot("06-project-flows");
+  // Only now, after every shot worked, drop the ones this script no longer makes; a failed run leaves the old set in place.
+  for (const f of readdirSync(OUT)) if (f.endsWith(".png") && !/^(rec|real)-/.test(f) && !written.has(f)) rmSync(join(OUT, f));
 } finally {
   for (const s of sims) s.kill();
   browser?.kill();
