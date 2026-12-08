@@ -46,10 +46,18 @@ export function retriedSteps(steps: RunStep[]): Set<string> {
   return new Set(attempts.filter((a) => a.attempt < last.get(a.step)!).map((a) => a.name));
 }
 
-/** Failed attempts the run went on from through the node's failed exit, with their permission questions. */
-function failedIntoExit(steps: RunStep[], retried: Set<string>): Set<string> {
-  const handled = new Set(steps.flatMap((s) => (outcomeOf(s)?.failed && !retried.has(outcomeOf(s)!.attempt) ? [outcomeOf(s)!.attempt] : [])));
-  return new Set(steps.filter((s) => handled.has(s.name.replace(/\/permission-\d+$/, ""))).map((s) => s.name));
+/**
+ * Attempts that failed into the node's wired failed exit (#74), with their permission questions: a failed `<attempt>/outcome`
+ * that no later attempt replaced. Their failure is not the node's, and the node took its failed exit.
+ */
+export function failedIntoExit(steps: RunStep[], retried = retriedSteps(steps)): Set<string> {
+  const key = (name: string) => JSON.stringify(attemptOf(name));
+  const attempts = steps.flatMap((s) => {
+    const outcome = outcomeOf(s);
+    return outcome?.failed && !retried.has(outcome.attempt) ? [outcome.attempt] : [];
+  });
+  const keys = new Set(attempts.map(key));
+  return new Set([...attempts, ...steps.filter((s) => keys.has(key(s.name))).map((s) => s.name)]);
 }
 
 export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, NodeRun> {
@@ -87,11 +95,7 @@ export function toReactFlow(
       const exit = retried.has(step.name) ? undefined : exitOfStep(node, step);
       if (exit) taken.add(`${node.id}/${exit}`);
     }
-  // An agent's last attempt that failed into a wired failed exit is journaled as `<attempt>/outcome` with ok false.
-  for (const step of opts.detail?.steps ?? []) {
-    const outcome = outcomeOf(step);
-    if (outcome?.failed && !retried.has(outcome.attempt)) taken.add(`${nodeIdOfStep(step.name)}/${FAILED_EXIT.id}`);
-  }
+  for (const name of failedIntoExit(opts.detail?.steps ?? [], retried)) taken.add(`${nodeIdOfStep(name)}/${FAILED_EXIT.id}`);
   const nodes: RFNode[] = [
     {
       id: START_ID,

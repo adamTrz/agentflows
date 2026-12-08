@@ -10,7 +10,7 @@ import { readRun } from "../runner/host.ts";
 import { prepareRun, spawnRunner } from "../runner/runner.ts";
 
 export type SimScript = {
-  /** Per agent node id: one entry per visit; the last entry repeats. */
+  /** Per agent node id: one entry per attempt (a step without retries has one attempt per visit); the last entry repeats. */
   agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: unknown[]; fail?: string }[]>;
   /** Per command node id: canned results instead of running the command. */
   commands?: Record<string, { code: number; output: string }[]>;

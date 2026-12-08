@@ -94,6 +94,8 @@ Names are a pure function of the graph and the journaled results, so a replay af
 
 **Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
 
+**Compile (T3 only):** `t3_no_retries`, `t3_no_failed_exit`. Retries and the failed exit are caught inside a step by the walker, so a T3 compile refuses them; `check` still reports such a flow as ready (section 3.1).
+
 **Models:** against T3's model caches (`src/model/models.ts`: `model_cache_missing`, `unknown_model`, `unknown_option`, ...), and with `check --runner`, against the agents detected on this machine (`src/runner/agents.ts`: `agent_unknown`, `needs_substitution`, `no_model_option`, `no_asking_mode`, `skill_missing`, ...).
 
 The editor runs readiness on every change ("Ready" or "Not ready · N", issue dots on nodes, a clickable list). The server checks again before compile, install and run, and the compiler refuses a flow that is not ready.
@@ -107,7 +109,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Endings:** the first `end` arrival is the run result `{ ending: <end node id>, message }`. Sibling branches still run to completion; they are not cancelled. Readiness does not warn about an end inside a parallel branch yet (#140).
 - **Conditions:** a condition counts its arrivals per run (`fromVisit`) and can match the incoming message (`matches`, a regex). Rules are checked in order; `otherwise` is last.
 - **Worktree:** with `worktree: true` the run makes a git worktree of `project` (copying `.env` and `.env.local`), and its agents, commands and subflows work in it.
-- **Failures:** a failed step pauses the run for a person, after its retries, unless it is an agent step whose `failed` exit is wired (section 3.1). A resume runs the failed attempt again; attempts that already ended are replayed from the journal, never run again.
+- **Failures:** a failed step pauses the run for a person, after its retries, unless it is an agent step whose `failed` exit is wired (section 3.1). A resume runs the failed attempt again; attempts that already ended are replayed from the journal and not run again, except an attempt whose runner died after it failed and before its `<attempt>/outcome` was journaled, which runs again.
 - **Human steps:** a question shows on the run canvas, and on T3's Workflows page for a T3 run. The server checks the choice and any required reason. On timeout the node takes its `timeout` exit when wired; otherwise the run stops.
 
 ## 6. Flows runner
@@ -130,7 +132,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Editor:**
   - **Palette:** the seven block kinds. Drag one onto the canvas, or double-click to add it at the centre.
   - **Wiring:** each exit is its own output handle, so an edge carries the exit id; the Flow input pin wires the `start` list. Backspace or Delete removes the selection.
-  - **Inspector:** per-kind fields (prompt, model, plan mode, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges. Runtime mode and workspace are set in the file only.
+  - **Inspector:** per-kind fields (prompt, model, plan mode, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges. Runtime mode, workspace, `retries` and `retryDelay` are set in the file only.
   - **Top bar:** Ready badge, Auto-arrange, Save, Install in T3 (shown only when T3 is set up), and Run (runner, simulator, or T3 when it is set up).
 - **Run canvas (read only, live over SSE):** each node gets a badge (Queued, Working, Needs you, Done ×N, Problem). Taken exits are bold and their edges green; the rest are dimmed. The inspector shows the run status and ending, open questions with answer buttons, each visit's output, the agent transcript with a resume command, command output, files the run produced, a drill-down into subflow runs, and Retry and Run again.
 - **Theme:** system, light or dark, with CSS variables named after T3's colour roles.
