@@ -99,6 +99,25 @@ test("check warns when agents.json is readable by other users, and says nothing 
   assert.doesNotMatch((await inRepo(["check"], root, data)).out, /agents_file_readable/);
 });
 
+test("check reports a flow with retries or a wired failed exit as ready, with a warning that T3 refuses them (#185)", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  gitInit(root);
+  mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
+  const retried = { ...soloFlow, nodes: soloFlow.nodes.map((n) => (n.kind === "agent" ? { ...n, retries: 2 } : n)) };
+  const failedExit = {
+    ...soloFlow,
+    id: "solo-failed",
+    nodes: [...soloFlow.nodes, { id: "gave-up", kind: "end", name: "Gave up" }],
+    edges: [...soloFlow.edges, { from: "think", exit: "failed", to: "gave-up" }],
+  };
+  writeFileSync(join(root, ".agentflows", "flows", "solo.flow.json"), JSON.stringify(retried));
+  writeFileSync(join(root, ".agentflows", "flows", "solo-failed.flow.json"), JSON.stringify(failedExit));
+  const { out } = await inRepo(["check"], root, join(mkdtempSync(join(tmpdir(), "flows-home-")), "data"));
+  assert.match(out, /^ready     solo v1 \(project\)\n  warning t3_no_retries at nodes\[0\]\.retries: "Think" sets retries, which only the Flows runner supports so far/m);
+  assert.match(out, /^ready     solo-failed v1 \(project\)\n  warning t3_no_failed_exit at nodes\[0\]: "Think" wires its failed exit/m);
+  assert.doesNotMatch(out, /^ready     implement-chain v\d+ \(built-in\)\n  warning t3_/m, "a flow without them gets no warning");
+});
+
 test("check, compile and sim in a repo refuse a project flow or sim that takes a personal id, and say so (#129)", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
   gitInit(root);
