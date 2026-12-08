@@ -224,8 +224,9 @@ export async function startAgents(
 
 /**
  * Opens one session per resolved agent and model, sets the model and closes it, so a model the agent does not offer (or
- * an agent that does not start) stops the run before any step spends tokens. An agent with no model to set gets one
- * session too, so a signed-out agent stops the run here as well (#117). No prompt is sent.
+ * an agent that does not start) stops the run before any step spends tokens. Every other agent the run uses gets one
+ * session too (no model to set, or a model passed by command flag, like Copilot's), so a signed-out agent stops the run
+ * here as well (#117). No prompt is sent.
  */
 // shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot lists no models over ACP (1.0.119) and takes any value; check it once Copilot reports them.
 export async function checkModels(

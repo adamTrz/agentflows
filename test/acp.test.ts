@@ -1037,13 +1037,13 @@ test("a sim run journaled before steps kept their session still continues one; o
 });
 
 /** Opens a session on the fake with `auth` as its sign-in setup and closes it again; resolves to the session id. */
-async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>) {
+async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>, signal = new AbortController().signal) {
   const agent = fakeAgent([{ name: "any", turns: [{}] }], { auth });
   const backend = acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, join(agent.dir, "scenario.json")], ...(env ? { env } : {}) });
   try {
     const session = await backend.open(
       { runId: "r", step: "a", nodeId: "a", cwd: agent.dir, options: { project: agent.dir }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
-      new AbortController().signal,
+      signal,
     );
     await session.close();
     return { id: session.id, log: agent.log() };
@@ -1074,4 +1074,18 @@ test("a signed-in agent, one that needs no sign-in, opens its session; DEFAULT_A
   const opened = await openSignedIn({ answer: "unauthenticated" }, { DEFAULT_AUTH_REQUEST: '{"methodId":"api-key"}' });
   assert.match(opened.id, /^fake-/);
   assert.ok(!opened.log.some((l) => l.auth === "status"), "it did not ask");
+});
+
+test("a caller that already aborted leaves no unhandled rejection behind the sign-in check (#117)", async () => {
+  // auth/status answers a known state, so the wait never runs, and the aborted caller rejects its timer.
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    await openSignedIn({ answer: "authenticated" }, undefined, AbortSignal.abort()).catch(() => {});
+    await new Promise((r) => setTimeout(r, 50));
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.deepEqual(unhandled, []);
 });
