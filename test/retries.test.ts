@@ -10,7 +10,7 @@ import type { RunDetail, RunStep } from "../src/model/run.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
 import { answerQuestion } from "../src/runner/host.ts";
 import { simulate, type SimScript } from "../src/sim/run.ts";
-import { nodeRuns, toReactFlow } from "../web/src/graph.ts";
+import { failedAttemptSteps, nodeRuns, shownExitOfStep, toReactFlow } from "../web/src/graph.ts";
 
 const project = mkdtempSync(join(tmpdir(), "t3f-retry-project-"));
 
@@ -76,6 +76,24 @@ test("a wired failed exit is taken after the last failed attempt, with the error
   assert.ok(!taken.has("try/done"));
   assert.equal(nodeRuns(flow, detail as never).get("try")!.visits, 1);
   assert.equal(nodeRuns(flow, detail as never).get("try")!.status, "completed", "the failed exit handled the failure");
+  // The Inspector timeline shows "→ failed" on the final attempt only, like any other exit (#212).
+  const failed = failedAttemptSteps(detail.steps);
+  assert.deepEqual(
+    detail.steps.filter((s) => s.name === "try" || s.name === "try/attempt-2").map((s) => [s.name, shownExitOfStep(flow.nodes[0], s, failed)]),
+    [["try", undefined], ["try/attempt-2", "failed"]],
+  );
+});
+
+test("the Inspector shows the failed exit on a caught attempt, not on its permission question, and other exits as before", () => {
+  const node = agentNode();
+  const step = (name: string, status: RunStep["status"], kind: RunStep["kind"] = "agent", result: unknown = null): RunStep =>
+    ({ name, kind, status, attempts: 1, detail: null, threadId: null, result, startedAt: "2026-12-08T00:00:00Z", endedAt: null }) as RunStep;
+  const caught = [step("try/outcome", "completed", "step", { ok: false, error: "x" }), step("try/permission-1", "failed", "ask"), step("try", "failed")];
+  const failed = failedAttemptSteps(caught);
+  assert.deepEqual(caught.map((s) => shownExitOfStep(node, s, failed)), [undefined, undefined, "failed"]);
+  // A step that failed with no caught outcome took no exit; a completed one shows its own.
+  assert.equal(shownExitOfStep(node, step("try", "failed"), new Set()), undefined);
+  assert.equal(shownExitOfStep(node, step("try", "completed", "agent", { value: { exit: "done" } }), new Set()), "done");
 });
 
 test("on the canvas, a retried attempt's failure and its open permission question do not mark the node as failed", () => {
