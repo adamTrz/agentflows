@@ -54,6 +54,11 @@ export class Library extends Map<string, Flow> {
     const owner = this.origins.get(id) ?? this.invalid.findLast((i) => i.id === id && i.source !== "project");
     return owner && owner.source !== "project" ? { source: owner.source, file: owner.file } : undefined;
   };
+  /** Any flow file that holds an id, from any layer, loaded or broken: a new flow may not take it (#206). */
+  holderOf = (id: string) => {
+    const holder = this.origins.get(id) ?? this.invalid.findLast((i) => i.id === id);
+    return holder ? { source: holder.source, file: holder.file } : undefined;
+  };
 }
 
 /** Why a project file is refused: its id is a built-in or personal flow's, which a repo may not replace (#129). */

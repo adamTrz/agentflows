@@ -179,6 +179,40 @@ test("a built-in or personal id cannot be saved to the project; a personal copy 
   assert.deepEqual([again.status, again.data.error.startsWith(`A personal flow already uses the id "ours" (${join(home.flowsDir, "ours.flow.json")})`)], [409, true]);
 });
 
+test("a new flow refuses any id a flow file already has, and leaves that file alone (#206)", async (t) => {
+  const root = repo();
+  const { call, home } = await serve(t, { projectFlag: root });
+  const empty = (id: string) => ({ format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] });
+  const before = packageFlows();
+
+  const builtIn = await call<{ error: string }>("PUT", "/api/flows/pr-review?to=personal&new=1", empty("pr-review"));
+  assert.deepEqual([builtIn.status, builtIn.data.error], [409, `A built-in flow already uses the id "pr-review" (${join(packageDir, "flows", "pr-review.flow.json")}). Pick another id for the new flow.`]);
+  assert.ok(!existsSync(join(home.flowsDir, "pr-review.flow.json")));
+  assert.deepEqual(packageFlows(), before);
+
+  assert.equal((await call("PUT", "/api/flows/mine?to=personal&new=1", { ...empty("mine"), name: "Mine" })).status, 200);
+  const personal = join(home.flowsDir, "mine.flow.json");
+  const kept = readFileSync(personal, "utf8");
+  for (const to of ["personal", "project"]) {
+    const again = await call<{ error: string }>("PUT", `/api/flows/mine?to=${to}&new=1`, empty("mine"));
+    assert.deepEqual([again.status, again.data.error], [409, `A personal flow already uses the id "mine" (${personal}). Pick another id for the new flow.`]);
+  }
+  assert.equal(readFileSync(personal, "utf8"), kept);
+
+  assert.equal((await call("PUT", "/api/flows/shared?to=project&new=1", empty("shared"))).status, 200);
+  const shadow = await call<{ error: string }>("PUT", "/api/flows/shared?to=personal&new=1", empty("shared"));
+  assert.deepEqual([shadow.status, shadow.data.error], [409, `A project flow already uses the id "shared" (${join(root, ".agentflows", "flows", "shared.flow.json")}). Pick another id for the new flow.`]);
+  assert.ok(!existsSync(join(home.flowsDir, "shared.flow.json")));
+
+  writeFileSync(join(home.flowsDir, "broken.flow.json"), "{ not json");
+  const broken = await call<{ error: string }>("PUT", "/api/flows/broken?to=personal&new=1", empty("broken"));
+  assert.equal(broken.status, 409);
+  assert.equal(readFileSync(join(home.flowsDir, "broken.flow.json"), "utf8"), "{ not json");
+
+  // An edit is not a create: saving over your own flow still works.
+  assert.equal((await call("PUT", "/api/flows/mine?to=personal", { ...empty("mine"), name: "Renamed" })).status, 200);
+});
+
 test("the library API labels project flows and lists a shadowing project flow or sim; a simulated run uses neither (#129)", async (t) => {
   const root = repo();
   const { call, home } = await serve(t, { projectFlag: root });

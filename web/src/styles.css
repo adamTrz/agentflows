@@ -160,6 +160,8 @@ h3 { font-size: 13px; margin: 14px 0 6px; }
 .card { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px; background: var(--card); border-radius: var(--radius); min-height: 110px; }
 .card.new { justify-content: center; gap: 8px; border: 1px dashed var(--border); }
 .card.new button { align-self: flex-start; }
+.card.new .warning { color: var(--warning); }
+.card.new .error { margin: 0; }
 .runs { width: 100%; border-collapse: collapse; }
 .runs td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .runs tr { cursor: pointer; }

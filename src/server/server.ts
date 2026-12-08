@@ -583,8 +583,14 @@ export function startServer(opts: ServerOptions) {
         const issues = validateFlow(body);
         if (issues.length) throw Object.assign(new Error("The flow is malformed; not saved."), { status: 400, issues });
         if (body.id !== m[1]) throw Object.assign(new Error("Flow id does not match the URL."), { status: 400 });
-        const to = new URL(req.url ?? "", "http://localhost").searchParams.get("to");
+        const query = new URL(req.url ?? "", "http://localhost").searchParams;
+        const to = query.get("to");
         if (to !== "project" && to !== "personal") throw Object.assign(new Error("Say where to save the flow: ?to=project or ?to=personal."), { status: 400 });
+        // A new flow (?new=1) may not take any id a flow file already has, loaded or broken: it would overwrite that
+        // file, or hide a built-in or project flow behind an empty one (#206).
+        const existing = query.get("new") === "1" ? library().holderOf(body.id) : undefined;
+        if (existing)
+          throw Object.assign(new Error(`A ${existing.source} flow already uses the id "${body.id}" (${existing.file}). Pick another id for the new flow.`), { status: 409 });
         const taken = to === "project" ? library().ownerOf(body.id) : undefined;
         if (taken)
           throw Object.assign(new Error(`A ${taken.source} flow already uses the id "${body.id}" (${taken.file}), and a project flow cannot take it. Save it to the project under a new id, or to your flows.`), { status: 409 });

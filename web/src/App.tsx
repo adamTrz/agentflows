@@ -17,6 +17,7 @@ import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type Ru
 import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
+import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
@@ -350,6 +351,9 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const newCleanId = cleanFlowId(newId);
+  const newHint = createHint(newCleanId, lib);
   const [hideSims, setHideSims] = useState(() => {
     try {
       return localStorage.getItem("hideSims") === "1";
@@ -384,19 +388,32 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
             className="card new"
             onSubmit={async (e) => {
               e.preventDefault();
-              const id = newId.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-");
-              if (!id) return;
-              const flow: Flow = { format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] };
-              const saved = await api.save(flow, target);
-              onCreated(saved.flow, saved.source);
+              const id = cleanFlowId(newId);
+              if (createHint(id, lib)) return;
+              setCreateError(null);
+              const made = await createFlow(id, target, api.save);
+              if (!made.ok) return setCreateError(made.error);
+              onCreated(made.flow, made.source);
               go(`#/flow/${id}`);
             }}
           >
-            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => (setNewId(e.target.value), setCreateError(null))} />
+            {newCleanId && newCleanId !== newId && (
+              <span className="small muted">
+                Id: <code>{newCleanId}</code>
+              </span>
+            )}
             <TargetPicker target={target} onChange={setNewTarget} project={project} label="Save the new flow" />
-            <button type="submit" disabled={!newId.trim()}>
+            <button type="submit" disabled={!!newHint} title={newHint ?? undefined}>
               + New flow
             </button>
+            {newHint && newCleanId && <span className="small warning">{newHint}</span>}
+            {!newCleanId && newId.trim() && <span className="small warning">Use letters or digits in the id.</span>}
+            {createError && (
+              <span className="small error" role="alert">
+                {createError}
+              </span>
+            )}
           </form>
         </div>
         {invalid.length > 0 && (

@@ -45,7 +45,9 @@ export const api = {
   setDefaults: (defaults: ProjectDefaults) => call<{ defaults: ProjectDefaults; file: string }>("PUT", "/api/settings/defaults", defaults),
   flows: () => call<FlowLibrary>("GET", "/api/flows"),
   agentModels: (fresh = false) => call<{ agents: AgentModels[] }>("GET", `/api/agents/models${fresh ? "?fresh=1" : ""}`),
-  save: (flow: Flow, to: SaveTarget) => call<{ flow: Flow; source: FlowSource; file: string; issues: Issue[] }>("PUT", `/api/flows/${flow.id}?to=${to}`, flow),
+  /** `create` refuses an id a flow file already has, instead of overwriting it (#206). */
+  save: (flow: Flow, to: SaveTarget, opts: { create?: boolean } = {}) =>
+    call<{ flow: Flow; source: FlowSource; file: string; issues: Issue[] }>("PUT", `/api/flows/${flow.id}?to=${to}${opts.create ? "&new=1" : ""}`, flow),
   runnerNotes: (id: string, body: { agent?: string; project?: string }) => call<{ notes: Issue[] }>("POST", `/api/flows/${id}/runner-notes`, body),
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
