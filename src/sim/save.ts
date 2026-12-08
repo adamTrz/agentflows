@@ -13,7 +13,7 @@ const answerOf = (step: RunStep): Answer | null => {
   return typeof value?.exit === "string" ? { exit: value.exit, message: typeof value.message === "string" ? value.message : "" } : null;
 };
 
-/** A failed attempt that the run retried or took the failed exit after: the sim fails it with the same error (#74). */
+/** A failed attempt that the run retried or took the failed exit after: the sim fails it with the same error (#200). */
 const failOf = (error: string): Answer => ({ fail: error, exit: "", message: "" });
 
 /**
@@ -40,18 +40,18 @@ export function simFromRun(runsDir: string, runId: string): { flowId: string; sc
   for (const d of candidates) if (family.some((f) => f.run.runId === d.run.parentRunId)) family.push(d);
   const all = family.flatMap((d) => d.steps.map((s) => ({ ...s, run: d.run.runId })));
   // `<run>/<attempt>` -> the error its `<attempt>/outcome` step journaled, for each attempt that failed without pausing the run.
-  const failed = new Map<string, string>();
+  const errorOfAttempt = new Map<string, string>();
   for (const s of all) {
     const outcome = outcomeOf(s);
     if (!outcome?.failed) continue;
     const error = (s.result as { error?: unknown }).error;
-    failed.set(`${s.run}/${outcome.attempt}`, typeof error === "string" ? error : "");
+    errorOfAttempt.set(`${s.run}/${outcome.attempt}`, typeof error === "string" ? error : "");
   }
   const steps = all
     .filter((s) => s.kind === "agent")
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
     .map((s) => {
-      const error = s.status === "failed" ? failed.get(`${s.run}/${s.name}`) : undefined;
+      const error = s.status === "failed" ? errorOfAttempt.get(`${s.run}/${s.name}`) : undefined;
       return { ...s, answer: error !== undefined ? failOf(error) : s.status === "completed" ? answerOf(s) : null };
     });
   const unanswered = steps.filter((s) => !s.answer).map((s) => `${s.run}/${s.name} (${s.status})`);
