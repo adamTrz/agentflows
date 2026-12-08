@@ -19,8 +19,9 @@ import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { checkProject, findProject, flowLayers, openHome, packageDir, projectFolder, projectRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
+import { CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
 
 const USAGE = `agentflows <command>
 
@@ -40,8 +41,9 @@ const USAGE = `agentflows <command>
   compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
   sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
-                                  project's .agentflows/sims, else the package's sims/). "save" is reserved
-                                  here for sim save, so a flow with the id save can't be simulated by name
+                                  project's .agentflows/sims for a project flow, else the package's sims/).
+                                  "save" is reserved here for sim save, so a flow with the id save can't be
+                                  simulated by name
   sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
                                   order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json,
                                   or --out. Will not replace an existing file unless --force. Replaying it with sim
@@ -62,6 +64,12 @@ const USAGE = `agentflows <command>
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
+  checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
+                                  GitHub, now, without waiting or writing anything. Prints "checks: passing",
+                                  "failing", "pending" or "none", then one line per failing or pending check
+                                  (name, state, link). Exits 0 passing, 1 failing, 2 pending, 3 none or error.
+                                  Skipped and neutral checks pass. The repo comes from the origin of --project,
+                                  else of the git repo you run it from; a PR link names its own repo
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
 ~/.agentflows). init, check, compile, sim, run and serve use it; install and wait talk to the running server,
@@ -71,7 +79,8 @@ which uses the folder it was started with.
 repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
 serve then falls back to the project last picked in the editor. Flows come from three layers: the
 built-in examples, your personal flows (<data>/flows) and the project's .agentflows/flows; on the same
-id, project wins over personal, personal over built-in.
+id, personal wins over built-in. A project flow can't take a built-in or personal id: it is refused and
+listed with both paths, and the flow you know stays.
 
 Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3,
@@ -216,12 +225,17 @@ try {
         console.log(`wrote ${file}`);
         break;
       }
-      const scriptFile = simScriptFile(rest[0], project());
+      const lib = library();
+      const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
+      for (const f of lib.invalid) {
+        const shadow = f.id === rest[0] && f.issues.find((i) => i.code === "shadows");
+        if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
+      }
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      const detail = await simulate(rest[0], library(), input, script, runsDir, runId, runtimeModeOf(home()));
+      const detail = await simulate(rest[0], lib, input, script, runsDir, runId, runtimeModeOf(home()));
       console.log(JSON.stringify(detail.run, null, 2));
       break;
     }
@@ -309,6 +323,21 @@ try {
           break;
         }
         await new Promise((r) => setTimeout(r, 5000));
+      }
+      break;
+    }
+    case "checks": {
+      try {
+        if (!rest[0]) throw new Error("Which PR or branch? agentflows checks <pr|branch> [--project <folder>]");
+        const target = targetOf(rest[0]);
+        const dir = resolve(values.project ?? process.cwd());
+        const origin = originOf(gitRoot(dir) ?? dir);
+        const result = await readChecks(target, origin ? repoOf(origin) : null);
+        console.log(renderChecks(result));
+        process.exitCode = CHECKS_EXIT[result.state];
+      } catch (e) {
+        console.error((e as Error).message);
+        process.exitCode = CHECKS_EXIT.error;
       }
       break;
     }

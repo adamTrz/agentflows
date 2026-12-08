@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/adamTrz/agentflows/compare/v0.4.0...v0.5.0) (2026-12-08)
+
+
+### Features
+
+* **web:** model picker lists the detected agents' models ([#167](https://github.com/adamTrz/agentflows/issues/167)) ([edce961](https://github.com/adamTrz/agentflows/commit/edce961baf7a206f0cb72d855783218ddd5d0666))
+* **web:** runtime mode and workspace fields in the inspector ([#181](https://github.com/adamTrz/agentflows/issues/181)) ([b55c4bc](https://github.com/adamTrz/agentflows/commit/b55c4bcee4b8bb1de5fcadac7ff7063a2c92c21f))
+
+
+### Bug Fixes
+
+* **runner:** start the submit_output server from the installed package ([#176](https://github.com/adamTrz/agentflows/issues/176)) ([28d404c](https://github.com/adamTrz/agentflows/commit/28d404ce645a024975e8993fe1a475614aef1785))
+* **web:** run view chip says thread or session from the run's source ([#180](https://github.com/adamTrz/agentflows/issues/180)) ([9e43a9d](https://github.com/adamTrz/agentflows/commit/9e43a9d8429392606052f419ff73a0d245e96ad7))
+
 ## [0.4.0](https://github.com/adamTrz/agentflows/compare/v0.3.1...v0.4.0) (2026-12-08)
 
 
