@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "verify-ticket",
   "name": "Verify a ticket",
-  "version": 3,
+  "version": 4,
   "description": "Checks a work item against its PR, in code and on a simulator. Read only.",
   "inputs": [
     {
@@ -64,7 +64,7 @@
       "id": "device",
       "kind": "agent",
       "name": "Device pass",
-      "prompt": "Use the isolated-device skill before any device action. Lease a simulator through simlock with `--ttl 2h`, pin its udid on every call, and release it when done. Boot no simulator or emulator outside simlock. Check out nothing on the remote; work from the local checkout only and do not push.\n\nWalk the device checklist in the incoming message for the PR named in it. For each item record passed / failed / skipped with its screenshot as a markdown image using the absolute path, like ![item 1](/abs/path/item-1.png), and say why anything was skipped (for example a login that needs a visible device and a person). Never report a check that did not run as passing.",
+      "prompt": "Before any device action, use the isolated-device skill if you have it; otherwise follow these steps:\n1. Lease: `simlock lease --platform ios --detach --ttl 2h` (`--platform android` for an emulator). Keep the device id (`udid`, or the emulator serial) and the lease id from the JSON line it prints.\n2. Name the device on every call: `xcrun simctl <cmd> <udid>`, `adb -s <serial>`, `agent-device ... --udid <udid>`. Install the app on each lease; release wipes the device.\n3. Touch no device you did not lease, not even to read it.\n4. Release with `simlock release <lease id>` when done. Do not shut down or erase the device yourself.\nEither way, lease with `--ttl 2h`, pin the device id on every call, and release it when done. Boot no simulator or emulator outside simlock. `simlock --help` has the flags. Check out nothing on the remote; work from the local checkout only and do not push.\n\nWalk the device checklist in the incoming message for the PR named in it. For each item record passed / failed / skipped with its screenshot as a markdown image using the absolute path, like ![item 1](/abs/path/item-1.png), and say why anything was skipped (for example a login that needs a visible device and a person). Never report a check that did not run as passing.",
       "exits": [
         {
           "id": "done",

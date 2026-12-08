@@ -98,3 +98,18 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
     }
   assert.deepEqual(readers.sort(), ["morning-digest/prs", "verify-ticket/verify"]);
 });
+
+// #160: a step that names a skill still works when its agent lacks the skill, so it carries the skill's steps inline.
+test("every shipped step that names a skill also says what to do without it", () => {
+  const namesSkill = /[\w}-][`'"]?\s+skill\b|\bskill[`'":]?\s+[`'"]?[\w{-]|skills\/[\w-]/i;
+  const naming: string[] = [];
+  for (const flow of loadLibrary(join(root, "flows")).values())
+    for (const n of flow.nodes) {
+      if (n.kind !== "agent" || !namesSkill.test(n.prompt)) continue;
+      const id = `${flow.id}/${n.id}`;
+      naming.push(id);
+      assert.match(n.prompt, /skill( \([^)]*\))? if you have it; otherwise follow these steps:/, `${id} says what to do without the skill`);
+      assert.doesNotMatch(n.prompt, /SKILL\.md|~\/\.\w+\/skills/, `${id} names no skill file to read instead`);
+    }
+  assert.deepEqual(naming.sort(), ["implement-chain/pr-draft", "investigate-and-decide/grill", "investigate-and-decide/investigate", "investigate-and-decide/write-up", "verify-ticket/device"]);
+});
