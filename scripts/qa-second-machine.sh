@@ -234,6 +234,7 @@ GHE_DIR="$QA_DIR/ghe"
 BB_DIR="$QA_DIR/bb"
 MIN_VERSION=0.4.1         # the release #174's fix is planned for (check the release notes)
 VERSION=""                # the release under test, resolved at start (resolve_version)
+NPM_LATEST=""             # the latest on npm, for npx in 0.1
 CODEX_ACP_VERSION=2.13.0  # the codex-acp the runner is pinned to (src/runner/agents.ts)
 
 # Plan order: setup items and results rows ("row:<id>").
@@ -273,8 +274,9 @@ ver_ge() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | h
 
 # resolve_version: QA_VERSION, else the latest on npm, else the last one used.
 resolve_version() {
+  NPM_LATEST=$(npm view agentflows-studio version 2>/dev/null || true)
   if [[ -n "${QA_AF:-}" && -n "$(get QA_AF_VERSION)" ]]; then VERSION=$(get QA_AF_VERSION); return; fi
-  VERSION="${QA_VERSION:-$(npm view agentflows-studio version 2>/dev/null || true)}"
+  VERSION="${QA_VERSION:-$NPM_LATEST}"
   [[ -n "$VERSION" ]] || VERSION=$(get LAST_VERSION)
   [[ -n "$VERSION" ]] || VERSION=$MIN_VERSION
   save LAST_VERSION "$VERSION"
@@ -732,7 +734,9 @@ setup_install() {
   stage "Setup: install agentflows-studio $VERSION"
   if [[ -n "${QA_AF:-}" ]]; then
     note "QA_AF is set: agentflows runs as '$QA_AF'; rows record the version you give"
-    askv QA_AF_VERSION "Which agentflows-studio version does it run?"; VERSION=$QA_AF_VERSION; save S_install "$VERSION"; return
+    QA_AF_VERSION=""
+    while [[ -z "$QA_AF_VERSION" ]]; do askv QA_AF_VERSION "Which agentflows-studio version does it run (e.g. 0.4.1)?"; done
+    VERSION=$QA_AF_VERSION; save S_install "$VERSION"; return
   fi
   local got; got=$(npm ls -g agentflows-studio --depth=0 2>/dev/null | grep -o 'agentflows-studio@[0-9.]*' || true)
   if [[ "$got" != "agentflows-studio@$VERSION" ]]; then
@@ -887,17 +891,19 @@ sc_0_1() {
     say "Expect: the home page lists the 8 built-in flows, each marked built-in; the sim run shows live"
     say "and ends at clean or findings; nothing is written outside ${QA_HOME/#$HOME/~}."; return
   fi
+  # npx needs a published version: with QA_AF a local build may not be on npm.
+  local NPX_VERSION=$VERSION; [[ -n "${QA_AF:-}" ]] && NPX_VERSION=${NPM_LATEST:-latest}
   stop_serve
   while port_up; do warn "port $PORT is busy; stop what's serving there"; pause "Enter when stopped."; done
   local t0=$SECONDS log="$LOG_DIR/0.1-npx-serve.log" pid id
-  printf '  %s$ npx -y agentflows-studio@%s serve --port %s  (background)%s\n' "$DIM" "$VERSION" "$PORT" "$RESET"
-  ( cd "$PG_DIR" && exec npx -y "agentflows-studio@$VERSION" serve --port "$PORT" ) > >(redact > "$log") 2>&1 &
+  printf '  %s$ npx -y agentflows-studio@%s serve --port %s  (background)%s\n' "$DIM" "$NPX_VERSION" "$PORT" "$RESET"
+  ( cd "$PG_DIR" && exec npx -y "agentflows-studio@$NPX_VERSION" serve --port "$PORT" ) > >(redact > "$log") 2>&1 &
   pid=$!
   until port_up; do sleep 1; if ! kill -0 "$pid" 2>/dev/null || (( SECONDS - t0 > 600 )); then break; fi; done
   if port_up; then evid "npx serve up in $((SECONDS - t0))s"; else evid "npx serve didn't come up: $(tail -n 3 "$log" | tr '\n' ' ')"; fi
   open_url "http://127.0.0.1:$PORT"
   id=$(newrun 0.1)
-  runc npx-sim "$PG_DIR" npx -y "agentflows-studio@$VERSION" sim two-axis-review --input "project=$PG_DIR" --run-id "$id"
+  runc npx-sim "$PG_DIR" npx -y "agentflows-studio@$NPX_VERSION" sim two-axis-review --input "project=$PG_DIR" --run-id "$id"
   ROW_RUNS+=("$id")
   evid "sim exit $RC, ending $(helper summary "$id" | cut -d' ' -f2)"
   local warns; warns=$(cat "$log" "$OUT" | grep -iE 'warn|experimental' | sort -u | head -n 5 | tr '\n' ' ' || true)
