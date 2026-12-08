@@ -126,14 +126,16 @@ Where results go: `docs/v2/agent-agnostic/e2e-log.md`, committed with the step 1
 - T1. Both homes: the local generated repo and the playground.
 - T2. Seed content as in 2.1. Writes go to the playground only (decision 13).
 - T3. Template in this public repo; the seed script refuses any repo but the configured one.
-- T4. Codex left out for now.
-- T5. Contract tests on the cheapest model: `haiku` for Claude, `auto` for Copilot.
+- T4. Codex left out for now. Superseded: Codex is in the config since #115, and its cells are in section 6.
+- T5. Contract tests on the cheapest model: `haiku` for Claude, `auto` for Copilot (and `gpt-6-luna` for Codex, section 6).
 
 ## 6. Codex (#116)
 
 ### Cells
 
-The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` ("Fast and affordable model for easier tasks" in Codex's models list):
+The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` ("Fast and affordable model for easier tasks" in the models list of the `codex` 0.172.0 that codex-acp 2.13.0 brings). Not checked yet: that codex-acp offers it on this account. If it does not, the run says which models it offers; change the cell's model in `test/contract/agents.test.ts`.
+
+The tests named "every runtime mode" and "a parallel flow" run for every agent in `CELLS`, Claude and Copilot too; the mode one opens sessions without a prompt, so it spends no tokens.
 
 | Cell | Contract test |
 | --- | --- |
@@ -149,7 +151,7 @@ The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` (
 
 ### Running them
 
-1. Codex signed in for codex-acp, not only for the `codex` CLI. `codex login status` reads the CLI's login file and can say "Logged in using ChatGPT" while codex-acp answers every `session/new` with "Authentication required" (seen 2026-12-08 on a login file last refreshed 2026-08-29). The check that counts: `node src/cli.ts agents --agents codex` lists Codex's models and modes. If it says "Authentication required", sign in again with `codex logout && codex login`, then check again.
+1. Codex signed in for codex-acp, not only for the `codex` CLI. `codex login status` reads the CLI's login file and can say "Logged in using ChatGPT" while codex-acp answers every `session/new` with "Authentication required" (seen 2026-12-08 on a login file last refreshed 2026-08-29). The check that counts: `node src/cli.ts agents --agents codex` lists Codex's models and modes. If it says "Authentication required", sign in again with `codex logout && codex login`, then check again (not tried yet: this is the usual fix for a stale login file, and the step that #116's live run waits on).
 2. Run, with Node 26 first on PATH:
 
    ```sh
@@ -158,7 +160,7 @@ The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` (
    ```
 
    With codex-acp installed (`npm install -g @agentclientprotocol/codex-acp@2.13.0`), leave out `AGENTFLOWS_CONTRACT_AGENTS`.
-3. Record one row per cell in `e2e-log.md`.
+3. Post the results as a comment on #116, and add one row per cell to `e2e-log.md`.
 
 ### The ChatGPT plan usage limit
 
@@ -166,6 +168,6 @@ Not triggered on purpose; read from codex-acp 2.13.0 (`dist/index.js`, `CodexEve
 
 - A rate limit that Codex retries itself (`willRetry`) shows as a message and the turn goes on.
 - A spent usage limit (`usageLimitExceeded`) ends the turn: codex-acp sends the readable reason as an agent message, which lands in the step's transcript, then answers the prompt with JSON-RPC error -32603 "Internal error". The runner keeps only the error's message, not its `data`, so the step fails with "Internal error". The run pauses, as after any failed step, and can be resumed once the limit resets. It does not hang.
-- On a parallel flow, each branch that starts a turn after the limit fails the same way.
+- On a parallel flow, the first branch to fail shows "Internal error"; the walker then interrupts the other branches, and their running steps are recorded as failed with "cancelled" (`Effect.all` in `src/runtime/interpreter.ts`, `onInterrupt` in `src/runner/host.ts`). The run pauses.
 - The reason is only in the transcript, not the step's detail. Showing `error.data.message` in the step's failure would need the JSON-RPC peer to keep `data` (`src/runner/jsonrpc.ts`).
 

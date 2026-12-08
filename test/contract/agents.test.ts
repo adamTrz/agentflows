@@ -10,9 +10,8 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
-import type { Flow } from "../../src/model/flow.ts";
+import { RUNTIME_MODES, type Flow } from "../../src/model/flow.ts";
 import { isActiveRun } from "../../src/model/run.ts";
-import { RUNTIME_MODES } from "../../src/model/flow.ts";
 import type { RuntimeMode, SessionUpdate } from "../../src/runner/agent.ts";
 import { agentsBackend, loadAgents, modelKey } from "../../src/runner/agents.ts";
 import { answerQuestion, makeHost, readRun, runDefinition } from "../../src/runner/host.ts";
@@ -64,14 +63,9 @@ let fixture: string | undefined;
 const fixtureRepo = () => (fixture ??= execFileSync("bash", [join(repo, "scripts/make-sample-repo.sh"), join(mkdtempSync(join(tmpdir(), "agentflows-contract-")), "fixture")], { encoding: "utf8" }).trim());
 const aliasOf = (id: string) => config[id].aliases?.[0] ?? id;
 
-/** Process groups a run started that are still alive. */
-function liveGroups(runDir: string) {
-  const open = new Set<number>();
-  for (const e of readLines(join(runDir, "log.jsonl"))) {
-    if (e.event === "group_started") open.add(e.pgid);
-    if (e.event === "group_ended") open.delete(e.pgid);
-  }
-  return [...open].filter((pgid) => {
+/** Process groups of `groups` that are still alive. */
+const aliveGroups = (groups: Iterable<number>) =>
+  [...groups].filter((pgid) => {
     try {
       process.kill(-pgid, 0);
       return true;
@@ -79,6 +73,34 @@ function liveGroups(runDir: string) {
       return false;
     }
   });
+
+/** Process groups a run started that are still alive. */
+function liveGroups(runDir: string) {
+  const open = new Set<number>();
+  for (const e of readLines(join(runDir, "log.jsonl"))) {
+    if (e.event === "group_started") open.add(e.pgid);
+    if (e.event === "group_ended") open.delete(e.pgid);
+  }
+  return aliveGroups(open);
+}
+
+/** Runs `flow` on the agent alone through `agentflows start`, in full-access, in a new data folder; returns the run's folder. */
+async function startFlow(t: { after: (fn: () => void) => void }, id: string, flow: Flow) {
+  const dir = mkdtempSync(join(tmpdir(), "agentflows-contract-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const data = join(dir, "data");
+  mkdirSync(join(data, "flows"), { recursive: true });
+  writeFileSync(join(data, "flows", `${flow.id}.flow.json`), JSON.stringify(flow));
+  writeFileSync(join(data, "agents.json"), JSON.stringify({ [id]: config[id] }));
+  // Since #150 a run with no runtime mode asks before it acts; these runs check full-access, so they say so.
+  writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
+  const out = await new Promise<{ code: number; out: string }>((done) =>
+    execFile(process.execPath, [join(repo, "src/cli.ts"), "start", flow.id, "--agents", id, "--run-id", "r"], { cwd: dir, env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) =>
+      done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
+    ),
+  );
+  assert.equal(out.code, 0, out.out);
+  return join(data, "runs", "r");
 }
 
 /** One agent step on the agent, in this process, against the fixture repo. */
@@ -126,42 +148,18 @@ function openSession(id: string, model: string, o: { runtimeMode: RuntimeMode; o
   );
 }
 
-const aliveGroups = (groups: Set<number>) =>
-  [...groups].filter((pgid) => {
-    try {
-      process.kill(-pgid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-
 for (const { id, model } of CELLS) {
   const skip = skipReason(id);
   const opts = { skip: skip ?? false, timeout: 300_000 };
 
   test(`${id}: a one-agent-step run through \`agentflows start\` opens a session, accepts submit_output and journals usage and a transcript`, opts, async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), "agentflows-contract-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const data = join(dir, "data");
-    mkdirSync(join(data, "flows"), { recursive: true });
     const brief = shared.sessions.find((s) => s.name === "submit")!.brief!;
     const flow: Flow = {
       format: "agentflows/v1", id: "one", name: "one", version: 1, inputs: [], project: fixtureRepo(), start: ["a"],
       nodes: [{ id: "a", kind: "agent", name: "a", prompt: brief, model: { instanceId: aliasOf(id), model }, exits: [{ id: "done", name: "Done" }] }, { id: "end", kind: "end", name: "end" }],
       edges: [{ from: "a", exit: "done", to: "end" }],
     };
-    writeFileSync(join(data, "flows", "one.flow.json"), JSON.stringify(flow));
-    writeFileSync(join(data, "agents.json"), JSON.stringify({ [id]: config[id] }));
-    // Since #150 a run with no runtime mode asks before every action; this run checks full-access, so it says so.
-    writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
-    const out = await new Promise<{ code: number; out: string }>((done) =>
-      execFile(process.execPath, [join(repo, "src/cli.ts"), "start", "one", "--agents", id, "--run-id", "r"], { cwd: dir, env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) =>
-        done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
-      ),
-    );
-    assert.equal(out.code, 0, out.out);
-    const runDir = join(data, "runs", "r");
+    const runDir = await startFlow(t, id, flow);
     const detail = readRun(runDir)!;
     assert.equal(detail.run.status, "completed", String(detail.run.detail));
     const step = detail.steps.find((s) => s.name === "a")!;
@@ -290,10 +288,6 @@ for (const { id, model } of CELLS) {
   });
 
   test(`${id}: a flow with two agent steps in parallel runs both in their own sessions and ends after the join`, opts, async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), "agentflows-contract-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const data = join(dir, "data");
-    mkdirSync(join(data, "flows"), { recursive: true });
     const sel = { instanceId: aliasOf(id), model };
     const step = (n: string) => ({ id: n, kind: "agent" as const, name: n, prompt: `Call the submit_output tool with exit done and message ${n}. Do nothing else.`, model: sel, exits: [{ id: "done", name: "Done" }] });
     const flow: Flow = {
@@ -301,16 +295,7 @@ for (const { id, model } of CELLS) {
       nodes: [step("a"), step("b"), { id: "j", kind: "join", name: "j" }, { id: "end", kind: "end", name: "end" }],
       edges: [{ from: "a", exit: "done", to: "j" }, { from: "b", exit: "done", to: "j" }, { from: "j", exit: "output", to: "end" }],
     };
-    writeFileSync(join(data, "flows", "two.flow.json"), JSON.stringify(flow));
-    writeFileSync(join(data, "agents.json"), JSON.stringify({ [id]: config[id] }));
-    writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
-    const out = await new Promise<{ code: number; out: string }>((done) =>
-      execFile(process.execPath, [join(repo, "src/cli.ts"), "start", "two", "--agents", id, "--run-id", "r"], { cwd: dir, env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) =>
-        done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
-      ),
-    );
-    assert.equal(out.code, 0, out.out);
-    const runDir = join(data, "runs", "r");
+    const runDir = await startFlow(t, id, flow);
     const detail = readRun(runDir)!;
     assert.equal(detail.run.status, "completed", String(detail.run.detail));
     // A step on a parallel branch may be named <node>@<n>.

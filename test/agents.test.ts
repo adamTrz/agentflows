@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { AgentNode, Flow } from "../src/model/flow.ts";
+import { RUNTIME_MODES, type AgentNode, type Flow } from "../src/model/flow.ts";
 import { loadSubstitutions, mapOptions, parseTarget, substitutionsFile } from "../src/runner/substitutions.ts";
 import { CLAUDE_ACP, CODEX_ACP, DEFAULT_AGENTS, agentOf, commandProblem, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
@@ -527,7 +527,7 @@ test("codex's default entry, on a fake offering codex-acp's mode values: every r
   const codex = DEFAULT_AGENTS.codex;
   const s = setup([SUBMIT], { modes: false, options: { mode: CODEX_ACP_MODES } }, { modes: codex.modes, env: codex.env });
   try {
-    for (const runtimeMode of ["full-access", "auto", "auto-accept-edits", "approval-required"] as const) {
+    for (const runtimeMode of RUNTIME_MODES) {
       writeFileSync(join(s.data, "config.json"), JSON.stringify({ runtimeMode }));
       const before = s.lines().length;
       const out = await cli(["start", "one", "--run-id", runtimeMode], s.data, s.dir);
