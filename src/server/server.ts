@@ -44,7 +44,10 @@ export type ServerOptions = {
   rebuildWeb?: () => Promise<unknown>;
 };
 
-const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
+/** On every HTML response: the page loads only its own scripts, styles and API, and shows no remote images (#136). */
+export const PAGE_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'";
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
+const HTML_HEADERS = { "content-type": MIME[".html"], "content-security-policy": PAGE_CSP };
 // Files a step can point to that Flows shows. No SVG or HTML: they could run script on this origin.
 export const OUTPUT_MIME: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
@@ -894,15 +897,15 @@ export function startServer(opts: ServerOptions) {
         return send(200, await route[2](url.pathname.match(route[1])!, body, req, res));
       }
       if (webRebuilding) {
-        res.writeHead(503, { "content-type": "text/html", "retry-after": "1" });
+        res.writeHead(503, { ...HTML_HEADERS, "retry-after": "1" });
         return res.end('<meta http-equiv="refresh" content="1">Rebuilding the page for this checkout…');
       }
       const file = join(webDist, url.pathname === "/" ? "index.html" : url.pathname);
       if (!file.startsWith(webDist) || !existsSync(file) || statSync(file).isDirectory()) {
-        res.writeHead(existsSync(join(webDist, "index.html")) ? 200 : 503, { "content-type": "text/html" });
+        res.writeHead(existsSync(join(webDist, "index.html")) ? 200 : 503, HTML_HEADERS);
         return res.end(existsSync(join(webDist, "index.html")) ? readFileSync(join(webDist, "index.html")) : "Run npm run build:web first.");
       }
-      res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream" });
+      res.writeHead(200, extname(file) === ".html" ? HTML_HEADERS : { "content-type": MIME[extname(file)] ?? "application/octet-stream" });
       res.end(readFileSync(file));
     } catch (e: any) {
       const status = e instanceof FlowIssues ? 409 : (e.status ?? 500);
