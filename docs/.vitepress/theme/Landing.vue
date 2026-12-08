@@ -11,16 +11,16 @@ import waitingShot from "../../guide/assets/05-run-waiting.png";
 import projectShot from "../../guide/assets/06-project-flows.png";
 
 // The hero diagram's blocks, drawn twice: one row on wide screens, stacked at phone width. Each block takes its kind's colour token.
-// `at` is the block's top-left corner, or for the condition diamond its centre and half-width.
+// `at` is a block's top-left corner (blocks are `w` wide, 50 high), or the condition diamond's centre and half-width (it is 70 high).
 const nodes = [
   { label: "Implement", kind: "agent", w: 120, wide: [30, 35], stacked: [110, 35] },
   { label: "npm test", kind: "cmd", w: 120, wide: [230, 35], stacked: [110, 125] },
-  { label: "pass?", kind: "cond", w: 0, wide: [490, 60, 60], stacked: [170, 240, 35] },
+  { label: "pass?", kind: "cond", wide: [490, 60, 60], stacked: [170, 240, 35] },
   { label: "Approve", kind: "human", w: 120, wide: [560, 140], stacked: [110, 315] },
   { label: "Done", kind: "end", w: 110, wide: [750, 140], stacked: [115, 405] },
 ];
 
-const FlowNode = (p: { label: string; kind: string; w: number; at: number[] }) => {
+const FlowNode = (p: { label: string; kind: string; w?: number; at: number[] }) => {
   const [x, y, r] = p.at, fill = { fill: `var(--flows-${p.kind})` };
   if (p.kind === "cond") {
     return h("g", { class: "node" }, [
@@ -29,23 +29,22 @@ const FlowNode = (p: { label: string; kind: string; w: number; at: number[] }) =
     ]);
   }
   return h("g", { class: "node" }, [
-    h("rect", { x, y, width: p.w, height: 50, rx: p.kind === "end" ? 25 : 12, style: fill }),
-    h("text", { x: x + p.w / 2, y: y + 30, "text-anchor": "middle" }, p.label),
+    h("rect", { x, y, width: p.w!, height: 50, rx: p.kind === "end" ? 25 : 12, style: fill }),
+    h("text", { x: x + p.w! / 2, y: y + 30, "text-anchor": "middle" }, p.label),
   ]);
 };
 FlowNode.props = ["label", "kind", "w", "at"];
-FlowNode.inheritAttrs = false;
 
 const steps = [
   { cmd: "agentflows init", title: "Set up the repo", text: "Reads the git remote and asks only the rest. Commit .agentflows/ and the repo's flows travel with it." },
   { cmd: "agentflows check --runner", title: "Check the flows", text: "Validation, and each step's model against the agents on this machine." },
-  { cmd: "agentflows sim two-axis-review", title: "Try it with no tokens", text: "The simulator answers for the agents; commands run for real." },
+  { cmd: "agentflows sim two-axis-review --input project=$PWD", title: "Try it with no tokens", text: "The simulator answers for the agents; commands run for real." },
   { cmd: "agentflows start <flow>", title: "Run it on real agents", text: "Claude Code, Copilot or Codex over ACP, on the built-in Flows runner." },
 ];
 
 const feats = [
   { color: "var(--flows-cmd)", title: "Draw a flow", text: "Drag blocks, wire their exits, set prompts and models. A flow is one JSON file you can review in a PR.", img: drawShot, alt: "The fix-and-test flow in the editor", link: "/guide/new-flow" },
-  { color: "var(--flows-agent)", title: "Run it on Claude or Copilot, no T3", text: "The built-in Flows runner drives Claude Code, Copilot and Codex over ACP. T3 Code is optional.", img: realShot, alt: "A real run on Claude: the Fix step done, with its transcript", link: "/guide/running#your-first-real-run" },
+  { color: "var(--flows-agent)", title: "Run it on Claude, Copilot or Codex, no T3", text: "The built-in Flows runner drives Claude Code, Copilot and Codex over ACP. T3 Code is optional.", img: realShot, alt: "A real run on Claude: the Fix step done, with its transcript", link: "/guide/running#your-first-real-run" },
   { color: "var(--flows-human)", title: "The Copilot app canvas", text: "The same editor and live canvas next to the Copilot chat. Its agent can start, follow and answer runs.", img: waitingShot, alt: "The run canvas in a browser, waiting on a Human step. The Copilot app canvas shows this same page", link: "/guide/copilot-app" },
   { color: "var(--flows-end)", title: "Flows per repo", text: "agentflows init makes a repo a project. Its flows sit next to the built-ins and your own, and the project's copy wins.", img: projectShot, alt: "The home page with a project flow next to the built-in flows", link: "/guide/your-repo" },
 ];
@@ -73,7 +72,7 @@ const feats = [
         <text class="lbl" x="498" y="150">pass</text>
         <text class="lbl" x="250" y="108">changes → back to Implement</text>
         <text class="lbl" x="690" y="155">approve</text>
-        <FlowNode v-for="n in nodes" :key="n.label" v-bind="n" :at="n.wide" />
+        <FlowNode v-for="n in nodes" :key="n.label" :label="n.label" :kind="n.kind" :w="n.w" :at="n.wide" />
       </svg>
 
       <!-- Phone width: the same flow stacked top to bottom, loops down the left side. -->
@@ -88,7 +87,7 @@ const feats = [
         <text class="lbl" x="178" y="300">pass</text>
         <text class="lbl" x="26" y="332">changes</text>
         <text class="lbl" x="178" y="390">approve</text>
-        <FlowNode v-for="n in nodes" :key="n.label" v-bind="n" :at="n.stacked" />
+        <FlowNode v-for="n in nodes" :key="n.label" :label="n.label" :kind="n.kind" :w="n.w" :at="n.stacked" />
       </svg>
 
       <figure class="video">
@@ -100,7 +99,7 @@ const feats = [
     <section id="try" class="try">
       <div>
         <h2>Try it</h2>
-        <p class="sub">One command installs it; another opens the editor and run canvas on <code>http://127.0.0.1:4747</code>.</p>
+        <p class="sub">Install it, then open the editor and run canvas on <code>http://127.0.0.1:4747</code>.</p>
       </div>
       <div>
         <div class="term"><code>npm i -g agentflows-studio</code></div>
