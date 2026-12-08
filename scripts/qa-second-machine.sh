@@ -893,6 +893,9 @@ sc_0_1() {
   fi
   # npx needs a published version: with QA_AF a local build may not be on npm.
   local NPX_VERSION=$VERSION; [[ -n "${QA_AF:-}" ]] && NPX_VERSION=${NPM_LATEST:-latest}
+  # This row runs the npx version, so it's recorded as that one (record reads VERSION).
+  local VERSION=$NPX_VERSION
+  evid "npx ran agentflows-studio@$NPX_VERSION"
   stop_serve
   while port_up; do warn "port $PORT is busy; stop what's serving there"; pause "Enter when stopped."; done
   local t0=$SECONDS log="$LOG_DIR/0.1-npx-serve.log" pid id
