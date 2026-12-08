@@ -45,9 +45,9 @@ export type ServerOptions = {
 
 /** On every HTML response: the page loads only its own scripts, styles and API, and shows no remote images (#136). */
 export const PAGE_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'";
-const HTML_HEADERS = { "content-type": "text/html", "content-security-policy": PAGE_CSP };
-const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
 // Files a step can point to that Flows shows. No SVG or HTML: they could run script on this origin.
+const HTML_HEADERS = { "content-type": MIME[".html"], "content-security-policy": PAGE_CSP };
 export const OUTPUT_MIME: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
   ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",

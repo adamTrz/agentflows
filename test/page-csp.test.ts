@@ -29,7 +29,7 @@ test("the page and its rebuilding stand-in carry the CSP", async (t) => {
   // CI runs the tests before build:web, so this may be the "run build:web first" page; both are HTML.
   for (const path of ["/", "/index.html", "/run/some-run"]) {
     const res = await fetch(base + path);
-    assert.match(res.headers.get("content-type") ?? "", /^text\/html/, path);
+    assert.equal(res.headers.get("content-type"), "text/html; charset=utf-8", path);
     assert.equal(res.headers.get("content-security-policy"), PAGE_CSP, path);
   }
 });
@@ -49,4 +49,37 @@ test("a remote image's alt text and address cannot break out of the link", () =>
 test("a local output image still renders as an <img> from the file route", () => {
   const html = render("![shot](/tmp/agent/shot.png)");
   assert.match(html, /<img src="\/api\/file\?path=%2Ftmp%2Fagent%2Fshot\.png" alt="shot"/);
+});
+
+test("a link or image with any other scheme gets no live href", () => {
+  for (const md of [
+    "[x](javascript:alert(1))",
+    "![x](javascript:alert(1))",
+    "[x](JaVaScRiPt:alert(1))",
+    "![x](data:text/html,<script>alert(1)</script>)",
+    "[x](vbscript:msgbox)",
+    "[x](java&#115;cript:alert(1))",
+    "<javascript:alert(1)>",
+    "[r]: javascript:alert(1)\n\n[x][r] ![x][r]",
+  ]) {
+    // Every href/src is "#" or the file route.
+    assert.doesNotMatch(render(md), /(?:href|src)="(?!#"|\/api\/file\?path=)/i, md);
+  }
+});
+
+test("a scheme that names an output file still only reaches the file route", () => {
+  const html = render("![x](javascript:fetch('/tmp/agent/a.png'))");
+  assert.match(html, /<img src="\/api\/file\?path=%2Ftmp%2Fagent%2Fa\.png" alt="x">/);
+});
+
+test("web, mail and output-file links keep working", () => {
+  assert.match(render("[a](https://x.example/p)"), /<a href="https:\/\/x\.example\/p">a<\/a>/);
+  assert.match(render("[a](mailto:me@x.example)"), /<a href="mailto:me@x\.example">a<\/a>/);
+  assert.match(render("[a](file:///tmp/agent/r.md)"), /<a href="\/api\/file\?path=%2Ftmp%2Fagent%2Fr\.md">a<\/a>/);
+});
+
+test("a local output image's alt and title are escaped by our renderer", () => {
+  const html = render('![<b>"x"</b>](/tmp/agent/shot.png "t\\"onerror=1")');
+  assert.match(html, /^<p><img src="\/api\/file\?path=%2Ftmp%2Fagent%2Fshot\.png" alt="&lt;b&gt;&quot;x&quot;&lt;\/b&gt;"/);
+  assert.doesNotMatch(html, /" onerror|"onerror/);
 });
