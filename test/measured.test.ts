@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Node, NodeChange } from "@xyflow/react";
+import { recordSizes, withSizes, type Sizes } from "../web/src/measured.ts";
+
+const node = (id: string): Node => ({ id, position: { x: 0, y: 0 }, data: {} });
+const dims = (id: string, width: number, height: number): NodeChange => ({ id, type: "dimensions", dimensions: { width, height } });
+
+test("a node rebuilt from the flow keeps the size React Flow measured, so it is not measured again (#241)", () => {
+  const sizes = recordSizes(new Map(), [dims("a", 240, 112), dims("b", 130, 56)]);
+  const [a, b, c] = withSizes([node("a"), node("b"), node("c")], sizes);
+  assert.deepEqual(a!.measured, { width: 240, height: 112 });
+  assert.deepEqual(b!.measured, { width: 130, height: 56 });
+  assert.equal(c!.measured, undefined, "a node not yet measured stays unmeasured");
+});
+
+test("a node that resizes takes its new size", () => {
+  const sizes = recordSizes(recordSizes(new Map(), [dims("a", 240, 112)]), [dims("a", 240, 129)]);
+  assert.deepEqual(withSizes([node("a")], sizes)[0]!.measured, { width: 240, height: 129 });
+});
+
+test("changes that carry no new size leave the sizes as they were, so nothing re-renders", () => {
+  const sizes: Sizes = recordSizes(new Map(), [dims("a", 240, 112)]);
+  const changes: NodeChange[] = [{ id: "a", type: "position", position: { x: 5, y: 5 } }, { id: "a", type: "select", selected: true }, dims("a", 240, 112)];
+  assert.equal(recordSizes(sizes, changes), sizes);
+});
+
+test("a removed node forgets its size", () => {
+  const sizes = recordSizes(new Map(), [dims("a", 240, 112)]);
+  assert.equal(recordSizes(sizes, [{ id: "a", type: "remove" }]).has("a"), false);
+});
