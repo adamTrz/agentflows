@@ -14,7 +14,7 @@ import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
 import { KIND_LABEL } from "./nodes.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
-import { continuedFrom, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
+import { continuedFrom, DEFAULT_BASE_REF, type ModeSettings, RUNTIME_MODE_HINT, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
 
 // Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
 // isn't kept, so the next inspector asks again.
@@ -293,13 +293,14 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
  * field is shown as kept; a set one stays editable, so the conflict it raises can be cleared. */
 function StepOptions({ node: n, flow, settings, update }: { node: AgentNode; flow: Flow; settings: Props["settings"]; update: (patch: Partial<AgentNode>) => void }) {
   const keptFrom = continuedFrom(n, flow);
-  const keptHint = keptFrom && `Kept from ${keptFrom}, whose thread this step continues`;
+  const kept = keptFrom && `Kept from ${keptFrom}`;
+  const keptHint = kept && `${kept}, whose thread this step continues`;
   const ws = n.workspace;
   return (
     <>
-      <Field label="Runtime mode" hint={keptHint || "approval-required asks you before the agent acts; the other modes approve every request"}>
-        <select value={n.runtimeMode ?? ""} disabled={!!keptFrom && !n.runtimeMode} onChange={(e) => update(runtimeModePatch(e.target.value))}>
-          <option value="">{keptFrom ? `Kept from ${keptFrom}` : runtimeModeDefault(settings)}</option>
+      <Field label="Runtime mode" hint={keptHint || RUNTIME_MODE_HINT}>
+        <select value={n.runtimeMode ?? ""} disabled={!!kept && !n.runtimeMode} onChange={(e) => update(runtimeModePatch(e.target.value))}>
+          <option value="">{kept || runtimeModeDefault(settings)}</option>
           {RUNTIME_MODES.map((m) => (
             <option key={m} value={m}>
               {m}
@@ -308,14 +309,21 @@ function StepOptions({ node: n, flow, settings, update }: { node: AgentNode; flo
         </select>
       </Field>
       <Field label="Workspace" hint={keptHint || (ws?.type === "worktree" ? "A new git worktree of the project from this base, made when the step starts" : undefined)}>
-        <select value={ws?.type ?? ""} disabled={!!keptFrom && !ws} onChange={(e) => update(workspacePatch(e.target.value, ws))}>
-          <option value="">{keptFrom ? `Kept from ${keptFrom}` : workspaceDefault(flow)}</option>
+        <select value={ws?.type ?? ""} disabled={!!kept && !ws} onChange={(e) => update(workspacePatch(e.target.value, ws))}>
+          <option value="">{kept || workspaceDefault(flow)}</option>
           <option value="root">The project folder</option>
           <option value="worktree">A new worktree</option>
         </select>
         {ws?.type === "worktree" && (
           <>
-            <input className={`mono${ws.baseRef ? "" : " invalid"}`} value={ws.baseRef} placeholder="base branch, tag or commit" aria-label="Worktree base" onChange={(e) => update(worktreePatch(ws, { baseRef: e.target.value }))} />
+            <input
+              className="mono"
+              value={ws.baseRef}
+              placeholder={DEFAULT_BASE_REF}
+              aria-label="Worktree base"
+              onChange={(e) => update(worktreePatch(ws, { baseRef: e.target.value }))}
+              onBlur={() => ws.baseRef.trim() || update(worktreePatch(ws, { baseRef: DEFAULT_BASE_REF }))}
+            />
             <label className="check">
               <input type="checkbox" checked={!!ws.startFromOrigin} onChange={(e) => update(worktreePatch(ws, { startFromOrigin: e.target.checked }))} />
               start from origin (fetch the branch first)

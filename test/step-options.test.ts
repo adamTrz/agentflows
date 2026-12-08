@@ -28,9 +28,9 @@ test("the runtime mode select sets one of the four modes or clears it", () => {
   assert.deepEqual(runtimeModePatch("yolo"), { runtimeMode: undefined });
 });
 
-test("an unset workspace shows where the step works: the run's worktree or the project folder", () => {
+test("an unset workspace shows where the step works: the run's worktree first, then the project folder", () => {
   assert.equal(workspaceDefault({ worktree: true }), "Default (the run's worktree)");
-  assert.equal(workspaceDefault({}), "Default (the project folder, or the calling flow's worktree)");
+  assert.equal(workspaceDefault({}), "Default (a calling flow's worktree, else the project folder)");
 });
 
 test("the workspace select sets root, a worktree from main, or clears it; a typed base survives", () => {

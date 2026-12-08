@@ -24,6 +24,7 @@ import { firstPicks, substitutionsBody, type Picks, type Question } from "./subs
 import { autoLayout } from "./layout.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
+import { RUNTIME_MODE_HINT } from "./step-options.ts";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 
@@ -970,7 +971,7 @@ function StepModes({ flow, library, settings }: { flow: Flow; library: Map<strin
           </li>
         ))}
       </ul>
-      <span className="field-hint">approval-required asks you on the step's node before the agent acts; the other modes approve every request.</span>
+      <span className="field-hint">{RUNTIME_MODE_HINT}</span>
     </div>
   );
 }

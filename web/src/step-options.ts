@@ -6,8 +6,11 @@ type Workspace = NonNullable<AgentNode["workspace"]>;
 /** What the inspector needs from the server's settings to name the default mode. */
 export type ModeSettings = { runtimeMode: RuntimeMode | null; runtimeModeSet: boolean } | null;
 
-/** The base a new worktree starts from until the user names another. */
+/** The base a new worktree starts from until the user names another; a base left empty goes back to it. */
 export const DEFAULT_BASE_REF = "main";
+
+/** What the runtime modes do; the inspector and the Start dialog both say it. */
+export const RUNTIME_MODE_HINT = "approval-required asks you on the step's node before the agent acts; the other modes approve every request.";
 
 /** The "Default" option's label: the mode a step without one runs in, and where that mode comes from. */
 export function runtimeModeDefault(settings: ModeSettings): string {
@@ -19,9 +22,10 @@ export function runtimeModeDefault(settings: ModeSettings): string {
 /** The node's runtime mode for a select value; "" clears it. */
 export const runtimeModePatch = (value: string): Pick<AgentNode, "runtimeMode"> => ({ runtimeMode: isRuntimeMode(value) ? value : undefined });
 
-/** The "Default" option's label: where a step without a workspace works. A subflow works in its caller's worktree, if any. */
+/** The "Default" option's label: where a step without a workspace works. The runner gives it the worktree the run already
+ * has (a calling flow's, or the one a `worktree` flow makes) and the project folder only when there is none. */
 export const workspaceDefault = (flow: Pick<Flow, "worktree">): string =>
-  flow.worktree ? "Default (the run's worktree)" : "Default (the project folder, or the calling flow's worktree)";
+  flow.worktree ? "Default (the run's worktree)" : "Default (a calling flow's worktree, else the project folder)";
 
 /** The node's workspace for a select value; switching to a worktree keeps a base already typed. */
 export function workspacePatch(choice: string, current: AgentNode["workspace"]): Pick<AgentNode, "workspace"> {
