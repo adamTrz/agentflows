@@ -24,6 +24,7 @@ import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
+import { useMeasured } from "./useMeasured.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
@@ -719,7 +720,8 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
 
   const issues: Issue[] = useMemo(() => checkReadiness(flow, lib), [flow, lib]);
   const issueCounts = useMemo(() => issuesByNode(flow, issues), [issues, flow]);
-  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode: issueCounts, selected, t3Cli }), [flow, lib, issueCounts, selected, t3Cli]);
+  const graph = useMemo(() => toReactFlow(flow, lib, { issuesByNode: issueCounts, selected, t3Cli }), [flow, lib, issueCounts, selected, t3Cli]);
+  const [canvasNodes, keepSizes] = useMeasured(graph.nodes);
 
   // React Flow removes a node's edges and the node in separate calls; one key for the
   // whole event makes the delete a single undo step.
@@ -734,6 +736,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
+      keepSizes(changes);
       let next = flow;
       for (const c of changes) {
         if (c.type === "position" && c.position) {
@@ -748,7 +751,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
       }
       if (next !== flow) change(next, changes.some((c) => c.type === "remove") ? removalKey() : undefined);
     },
-    [flow, selected, change],
+    [flow, selected, change, keepSizes],
   );
 
   const onEdgesChange = useCallback(
@@ -920,8 +923,8 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           }}
         >
           <ReactFlow
-            nodes={nodes}
-            edges={edges}
+            nodes={canvasNodes}
+            edges={graph.edges}
             nodeTypes={nodeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
@@ -1101,12 +1104,13 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   const runFlows = JSON.stringify(detail?.flows ?? {});
   const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
   const flow = detail ? library.get(detail.flowId) : undefined;
-  const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected, t3Cli }) : { nodes: [], edges: [] }), [flow, detail, library, selected, t3Cli]);
+  const asSaved = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected, t3Cli }) : { nodes: [], edges: [] }), [flow, detail, library, selected, t3Cli]);
   const [laidOut, setLaidOut] = useState<Flow>();
   useEffect(() => {
     if (flow && flow.nodes.some((n) => !n.position)) autoLayout(flow, library).then(setLaidOut);
   }, [flow]);
-  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : { nodes, edges }), [laidOut, nodes, edges, t3Cli]);
+  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : asSaved), [laidOut, asSaved, t3Cli]);
+  const [canvasNodes, keepSizes] = useMeasured(shown.nodes);
   const runs = useMemo(() => (flow ? nodeRuns(flow, detail) : new Map()), [flow, detail]);
   const active = [...runs].find(([, r]) => r.status === "waiting")?.[0] ?? [...runs].find(([, r]) => r.status === "running")?.[0];
   const focus = (view: { fitView: typeof rf.fitView }) =>
@@ -1185,9 +1189,10 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
       <div className="body run">
         <div className="canvas">
           <ReactFlow
-            nodes={shown.nodes}
+            nodes={canvasNodes}
             edges={shown.edges}
             nodeTypes={nodeTypes}
+            onNodesChange={keepSizes}
             onInit={(instance) => setTimeout(() => focus(instance), 400)}
             nodesDraggable={false}
             nodesConnectable={false}
