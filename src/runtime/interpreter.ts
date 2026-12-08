@@ -19,9 +19,12 @@ const runShell = (command, cwd) =>
     });
   });
 
-// `{{x|sh}}` renders x as one single-quoted shell word, for values a command must not run.
+// `{{x|sh}}` renders x as one single-quoted shell word, for values a command must not run. Any other filter throws,
+// so a typo such as `{{x|shh}}` never reaches a shell as literal text.
 const render = (template, ctx, message) =>
-  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(\|\s*sh\s*)?\}\}/g, (whole, path, sh) => {
+  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*([^}\s]*)\s*)?\}\}/g, (whole, path, filter) => {
+    if (filter !== undefined && filter !== "sh") throw new Error(`unknown template filter "|${filter}" in ${whole}: the only filter is |sh`);
+    const sh = filter === "sh";
     const value = (() => {
       if (path === "message") return message;
       const [root, a, b] = path.split(".");

@@ -26,3 +26,12 @@ test("render replaces in one pass: a value holding {{ is not expanded again", ()
   assert.equal(render("{{input.missing|sh}}", ctx, ""), "''", "a missing input is an empty word");
   assert.equal(render("{{message|sh}}", ctx, "it's"), `'it'\\''s'`);
 });
+
+// #95: an unknown filter used to stay in the text as `{{x|shh}}`, so a typo reached the shell unquoted.
+test("render throws on any filter but sh, and names the template", () => {
+  const ctx = { input: { x: "it's" }, nodes: {} };
+  for (const template of ["{{input.x|shh}}", "{{ input.x | raw }}", "{{input.x|}}", "{{input.x|sh|raw}}", "{{message|SH}}", "echo {{nodes.a.message|json}}"])
+    assert.throws(() => render(template, ctx, ""), /unknown template filter "\|[^"]*" in \{\{.*\}\}: the only filter is \|sh/, template);
+  assert.equal(render("{{ input.x | sh }}", ctx, ""), `'it'\\''s'`);
+  assert.equal(render("a | b {{input.x}} | c", ctx, ""), "a | b it's | c", "a pipe outside a template is text");
+});
