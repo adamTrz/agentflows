@@ -73,7 +73,7 @@ A correction loop is a wire back to an earlier node. Readiness requires every lo
 
 - Every node outputs `{ exit, message }`. The message flows along the chosen exit's edges.
 - An agent's brief is its rendered `prompt`, then "Incoming message", then "How to finish", which lists the exits and asks for `{exit, message}` through the `submit_output` tool. A wrong shape gets up to two correction prompts. Agents that create files or links list them as `Produced: <path or URL>` lines, which the run canvas shows.
-- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given.
+- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given. `{{<any of these>|raw}}` renders it as is. In `command` and `cwd`, each of these must carry `|sh` or `|raw`; a bare one is a readiness error, so a flow says on purpose when it runs a value as shell code.
 - A human answer passes on its reason, a `---` line and the incoming message, or just the incoming message when there is no reason.
 - A join's output is one Markdown section per source node, in source order (`## From <name>`).
 - Messages are cut at 60,000 characters.
@@ -90,7 +90,7 @@ Names are a pure function of the graph and the journaled results, so a replay af
 
 **Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
 
-**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
+**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `bare_placeholder` (bare `{{message}}`, `{{input.*}}` or `{{nodes.*}}` in `command` or `cwd`), `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
 
 **Models:** against T3's model caches (`src/model/models.ts`: `model_cache_missing`, `unknown_model`, `unknown_option`, ...), and with `check --runner`, against the agents detected on this machine (`src/runner/agents.ts`: `agent_unknown`, `needs_substitution`, `no_model_option`, `no_asking_mode`, `skill_missing`, ...).
 
@@ -117,12 +117,12 @@ These hold on every engine; they live in the inlined graph walker.
 - **Commands:** each runs in its own process group with the node `timeout` (30 minutes without one). Cancelling the run kills the group. A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`. The group id is journaled, so a runner that resumes after its predecessor died kills the old group first.
 - **Run folder** (`<data>/runs/<id>/`): `start.json` (mode 0600: payload, flow hash, runtime mode, backend), `workflow.ts` (the compiled flow snapshot; resume uses it, never the current file), `run.json` (run and steps), `log.jsonl` (one event per line, such as `run_started`, `step_started`, `step_completed`, `step_failed`, `run_waiting` and `run_ended`; `src/runner/host.ts` has the full list), `steps/<step>.jsonl` (transcripts), `answers/`, `cancel.json`, `lock` and `runner.log`.
 - **Resume and cancel:** `agentflows run <id>` runs or resumes a run, and the server restarts orphaned ones. An agent session continues with `session/resume` or `session/load`; when that fails, the step is redone. A cancel writes `cancel.json`; the runner sends the agent `session/cancel` and marks the step cancelled, and a result that lands after that is kept in the transcript but discarded.
-- **Simulator:** `agentflows sim <flow>` runs the same file, with agents answering from `<flow>.sim.json` (the project's `.agentflows/sims` for a project flow, else the package's `sims/`; a project sim script for a built-in or personal flow is refused). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it.
+- **Simulator:** `agentflows sim <flow>` runs the same file (`save` is reserved as its first argument, so a flow with the id `save` can't be simulated by name), with agents answering from `<flow>.sim.json` (the project's `.agentflows/sims` for a project flow, else the package's `sims/`; a project sim script for a built-in or personal flow is refused). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it. `agentflows sim save <run>` turns a finished run's agent answers (its subflows' included) into the flow's sim file in the project's `.agentflows/sims` for a project flow, or `--out` (required for a built-in or personal flow, whose sim file the project can't hold), so a real run replays for free. The replay reaches the same ending only when Human steps get the same answers and commands give the same exit codes and output, since the file holds agent answers only. It won't replace an existing file without `--force`.
 - **Retry and cleanup:** a failed or stuck implement chain inside a larger run can be retried in the worktree it left, and a sweep removes idle worktrees ([docs/retry-and-cleanup.md](docs/retry-and-cleanup.md)).
 
 ## 7. Editor and run canvas
 
-`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`.
+`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`, after the `agentflows doctor` environment preflight passes (`--skip-doctor` skips it).
 
 - **Home:** flow cards with their layer, a "new flow" field, the run list (runner, simulator and T3 runs) with live status, usage by flow and by run, and the project settings.
 - **Editor:**
@@ -142,7 +142,7 @@ These hold on every engine; they live in the inlined graph walker.
 | `init` | writes `.agentflows/project.json` for the current repo and registers it |
 | `check [flow] [--runner]` | structure, readiness and models; `--runner` also checks each step against the detected agents |
 | `agents` | detects the agents in `agents.json` |
-| `sim <flow>`, `answer <run> <step> <choice> [reason]` | simulator |
+| `sim <flow>`, `sim save <run> [--force]`, `answer <run> <step> <choice> [reason]` | simulator; `sim save` writes a finished run's agent answers as the flow's sim file |
 | `start <flow>` | runs a flow on real agents and waits for it to end or pause |
 | `run <run>` | runs or resumes one run (the server starts this) |
 | `serve` | editor and run canvas |

@@ -1,0 +1,56 @@
+{
+  "run": {
+    "runId": "run-loop.sub",
+    "workflow": "flow-check",
+    "version": 1,
+    "title": "Loop",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "ending": "pass",
+      "message": "checked"
+    },
+    "parentRunId": "run-loop",
+    "parentStep": "sub",
+    "engine": "runner",
+    "startedAt": "2026-12-01T10:00:00.000Z",
+    "updatedAt": "2026-12-01T10:05:00.000Z",
+    "endedAt": "2026-12-01T10:05:00.000Z"
+  },
+  "steps": [
+    {
+      "name": "check",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": "brief",
+      "threadId": "t-check",
+      "result": {
+        "value": {
+          "exit": "pass",
+          "message": "checked"
+        },
+        "thread": "t-check"
+      },
+      "startedAt": "2026-12-01T10:02:01.000Z",
+      "endedAt": "2026-12-01T10:02:01.000Z"
+    },
+    {
+      "name": "draft",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": "brief",
+      "threadId": "t-draft",
+      "result": {
+        "value": {
+          "exit": "ok",
+          "message": "Child draft, after the parent's two."
+        },
+        "thread": "t-draft"
+      },
+      "startedAt": "2026-12-01T10:02:30.000Z",
+      "endedAt": "2026-12-01T10:02:30.000Z"
+    }
+  ]
+}
