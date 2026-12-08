@@ -4,7 +4,7 @@
 
 import { spawn as spawnChild } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 /** An action failure the agent can act on; extension.mjs turns it into a CanvasError. */
@@ -59,12 +59,24 @@ export function readConfig(dir, env = process.env) {
   };
 }
 
-/** True when `base` answers like `agentflows serve` does. */
-async function isServe(base, fetchImpl) {
+/** Where serve writes its API token (#130): `server.token` in its data folder. Keep in step with src/server/token.ts. */
+export const tokenFileOf = (config) => join(config.root ?? join(homedir(), ".agentflows"), "server.token");
+
+/** The token serve last wrote, read on each connect since every serve start makes a new one; null when there is none. */
+export function readToken(config) {
+  const file = tokenFileOf(config);
+  return existsSync(file) ? readFileSync(file, "utf8").trim() || null : null;
+}
+
+const authorized = (token) => (token ? { authorization: `Bearer ${token}` } : {});
+
+/** True when `base` answers like `agentflows serve` does; "locked" when it is serve but refuses the token. */
+async function isServe(base, fetchImpl, token) {
   try {
-    const res = await fetchImpl(`${base}/api/settings`, { signal: AbortSignal.timeout(2000) });
-    if (!res.ok) return "other";
+    const res = await fetchImpl(`${base}/api/settings`, { headers: authorized(token), signal: AbortSignal.timeout(2000) });
     const body = await res.json();
+    if (res.status === 401 && body?.auth === "token") return "locked";
+    if (!res.ok) return "other";
     return body && typeof body === "object" && "workflowsDir" in body && "projects" in body ? "serve" : "other";
   } catch (e) {
     // Nothing listening is a refused connection; a non-JSON answer is something else on the port; no answer in
@@ -76,12 +88,15 @@ async function isServe(base, fetchImpl) {
 
 /**
  * Reuses the serve already on the port, else starts one detached, so it outlives extension reloads.
- * @returns {Promise<{ url: string, started: boolean, pid?: number, log?: string }>}
+ * @returns {Promise<{ url: string, started: boolean, token: string | null, pid?: number, log?: string }>}
  */
 export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spawnChild, waitMs = 20000 } = {}) {
   const url = `http://127.0.0.1:${config.port}`;
-  const found = await isServe(url, fetchImpl);
-  if (found === "serve") return { url, started: false };
+  const locked = () =>
+    new ActionError("token_refused", `agentflows serve on port ${config.port} refused the API token in ${tokenFileOf(config)}, so it serves another data folder. Set root in config.json or AGENTFLOWS_HOME to the folder that serve uses, or stop it so the extension starts its own.`);
+  const found = await isServe(url, fetchImpl, readToken(config));
+  if (found === "serve") return { url, started: false, token: readToken(config) };
+  if (found === "locked") throw locked();
   if (found === "busy") throw new ActionError("port_busy", `Something on port ${config.port} accepts connections but did not answer within 2s. If it is a stuck agentflows serve, stop it and try again; or set another port in config.json or AGENTFLOWS_PORT.`);
   if (found === "other") throw new ActionError("port_taken", `Port ${config.port} is in use by something that is not agentflows serve. Stop it, or set another port in config.json or AGENTFLOWS_PORT.`);
   const [bin, ...pre] = config.cli;
@@ -100,11 +115,14 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
   child.unref();
   for (const until = Date.now() + waitMs; Date.now() < until; ) {
     if (failed) break;
-    if ((await isServe(url, fetchImpl)) === "serve") return { url, started: true, pid: child.pid, log };
+    // serve writes its token once the port is bound, so it is read again on each try.
+    if ((await isServe(url, fetchImpl, readToken(config))) === "serve") return { url, started: true, token: readToken(config), pid: child.pid, log };
     await new Promise((r) => setTimeout(r, 200));
   }
   // Another window may have started serve at the same moment; ours then exits on the taken port.
-  if ((await isServe(url, fetchImpl)) === "serve") return { url, started: false };
+  const last = await isServe(url, fetchImpl, readToken(config));
+  if (last === "serve") return { url, started: false, token: readToken(config) };
+  if (last === "locked") throw locked();
   // Detached, the child leads its own process group: signal the group, so a wrapper's real serve goes too.
   if (!failed) {
     try {
@@ -120,9 +138,9 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
  * The transport seam: every action reaches agentflows through these calls, serve's HTTP routes. A start with mode
  * "runner" runs on real agents on serve's runner; "sim" runs scripted agents. Cancel is one route for both.
  */
-export function httpClient(base, fetchImpl = fetch) {
+export function httpClient(base, fetchImpl = fetch, token = null) {
   const call = async (method, path, body) => {
-    const res = await fetchImpl(`${base}${path}`, { method, headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetchImpl(`${base}${path}`, { method, headers: { ...(body ? { "content-type": "application/json" } : {}), ...authorized(token) }, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     let data;
     try {
@@ -149,9 +167,14 @@ export function httpClient(base, fetchImpl = fetch) {
   };
 }
 
-/** The canvas page for a run, a flow, or the home list. */
-export function canvasUrl(base, { runId, flowId } = {}) {
-  return runId ? `${base}/#/run/${encodeURIComponent(runId)}` : flowId ? `${base}/#/flow/${encodeURIComponent(flowId)}` : `${base}/`;
+/**
+ * The canvas page for a run, a flow, or the home list. With `token`, the page takes it from the link (#130); the canvas
+ * panel gets that, while the URLs actions return to the agent leave it out, so the token stays out of the chat.
+ */
+export function canvasUrl(base, { runId, flowId } = {}, token = null) {
+  const route = runId ? `#/run/${encodeURIComponent(runId)}` : flowId ? `#/flow/${encodeURIComponent(flowId)}` : "";
+  if (!token) return `${base}/${route}`;
+  return route ? `${base}/${route}?token=${token}` : `${base}/#token=${token}`;
 }
 
 const choiceOf = (c) => (typeof c === "string" ? { value: c } : c);
@@ -358,6 +381,6 @@ export function makeConnector(config, { fetchImpl = fetch, spawn } = {}) {
   return async (cwd) => {
     starting ??= ensureServe(config, { cwd, fetchImpl, spawn }).finally(() => (starting = null));
     const s = await starting;
-    return { ...s, base: s.url, client: httpClient(s.url, fetchImpl) };
+    return { ...s, base: s.url, client: httpClient(s.url, fetchImpl, s.token) };
   };
 }

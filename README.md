@@ -17,7 +17,7 @@ A simulated `implement-chain` run on the canvas, wrapped into two rows at the da
 Needs Node 26. The package is `agentflows-studio`; its command is `agentflows`.
 
 ```sh
-npx agentflows-studio serve          # editor and run canvas on http://127.0.0.1:4747
+npx agentflows-studio serve          # editor and run canvas: open the link it prints (http://127.0.0.1:4747/#token=…)
 npm i -g agentflows-studio           # or install it, then run `agentflows <command>`
 ```
 
@@ -81,7 +81,7 @@ To run flows in T3 Code instead:
 2. Point `T3CODE_WORKFLOWS` at that T3's workflows folder.
 3. Set `AGENTFLOWS_T3_CLI` to the `t3` command.
 
-Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. To open the editor inside T3, ask an agent in a thread to run `preview_open` with `{ target: { kind: "environment-port", port: 4747 } }`.
+Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. To open the editor inside T3, ask an agent in a thread to open the link `serve` printed in T3's Browser panel: the page needs the API token at its end (`#token=…`), which changes on every start.
 
 ## CLI
 
@@ -96,7 +96,7 @@ agentflows serve [--port 4747]
 agentflows wait <run> [--port 4747]
 ```
 
-`--root <folder>` sets the data folder; `install` and `wait` use the running server's. `--project <folder>` picks the repo. `agentflows --help` lists every command, including `compile` and `install` for T3, with the details.
+`--root <folder>` sets the data folder; `install` and `wait` talk to the running server with the API token it wrote there, so give them the `--root` serve uses. `--project <folder>` picks the repo. `agentflows --help` lists every command, including `compile` and `install` for T3, with the details.
 
 ## Run it from a checkout
 
@@ -105,7 +105,7 @@ npm install                                   # exact pins
 npm test                                      # simulator and validation tests
 npm run build:web                             # editor and canvas into web/dist
 node src/cli.ts check --root .sandbox/home    # readiness of every flow
-npm run serve                                 # http://127.0.0.1:4747, data in .sandbox/home
+npm run serve                                 # prints http://127.0.0.1:4747/#token=…, data in .sandbox/home
 scripts/serve-isolated.sh                     # same, wired to the isolated T3 build in research/t3home
 npm run screenshots:readme                    # regenerate the README's run canvas screenshots in docs/img
 npm pack                                      # builds web/dist and dist/, then the tarball

@@ -29,12 +29,12 @@ const defaults = { tickets: { kind: "github" as const, url: "https://github.com/
 
 async function serve(t: test.TestContext, opts: Partial<ServerOptions> & { home?: Home } = {}) {
   const home = opts.home ?? openHome(join(temp("home"), "data"));
-  const server = startServer({ workflowsDir: null, t3Cli: null, runAdapters: [memoryRuns("sim", []).adapter], notify: () => {}, port: 0, ...opts, home });
+  const server = startServer({ workflowsDir: null, t3Cli: null, runAdapters: [memoryRuns("sim", []).adapter], notify: () => {}, port: 0, token: "test-token", ...opts, home });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = async <T>(method: string, path: string, body?: unknown) => {
-    const res = await fetch(base + path, { method, headers: method === "GET" ? {} : { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(base + path, { method, headers: { authorization: "Bearer test-token", ...(method === "GET" ? {} : { "content-type": "application/json" }) }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, data: (await res.json()) as T };
   };
   return { call, home };

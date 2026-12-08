@@ -22,6 +22,7 @@ import { agentRuns } from "./agent-runs.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { simRuns } from "./sim-runs.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
+import { newToken, sameToken, tokenFile, tokenOf, writeToken } from "./token.ts";
 
 export type ServerOptions = {
   home: Home;
@@ -42,7 +43,40 @@ export type ServerOptions = {
   notify?: (title: string, text: string, runId: string) => void;
   /** Brings web/dist up to date once the port is bound (#77); pages wait on it with a short "rebuilding" page. */
   rebuildWeb?: () => Promise<unknown>;
+  /** The API token (#130), written to `<data>/server.token` once the port is bound. Left out, a new random one. */
+  token?: string;
+  /** How many run event streams may be open at once; defaults to MAX_STREAMS. */
+  maxStreams?: number;
 };
+
+/** The largest request body the API reads, in bytes. A bigger one is cut off while it streams in. */
+export const MAX_BODY = 2_000_000;
+/** Run event streams open at once: each polls its run, so a client opening them without end would load the machine. */
+export const MAX_STREAMS = 32;
+
+/**
+ * Reads a request body, refusing it once it passes `limit` bytes, before the rest arrives. It pauses rather than
+ * leaving a `for await`, which would destroy the socket before the 413 could be sent.
+ */
+export function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string> {
+  const tooLarge = () => Object.assign(new Error(`The request body is over ${limit / 1_000_000} MB; Flows takes at most that.`), { status: 413 });
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers["content-length"] ?? 0) > limit) return reject(tooLarge());
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (c: Buffer) => {
+      size += c.length;
+      if (size <= limit) return void chunks.push(c);
+      // The rest is read and dropped, not kept: closing with it unread would reset the connection, losing the 413.
+      req.off("data", onData);
+      chunks.length = 0;
+      reject(tooLarge());
+    };
+    req.on("data", onData);
+    req.on("end", () => resolve(Buffer.concat(chunks).toString()));
+    req.on("error", reject);
+  });
+}
 
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
 // Files a step can point to that Flows shows. No SVG or HTML: they could run script on this origin.
@@ -254,6 +288,9 @@ export async function refuseOverOpenRuns(flow: Flow, check: OpenRunsCheck, force
 
 export function startServer(opts: ServerOptions) {
   const { runsDir } = opts.home;
+  const token = opts.token ?? newToken();
+  const maxStreams = opts.maxStreams ?? MAX_STREAMS;
+  let streams = 0;
   const webDist = join(packageDir, "web", "dist");
   // When a runner was last started per run, so a slow starter is not started twice.
   const started = new Map<string, number>();
@@ -880,6 +917,12 @@ export function startServer(opts: ServerOptions) {
       if (url.pathname.startsWith("/api/")) {
         const refused = refuseForeign(req);
         if (refused) return send(403, { error: refused });
+        const given = tokenOf(req, url);
+        if (!given || !sameToken(given, token))
+          return send(401, {
+            error: `${given ? "That API token is not this server's" : "Flows needs its API token"}: open the link agentflows serve printed (it ends in #token=…). The CLI reads the token from ${tokenFile(opts.home.dir)}; each serve makes a new one.`,
+            auth: "token",
+          });
         const events = /^\/api\/runs\/([^/]+)\/events$/.exec(url.pathname);
         if (events && req.method === "GET") return streamRun(decodeURIComponent(events[1]), req, res);
         if (url.pathname === "/api/file" && req.method === "GET") return sendOutput(url.searchParams.get("path") ?? "", res);
@@ -887,10 +930,7 @@ export function startServer(opts: ServerOptions) {
         if (!route) return send(404, { error: "not found" });
         let body: unknown;
         if (req.method !== "GET") {
-          const chunks: Buffer[] = [];
-          for await (const c of req) chunks.push(c as Buffer);
-          const text = Buffer.concat(chunks).toString();
-          if (text.length > 2_000_000) return send(413, { error: "body too large" });
+          const text = await readBody(req);
           body = text ? JSON.parse(text) : {};
         }
         return send(200, await route[2](url.pathname.match(route[1])!, body, req, res));
@@ -908,6 +948,11 @@ export function startServer(opts: ServerOptions) {
       res.end(readFileSync(file));
     } catch (e: any) {
       const status = e instanceof FlowIssues ? 409 : (e.status ?? 500);
+      if (status === 413) {
+        // The client may still be sending; the rest is dropped as it comes, and the connection closed soon after the answer.
+        res.setHeader("connection", "close");
+        res.on("finish", () => setTimeout(() => req.socket.destroy(), 1000).unref());
+      }
       send(status, { error: e.message, issues: e.issues, question: e.question });
     }
   });
@@ -941,6 +986,12 @@ export function startServer(opts: ServerOptions) {
 
   function streamRun(runId: string, req: IncomingMessage, res: ServerResponse) {
     const every = runs.poll(runs.sourceOf(runId)).canvas;
+    if (streams >= maxStreams) {
+      res.writeHead(429, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: `Flows already has ${maxStreams} run views open, its limit. Close some run tabs and reload this one.` }));
+    }
+    streams++;
+    res.on("close", () => streams--);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     let last = "";
     let busy = false;
@@ -987,6 +1038,14 @@ export function startServer(opts: ServerOptions) {
         .finally(() => (webRebuilding = false));
     });
   }
+  // Only once the port is ours, so a serve that loses the port to another one keeps that one's token valid.
+  server.once("listening", () => {
+    try {
+      writeToken(opts.home.dir, token);
+    } catch (e) {
+      console.error(`agentflows: could not write the API token to ${tokenFile(opts.home.dir)}, so the CLI cannot reach this server: ${(e as Error).message}`);
+    }
+  });
   server.listen(opts.port, "127.0.0.1");
   watchOpenRuns();
   const rewatch = setInterval(() => {

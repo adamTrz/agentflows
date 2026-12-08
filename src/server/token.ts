@@ -1,0 +1,50 @@
+// The API token (#130): every `agentflows serve` makes a new random one and writes it to `<data>/server.token`, readable
+// only by the user. The page gets it from the URL serve prints (`/#token=…`); the CLI and the Copilot extension read the
+// file. Without it, any process on the machine could start runs or answer Human steps through the API.
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { closeSync, existsSync, fchmodSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { join } from "node:path";
+
+export const tokenFile = (dataDir: string) => join(dataDir, "server.token");
+
+/** 32 random bytes, URL-safe, so it fits a URL fragment and a query parameter as is. */
+export const newToken = () => randomBytes(32).toString("base64url");
+
+/** Writes the token at 0600: to a fresh file first, then renamed over the old one, so no reader sees it half written or with other modes. */
+export function writeToken(dataDir: string, token: string) {
+  const file = tokenFile(dataDir);
+  const tmp = `${file}.${process.pid}.tmp`;
+  rmSync(tmp, { force: true });
+  const fd = openSync(tmp, "wx", 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+    writeSync(fd, `${token}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, file);
+  return file;
+}
+
+/** The token a running serve wrote to this data folder, or null when there is none. */
+export function readToken(dataDir: string): string | null {
+  const file = tokenFile(dataDir);
+  return existsSync(file) ? readFileSync(file, "utf8").trim() || null : null;
+}
+
+/** Compares in constant time; hashing first makes both sides the same length, so the length leaks nothing either. */
+export function sameToken(given: string, token: string) {
+  const digest = (s: string) => createHash("sha256").update(s).digest();
+  return timingSafeEqual(digest(given), digest(token));
+}
+
+/**
+ * The token a request carries: `Authorization: Bearer <token>`, or, on a GET only, `?token=` for what the page cannot
+ * send a header with (the run's event stream, and output files shown as images, videos and links).
+ */
+export function tokenOf(req: Pick<IncomingMessage, "method" | "headers">, url: URL): string | null {
+  const auth = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "")?.[1];
+  if (auth) return auth;
+  return req.method === "GET" ? url.searchParams.get("token") : null;
+}

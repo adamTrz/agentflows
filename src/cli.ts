@@ -21,6 +21,7 @@ import { init, lineAsker } from "./init.ts";
 import { checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
+import { newToken, readToken, tokenFile } from "./server/token.ts";
 
 const USAGE = `agentflows <command>
 
@@ -51,7 +52,9 @@ const USAGE = `agentflows <command>
                                   --agents limits that config, --agent runs every step on one agent
   run <run> [--runs dir]          run or resume a run on the Flows runner, on the backend its start.json
                                   records (the server starts this)
-  serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>
+  serve [--port 4747]             editor and run canvas on http://127.0.0.1:<port>. It prints the link to
+                                  open, with a new API token each start (/#token=...), and writes that token
+                                  to <data>/server.token, readable only by you
   install <flow> [--force] [--port 4747]   install a flow into T3 through the running server; refuses while
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
@@ -65,7 +68,7 @@ const USAGE = `agentflows <command>
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
 ~/.agentflows). init, check, compile, sim, run and serve use it; install and wait talk to the running server,
-which uses the folder it was started with.
+which uses the folder it was started with: they read its token from that folder, so pass the same --root.
 
 --project <folder> is the repo to use. Without it, serve, check, compile, install and sim use the git
 repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
@@ -89,6 +92,22 @@ const home = () => (opened ??= openHome(resolveHome(values.root)));
 const project = () => (values.project ? checkProject(resolve(values.project), home()) : findProject(process.cwd(), home()));
 const library = () => loadLibrary(flowLayers(home(), project()));
 const server = `http://127.0.0.1:${values.port ?? 4747}`;
+/** Calls the running server with the token it wrote to the data folder (#130), and says what to do when that fails. */
+async function callServer(path: string, init: RequestInit = {}) {
+  const dir = resolveHome(values.root);
+  const token = readToken(dir);
+  if (!token) throw new Error(`No API token at ${tokenFile(dir)}. Start agentflows serve first, and pass the --root it uses if that is not ${dir}.`);
+  let res: Response;
+  try {
+    res = await fetch(`${server}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${token}` } });
+  } catch (e) {
+    throw new Error(`Nothing answers on ${server}: start agentflows serve, or pass the --port it uses. (${(e as Error).message})`);
+  }
+  const out = await res.json();
+  if (res.status === 401) throw new Error(`The server on ${server} refused the token in ${tokenFile(dir)}. It serves another data folder: pass the --root and --port that serve uses.`);
+  if (!res.ok) throw new Error(out.error);
+  return out;
+}
 /** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
 const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
 const agentConfig = () => limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
@@ -273,7 +292,8 @@ try {
       break;
     case "serve": {
       const port = Number(values.port ?? 4747);
-      startServer({
+      const token = newToken();
+      const listening = startServer({
         home: home(),
         projectFlag: values.project,
         cwd: process.cwd(),
@@ -281,24 +301,23 @@ try {
         workflowsDir: process.env.T3CODE_WORKFLOWS ?? null,
         t3Cli: process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null,
         rebuildWeb: process.env.AGENTFLOWS_NO_WEB_BUILD === "1" ? undefined : () => ensureWebBuild(packageDir),
+        token,
       });
-      console.log(`agentflows on http://127.0.0.1:${port}`);
+      // The token changes on every start, so an old link or bookmark asks for the new one.
+      listening.once("listening", () => console.log(`agentflows on http://127.0.0.1:${port}/#token=${token}\nThe CLI and the Copilot extension read the token from ${tokenFile(home().dir)}.`));
       break;
     }
     case "install": {
       if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
-      const res = await fetch(`${server}/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error);
+      const out = await callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) });
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
       break;
     }
     case "wait": {
-      const url = `${server}/api/runs`;
       for (;;) {
-        const runs: RunSummary[] = await (await fetch(url)).json();
+        const runs: RunSummary[] = await callServer("/api/runs");
         const run = runs.find((r) => r.runId === rest[0]);
-        if (!run) throw new Error(`No run ${rest[0]} on ${url}`);
+        if (!run) throw new Error(`No run ${rest[0]} on ${server}/api/runs`);
         if (!isActiveRun(run.status) || run.stuck || run.needsYou) {
           console.log(JSON.stringify(run, null, 2));
           break;
