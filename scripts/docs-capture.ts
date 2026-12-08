@@ -231,7 +231,9 @@ function page(send: Send) {
   // A fresh load each time, so the page reads flows changed on disk.
   const go = async (hash: string, ready: string) => {
     await send("Page.navigate", { url: "about:blank" });
-    await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/${hash}` });
+    // serve writes a new API token on every start (#130); the page takes it from the link and drops it from the address bar.
+    const token = readFileSync(join(HOME, "server.token"), "utf8").trim();
+    await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/#token=${token}&${hash.replace(/^#/, "")}` });
     await waitFor(ready);
     await sleep(800);
   };

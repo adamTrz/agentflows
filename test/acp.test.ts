@@ -17,6 +17,7 @@ import { peer } from "../src/runner/jsonrpc.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
 import { simBackend } from "../src/sim/run.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
+import { isAllowed } from "../src/runner/agent-env.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const FAKE = join(root, "test/fixtures/fake-acp/agent.ts");
@@ -1069,7 +1070,18 @@ async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>
   }
 }
 
-test("a signed-out agent fails the session open with how to sign in (#117)", async () => {
+/**
+ * Leaves the test process (the server) only variables an agent gets anyway, until the test ends, so a sign-in error's
+ * withheld-variable hint (#128) doesn't depend on the tokens in the developer's shell.
+ */
+const onlyAllowedServerEnv = (t: { after: (fn: () => void) => void }) => {
+  const saved = Object.entries(process.env).filter(([n]) => !isAllowed(n));
+  for (const [n] of saved) delete process.env[n];
+  t.after(() => Object.assign(process.env, Object.fromEntries(saved)));
+};
+
+test("a signed-out agent fails the session open with how to sign in (#117)", async (t) => {
+  onlyAllowedServerEnv(t);
   // As codex-acp 2.13.0 does: auth/status answers "unknown" until its first read, then the state comes as a push.
   await assert.rejects(
     openSignedIn({ push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] }),

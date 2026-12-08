@@ -1,0 +1,11 @@
+# Changes here steer CI, the release, installs or the agents that work this repo, so they need Adam.
+# With "Require review from Code Owners" on the main ruleset, a PR touching these can't merge without him.
+/.github/          @adamTrz
+/package.json      @adamTrz
+/package-lock.json @adamTrz
+/.npmrc            @adamTrz
+/scripts/          @adamTrz
+/.githooks/        @adamTrz
+/AGENTS.md         @adamTrz
+/docs/agents/      @adamTrz
+/flows/            @adamTrz

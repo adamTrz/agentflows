@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createRunSource } from "../src/server/run-source.ts";
 import { simRuns } from "../src/server/sim-runs.ts";
 import { t3Runs, type T3Deps } from "../src/server/t3-runs.ts";
 import { memoryRun } from "./memory-runs.ts";
@@ -74,13 +75,26 @@ test("the T3 adapter folds questions, choice details, children and inputs into a
   assert.deepEqual(detail.run.input, { ticket: "42" });
 });
 
+test("the T3 adapter refuses a run id that starts with - or holds other characters before any t3 call", async () => {
+  const { adapter, calls } = fakeT3({ "workflow show": {}, "workflow signal": {}, "workflow cancel": {} });
+  const source = createRunSource([adapter]);
+  for (const runId of ["--help", "-h", ".hidden", "a/../b", "a b", "a;b", ""]) {
+    assert.equal(adapter.has(runId), false, runId);
+    await assert.rejects(async () => source.detail(runId), { status: 404 });
+    await assert.rejects(async () => source.cancel(runId, "x"), { status: 404 });
+    await assert.rejects(async () => source.answer(runId, { step: "answer", choice: "no" }), { status: 404 });
+  }
+  assert.deepEqual(calls, []);
+  assert.deepEqual(["t-1", "t3-ask-1", "run_2:step.3", "0b9e"].map(adapter.has), [true, true, true, true]);
+});
+
 test("the T3 adapter answers and cancels through the CLI, and logs each state a canvas showed once", async () => {
   const { adapter, calls, logDir } = fakeT3({ "workflow signal": {}, "workflow cancel": {} });
   await adapter.answer("t-1", "answer", { choice: "no", reason: "Not ours." });
   await adapter.cancel("t-1", "Wrong ticket.");
   assert.deepEqual(calls, [
-    ["workflow", "signal", '{"choice":"no","reason":"Not ours."}', "--run", "t-1", "--wait", "answer"],
-    ["workflow", "cancel", "t-1", "--reason", "Wrong ticket."],
+    ["workflow", "signal", "--run", "t-1", "--wait", "answer", "--", '{"choice":"no","reason":"Not ours."}'],
+    ["workflow", "cancel", "--reason", "Wrong ticket.", "--", "t-1"],
   ]);
   const shown = memoryRun({ runId: "t-1" }, [{ name: "investigate", status: "running" }]);
   adapter.shown!(shown);
