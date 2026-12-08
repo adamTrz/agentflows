@@ -153,7 +153,7 @@ test("serve listens before the rebuild, answers the API during it, and holds pag
   let finish = () => {};
   let started = false;
   const rebuildWeb = () => ((started = true), new Promise<void>((r) => (finish = r)));
-  const server = startServer({ home: openHome(mkdtempSync(join(tmpdir(), "t3f-web-home-"))), port: 0, workflowsDir: null, t3Cli: null, runAdapters: [], notify: () => {}, rebuildWeb });
+  const server = startServer({ home: openHome(mkdtempSync(join(tmpdir(), "t3f-web-home-"))), port: 0, workflowsDir: null, t3Cli: null, runAdapters: [], notify: () => {}, rebuildWeb, token: "test-token" });
   t.after(() => server.close());
   await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -162,7 +162,7 @@ test("serve listens before the rebuild, answers the API during it, and holds pag
   const during = await fetch(base + "/");
   assert.equal(during.status, 503);
   assert.match(await during.text(), /http-equiv="refresh".*Rebuilding the page/);
-  assert.equal((await fetch(base + "/api/settings")).status, 200);
+  assert.equal((await fetch(base + "/api/settings", { headers: { authorization: "Bearer test-token" } })).status, 200);
 
   finish();
   await new Promise((r) => setImmediate(r));

@@ -1,4 +1,5 @@
 import { Marked } from "marked";
+import { withToken } from "./api.ts";
 import { decodeSafe, fileUrl, outputsIn, PATH } from "./outputs.ts";
 
 const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -9,7 +10,7 @@ const REMOTE = /^(https?:|mailto:)/i;
 const safeHref = (href: string) => {
   if (REMOTE.test(href)) return { remote: true, href };
   const local = outputsIn(decodeSafe(href))[0];
-  return { remote: false, href: local ? fileUrl(local) : "#" };
+  return { remote: false, href: local ? withToken(fileUrl(local)) : "#" };
 };
 const attr = (name: string, value: string | null | undefined) => (value ? ` ${name}="${escapeHtml(value)}"` : "");
 
