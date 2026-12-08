@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { which } from "./which.ts";
 import { gitRoot, isDataFolder, openHome, originOf, projectFile, readProject, rememberProject, writeProject } from "./home.ts";
 import type { ProjectDefaults, Tracker } from "./server/server.ts";
-import { hostKind } from "./model/host.ts";
+import { hostKind, isGitHubHost } from "./model/host.ts";
 
 const KINDS = ["none", "azure", "github"] as const;
 const CLI = { github: "gh", azure: "az" } as const;
@@ -17,9 +17,8 @@ export const onPath = (cmd: string, path = process.env.PATH) => which(cmd, path)
  */
 export function trackerOf(code: string): (Tracker & { kind: keyof typeof CLI }) | null {
   const host = /^https:\/\/([^/]+)\//i.exec(code)?.[1] ?? "";
-  const kind = hostKind(host);
-  if (kind.startsWith("github") && /^https:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(code)) return { kind: "github", url: code };
-  const azure = kind === "azure" ? /^(https:\/\/(?:dev\.azure\.com\/[^/]+|[^/]+\.visualstudio\.com)\/[^/]+)\/_git\//i.exec(code) : null;
+  if (isGitHubHost(host) && /^https:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(code)) return { kind: "github", url: code };
+  const azure = hostKind(host) === "azure" ? /^(https:\/\/(?:dev\.azure\.com\/[^/]+|[^/]+\.visualstudio\.com)\/[^/]+)\/_git\//i.exec(code) : null;
   return azure ? { kind: "azure", url: azure[1] } : null;
 }
 

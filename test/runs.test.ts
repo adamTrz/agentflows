@@ -8,8 +8,7 @@ import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
 import { aboutRun, insideAny, ticketOf, mainRepo, producedIn, prOf, prRepoMismatch, summarizeRun } from "../src/server/server.ts";
 import { effortOf, modelName } from "../web/src/models.ts";
-import { linkLabel } from "../web/src/outputs.ts";
-import { outputsIn, PATH, splitVerdict } from "../web/src/outputs.ts";
+import { linkLabel, outputsIn, PATH, splitVerdict } from "../web/src/outputs.ts";
 
 const review = { inputs: [{ id: "project" }, { id: "ticket" }, { id: "pr" }] } as Flow;
 
@@ -49,7 +48,6 @@ test("GitHub Enterprise tickets and PRs link on their own host (#154)", () => {
     const tracker = { kind: "github" as const, url: `${base}/` };
     for (const ticket of ["12", "#12"]) assert.deepEqual(ticketOf({ ticket }, tracker), { id: "12", url: `${base}/issues/12` }, `${base} ${ticket}`);
     assert.deepEqual(ticketOf({ ticket: `${base}/issues/12` }, tracker), { id: "12", url: `${base}/issues/12` });
-    assert.equal(linkLabel(`${base}/pull/7`), "Pull request #7");
   }
   const repo = mkdtempSync(join(tmpdir(), "flows-"));
   execFileSync("git", ["init", "-q", repo]);
@@ -65,6 +63,10 @@ test("a worktree's runs belong to its main repo", () => {
   writeFileSync(join(root, "wt", ".git"), `gitdir: ${root}/app/.git/worktrees/wt\n`);
   assert.equal(mainRepo(join(root, "wt")), join(root, "app"));
   assert.equal(mainRepo(join(root, "app")), join(root, "app"));
+});
+
+test("a GitHub Enterprise PR link is labelled by its number (#154)", () => {
+  for (const base of ["https://ghe.example.com/o/r", "https://acme.ghe.com/o/r"]) assert.equal(linkLabel(`${base}/pull/7`), "Pull request #7");
 });
 
 test("output files are found in step text and kept to allowed folders", () => {

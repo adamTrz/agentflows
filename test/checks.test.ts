@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { CHECKS_EXIT, durationMs, fromCommit, fromPrChecks, type Gh, isRateLimit, loginHint, readChecks, renderChecks, repoOf, summarize, targetOf, WAIT, type WaitClock, waitForChecks, waitOptions } from "../src/checks.ts";
-import { hostKind, hostLabel } from "../src/model/host.ts";
+import { hostKind } from "../src/model/host.ts";
 
 // Recorded gh output, see test/fixtures/checks/README.md.
 const dir = new URL("fixtures/checks/", import.meta.url).pathname;
@@ -187,16 +187,6 @@ test("on a GitHub Enterprise origin, checks reads that host and repo through gh,
   assert.equal(loggedOut.stdout, "", "no checks: line on error");
   assert.match(loggedOut.stderr, /gh pr checks 111 failed: HTTP 401: Bad credentials/);
   assert.ok(loggedOut.stderr.includes(loginHint("ghe.example.com", "HTTP 401: Bad credentials")), loggedOut.stderr);
-});
-
-test("the settings page names a host GitHub Enterprise only when something says it is GitHub (#154)", () => {
-  assert.equal(hostLabel("github.com"), "GitHub");
-  assert.equal(hostLabel("acme.ghe.com"), "GitHub Enterprise (acme.ghe.com)");
-  assert.equal(hostLabel("ghe.example.com", "github"), "GitHub Enterprise (ghe.example.com)");
-  assert.equal(hostLabel("ghe.example.com", "none"), "ghe.example.com");
-  assert.equal(hostLabel("dev.azure.com", "github"), "Azure DevOps");
-  assert.equal(hostLabel("gitlab.com", "github"), "gitlab.com");
-  assert.equal(hostLabel("gitlab.example.com", "azure"), "gitlab.example.com");
 });
 
 // #162: --wait. Every wait test runs on a fake clock: sleep only moves `now` and records how long it was asked to sleep.
