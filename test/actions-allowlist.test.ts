@@ -28,7 +28,7 @@ const usesIn = (yaml: string) =>
 const githubOwned = (uses: string) => /^(actions|github)\//.test(uses) || uses.startsWith("./") || uses.startsWith("docker://");
 
 const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
-const allowed = (uses: string) => githubOwned(uses) || patterns.some((p) => glob(p).test(uses));
+const allowed = (uses: string, list = patterns) => githubOwned(uses) || list.some((p) => glob(p).test(uses));
 
 const missing = (where: string, uses: string[]) =>
   uses
@@ -78,11 +78,14 @@ test("ACTION_PATTERNS has no quotes, which check_actions' JSON comparison can't 
 });
 
 test("the allow-list matcher reads patterns the way GitHub does", () => {
-  assert.ok(allowed("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"));
-  assert.ok(allowed("anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6"));
-  assert.ok(allowed("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"));
-  assert.ok(!allowed("oven-sh/setup-bun@0000000000000000000000000000000000000000"));
-  assert.ok(!allowed("someone/else@v1"));
+  // Synthetic patterns, so dropping a real entry from ACTION_PATTERNS fails only the doc check above.
+  const list = ["owner/any@*", "owner/pinned@0c5077e51419868618aeaa5fe8019c62421857d6"];
+  assert.ok(allowed("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", list), "GitHub-owned needs no pattern");
+  assert.ok(allowed("owner/any@79726e053e92242dd7646f03bbe761ca2a2a6aa6", list));
+  assert.ok(allowed("owner/pinned@0c5077e51419868618aeaa5fe8019c62421857d6", list));
+  assert.ok(!allowed("owner/pinned@0000000000000000000000000000000000000000", list));
+  assert.ok(!allowed("owner/any-other@v1", list));
+  assert.ok(!allowed("someone/else@v1", list));
   assert.match(missing("x.yml", ["someone/else@abc"])[0], /add the pattern "someone\/else@abc" to ACTION_PATTERNS/);
 });
 
