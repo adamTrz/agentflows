@@ -12,6 +12,12 @@ export type ModelSelection = {
 
 type NodeBase = { id: string; name: string; position?: Position; notes?: string };
 
+/**
+ * Agent and command nodes may try again (#74): `retries` more attempts after the first, `retryDelay` apart. An agent
+ * attempt fails when its step fails (an error, a timeout, no valid result); a command attempt fails on a non-zero exit code.
+ */
+type Retrying = { retries?: number; retryDelay?: string };
+
 export type AgentNode = NodeBase & {
   kind: "agent";
   prompt: string;
@@ -23,7 +29,7 @@ export type AgentNode = NodeBase & {
   /** Continue the thread an earlier agent node used, instead of opening a new one. */
   continueThreadOf?: string;
   timeout?: string;
-};
+} & Retrying;
 
 export type HumanNode = NodeBase & {
   kind: "human";
@@ -33,7 +39,7 @@ export type HumanNode = NodeBase & {
 };
 
 /** `timeout` applies on the Flows runner only; T3 keeps its 30 minutes. */
-export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string; timeout?: string };
+export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string; timeout?: string } & Retrying;
 
 export type ConditionRule = {
   exit: string;
@@ -92,6 +98,15 @@ export type Flow = {
 export const OTHERWISE = "otherwise";
 export const JOIN_EXIT = "output";
 
+/**
+ * The exit an agent node takes when its last attempt fails, only when it is wired; unwired, the run pauses as before (#74).
+ * A node that lists its own `failed` exit keeps that one for its agent to choose, and has no failure exit.
+ */
+export const FAILED_EXIT: Exit = { id: "failed", name: "Failed" };
+
+/** Whether a failed attempt of this agent node can take the failed exit. */
+export const hasFailedExit = (node: AgentNode) => !node.exits.some((x) => x.id === FAILED_EXIT.id);
+
 export const COMMAND_EXITS: Exit[] = [
   { id: "pass", name: "Pass" },
   { id: "fail", name: "Fail" },
@@ -101,7 +116,7 @@ export const COMMAND_EXITS: Exit[] = [
 export function exitsOf(node: FlowNode, library?: Map<string, Flow>): Exit[] {
   switch (node.kind) {
     case "agent":
-      return node.exits;
+      return hasFailedExit(node) ? [...node.exits, FAILED_EXIT] : node.exits;
     case "human":
       return node.timeout ? [...node.choices, { id: "timeout", name: "No answer in time" }] : node.choices;
     case "command":
@@ -168,6 +183,17 @@ export function agentStepModes(flowId: string, library: Map<string, Flow>, defau
   return out;
 }
 
+/** A retry of an agent or command step: `<step>/attempt-<n>`, from the second attempt on. Not a visit of its own. */
+export function isAttemptStep(stepName: string): boolean {
+  return /\/attempt-\d+$/.test(stepName);
+}
+
+/** Which attempt a step is (1 for the first) and the step it retries: `build#2/attempt-3` -> `build#2`, 3. */
+export function attemptOf(stepName: string): { step: string; attempt: number } {
+  const m = /^(.*)\/attempt-(\d+)$/.exec(stepName);
+  return m ? { step: m[1], attempt: Number(m[2]) } : { step: stepName, attempt: 1 };
+}
+
 /** The node a journaled step name belongs to: `review@1.0#2` -> `review`, and T3's invoke launch `implement/start` -> `implement`. */
 export function nodeIdOfStep(stepName: string): string {
   return stepName.split(/[@#/]/)[0];
@@ -178,9 +204,12 @@ export function isPermissionStep(stepName: string): boolean {
   return /\/permission-\d+$/.test(stepName);
 }
 
-/** T3 journals an invoke's launch as `<step>/start` next to the step itself, which carries the status: not a visit of its own. */
+/**
+ * T3 journals an invoke's launch as `<step>/start` next to the step itself, which carries the status: not a visit of its
+ * own. The same goes for a retrying step's bookkeeping, `<step>/outcome` and `<step>/wait` (#74). Attempts are shown.
+ */
 export function isLaunchStep(stepName: string): boolean {
-  return stepName.includes("/") && !isPermissionStep(stepName);
+  return stepName.includes("/") && !isPermissionStep(stepName) && !isAttemptStep(stepName);
 }
 
 /** Which layer of the flow library a flow comes from: the package's examples, the user's data folder, or the active project's `.agentflows/flows`. */

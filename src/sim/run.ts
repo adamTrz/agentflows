@@ -11,7 +11,7 @@ import { prepareRun, spawnRunner } from "../runner/runner.ts";
 
 export type SimScript = {
   /** Per agent node id: one entry per visit; the last entry repeats. */
-  agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: unknown[] }[]>;
+  agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: unknown[]; fail?: string }[]>;
   /** Per command node id: canned results instead of running the command. */
   commands?: Record<string, { code: number; output: string }[]>;
 };
@@ -19,6 +19,7 @@ export type SimScript = {
 /**
  * Agents answer from the script after their delay, which applies to every prompt. `rejected` lists what the first
  * prompts submit instead of the answer (null submits nothing), so a script can exercise the runner's correction loop.
+ * `fail` makes that visit's turn fail with the given error, as a crashed or broken agent would (#74).
  */
 export function simBackend(script: SimScript): AgentBackend {
   // Counted per script, not per run, so a subflow's second run gets the next answer.
@@ -37,6 +38,7 @@ export function simBackend(script: SimScript): AgentBackend {
         id: continueThread ?? `sim-thread-${runId}-${step}`,
         prompt: async (_text, signal) => {
           await sleep(answer.delayMs ?? 1200, undefined, { signal });
+          if (answer.fail !== undefined) throw new Error(answer.fail);
           const output = submits[Math.min(turn++, submits.length - 1)];
           onUpdate({ kind: "submitted", output });
           return { stopReason: "end_turn", output: output ?? undefined, reply: answer.message };

@@ -55,9 +55,9 @@ type Flow = {
 
 | Kind | Fields | Exits | Does |
 | --- | --- | --- | --- |
-| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef`), `continueThreadOf?`, `timeout?` | its `exits` | runs one agent turn that must finish with `{exit, message}` |
+| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef`), `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?` | its `exits`, plus `failed` (taken only when wired) | runs one agent turn that must finish with `{exit, message}` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | asks a person; the run waits |
-| `command` | `command`, `cwd?`, `timeout?` | `pass`, `fail` | runs a shell command; exit code 0 is `pass` |
+| `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?` | `pass`, `fail` | runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | picks an exit by visit count or message regex |
 | `join` | none | `output` | waits for every source node, then passes on their combined messages |
 | `subflow` | `flow` (another flow id) | the child flow's `end` node ids | runs another flow as a child run |
@@ -66,6 +66,8 @@ type Flow = {
 Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. A node without one takes `runtimeMode` from `config.json` (when the run starts on the runner, when the flow is installed on T3), else `approval-required` (D14). A value outside the four is an error, never an approval. The Start dialog lists each agent step's mode and where it comes from.
 
 `continueThreadOf: <node>` continues that node's latest thread or session. Pointing a node at itself keeps context across loop visits (the implement chain's Build does this, so fixes land in the same conversation); such a node may set its own model, modes and workspace, which apply on the first visit. A node that continues another node's thread may not.
+
+**Retries (#74):** `retries` (a whole number, 0 to 10) gives an agent or command node that many more attempts after the first, `retryDelay` (a duration, such as `"30 seconds"`) apart. An agent attempt fails when its step fails: an error, a timeout, or no valid result after the correction prompts. A command attempt fails on a non-zero exit code, and the last attempt's code picks `pass` or `fail`. An agent node's `failed` exit is taken after its last attempt fails, only when it is wired; its message is `"<name>" failed after <n> attempts: <error>`, a `---` line and the incoming message. Unwired, the last failure pauses the run as before. A node that lists its own `failed` exit keeps it for its agent to choose and has no failure exit. Retries and the failed exit run on the Flows runner and the simulator; a T3 compile refuses them (`t3_no_retries`, `t3_no_failed_exit`).
 
 A correction loop is a wire back to an earlier node. Readiness requires every loop to pass through a condition or a human step.
 
@@ -80,7 +82,7 @@ A correction loop is a wire back to an earlier node. Readiness requires every lo
 
 ### 3.3 Step names
 
-`<node id>`, plus `@<branch path>` inside parallel branches, plus `#<n>` from the second visit in the same branch. Examples: `plan`, `build#2`, `standards@0`, `right@1#2`. Permission questions add `/permission-<n>`. The canvas maps a step to its node by the part before `@`, `#` or `/`.
+`<node id>`, plus `@<branch path>` inside parallel branches, plus `#<n>` from the second visit in the same branch. Examples: `plan`, `build#2`, `standards@0`, `right@1#2`. Permission questions add `/permission-<n>`. Retries add `/attempt-<n>` from the second attempt (`build#2/attempt-3`). An agent attempt that may fail without pausing the run (one with an attempt after it, or a wired `failed` exit) is wrapped in `<attempt>/outcome`, which journals how it ended, and a retry's delay is `<attempt>/wait`; the canvas does not show those two. A node with neither `retries` nor a wired `failed` exit gets no new names. The canvas maps a step to its node by the part before `@`, `#` or `/`.
 
 Names are a pure function of the graph and the journaled results, so a replay after a restart produces the same names (`test/sim.test.ts`, "a replay after a crash"). Both the runner's resume and T3's replay depend on this: renaming steps breaks open runs.
 
@@ -88,7 +90,7 @@ Names are a pure function of the graph and the journaled results, so a replay af
 
 `src/model/validate.ts`. Each issue is `{ code, path, message }`; `path` points into the document (`nodes[3].prompt`) so the editor can focus the node.
 
-**Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
+**Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_retries`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
 
 **Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
 
@@ -105,7 +107,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Endings:** the first `end` arrival is the run result `{ ending: <end node id>, message }`. Sibling branches still run to completion; they are not cancelled. Readiness does not warn about an end inside a parallel branch yet (#140).
 - **Conditions:** a condition counts its arrivals per run (`fromVisit`) and can match the incoming message (`matches`, a regex). Rules are checked in order; `otherwise` is last.
 - **Worktree:** with `worktree: true` the run makes a git worktree of `project` (copying `.env` and `.env.local`), and its agents, commands and subflows work in it.
-- **Failures:** a failed step pauses the run for a person. Agent nodes have no `failed` exit yet (#74).
+- **Failures:** a failed step pauses the run for a person, after its retries, unless it is an agent step whose `failed` exit is wired (section 3.1). A resume runs the failed attempt again; attempts that already ended are replayed from the journal, never run again.
 - **Human steps:** a question shows on the run canvas, and on T3's Workflows page for a T3 run. The server checks the choice and any required reason. On timeout the node takes its `timeout` exit when wired; otherwise the run stops.
 
 ## 6. Flows runner
@@ -117,7 +119,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Commands:** each runs in its own process group with the node `timeout` (30 minutes without one). Cancelling the run kills the group. A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`. The group id is journaled, so a runner that resumes after its predecessor died kills the old group first.
 - **Run folder** (`<data>/runs/<id>/`): `start.json` (mode 0600: payload, flow hash, runtime mode, backend), `workflow.ts` (the compiled flow snapshot; resume uses it, never the current file), `run.json` (run and steps), `log.jsonl` (one event per line, such as `run_started`, `step_started`, `step_completed`, `step_failed`, `run_waiting` and `run_ended`; `src/runner/host.ts` has the full list), `steps/<step>.jsonl` (transcripts), `answers/`, `cancel.json`, `lock` and `runner.log`.
 - **Resume and cancel:** `agentflows run <id>` runs or resumes a run, and the server restarts orphaned ones. An agent session continues with `session/resume` or `session/load`; when that fails, the step is redone. A cancel writes `cancel.json`; the runner sends the agent `session/cancel` and marks the step cancelled, and a result that lands after that is kept in the transcript but discarded.
-- **Simulator:** `agentflows sim <flow>` runs the same file, with agents answering from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it.
+- **Simulator:** `agentflows sim <flow>` runs the same file, with agents answering from `<flow>.sim.json` (an answer with `fail: "<error>"` fails that attempt) (the project's `.agentflows/sims`, else the package's `sims/`). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it.
 - **Retry and cleanup:** a failed or stuck implement chain inside a larger run can be retried in the worktree it left, and a sweep removes idle worktrees ([docs/retry-and-cleanup.md](docs/retry-and-cleanup.md)).
 
 ## 7. Editor and run canvas
