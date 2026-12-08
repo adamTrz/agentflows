@@ -36,15 +36,16 @@ export function simFromRun(runsDir: string, runId: string): { flowId: string; sc
   const steps = family
     .flatMap((d) => d.steps.map((s) => ({ ...s, run: d.run.runId })))
     .filter((s) => s.kind === "agent")
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-  const unanswered = steps.filter((s) => s.status !== "completed" || !answerOf(s)).map((s) => `${s.run}/${s.name} (${s.status})`);
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+    .map((s) => ({ ...s, answer: s.status === "completed" ? answerOf(s) : null }));
+  const unanswered = steps.filter((s) => !s.answer).map((s) => `${s.run}/${s.name} (${s.status})`);
   if (unanswered.length) throw new Error(`run ${runId} has agent steps with no answer to replay, so a replay can't reach its ending: ${unanswered.join(", ")}`);
   const visits = new Map<string, typeof steps>();
   for (const step of steps) visits.set(nodeIdOfStep(step.name), [...(visits.get(nodeIdOfStep(step.name)) ?? []), step]);
   const ties = [...visits.values()].flatMap((v) => v.filter((s, i) => i > 0 && s.startedAt === v[i - 1].startedAt));
   if (ties.length) throw new Error(`run ${runId} visited a node twice in the same millisecond, so the order to replay its answers is unknown: ${ties.map((s) => `${s.run}/${s.name}`).join(", ")}`);
   const agents: SimScript["agents"] = {};
-  for (const [node, v] of visits) agents[node] = v.map((s) => answerOf(s)!);
+  for (const [node, v] of visits) agents[node] = v.flatMap((s) => (s.answer ? [s.answer] : []));
   return { flowId: flowIdOf(top.run.workflow), script: { agents } };
 }
 

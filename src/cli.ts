@@ -45,8 +45,8 @@ const USAGE = `agentflows <command>
                                   "save" is reserved here for sim save, so a flow with the id save can't be
                                   simulated by name
   sim save <run> [--out file] [--force]   write a finished run's agent answers, its subflows' included, in visit
-                                  order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json,
-                                  or --out. Will not replace an existing file unless --force. Replaying it with sim
+                                  order as the flow's sim script: the project's .agentflows/sims/<flow>.sim.json
+                                  for a project flow, else --out (required for a built-in or personal flow). Will not replace an existing file unless --force. Replaying it with sim
                                   reaches the same ending when Human steps get the same answers and command
                                   steps the same exit codes and output, since commands run for real
   answer <run> <step> <choice> [reason]   answer a simulated run's question
@@ -219,6 +219,18 @@ try {
         const { flowId, script } = simFromRun(values.runs ?? home().runsDir, rest[1]);
         const proj = project();
         if (!values.out && !proj) throw new Error("No project here to save into; run from one, or pass --project <folder> or --out <file>.");
+        if (!values.out) {
+          // sim reads the project's sims folder only for the project's own flows (#189), so a script saved there for
+          // a built-in or personal flow would never replay and would fail check as a shadow.
+          const lib = library();
+          const source = lib.sourceOf(flowId);
+          if (source !== "project")
+            throw new Error(
+              source
+                ? `${flowId} is a ${source} flow (${lib.fileOf(flowId)}), and sim reads the project's .agentflows/sims only for the project's own flows; pass --out <path> to save it elsewhere.`
+                : `${flowId} is not a flow in this project, and sim reads the project's .agentflows/sims only for the project's own flows; pass --out <path> to save it elsewhere.`,
+            );
+        }
         // Where simScriptFile looks first; home.ts is a one-way door, so the path is built here rather than shared.
         const file = values.out ?? join(projectFolder(projectRoot(proj!)), "sims", `${flowId}.sim.json`);
         writeSimScript(file, script, values.force === true);

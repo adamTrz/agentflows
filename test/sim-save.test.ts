@@ -1,7 +1,7 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -122,4 +122,27 @@ test("sim save writes the project's sim script from a run, refuses to overwrite 
   const elsewhere = await inRepo(["sim", "save", "run-loop", "--out", out], root, data);
   assert.equal(elsewhere.code, 0, elsewhere.out);
   assert.match(readFileSync(out, "utf8"), /"Second draft handles it\."/);
+});
+
+test("sim save refuses to put a built-in flow's script in the project's sims, since sim reads those only for project flows, but saves it with --out", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
+  mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
+  const data = join(mkdtempSync(join(tmpdir(), "flows-home-")), "data");
+  const runs = join(data, "runs");
+  mkdirSync(runs, { recursive: true });
+  writeRun(runs, "run-builtin", "completed");
+  const file = join(runs, "run-builtin", "run.json");
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...saved, run: { ...saved.run, workflow: "flow-ticket-to-fix" } }));
+
+  const refused = await inRepo(["sim", "save", "run-builtin"], root, data);
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /ticket-to-fix is a built-in flow \(.*ticket-to-fix\.flow\.json\).*pass --out <path>/);
+  assert.equal(existsSync(join(root, ".agentflows", "sims", "ticket-to-fix.sim.json")), false);
+
+  const out = join(root, "ticket-to-fix.sim.json");
+  const elsewhere = await inRepo(["sim", "save", "run-builtin", "--out", out], root, data);
+  assert.equal(elsewhere.code, 0, elsewhere.out);
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), { agents: { draft: [{ exit: "ok", message: "Done." }] } });
 });
