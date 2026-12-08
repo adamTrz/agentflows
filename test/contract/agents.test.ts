@@ -1,6 +1,7 @@
 // Contract tests: each real agent behaves like the fake ACP agent, against the local fixture repo, on its cheapest model.
 // They spend tokens, so `npm test` does not run them: `npm run test:contract`, with Node 26 first on PATH.
-// AGENTFLOWS_CONTRACT_AGENTS may name an agents.json to lay over the defaults, e.g. to give copilot an absolute command.
+// AGENTFLOWS_CONTRACT_AGENTS may name an agents.json to lay over the defaults, e.g. to give copilot an absolute command,
+// or to run codex through npx: { "codex": { "command": ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"] } }.
 import "../git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -11,6 +12,7 @@ import test from "node:test";
 import { Effect, Schema } from "effect";
 import type { Flow } from "../../src/model/flow.ts";
 import { isActiveRun } from "../../src/model/run.ts";
+import { RUNTIME_MODES } from "../../src/model/flow.ts";
 import type { RuntimeMode, SessionUpdate } from "../../src/runner/agent.ts";
 import { agentsBackend, loadAgents, modelKey } from "../../src/runner/agents.ts";
 import { answerQuestion, makeHost, readRun, runDefinition } from "../../src/runner/host.ts";
@@ -23,10 +25,11 @@ const CANCEL_BOUND_MS = 30_000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const readLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-/** The cheapest model per agent (decision 14). */
+/** The cheapest model per agent (decision 14). Codex's is GPT-6-Luna, "Fast and affordable model for easier tasks" in its models list. */
 const CELLS = [
   { id: "claude", model: "haiku" },
   { id: "copilot", model: "auto" },
+  { id: "codex", model: "gpt-6-luna" },
 ];
 
 const config = loadAgents(process.env.AGENTFLOWS_CONTRACT_AGENTS ?? join(tmpdir(), "agentflows-no-contract-agents.json"));
@@ -102,6 +105,37 @@ async function runStep(id: string, model: string, brief: string, more: { returns
 
 const prompts = (transcript: SessionUpdate[]) => transcript.filter((l) => l.kind === "prompt").map((l) => String(l.text));
 
+/** Opens a session on the agent straight through its backend, as a step would, without a run around it. */
+function openSession(id: string, model: string, o: { runtimeMode: RuntimeMode; onUpdate: (u: SessionUpdate) => void; groups: Set<number>; resume?: string }) {
+  const sel = { instanceId: aliasOf(id), model };
+  const backend = agentsBackend({ agents: { [id]: config[id] }, models: { [modelKey(sel)]: { agent: id, model } } });
+  return backend.open(
+    {
+      runId: "contract",
+      step: "probe",
+      nodeId: "probe",
+      cwd: fixtureRepo(),
+      options: { project: fixtureRepo(), model: sel },
+      runtimeMode: o.runtimeMode,
+      onUpdate: o.onUpdate,
+      permission: async () => true,
+      group: { started: (pgid) => o.groups.add(pgid), ended: () => {} },
+      ...(o.resume ? { resume: o.resume } : {}),
+    },
+    new AbortController().signal,
+  );
+}
+
+const aliveGroups = (groups: Set<number>) =>
+  [...groups].filter((pgid) => {
+    try {
+      process.kill(-pgid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
 for (const { id, model } of CELLS) {
   const skip = skipReason(id);
   const opts = { skip: skip ?? false, timeout: 300_000 };
@@ -119,6 +153,8 @@ for (const { id, model } of CELLS) {
     };
     writeFileSync(join(data, "flows", "one.flow.json"), JSON.stringify(flow));
     writeFileSync(join(data, "agents.json"), JSON.stringify({ [id]: config[id] }));
+    // Since #150 a run with no runtime mode asks before every action; this run checks full-access, so it says so.
+    writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
     const out = await new Promise<{ code: number; out: string }>((done) =>
       execFile(process.execPath, [join(repo, "src/cli.ts"), "start", "one", "--agents", id, "--run-id", "r"], { cwd: dir, env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) =>
         done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
@@ -138,7 +174,8 @@ for (const { id, model } of CELLS) {
     assert.ok(transcript.some((l) => l.kind === "model" && l.requested === model), "the transcript names the model asked for");
     const mode = transcript.find((l) => l.kind === "mode");
     assert.equal(mode?.runtimeMode, "full-access", "the transcript names the agent's own mode");
-    // #114: a runtime mode is applied only when the agent has a setting for it; Claude and Copilot have none for full-access, so they keep their default.
+    // #114: a runtime mode is applied only when the agent has a setting for it; Claude and Copilot have none for full-access, so they keep
+    // their default, and Codex is set to agent-full-access.
     assert.deepEqual(mode?.set, config[id].modes?.["full-access"]);
     assert.ok(transcript.some((l) => l.kind === "submitted" && !l.misfit), "an accepted submit_output is in the transcript");
     assert.deepEqual(liveGroups(runDir), [], "agent processes left after the run");
@@ -213,27 +250,11 @@ for (const { id, model } of CELLS) {
   });
 
   test(`${id}: a new agent process continues the session (codeword probe, one re-run on a miss)`, opts, async () => {
-    const backend = agentsBackend({ agents: { [id]: config[id] }, models: { [modelKey({ instanceId: aliasOf(id), model })]: { agent: id, model } } });
     const groups = new Set<number>();
     const probe = async () => {
       const word = `heron-${Math.random().toString(36).slice(2, 7)}`;
       const updates: SessionUpdate[] = [];
-      const open = (resume?: string) =>
-        backend.open(
-          {
-            runId: "contract",
-            step: "probe",
-            nodeId: "probe",
-            cwd: fixtureRepo(),
-            options: { project: fixtureRepo(), model: { instanceId: aliasOf(id), model } },
-            runtimeMode: "full-access",
-            onUpdate: (u) => updates.push(u),
-            permission: async () => true,
-            group: { started: (pgid) => groups.add(pgid), ended: () => {} },
-            ...(resume ? { resume } : {}),
-          },
-          new AbortController().signal,
-        );
+      const open = (resume?: string) => openSession(id, model, { runtimeMode: "full-access", onUpdate: (u) => updates.push(u), groups, ...(resume ? { resume } : {}) });
       const first = await open();
       await first.prompt(`Remember this codeword for later: ${word}. Reply with just OK.`, new AbortController().signal);
       await first.close();
@@ -249,15 +270,57 @@ for (const { id, model } of CELLS) {
     if (!got.reply.includes(got.word)) got = await probe();
     assert.ok(got.method, "the session was resumed or loaded");
     assert.ok(got.reply.includes(got.word), `the new process recalled the codeword ${got.word} (${got.method}): ${got.reply}`);
-    const alive = [...groups].filter((pgid) => {
-      try {
-        process.kill(-pgid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    assert.deepEqual(alive, [], "agent processes left after the probe");
+    assert.deepEqual(aliveGroups(groups), [], "agent processes left after the probe");
+  });
+
+  test(`${id}: every runtime mode sets the agent's own mode for it, when the agent has one, before any prompt`, opts, async () => {
+    const groups = new Set<number>();
+    for (const runtimeMode of RUNTIME_MODES) {
+      const updates: SessionUpdate[] = [];
+      const session = await openSession(id, model, { runtimeMode, onUpdate: (u) => updates.push(u), groups });
+      await session.close();
+      const mode = updates.find((u) => u.kind === "mode");
+      const wanted = config[id].modes?.[runtimeMode];
+      assert.equal(mode?.runtimeMode, runtimeMode);
+      assert.deepEqual(mode?.set, wanted, `${runtimeMode}: the mode set`);
+      // The agent's own report after the set: it confirms the value, as the runner requires.
+      if (wanted) assert.equal((mode?.agentMode as Record<string, unknown>)[wanted.option], wanted.value, `${runtimeMode}: the agent confirms ${wanted.option}=${wanted.value}`);
+    }
+    assert.deepEqual(aliveGroups(groups), [], "agent processes left after the sessions");
+  });
+
+  test(`${id}: a flow with two agent steps in parallel runs both in their own sessions and ends after the join`, opts, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "agentflows-contract-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const data = join(dir, "data");
+    mkdirSync(join(data, "flows"), { recursive: true });
+    const sel = { instanceId: aliasOf(id), model };
+    const step = (n: string) => ({ id: n, kind: "agent" as const, name: n, prompt: `Call the submit_output tool with exit done and message ${n}. Do nothing else.`, model: sel, exits: [{ id: "done", name: "Done" }] });
+    const flow: Flow = {
+      format: "agentflows/v1", id: "two", name: "two", version: 1, inputs: [], project: fixtureRepo(), start: ["a", "b"],
+      nodes: [step("a"), step("b"), { id: "j", kind: "join", name: "j" }, { id: "end", kind: "end", name: "end" }],
+      edges: [{ from: "a", exit: "done", to: "j" }, { from: "b", exit: "done", to: "j" }, { from: "j", exit: "output", to: "end" }],
+    };
+    writeFileSync(join(data, "flows", "two.flow.json"), JSON.stringify(flow));
+    writeFileSync(join(data, "agents.json"), JSON.stringify({ [id]: config[id] }));
+    writeFileSync(join(data, "config.json"), JSON.stringify({ runtimeMode: "full-access" }));
+    const out = await new Promise<{ code: number; out: string }>((done) =>
+      execFile(process.execPath, [join(repo, "src/cli.ts"), "start", "two", "--agents", id, "--run-id", "r"], { cwd: dir, env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) =>
+        done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
+      ),
+    );
+    assert.equal(out.code, 0, out.out);
+    const runDir = join(data, "runs", "r");
+    const detail = readRun(runDir)!;
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    // A step on a parallel branch may be named <node>@<n>.
+    const [a, b] = ["a", "b"].map((n) => detail.steps.find((s) => s.name.replace(/@\d+$/, "") === n)!);
+    assert.ok(a && b, `steps: ${detail.steps.map((s) => s.name).join(", ")}`);
+    assert.deepEqual([a.status, b.status], ["completed", "completed"]);
+    assert.ok(a.threadId && b.threadId && a.threadId !== b.threadId, `each step has its own session: ${a.threadId} ${b.threadId}`);
+    // Both turns were open at once: each step started before the other ended.
+    assert.ok(Date.parse(a.startedAt!) < Date.parse(b.endedAt!) && Date.parse(b.startedAt!) < Date.parse(a.endedAt!), "the two steps overlapped");
+    assert.deepEqual(liveGroups(runDir), [], "agent processes left after the run");
   });
 }
 

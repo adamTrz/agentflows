@@ -520,6 +520,30 @@ test("every runtime mode applies the agent's mode for it at session start, and f
   }
 });
 
+// codex-acp 2.13.0's `mode` option (src/AgentMode.ts): `agent` ("Auto review") is its default, so it comes first here as the fake's current value.
+const CODEX_ACP_MODES = ["agent", "read-only", "workspace-write", "agent-full-access"];
+
+test("codex's default entry, on a fake offering codex-acp's mode values: every runtime mode sets and confirms its Codex mode before the prompt (#116)", async () => {
+  const codex = DEFAULT_AGENTS.codex;
+  const s = setup([SUBMIT], { modes: false, options: { mode: CODEX_ACP_MODES } }, { modes: codex.modes, env: codex.env });
+  try {
+    for (const runtimeMode of ["full-access", "auto", "auto-accept-edits", "approval-required"] as const) {
+      writeFileSync(join(s.data, "config.json"), JSON.stringify({ runtimeMode }));
+      const before = s.lines().length;
+      const out = await cli(["start", "one", "--run-id", runtimeMode], s.data, s.dir);
+      assert.equal(out.code, 0, `${runtimeMode}: ${out.out}`);
+      const wanted = codex.modes![runtimeMode]!;
+      const mode = readLines(join(s.data, "runs", runtimeMode, "steps", "a.jsonl")).find((l) => l.kind === "mode");
+      assert.deepEqual([mode.runtimeMode, mode.set, mode.agentMode], [runtimeMode, wanted, { mode: wanted.value }], runtimeMode);
+      const log = s.lines().slice(before);
+      assert.ok(log.findIndex((l) => l.mode === wanted.value) < log.findIndex((l) => "text" in l), `${runtimeMode}: the mode is set before the prompt`);
+    }
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
 test("start runs a flow whose step continues another step's session, on the same agent and session (#26)", async () => {
   const s = setup([SUBMIT], { continues: "load" });
   try {

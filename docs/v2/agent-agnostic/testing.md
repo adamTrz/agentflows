@@ -90,7 +90,7 @@ This needs the publish-npm thread's root split and the per-project `findProject`
 
 ## 3. Matrix
 
-Engines: T3, runner. Agents: sim, fake ACP, Claude (`claude-agent-acp`), Copilot (`copilot --acp`). Codex is left out for now (decision 14). Flows: the 8 in `flows/`.
+Engines: T3, runner. Agents: sim, fake ACP, Claude (`claude-agent-acp`), Copilot (`copilot --acp`). Codex (`codex-acp` 2.13.0) since #115; its cells are in section 6. Flows: the 8 in `flows/`.
 
 | Cell | When |
 | --- | --- |
@@ -99,7 +99,8 @@ Engines: T3, runner. Agents: sim, fake ACP, Claude (`claude-agent-acp`), Copilot
 | server adapter x a fake-ACP run folder | every change (`npm test`) |
 | browser checklist x spec section 6 rows | steps 8c and 9b, and before a release |
 | compile output for T3 x all flows: compiles, `runShell` stays the exec version | every change (`npm test`) |
-| contract x Claude, contract x Copilot | on an adapter or CLI upgrade, and before a release |
+| contract x Claude, contract x Copilot, contract x Codex | on an adapter or CLI upgrade, and before a release |
+| runner x fake ACP offering codex-acp's mode values x every runtime mode | every change (`npm test`) |
 | runner x Claude only x `implement-chain` on the local fixture | on an adapter or CLI upgrade |
 | runner x Copilot only x `implement-chain` on the local fixture | on an adapter or CLI upgrade |
 | runner x {Claude only, Copilot only} x the other 6 agent flows (fixture or playground) | before a release, and to finish plan step 10 |
@@ -127,3 +128,44 @@ Where results go: `docs/v2/agent-agnostic/e2e-log.md`, committed with the step 1
 - T3. Template in this public repo; the seed script refuses any repo but the configured one.
 - T4. Codex left out for now.
 - T5. Contract tests on the cheapest model: `haiku` for Claude, `auto` for Copilot.
+
+## 6. Codex (#116)
+
+### Cells
+
+The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` ("Fast and affordable model for easier tasks" in Codex's models list):
+
+| Cell | Contract test |
+| --- | --- |
+| run: a one-step flow through `agentflows start`, `submit_output` accepted, usage and transcript journaled | `codex: a one-agent-step run ...` |
+| the shared scenarios (correction loops, reply only) | `codex: every other shared scenario ...` |
+| cancel within 30 seconds | `codex: cancel stops a turn ...` |
+| permission request: approval-required sets `read-only`, Codex asks before a shell command, a deny stops it | `codex: on approval-required ...` |
+| resume: a new process continues the session | `codex: a new agent process continues the session ...` |
+| every runtime mode sets its Codex mode and Codex confirms it | `codex: every runtime mode sets ...` |
+| a parallel flow: two agent steps at once, each in its own session, then a join | `codex: a flow with two agent steps in parallel ...` |
+
+`npm test` covers the same mode mapping without tokens: the fake ACP agent offers codex-acp's four `mode` values, `agent` first as in codex-acp, and every runtime mode must set and confirm the value from `DEFAULT_AGENTS.codex` before the prompt (`test/agents.test.ts`, "codex's default entry, on a fake offering codex-acp's mode values").
+
+### Running them
+
+1. Codex signed in for codex-acp, not only for the `codex` CLI. `codex login status` reads the CLI's login file and can say "Logged in using ChatGPT" while codex-acp answers every `session/new` with "Authentication required" (seen 2026-12-08 on a login file last refreshed 2026-08-29). The check that counts: `node src/cli.ts agents --agents codex` lists Codex's models and modes. If it says "Authentication required", sign in again with `codex logout && codex login`, then check again.
+2. Run, with Node 26 first on PATH:
+
+   ```sh
+   echo '{ "codex": { "command": ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"] } }' > /tmp/codex-agents.json
+   AGENTFLOWS_CONTRACT_AGENTS=/tmp/codex-agents.json node --test --test-concurrency=1 --test-name-pattern='^codex:' test/contract/*.test.ts
+   ```
+
+   With codex-acp installed (`npm install -g @agentclientprotocol/codex-acp@2.13.0`), leave out `AGENTFLOWS_CONTRACT_AGENTS`.
+3. Record one row per cell in `e2e-log.md`.
+
+### The ChatGPT plan usage limit
+
+Not triggered on purpose; read from codex-acp 2.13.0 (`dist/index.js`, `CodexEventHandler`). Plus and Business plans have five-hour limits per model, and weekly limits may apply; Pro has no five-hour limit.
+
+- A rate limit that Codex retries itself (`willRetry`) shows as a message and the turn goes on.
+- A spent usage limit (`usageLimitExceeded`) ends the turn: codex-acp sends the readable reason as an agent message, which lands in the step's transcript, then answers the prompt with JSON-RPC error -32603 "Internal error". The runner keeps only the error's message, not its `data`, so the step fails with "Internal error". The run pauses, as after any failed step, and can be resumed once the limit resets. It does not hang.
+- On a parallel flow, each branch that starts a turn after the limit fails the same way.
+- The reason is only in the transcript, not the step's detail. Showing `error.data.message` in the step's failure would need the JSON-RPC peer to keep `data` (`src/runner/jsonrpc.ts`).
+
