@@ -211,9 +211,8 @@ PKG="agentflows-studio"
 STILL_OFF=()
 NPM_TP_OK=false # true once Adam confirms the npm stage: the GitHub API can't read npm's settings
 
-# The non-GitHub actions the Actions allow-list lets run, sorted. claude-code-action runs
-# oven-sh/setup-bun inside itself, pinned to this SHA; a claude-code-action bump that changes it must
-# change this entry and the repo setting. test/actions-allowlist.test.ts checks both lists of uses:.
+# The non-GitHub actions the Actions allow-list lets run, sorted. Why each is here and the bump rule:
+# docs/research/external-contributions.md section 4.5. test/actions-allowlist.test.ts checks the list.
 ACTION_PATTERNS=(
   "anthropics/claude-code-action@*"
   "googleapis/release-please-action@*"

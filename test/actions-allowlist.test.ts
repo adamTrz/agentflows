@@ -33,6 +33,12 @@ const missing = (where: string, uses: string[]) =>
     .filter((u) => !allowed(u))
     .map((u) => `${where} uses ${u}: add the pattern "${u}" to ACTION_PATTERNS in scripts/setup-repo-security.sh and to the repo's Actions allow-list (Settings → Actions → General)`);
 
+/** True when a fetch failed because the machine has no network: the host doesn't resolve or no route exists. */
+const offline = (error: unknown) => {
+  const code = (error as { cause?: { code?: unknown } })?.cause?.code;
+  return typeof code === "string" && ["ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"].includes(code);
+};
+
 const workflows = readdirSync(new URL(".github/workflows/", root))
   .filter((f) => /\.ya?ml$/.test(f))
   .map((f) => ({ file: `.github/workflows/${f}`, yaml: readFileSync(new URL(`.github/workflows/${f}`, root), "utf8") }));
@@ -51,6 +57,14 @@ test("the allow-list matcher reads patterns the way GitHub does", () => {
   assert.match(missing("x.yml", ["someone/else@abc"])[0], /add the pattern "someone\/else@abc" to ACTION_PATTERNS/);
 });
 
+test("only a missing network counts as offline; a timeout or reset fails the check", async () => {
+  const failure = async (url: string) => fetch(url).then(() => assert.fail("fetch succeeded"), (error: unknown) => error);
+  assert.ok(offline(await failure("http://host.invalid/")), "an unresolvable host is offline");
+  assert.ok(!offline(Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } })));
+  assert.ok(!offline(new DOMException("The operation was aborted due to timeout", "TimeoutError")));
+  assert.ok(!offline(new assert.AssertionError({ message: "fetching x", actual: 404, expected: 200, operator: "strictEqual" })));
+});
+
 test("every action the workflows use is GitHub-owned or on the allow-list", () => {
   assert.deepEqual(workflows.flatMap(({ file, yaml }) => missing(file, usesIn(yaml))), []);
 });
@@ -63,16 +77,21 @@ test("every action the pinned claude-code-action uses inside itself is on the al
     const sha = pin.slice(pin.indexOf("@") + 1);
     for (const path of ["action.yml", "base-action/action.yml"]) {
       const url = `https://raw.githubusercontent.com/anthropics/claude-code-action/${sha}/${path}`;
-      let res: Response;
+      let text: string;
       try {
-        res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+        const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+        assert.equal(res.status, 200, `fetching ${url}`);
+        text = await res.text();
       } catch (error) {
-        // Offline: CI always has the network, so a bump is still caught on its PR.
-        t.skip(`can't fetch ${url}: ${(error as Error).message}`);
-        return;
+        // Skip only on a machine with no network at all, never in CI: a slow or flaky network fails,
+        // so a pass always means the list was read.
+        if (!process.env.CI && offline(error)) {
+          t.skip(`offline, can't fetch ${url}: ${(error as Error).message}`);
+          return;
+        }
+        throw error;
       }
-      assert.equal(res.status, 200, `fetching ${url}`);
-      problems.push(...missing(`claude-code-action@${sha.slice(0, 7)} ${path}`, usesIn(await res.text())));
+      problems.push(...missing(`claude-code-action@${sha.slice(0, 7)} ${path}`, usesIn(text)));
     }
   }
   assert.deepEqual(problems, []);
