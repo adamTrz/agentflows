@@ -37,8 +37,15 @@ on:
 
 permissions: {}
 
+# One run per issue at a time. GitHub keeps one pending run per group and cancels the older pending one, so a
+# label event that GATE_JQ skips (another label, or needs-triage added by the author or a bot, as an issue
+# template's label is) gets a group of its own and can't cancel a pending triage.
 concurrency:
-  group: issue-triage-${{ github.event.issue.number }}
+  group: >-
+    ${{ (github.event.action == 'labeled' && (github.event.label.name != 'needs-triage'
+    || github.event.sender.login == github.event.issue.user.login || github.event.sender.type != 'User'
+    || endsWith(github.event.sender.login, '[bot]')))
+    && format('issue-triage-skip-{0}', github.run_id) || format('issue-triage-{0}', github.event.issue.number) }}
   cancel-in-progress: false
 
 # No secret and no token lives here: each job sets its own GH_TOKEN.

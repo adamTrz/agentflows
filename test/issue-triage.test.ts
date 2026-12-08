@@ -576,6 +576,39 @@ test("the raw issue and comment files are removed before the agent runs", () => 
   assert.doesNotMatch(triage.slice(triage.indexOf("\n", removed)), /issue\.json|comments\.json/);
 });
 
+/** The workflow's concurrency group for an event, evaluated as GitHub would (&&, || and == as in JS here). */
+const concurrencyGroup = (event: Record<string, unknown>, runId = 99) => {
+  const match = workflow.match(/\nconcurrency:\n  group: >-\n((?: {4}.*\n)+)/);
+  assert.ok(match, "concurrency group not found");
+  const expression = match[1].replace(/\s*\n\s*/g, " ").trim().replace(/^\$\{\{(.*)\}\}$/, "$1");
+  assert.doesNotMatch(expression, /\$\{\{|\}\}/);
+  const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)]));
+  const endsWith = (text: unknown, suffix: string) => String(text ?? "").toLowerCase().endsWith(suffix.toLowerCase());
+  const github = { event, run_id: runId };
+  return new Function("github", "format", "endsWith", `return (${expression});`)(github, format, endsWith) as string;
+};
+
+test("a label event the gate skips gets its own concurrency group, so it can't cancel a pending triage", () => {
+  const withIssue = (event: Record<string, unknown>) => ({ ...event, issue: { number: 7, user: outsider } });
+  const events = [
+    opened,
+    { action: "reopened", sender: outsider },
+    labeled(adam),
+    labeled(adam, "bug"),
+    labeled(outsider),
+    labeled(outsider, "enhancement"),
+    labeled({ login: "helper[bot]", type: "Bot" }),
+    labeled({ login: "renovate[bot]", type: "User" }),
+  ];
+  for (const event of events) {
+    const group = concurrencyGroup(withIssue(event));
+    // The shared group is exactly the events the gate would triage.
+    const runs = gate(event, issue()) === "run";
+    assert.equal(group, runs ? "issue-triage-7" : "issue-triage-skip-99", JSON.stringify(event));
+  }
+  assert.equal(concurrencyGroup(withIssue(labeled(adam, "bug")), 100), "issue-triage-skip-100");
+});
+
 test("every action is pinned to a full commit SHA, and the repo comes from github.repository", () => {
   const uses = workflow.match(/uses: \S+/g) ?? [];
   assert.ok(uses.length > 0);
