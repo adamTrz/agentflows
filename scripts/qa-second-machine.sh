@@ -384,7 +384,13 @@ group_env() {
   else unset GH_HOST; fi
 }
 
-helper() { node "$HELPER" "$1" "$PORT" "${2:-}" 2>/dev/null || true; }
+helper() { QA_TOKEN_FILE="$QA_HOME/server.token" node "$HELPER" "$1" "$PORT" "${2:-}" 2>/dev/null || true; }
+# canvas_url: the canvas link, with #token=… when serve wrote one (#130).
+canvas_url() {
+  local f="$QA_HOME/server.token"
+  if [[ -s "$f" ]]; then printf 'http://127.0.0.1:%s/#token=%s' "$PORT" "$(tr -d '\n' < "$f")"
+  else printf 'http://127.0.0.1:%s' "$PORT"; fi
+}
 port_up() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/api/runs"; }
 
 kill_tree() {
@@ -904,7 +910,7 @@ sc_0_1() {
   pid=$!
   until port_up; do sleep 1; if ! kill -0 "$pid" 2>/dev/null || (( SECONDS - t0 > 600 )); then break; fi; done
   if port_up; then evid "npx serve up in $((SECONDS - t0))s"; else evid "npx serve didn't come up: $(tail -n 3 "$log" | tr '\n' ' ')"; fi
-  open_url "http://127.0.0.1:$PORT"
+  open_url "$(canvas_url)"
   id=$(newrun 0.1)
   runc npx-sim "$PG_DIR" npx -y "agentflows-studio@$NPX_VERSION" sim two-axis-review --input "project=$PG_DIR" --run-id "$id"
   ROW_RUNS+=("$id")
@@ -1717,7 +1723,11 @@ write_helper() {
 // Reads runs from the running canvas, for the QA wizard. Usage: <cmd> <port> <run>
 const [cmd, port, id, arg] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api`;
-const get = async (p) => { const r = await fetch(base + p); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+// Serve writes a per-launch token from the first release with #130; older ones don't.
+import { readFileSync } from "node:fs";
+let headers = {};
+try { const t = readFileSync(process.env.QA_TOKEN_FILE, "utf8").trim(); if (t) headers = { authorization: `Bearer ${t}` }; } catch {}
+const get = async (p) => { const r = await fetch(base + p, { headers }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
 const detail = () => get(`/runs/${encodeURIComponent(id)}`);
 const short = (s, n = 160) => String(s ?? "").replace(/\s+/g, " ").slice(0, n);
 try {
