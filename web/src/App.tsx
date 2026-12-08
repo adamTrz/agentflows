@@ -25,6 +25,7 @@ import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
+import { missingFlow } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
@@ -68,12 +69,13 @@ function newNode(kind: NodeKind, id: string, position: { x: number; y: number })
 export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
+  const [libLoaded, setLibLoaded] = useState(false);
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
   // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
   const [refusedBy, setRefusedBy] = useState<string | null>(null);
   useEffect(() => onRefused(setRefusedBy), []);
-  const reload = () => api.flows().then(setLib);
+  const reload = () => api.flows().then((l) => (setLib(l), setLibLoaded(true)));
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
     addEventListener("hashchange", onHash);
@@ -96,6 +98,7 @@ export function App() {
       )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
+      {route.view === "flow" && !library.get(route.id) && libLoaded && <NoFlow id={route.id} invalid={lib.invalid} go={go} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
           key={route.id}
@@ -110,6 +113,43 @@ export function App() {
       )}
       {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} sources={lib.sources} settings={settings} go={go} />}
     </ReactFlowProvider>
+  );
+}
+
+/** The editor link for a flow the library doesn't have: say which file did not load and why (#257). */
+function NoFlow({ id, invalid, go }: { id: string; invalid: FlowLibrary["invalid"]; go: (h: string) => void }) {
+  const missing = missingFlow(id, invalid);
+  return (
+    <div className="home">
+      <section>
+        <button className="ghost" onClick={() => go("#/")}>
+          ← Flows
+        </button>
+        {missing.kind === "invalid" ? (
+          <div className="error" role="alert">
+            <p>
+              Flow <code>{id}</code> did not load, so the editor can't open it. Fix the file, then reload this page:
+            </p>
+            <ul>
+              {missing.files.map((f) => (
+                <li key={f.file}>
+                  <code>{f.file}</code>
+                  <ul>
+                    {f.problems.map((p, k) => (
+                      <li key={k}>{p}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="error" role="alert">
+            There is no flow <code>{id}</code>. It may have been renamed or deleted.
+          </p>
+        )}
+      </section>
+    </div>
   );
 }
 
