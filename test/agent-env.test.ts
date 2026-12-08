@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
 import { acpBackend } from "../src/runner/acp.ts";
-import { AGENT_ENV_ALLOWLIST, agentEnv, withheldHint } from "../src/runner/agent-env.ts";
+import { agentEnv, isAllowed, withheldHint } from "../src/runner/agent-env.ts";
 import { makeHost, runDefinition } from "../src/runner/host.ts";
 
 const RETURNS = Schema.Struct({ exit: Schema.Literals(["done"]), message: Schema.String });
@@ -51,9 +51,9 @@ test("an agent's process gets only the allowlisted variables plus its agents.jso
 
     const env: Record<string, string> = JSON.parse(readFileSync(dump, "utf8"));
     // macOS sets __CF_USER_TEXT_ENCODING in every new process itself; it is not passed on.
-    const allowed = new Set([...AGENT_ENV_ALLOWLIST, "https_proxy", "http_proxy", "all_proxy", "no_proxy", ...Object.keys(own), "__CF_USER_TEXT_ENCODING"]);
+    const extra = new Set([...Object.keys(own), "__CF_USER_TEXT_ENCODING"]);
     assert.deepEqual(
-      Object.keys(env).filter((k) => !allowed.has(k) && !k.startsWith("LC_")),
+      Object.keys(env).filter((k) => !isAllowed(k) && !extra.has(k)),
       [],
       "only allowlisted variables and the agent's own env",
     );

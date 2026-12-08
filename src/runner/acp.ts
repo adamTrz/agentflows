@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
-import { agentEnv, withHint } from "./agent-env.ts";
+import { agentEnv, withWithheldEnvHint } from "./agent-env.ts";
 import { peer, RpcError, type Peer } from "./jsonrpc.ts";
 import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 
@@ -302,8 +302,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
               const res = await pending.catch((e) => {
                 // A failed turn still reports the cost the agent told us about during it.
                 const usage = lastCost !== costBefore ? usageOf(undefined, lastCost) : undefined;
-                withHint(e, agent.id, agent.env, false);
-                throw usage && e instanceof Error ? Object.assign(e, { usage }) : e;
+                const err = withWithheldEnvHint(e, agent.id, agent.env, false);
+                throw usage && err instanceof Error ? Object.assign(err, { usage }) : err;
               });
               const lines = readFileSync(results, "utf8").split("\n").filter(Boolean).map((l): Submitted => JSON.parse(l));
               const fresh = lines.slice(seen);
@@ -326,7 +326,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         return session;
       } catch (e) {
         await close();
-        throw signal.aborted ? new Error(`opening the session was aborted: ${signal.reason}`) : withHint(e, agent.id, agent.env, true);
+        throw signal.aborted ? new Error(`opening the session was aborted: ${signal.reason}`) : withWithheldEnvHint(e, agent.id, agent.env, true);
       }
     },
   };
