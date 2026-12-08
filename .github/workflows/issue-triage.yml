@@ -367,8 +367,9 @@ jobs:
 
       - name: Start the model proxy and the shims
         # The key reaches the root proxy on stdin (printf is a shell builtin), so it is in no process's command
-        # line and not in the proxy's environment. This step's own shell has KEY in its environment, and it exits
-        # before the agent starts.
+        # line and not in the proxy's environment. KEY is in this step's environment: the step's shell exits before
+        # the agent starts, but the backgrounded root `sudo` parent of the proxy keeps KEY in its environment for
+        # the rest of the job. It runs as root, so the runner user (and the agent) can't read it.
         env:
           KEY: ${{ env.PROVIDER == 'apex' && secrets.APEX_API_KEY || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
