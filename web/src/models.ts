@@ -1,4 +1,5 @@
 // `node --test` cannot import .tsx, so logic a test needs lives in plain .ts modules like this one, not in components.
+import { effortOption } from "../../src/model/effort.ts";
 import type { ModelSelection } from "../../src/model/flow.ts";
 
 const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
@@ -12,6 +13,6 @@ export const modelName = (slug: string) => {
 };
 
 export const effortOf = (model: ModelSelection) => {
-  const v = model.options?.find((o) => o.id === "effort" || o.id === "reasoning_effort")?.value;
+  const v = effortOption(model.options)?.value;
   return typeof v === "string" ? cap(v) : null;
 };

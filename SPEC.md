@@ -22,7 +22,7 @@ flows/*.flow.json ──(compile)──> workflow file ──> Flows runner (rea
   agentflows serve (127.0.0.1:4747): editor, run list, run canvas (SSE), answers
 ```
 
-- **Source of truth:** one JSON file per flow. Flows come from three layers: the built-in examples (`flows/` in the package), personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id, project wins over personal, and personal over built-in ([docs/per-project.md](docs/per-project.md)).
+- **Source of truth:** one JSON file per flow. Flows come from three layers: the built-in examples (`flows/` in the package), personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id, personal wins over built-in. A project flow cannot take a built-in or personal id: it is refused and listed with both files (#129, [docs/per-project.md](docs/per-project.md)).
 - **Compiler** (`src/compiler/`): emits one self-contained workflow file per root flow, with its subflows bundled and the graph walker (`src/runtime/interpreter.ts`) inlined. The same file runs on the Flows runner and on T3.
 - **Runner** (`src/runner/`): one detached process per run, which runs the compiled file against its own host. It is durable: a run resumes from its journal after a crash or restart.
 - **Server and UI** (`src/server/`, `web/`): `agentflows serve` serves the editor and run canvas (React 19, @xyflow/react 12, elkjs for auto-arrange, built with Vite).
@@ -117,7 +117,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Commands:** each runs in its own process group with the node `timeout` (30 minutes without one). Cancelling the run kills the group. A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`. The group id is journaled, so a runner that resumes after its predecessor died kills the old group first.
 - **Run folder** (`<data>/runs/<id>/`): `start.json` (mode 0600: payload, flow hash, runtime mode, backend), `workflow.ts` (the compiled flow snapshot; resume uses it, never the current file), `run.json` (run and steps), `log.jsonl` (one event per line, such as `run_started`, `step_started`, `step_completed`, `step_failed`, `run_waiting` and `run_ended`; `src/runner/host.ts` has the full list), `steps/<step>.jsonl` (transcripts), `answers/`, `cancel.json`, `lock` and `runner.log`.
 - **Resume and cancel:** `agentflows run <id>` runs or resumes a run, and the server restarts orphaned ones. An agent session continues with `session/resume` or `session/load`; when that fails, the step is redone. A cancel writes `cancel.json`; the runner sends the agent `session/cancel` and marks the step cancelled, and a result that lands after that is kept in the transcript but discarded.
-- **Simulator:** `agentflows sim <flow>` runs the same file, with agents answering from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it.
+- **Simulator:** `agentflows sim <flow>` runs the same file, with agents answering from `<flow>.sim.json` (the project's `.agentflows/sims` for a project flow, else the package's `sims/`; a project sim script for a built-in or personal flow is refused). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it.
 - **Retry and cleanup:** a failed or stuck implement chain inside a larger run can be retried in the worktree it left, and a sweep removes idle worktrees ([docs/retry-and-cleanup.md](docs/retry-and-cleanup.md)).
 
 ## 7. Editor and run canvas
@@ -128,7 +128,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Editor:**
   - **Palette:** the seven block kinds. Drag one onto the canvas, or double-click to add it at the centre.
   - **Wiring:** each exit is its own output handle, so an edge carries the exit id; the Flow input pin wires the `start` list. Backspace or Delete removes the selection.
-  - **Inspector:** per-kind fields (prompt, model, plan mode, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges. Runtime mode and workspace are set in the file only.
+  - **Inspector:** per-kind fields (prompt, model, plan mode, runtime mode, workspace, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges.
   - **Top bar:** Ready badge, Auto-arrange, Save, Install in T3 (shown only when T3 is set up), and Run (runner, simulator, or T3 when it is set up).
 - **Run canvas (read only, live over SSE):** each node gets a badge (Queued, Working, Needs you, Done ×N, Problem). Taken exits are bold and their edges green; the rest are dimmed. The inspector shows the run status and ending, open questions with answer buttons, each visit's output, the agent transcript with a resume command, command output, files the run produced, a drill-down into subflow runs, and Retry and Run again.
 - **Theme:** system, light or dark, with CSS variables named after T3's colour roles.
