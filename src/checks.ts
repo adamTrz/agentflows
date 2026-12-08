@@ -93,12 +93,16 @@ export const runGh: Gh = (args) =>
     });
   });
 
+/**
+ * The hint appended to a gh failure on `host`, or "". A GitHub Enterprise host needs its own gh login; say so when gh's error
+ * reads like a missing or wrong login (HTTP 401 or 403, bad credentials, not logged in, `gh auth`, a token), and not on other
+ * failures such as a 422 not found.
+ */
+export const loginHint = (host: string | undefined, text: string): string =>
+  host && host !== "github.com" && /\b40[13]\b|bad credentials|not logged in|\bauth\b|\btoken\b/i.test(text) ? ` (is gh logged in to ${host}? gh auth login --hostname ${host})` : "";
 const failed = (what: string, r: { stderr: string; stdout: string }, host?: string): never => {
   const text = (r.stderr || r.stdout).trim() || "no output";
-  // A GitHub Enterprise host needs its own gh login; say so when gh's error reads like a missing or wrong login
-  // (HTTP 401 or 403, bad credentials, not logged in, `gh auth`, a token), and not on other failures such as a 422 not found.
-  const login = host && host !== "github.com" && /\b40[13]\b|bad credentials|not logged in|\bauth\b|\btoken\b/i.test(text) ? ` (is gh logged in to ${host}? gh auth login --hostname ${host})` : "";
-  throw new Error(`${what} failed: ${text}${login}`);
+  throw new Error(`${what} failed: ${text}${loginHint(host, text)}`);
 };
 const jsonLines = (out: string) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 const NO_REPO = "No GitHub repo: the project's origin is not a GitHub repo link. Pass --project <repo>";

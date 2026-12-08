@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { CHECKS_EXIT, fromCommit, fromPrChecks, type Gh, readChecks, renderChecks, repoOf, summarize, targetOf } from "../src/checks.ts";
+import { CHECKS_EXIT, fromCommit, fromPrChecks, type Gh, loginHint, readChecks, renderChecks, repoOf, summarize, targetOf } from "../src/checks.ts";
 import { hostKind } from "../src/model/host.ts";
 
 // Recorded gh output, see test/fixtures/checks/README.md.
@@ -115,12 +115,18 @@ test("a PR with no checks configured is none; any other gh failure is an error",
 });
 
 test("on a GitHub Enterprise host, only a login error says to run gh auth login, not a not-found", async () => {
-  const notFound = fakeGh({ "/check-runs": { code: 1, stderr: "gh: No commit found for the referenced branch (HTTP 422)\n" } });
-  await assert.rejects(readChecks(targetOf("nope"), ghe, notFound.gh), (e: Error) => /No commit found/.test(e.message) && !/gh auth login/.test(e.message));
-  const loggedOut = fakeGh({ "/check-runs": { code: 4, stderr: "To get started with GitHub CLI, please run:  gh auth login\n" } });
-  await assert.rejects(readChecks(targetOf("main"), ghe, loggedOut.gh), /\(is gh logged in to ghe\.example\.com\? gh auth login --hostname ghe\.example\.com\)$/);
-  const badToken = fakeGh({ "pr checks": { code: 1, stderr: "HTTP 401: Bad credentials\n" } });
-  await assert.rejects(readChecks(targetOf("https://ghe.example.com/team/app/pull/1"), null, badToken.gh), /gh auth login --hostname ghe\.example\.com\)$/);
+  const login = ["To get started with GitHub CLI, please run:  gh auth login", "HTTP 401: Bad credentials", "HTTP 403: Resource not accessible by personal access token", "You are not logged in to any GitHub hosts."];
+  const other = ["gh: No commit found for the referenced branch (HTTP 422)", "GraphQL: Could not resolve to a PullRequest with the number of 99999."];
+  for (const m of login) assert.match(loginHint("ghe.example.com", m), /gh auth login --hostname ghe\.example\.com/, m);
+  for (const m of [...login, ...other]) assert.equal(loginHint("github.com", m), "", `github.com: ${m}`);
+  for (const m of other) assert.equal(loginHint("ghe.example.com", m), "", m);
+  // readChecks appends the hint for the host it read from: the origin's for a branch, the link's own for a PR link.
+  const notFound = fakeGh({ "/check-runs": { code: 1, stderr: `${other[0]}\n` } });
+  await assert.rejects(readChecks(targetOf("nope"), ghe, notFound.gh), (e: Error) => e.message.endsWith(`failed: ${other[0]}`));
+  const loggedOut = fakeGh({ "/check-runs": { code: 4, stderr: `${login[0]}\n` } });
+  await assert.rejects(readChecks(targetOf("main"), ghe, loggedOut.gh), (e: Error) => e.message.endsWith(`${login[0]}${loginHint("ghe.example.com", login[0])}`));
+  const badToken = fakeGh({ "pr checks": { code: 1, stderr: `${login[1]}\n` } });
+  await assert.rejects(readChecks(targetOf("https://ghe.example.com/team/app/pull/1"), null, badToken.gh), (e: Error) => e.message.endsWith(`${login[1]}${loginHint("ghe.example.com", login[1])}`));
 });
 
 test("a branch reads its head commit's check runs and status on the origin's host, read only", async () => {
@@ -179,5 +185,6 @@ test("on a GitHub Enterprise origin, checks reads that host and repo through gh,
   const loggedOut = await checks(["111"], "github.com");
   assert.equal(loggedOut.code, CHECKS_EXIT.error);
   assert.equal(loggedOut.stdout, "", "no checks: line on error");
-  assert.match(loggedOut.stderr, /gh pr checks 111 failed: HTTP 401: Bad credentials.*\(is gh logged in to ghe\.example\.com\? gh auth login --hostname ghe\.example\.com\)/s);
+  assert.match(loggedOut.stderr, /gh pr checks 111 failed: HTTP 401: Bad credentials/);
+  assert.ok(loggedOut.stderr.includes(loginHint("ghe.example.com", "HTTP 401: Bad credentials")), loggedOut.stderr);
 });
