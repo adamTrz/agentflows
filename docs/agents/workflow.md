@@ -98,13 +98,9 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
     .[] | select(.milestone == null) | "#\(.number) no milestone: \(.title)"'
   ```
 
-<<<<<<< HEAD
   When the sweep, or any pass, finds a `ready-for-agent` issue to hand on, the orchestrator runs `scripts/pickup-check.sh <n>` first and hands it to an implementing agent only on `pick up:`. The brief tells that agent to read the ticket with `scripts/read-ticket.sh <n>`.
 
-  The PR query lists every open PR, agent or not: run the agent-PR test in [Merging](#merging) on each one, and skip a PR with neither signal. Also skip a PR [held for Adam at a one-way door](#one-way-doors). Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
-=======
   The PR query lists every open PR, agent or not: run the agent-PR test in [Merging](#merging) on each one, and skip a PR the test rejects (not ours, or neither signal). Also skip a PR [held for Adam at a one-way door](#one-way-doors). Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
->>>>>>> origin/t3/trusted-ticket-read
 - **`ready-for-human`**: read why from the workflow's last comment, which says one of the phrases below:
 
   ```sh
