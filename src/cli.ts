@@ -96,8 +96,9 @@ const USAGE = `agentflows <command>
                                   The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
-~/.agentflows). init, check, compile, sim, run and serve use it; install and wait talk to the running server,
-which uses the folder it was started with: they read its token from that folder, so pass the same --root.
+~/.agentflows). init, check, agents, compile, sim, answer, start, run, serve and doctor use it; install and
+wait talk to the running server, which uses the folder it was started with: they read its token from that
+folder, so pass the same --root.
 
 --project <folder> is the repo to use. Without it, serve, check, compile, install and sim use the git
 repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
