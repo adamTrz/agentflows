@@ -1,4 +1,4 @@
-import { fileUrl as rawFileUrl, outputsIn, splitVerdict } from "./outputs.ts";
+import { fileUrl as rawFileUrl, linkLabel, outputsIn, splitVerdict } from "./outputs.ts";
 import { markdown } from "./markdown.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
@@ -421,12 +421,6 @@ function Result({ title, text, raw }: { title: string; text: string; raw?: boole
     </>
   );
 }
-
-const linkLabel = (url: string) => {
-  const pr = /\/pull\/(\d+)/.exec(url)?.[1];
-  const item = /_workitems\/edit\/(\d+)/.exec(url)?.[1];
-  return pr ? `Pull request #${pr}` : item ? `Work item ${item}` : url.replace(/^https?:\/\//, "");
-};
 
 function Produced({ items }: { items: { target: string; step: string; how: string }[] }) {
   const files = items.filter((i) => i.target.startsWith("/"));

@@ -1,11 +1,11 @@
 {
   "ci-gate": "6903f05fd49de95b",
-  "implement-chain": "2faa081f5c895a30",
-  "investigate-and-decide": "f4da770a1d263753",
+  "implement-chain": "045c612d85bfd6e4",
+  "investigate-and-decide": "e7e6a771d245bcd2",
   "live-smoke": "9fd4a05c898bb789",
   "morning-digest": "ad0665179282e5ef",
-  "pr-review": "64e662aa6e88c802",
-  "ticket-to-fix": "11d19b76bd7319ab",
-  "two-axis-review": "7f2774057462064d",
-  "verify-ticket": "ae914482d4735c62"
+  "pr-review": "dffb021c1100cba9",
+  "ticket-to-fix": "f644b08290122173",
+  "two-axis-review": "cc3568e24f955c07",
+  "verify-ticket": "a8d1aac335a6ae54"
 }
