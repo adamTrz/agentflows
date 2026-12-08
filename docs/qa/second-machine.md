@@ -63,7 +63,7 @@ Do these once, and tick each one off.
   export GH_HOST=<ghe-host>                   # only in the terminal you run A scenarios from
   gh repo view <owner>/<ghe-test-repo>        # works without --repo host prefix
   ```
-  `GH_HOST` matters only when `gh` runs outside a clone. Inside a clone, `gh` takes the host from the git remote. Agents get the server's whole environment today (#128), so a `GH_HOST` exported before `agentflows serve` or `start` reaches every step. Note that `GH_HOST` set in the B terminal sends `gh` to GHE. Unset it there: `unset GH_HOST`.
+  `GH_HOST` matters only when `gh` runs outside a clone. Inside a clone, `gh` takes the host from the git remote. Agents get only an allowlist of the server's environment (`PATH`, `HOME`, `LANG`, `TERM`, `LC_*` and the few run and sign-in variables listed in `src/runner/agent-env.ts`) plus their `agents.json` `env` (#128). So a `GH_HOST` exported before `agentflows serve` or `start` reaches `command` steps, which get the whole environment, but not agent steps; keys such as `GH_TOKEN` or `*_API_KEY` reach an agent only when its `agents.json` `env` names them. Note that `GH_HOST` set in the B terminal sends `gh` to GHE. Unset it there: `unset GH_HOST`.
 - [ ] **Bitbucket (C):** a throwaway repo in a workspace you own, cloned over https or ssh. Optional but useful for C4 and C5: the Atlassian Rovo MCP server added to Claude Code (`claude mcp add ...`, as in Atlassian's docs) with the workspace linked to an Atlassian org, or the `twg` CLI with `twg setup bitbucket`.
 - [ ] **Test repos.** Clone each, and in each one leave a small uncommitted change to review (edit one function, add one test):
   ```sh
@@ -392,7 +392,7 @@ Use the GHE clone, with `GH_HOST=<ghe-host>` exported before `serve` and `start`
   agentflows start ticket-to-fix --input project=$PWD --input ticket=<issue n> --agent copilot
   ```
   At `decide`, answer "drop".
-- **Expected (not built):** the prompt tells the agent `gh issue view <n> --repo <tickets.url>`. Whether `gh` accepts a GHE URL there decides the outcome. Either `triage` summarizes the real issue, or it ends at `needs-info` and says it couldn't read it. Made-up ticket content is a bug.
+- **Expected (not built):** the prompt tells the agent the trusted read, `gh api graphql --hostname <host>` with the host taken from `tickets.url` (#219). Whether `gh` reaches the GHE host there decides the outcome. Either `triage` summarizes the real issue, or it ends at `needs-info` and says it couldn't read it. Made-up ticket content is a bug.
 - **Record:** the exact `gh` command in the transcript, whether the agent fell back to another way to read it (and which), and the ending.
 
 #### A6. Morning digest on GHE
@@ -530,7 +530,7 @@ Known before the run: these are expected, and the scenarios confirm them and add
 | --- | --- | --- | --- |
 | On 0.4.0 and older from npm, every agent step with a result fails: the `submit_output` server path points at an unshipped `.ts` file | B1, B2 (first run) | yes | #174, fix planned for 0.4.1 |
 | GHE isn't a known host: `init` doesn't infer a tracker, and nothing sets `GH_HOST` per project | A2, A4, A5 | yes (ticket being filed) | `src/init.ts` `trackerOf` |
-| `gh issue view --repo <tickets.url>` with a GHE URL | A5 | likely | depends on what A5 shows |
+| `gh api graphql --hostname <host>` (the trusted read, #219) on a GHE host | A5 | likely | depends on what A5 shows |
 | Bitbucket PR links are refused by `change`, and the message doesn't say that Bitbucket is unsupported | C3 | yes | `flows/two-axis-review.flow.json` `change` step |
 | A bare PR number on a non-GitHub repo reaches `gh` and fails with `gh`'s message | C3 | yes | check the input against the host first |
 | No Jira or Bitbucket tracker kind in `init`, `project.json` or the Defaults dialog | C2, C5 | yes | research note: platform table plus `agentflows ticket` and `agentflows pr` |

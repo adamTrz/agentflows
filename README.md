@@ -79,6 +79,10 @@ In a checkout, `serve` rebuilds `web/dist` once it is listening when the build n
 
 PRs are squash merged with a conventional-commit title (`feat: ...`, `fix: ...`), which becomes the commit on `main`; CI checks the title. release-please turns `feat:` and `fix:` commits into a release PR; merging it stages the release on npm from `.github/workflows/release.yml`, and Adam approves it with 2FA (see [docs/publishing.md](docs/publishing.md)).
 
+## Contributing
+
+Open an issue: pull requests are for collaborators only. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for security reports.
+
 ## License
 
 MIT

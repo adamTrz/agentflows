@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { nodeIdOfStep, type Flow, type FlowNode } from "../src/model/flow.ts";
+import { isAllowed } from "../src/runner/agent-env.ts";
 import { answerQuestion, readRun } from "../src/runner/host.ts";
 import type { RunDetail } from "../src/model/run.ts";
 import { cancelRun, lockHolder, orphans, spawnRunner } from "../src/runner/runner.ts";
@@ -281,6 +282,29 @@ test("a cancel after the runner died kills the command group it left", async () 
   } finally {
     sweep(pidsIn(join(runsDir, "pids")));
   }
+});
+
+// #128, agreed by Adam on 2026-12-08: agents get an allowlist, command steps keep the server's whole environment.
+test("a command step gets the server's whole environment, names the agent allowlist leaves out included", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const out = join(runsDir, "env.txt");
+  // A made-up name with a credential ending, so agentEnv would withhold it; the value is a marker, not a token.
+  const marker = "AGENTFLOWS_TEST_MARKER_TOKEN";
+  assert.equal(isAllowed(marker), false);
+  process.env[marker] = "env-marker-128";
+  try {
+    const detail = await simulate("env-cmd", lib(oneCommand("env-cmd", `env > ${JSON.stringify(out)}`)), {}, script({}), runsDir, "env-cmd");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.equal((detail.run.result as { ending: string }).ending, "passed");
+  } finally {
+    delete process.env[marker];
+  }
+  const env = new Map(readFileSync(out, "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  assert.equal(env.get(marker), "env-marker-128");
+  // The shell sets PWD, OLDPWD, SHLVL and _ itself; every other variable the test process has must arrive unchanged.
+  const shellSets = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
+  for (const [name, value] of Object.entries(process.env))
+    if (value !== undefined && !value.includes("\n") && !shellSets.has(name)) assert.equal(env.get(name), value, `${name} is missing or changed`);
 });
 
 test("a command timeout takes the fail exit with a timed out line", async () => {

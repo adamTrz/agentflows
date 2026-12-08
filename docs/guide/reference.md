@@ -92,6 +92,16 @@ It adds agents or overrides fields of the defaults, per id. A field it sets repl
 | `skills` | Skill folders the agent reads |
 | `cancelGrace` | Milliseconds to wait after a cancel before stopping the agent |
 
+### An agent's environment
+
+Agents the runner starts don't get the server's whole environment. They get `PATH`, `HOME`, `LANG`, `TERM`, `LC_*`, and the few more the supported agents need to run and sign in, such as `SHELL`, `TMPDIR`, proxies and company CAs; [src/runner/agent-env.ts](https://github.com/adamTrz/agentflows/blob/main/src/runner/agent-env.ts) lists them and says why each is there. Tokens and keys in your shell, such as `GH_TOKEN`, `ANTHROPIC_API_KEY` or `AWS_*`, stay out, so a prompt-injected step can't use them. The tools an agent runs, such as a step's tests, get the same environment, so a build that needs `JAVA_HOME` or `SSH_AUTH_SOCK` needs it passed too. `command` steps still get the whole environment, since flow commands such as `gh` use its tokens. To pass an agent one more variable, add it to that agent's `env`:
+
+```json
+{ "claude": { "env": { "ANTHROPIC_API_KEY": "sk-ant-..." } } }
+```
+
+`env` replaces the default's `env`, so for Codex keep `"DISABLE_MCP_CONFIG_FILTERING": "true"` beside yours. When an agent exits while its session opens, or fails a turn with an error that sounds like a sign-in, the step's error names the withheld variables that look like tokens or keys, without their values. A server started without `PATH` or `HOME` (a LaunchAgent, systemd unit or cron job) gives agents a default `PATH` and your home folder.
+
 ## `substitutions.json`
 
 It maps a model a flow names to what runs it here:

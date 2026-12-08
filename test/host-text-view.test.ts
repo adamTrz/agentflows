@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockThreadWord, hostStatus, idHint, KIND_HINT, kindHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
+import { blockThreadWord, hostStatus, idHint, KIND_HINT, kindHint, retriesHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
 
 const noT3 = { t3: false, t3Cli: false, t3Detail: "t3 not on PATH", agents: ["claude"], agentsError: null };
 const t3Up = { ...noT3, t3: true, t3Cli: true, t3Detail: "~/.t3/workflows" };
@@ -38,7 +38,7 @@ test("startModes with T3 configured keeps Run in T3, disabled while it does not 
 });
 
 test("without T3 no hint, thread word or usage note names T3; with it they keep their T3 wording", () => {
-  const without = [...KINDS.map((k) => kindHint(k, false)), idHint(false), timeoutHint(false), threadWord(false), ...Object.values(usageNotes(false))];
+  const without = [...KINDS.map((k) => kindHint(k, false)), idHint(false), timeoutHint(false), retriesHint(false, 10), threadWord(false), ...Object.values(usageNotes(false))];
   for (const text of without) assert.doesNotMatch(text, /T3/);
   assert.equal(kindHint("agent", true), "An agent works in a T3 thread and picks an exit");
   assert.equal(threadWord(true), "thread");
