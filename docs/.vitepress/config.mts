@@ -1,7 +1,7 @@
 // The GitHub Pages site (#90): `npm run site:dev`, `npm run site:build`. It builds from docs/ itself, so the guide pages
 // on the site and on GitHub are the same files. Only the landing page (docs/index.md), the changelog page and
 // docs/guide/ are pages; everything else in docs/ is internal and left out.
-import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
@@ -9,6 +9,7 @@ import { defineConfig } from "vitepress";
 const docs = fileURLToPath(new URL("..", import.meta.url));
 const PAGES = new Set(["index.md", "changelog.md", "guide"]);
 const REPO = "https://github.com/adamTrz/agentflows";
+const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 
 export default defineConfig({
   title: "Flows",
@@ -60,7 +61,7 @@ export default defineConfig({
     editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: "Edit this page on GitHub" },
     search: { provider: "local" },
     footer: {
-      message: `agentflows-studio · MIT · Node 26 · <a href="https://www.npmjs.com/package/agentflows-studio">npm</a> · <a href="${REPO}">GitHub</a>`,
+      message: `agentflows-studio ${version} · MIT · Node 26 · <a href="https://www.npmjs.com/package/agentflows-studio">npm</a> · <a href="${REPO}">GitHub</a>`,
     },
   },
 });

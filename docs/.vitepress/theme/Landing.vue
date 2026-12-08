@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The landing page: prototype A's clean docs layout, with prototype D's animated flow diagram as the hero.
 // The version, licence and Node line lives in the footer (config.mts), not in the hero.
+import { h } from "vue";
 import { withBase } from "vitepress";
 import runVideo from "../../guide/assets/rec-05-run.mp4";
 import runPoster from "../../guide/assets/05-run-done.png";
@@ -8,6 +9,32 @@ import drawShot from "../../guide/assets/03-new-flow-done.png";
 import realShot from "../../guide/assets/real-claude-run.png";
 import waitingShot from "../../guide/assets/05-run-waiting.png";
 import projectShot from "../../guide/assets/06-project-flows.png";
+
+// The hero diagram's blocks, drawn twice: one row on wide screens, stacked at phone width. Each block takes its kind's colour token.
+// `at` is the block's top-left corner, or for the condition diamond its centre and half-width.
+const nodes = [
+  { label: "Implement", kind: "agent", w: 120, wide: [30, 35], stacked: [110, 35] },
+  { label: "npm test", kind: "cmd", w: 120, wide: [230, 35], stacked: [110, 125] },
+  { label: "pass?", kind: "cond", w: 0, wide: [490, 60, 60], stacked: [170, 240, 35] },
+  { label: "Approve", kind: "human", w: 120, wide: [560, 140], stacked: [110, 315] },
+  { label: "Done", kind: "end", w: 110, wide: [750, 140], stacked: [115, 405] },
+];
+
+const FlowNode = (p: { label: string; kind: string; w: number; at: number[] }) => {
+  const [x, y, r] = p.at, fill = { fill: `var(--flows-${p.kind})` };
+  if (p.kind === "cond") {
+    return h("g", { class: "node" }, [
+      h("polygon", { points: `${x},${y - 35} ${x + r},${y} ${x},${y + 35} ${x - r},${y}`, style: fill }),
+      h("text", { x, y: y + 5, "text-anchor": "middle", class: "dark-text" }, p.label),
+    ]);
+  }
+  return h("g", { class: "node" }, [
+    h("rect", { x, y, width: p.w, height: 50, rx: p.kind === "end" ? 25 : 12, style: fill }),
+    h("text", { x: x + p.w / 2, y: y + 30, "text-anchor": "middle" }, p.label),
+  ]);
+};
+FlowNode.props = ["label", "kind", "w", "at"];
+FlowNode.inheritAttrs = false;
 
 const steps = [
   { cmd: "agentflows init", title: "Set up the repo", text: "Reads the git remote and asks only the rest. Commit .agentflows/ and the repo's flows travel with it." },
@@ -19,7 +46,7 @@ const steps = [
 const feats = [
   { color: "var(--flows-cmd)", title: "Draw a flow", text: "Drag blocks, wire their exits, set prompts and models. A flow is one JSON file you can review in a PR.", img: drawShot, alt: "The fix-and-test flow in the editor", link: "/guide/new-flow" },
   { color: "var(--flows-agent)", title: "Run it on Claude or Copilot, no T3", text: "The built-in Flows runner drives Claude Code, Copilot and Codex over ACP. T3 Code is optional.", img: realShot, alt: "A real run on Claude: the Fix step done, with its transcript", link: "/guide/running#your-first-real-run" },
-  { color: "var(--flows-human)", title: "The Copilot app canvas", text: "The same editor and live canvas next to the Copilot chat. Its agent can start, follow and answer runs.", img: waitingShot, alt: "The run canvas waiting on a Human step; the Copilot app canvas shows this same page", link: "/guide/copilot-app" },
+  { color: "var(--flows-human)", title: "The Copilot app canvas", text: "The same editor and live canvas next to the Copilot chat. Its agent can start, follow and answer runs.", img: waitingShot, alt: "The run canvas in a browser, waiting on a Human step. The Copilot app canvas shows this same page", link: "/guide/copilot-app" },
   { color: "var(--flows-end)", title: "Flows per repo", text: "agentflows init makes a repo a project. Its flows sit next to the built-ins and your own, and the project's copy wins.", img: projectShot, alt: "The home page with a project flow next to the built-in flows", link: "/guide/your-repo" },
 ];
 </script>
@@ -27,7 +54,7 @@ const feats = [
 <template>
   <div class="landing">
     <header class="hero">
-      <h1>Draw agent workflows.<br />Run them on Claude or Copilot.</h1>
+      <h1>Draw agent workflows.<br />Run them on Claude, Copilot or Codex.</h1>
       <p class="lede">Flows is a visual editor for graphs of Agent, Human, Command, Condition, Join, Subflow and End blocks. Every run shows live on a canvas.</p>
       <div class="cta">
         <a class="btn primary" :href="withBase('/guide/getting-started')">Get started</a>
@@ -46,11 +73,7 @@ const feats = [
         <text class="lbl" x="498" y="150">pass</text>
         <text class="lbl" x="250" y="108">changes → back to Implement</text>
         <text class="lbl" x="690" y="155">approve</text>
-        <g class="node"><rect x="30" y="35" width="120" height="50" rx="12" fill="#7c6cff" /><text x="90" y="65" text-anchor="middle">Implement</text></g>
-        <g class="node"><rect x="230" y="35" width="120" height="50" rx="12" fill="#2bb5a0" /><text x="290" y="65" text-anchor="middle">npm test</text></g>
-        <g class="node"><polygon points="490,25 550,60 490,95 430,60" fill="#f5b82e" /><text x="490" y="65" text-anchor="middle" class="dark-text">pass?</text></g>
-        <g class="node"><rect x="560" y="140" width="120" height="50" rx="12" fill="#ff8a5c" /><text x="620" y="170" text-anchor="middle">Approve</text></g>
-        <g class="node"><rect x="750" y="140" width="110" height="50" rx="25" fill="#e5487a" /><text x="805" y="170" text-anchor="middle">Done</text></g>
+        <FlowNode v-for="n in nodes" :key="n.label" v-bind="n" :at="n.wide" />
       </svg>
 
       <!-- Phone width: the same flow stacked top to bottom, loops down the left side. -->
@@ -65,11 +88,7 @@ const feats = [
         <text class="lbl" x="178" y="300">pass</text>
         <text class="lbl" x="26" y="332">changes</text>
         <text class="lbl" x="178" y="390">approve</text>
-        <g class="node"><rect x="110" y="35" width="120" height="50" rx="12" fill="#7c6cff" /><text x="170" y="65" text-anchor="middle">Implement</text></g>
-        <g class="node"><rect x="110" y="125" width="120" height="50" rx="12" fill="#2bb5a0" /><text x="170" y="155" text-anchor="middle">npm test</text></g>
-        <g class="node"><polygon points="170,205 205,240 170,275 135,240" fill="#f5b82e" /><text x="170" y="245" text-anchor="middle" class="dark-text">pass?</text></g>
-        <g class="node"><rect x="110" y="315" width="120" height="50" rx="12" fill="#ff8a5c" /><text x="170" y="345" text-anchor="middle">Approve</text></g>
-        <g class="node"><rect x="115" y="405" width="110" height="50" rx="25" fill="#e5487a" /><text x="170" y="435" text-anchor="middle">Done</text></g>
+        <FlowNode v-for="n in nodes" :key="n.label" v-bind="n" :at="n.stacked" />
       </svg>
 
       <figure class="video">
@@ -120,16 +139,16 @@ const feats = [
 <style scoped>
 .landing { max-width: 1040px; margin: 0 auto; padding: 0 24px 64px; }
 .hero { padding: 64px 0 32px; text-align: center; }
-h1 { font-size: clamp(32px, 6vw, 54px); line-height: 1.08; letter-spacing: -0.035em; margin: 0 auto 18px; max-width: 800px; font-weight: 700; border: 0; }
+h1 { font-size: clamp(32px, 6vw, 54px); line-height: 1.08; letter-spacing: -0.035em; margin: 0 auto 18px; max-width: 960px; font-weight: 700; border: 0; }
 .lede { color: var(--vp-c-text-2); font-size: 18px; max-width: 620px; margin: 0 auto 28px; line-height: 1.6; }
 .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 .btn { border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 600; text-decoration: none; border: 1px solid var(--vp-c-divider); color: var(--vp-c-text-1); }
 .btn.primary { background: var(--vp-c-brand-3); border-color: var(--vp-c-brand-3); color: #fff; }
 .graph { width: 100%; max-width: 900px; margin: 40px auto 0; display: block; }
 .graph.stacked { display: none; max-width: 320px; }
-.node rect, .node polygon { stroke: var(--flows-ink); stroke-width: 2; }
-.node text { font: 700 14px var(--vp-font-family-base); fill: #fff; }
-.node text.dark-text { fill: #1d1b2e; font-size: 13px; }
+.graph :deep(.node rect), .graph :deep(.node polygon) { stroke: var(--flows-ink); stroke-width: 2; }
+.graph :deep(.node text) { font: 700 14px var(--vp-font-family-base); fill: #fff; }
+.graph :deep(.node text.dark-text) { fill: #1d1b2e; font-size: 13px; }
 .edge { fill: none; stroke: var(--flows-ink); stroke-width: 2; stroke-dasharray: 6 5; animation: flow 1.2s linear infinite; }
 @keyframes flow { to { stroke-dashoffset: -22; } }
 @media (prefers-reduced-motion: reduce) { .edge { animation: none; } }
