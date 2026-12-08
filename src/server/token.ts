@@ -11,21 +11,29 @@ export const tokenFile = (dataDir: string) => join(dataDir, "server.token");
 /** 32 random bytes, URL-safe, so it fits a URL fragment and a query parameter as is. */
 export const newToken = () => randomBytes(32).toString("base64url");
 
-/** Writes the token at 0600: to a fresh file first, then renamed over the old one, so no reader sees it half written or with other modes. */
-export function writeToken(dataDir: string, token: string) {
-  const file = tokenFile(dataDir);
+/** Writes `text` at 0600: to a fresh file first, then renamed over the old one, so no reader sees it half written or with other modes. */
+export function writePrivate(file: string, text: string) {
   const tmp = `${file}.${process.pid}.tmp`;
   rmSync(tmp, { force: true });
   const fd = openSync(tmp, "wx", 0o600);
   try {
     fchmodSync(fd, 0o600);
-    writeSync(fd, `${token}\n`);
+    writeSync(fd, text);
   } finally {
     closeSync(fd);
   }
   renameSync(tmp, file);
   return file;
 }
+
+/** Writes the token at 0600, as writePrivate does. */
+export const writeToken = (dataDir: string, token: string) => writePrivate(tokenFile(dataDir), `${token}\n`);
+
+/**
+ * A link to a run that carries the token, on the same host as the link serve prints, so a click opens a fresh tab
+ * that can read the API. The page takes `?token=` out of the fragment as it does `#token=`.
+ */
+export const runLink = (port: number, token: string, runId: string) => `http://127.0.0.1:${port}/#/run/${encodeURIComponent(runId)}?token=${token}`;
 
 /** The token a running serve wrote to this data folder, or null when there is none. */
 export function readToken(dataDir: string): string | null {

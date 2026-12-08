@@ -22,7 +22,7 @@ import { agentRuns } from "./agent-runs.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { simRuns } from "./sim-runs.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
-import { newToken, sameToken, tokenFile, tokenOf, writeToken } from "./token.ts";
+import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
 
 export type ServerOptions = {
   home: Home;
@@ -287,6 +287,12 @@ export async function refuseOverOpenRuns(flow: Flow, check: OpenRunsCheck, force
   if (open.length > 1) refuse(`${flow.name} has ${open.length} open runs on T3 (${about}). Installing the changed flow would retire them. Wait for them to end, or ${force}.`);
 }
 
+/** Writes the notifier's pending.txt (title, text, link) at 0600, since the link carries the API token. */
+export function writeNotice(dir: string, title: string, text: string, link: string) {
+  const line = (v: string) => v.replace(/\s+/g, " ").trim();
+  return writePrivate(join(dir, "pending.txt"), [line(title), line(text), link].join("\n"));
+}
+
 export function startServer(opts: ServerOptions) {
   const { runsDir } = opts.home;
   const token = opts.token ?? newToken();
@@ -397,10 +403,10 @@ export function startServer(opts: ServerOptions) {
     }
   })();
   // shortcut: one pending.txt, so two notifications in the same second keep only the last; clicking any opens the latest run.
+  // The link holds the API token, so pending.txt is written at 0600; the notifier moves it to last.txt, which keeps that mode.
   const notify = opts.notify ?? ((title: string, text: string, runId: string) => {
     if (notifier) {
-      const line = (v: string) => v.replace(/\s+/g, " ").trim();
-      writeFileSync(join(notifierDir, "pending.txt"), [line(title), line(text), `http://localhost:${opts.port}/#/run/${encodeURIComponent(runId)}`].join("\n"));
+      writeNotice(notifierDir, title, text, runLink(opts.port, token, runId));
       return execFile("open", ["-g", notifierApp], () => {});
     }
     // Text goes in as argv so run output never becomes AppleScript.

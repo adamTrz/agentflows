@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openHome } from "../src/home.ts";
-import { MAX_BODY, startServer, type ServerOptions } from "../src/server/server.ts";
-import { sameToken, tokenFile } from "../src/server/token.ts";
+import { MAX_BODY, startServer, writeNotice, type ServerOptions } from "../src/server/server.ts";
+import { runLink, sameToken, tokenFile } from "../src/server/token.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
@@ -181,4 +181,22 @@ test("the CLI reads the token from the data folder, and says what to pass when i
   const wrong = await cli(["install", "x", "--port", String(port), "--root", other]);
   assert.equal(wrong.code, 1);
   assert.ok(wrong.out.includes(`refused the token in ${tokenFile(other)}. Either it serves another data folder`), wrong.out);
+});
+
+test("a notification's link opens the run on serve's host with the token, which the page takes from the fragment", () => {
+  const link = runLink(4321, "T0k-en_", "t3:run/1");
+  assert.equal(link, "http://127.0.0.1:4321/#/run/t3%3Arun%2F1?token=T0k-en_");
+  // The same pattern web/src/api.ts reads the token with.
+  const hash = new URL(link).hash;
+  assert.equal(/(^#|[?&])token=([A-Za-z0-9_-]+)&?/.exec(hash)?.[2], "T0k-en_");
+});
+
+test("the notifier's pending.txt holds the token link and is written at 0600, even over a looser old file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-notice-"));
+  const file = join(dir, "pending.txt");
+  writeFileSync(file, "old\n", { mode: 0o644 });
+  const link = runLink(4321, "secret", "sim-a");
+  writeNotice(dir, "Plan  needs you", "Approve\nthe plan", link);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readFileSync(file, "utf8").split("\n"), ["Plan needs you", "Approve the plan", link]);
 });
