@@ -268,3 +268,9 @@ a.pr-badge:hover { text-decoration: underline; }
 .issues.notes li { cursor: default; }
 .field .pair { display: flex; gap: 6px; }
 .field .pair > * { flex: 1; min-width: 0; }
+
+/* {{…}} placeholder suggestions in a step's text fields (#170) */
+.template-field { position: relative; display: flex; flex-direction: column; }
+.template-suggestions { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; margin: 2px 0 0; padding: 4px; list-style: none; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); max-height: 240px; overflow: auto; }
+.template-suggestions li { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.template-suggestions li.active { background: var(--accent); }
