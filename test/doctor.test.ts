@@ -1,0 +1,203 @@
+import "./git-isolation.ts";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { checkAgents, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, report } from "../src/doctor.ts";
+import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
+import { sourceFiles, writeStamp } from "../src/server/web-build.ts";
+
+const repo = new URL("..", import.meta.url).pathname;
+const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+
+/** A PATH folder holding an executable for each name. */
+const binDir = (...names: string[]) => {
+  const dir = temp("doctor-bin-");
+  for (const name of names) {
+    writeFileSync(join(dir, name), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(dir, name), 0o755);
+  }
+  return dir;
+};
+
+test("node: passes on Node 26 running and first on PATH", () => {
+  const f = checkNode({ PATH: binDir("node") }, "26.3.0", () => "26.3.0");
+  assert.equal(f.status, "ok");
+  assert.match(f.message, /node on PATH is 26\.3\.0 \(.*\/node\)/);
+});
+
+test("node: fails on Node below 26 on PATH, naming nvm use 26", () => {
+  const f = checkNode({ PATH: binDir("node") }, "26.3.0", () => "22.13.1");
+  assert.equal(f.status, "fail");
+  assert.match(f.message, /node on PATH is 22\.13\.1 .*below 26/);
+  assert.match(f.fix!, /nvm use 26/);
+});
+
+test("node: fails when agentflows itself runs on Node below 26, or no node is on PATH", () => {
+  const old = checkNode({ PATH: binDir("node") }, "22.13.1", () => "26.3.0");
+  assert.equal(old.status, "fail");
+  assert.match(old.message, /runs on Node 22\.13\.1/);
+  assert.match(old.fix!, /Node 26 first on PATH/);
+  const none = checkNode({ PATH: binDir() }, "26.3.0", () => "26.3.0");
+  assert.equal(none.status, "fail");
+  assert.match(none.message, /no node on PATH/);
+});
+
+test("agents: an agent agents.json names passes when its command is on PATH", () => {
+  const [f] = checkAgents(DEFAULT_AGENTS, ["claude"], { PATH: binDir("claude-agent-acp") });
+  assert.equal(f.status, "ok");
+  assert.match(f.message, /claude-agent-acp at .*\/claude-agent-acp/);
+});
+
+test("agents: an agent agents.json names fails when its command is missing, naming the install", () => {
+  const findings = checkAgents(DEFAULT_AGENTS, ["claude", "copilot", "codex"], { PATH: binDir() });
+  assert.deepEqual(findings.map((f) => [f.check, f.status]), [["agent claude", "fail"], ["agent copilot", "fail"], ["agent codex", "fail"]]);
+  assert.match(findings[0].fix!, /npm install -g @agentclientprotocol\/claude-agent-acp@/);
+  assert.match(findings[1].fix!, /npm install -g @github\/copilot/);
+  assert.match(findings[2].fix!, /npm install -g @agentclientprotocol\/codex-acp@/);
+});
+
+test("agents: with no agents.json, a missing default only warns; none at all fails", () => {
+  const some = checkAgents(DEFAULT_AGENTS, null, { PATH: binDir("claude-agent-acp") });
+  assert.deepEqual(some.map((f) => [f.check, f.status]), [["agent claude", "ok"], ["agent copilot", "warn"], ["agent codex", "warn"]]);
+  assert.equal(failed(some), false);
+  const none = checkAgents(DEFAULT_AGENTS, null, { PATH: binDir() });
+  assert.equal(failed(none), true);
+  assert.match(none.at(-1)!.fix!, /install one of the agents above/);
+});
+
+test("agents: agents.json's ids are what it names, not the defaults it is laid over", () => {
+  const dir = temp("doctor-data-");
+  assert.equal(configuredAgentIds(join(dir, "agents.json")), null);
+  writeFileSync(join(dir, "agents.json"), JSON.stringify({ copilot: { command: ["/opt/copilot", "--acp"] } }));
+  assert.deepEqual(configuredAgentIds(join(dir, "agents.json")), ["copilot"]);
+});
+
+/** A source checkout whose web/dist is stamped from its web/src. */
+const checkout = () => {
+  const root = temp("doctor-web-");
+  mkdirSync(join(root, "web", "src"), { recursive: true });
+  writeFileSync(join(root, "package-lock.json"), "{}");
+  writeFileSync(join(root, "web", "vite.config.ts"), "export default {}");
+  writeFileSync(join(root, "web", "src", "App.tsx"), "export const a = 1;");
+  const dist = join(root, "web", "dist");
+  mkdirSync(dist, { recursive: true });
+  writeFileSync(join(dist, "index.html"), "<html></html>");
+  writeStamp(root, dist, sourceFiles(root, [join(root, "web", "src", "App.tsx")]));
+  return root;
+};
+
+test("web build: passes when web/dist matches web/src", () => {
+  assert.equal(checkWebBuild(checkout(), {}).status, "ok");
+});
+
+test("web build: a web/dist older than web/src warns while serve rebuilds it, and fails with the rebuild off, naming npm run build:web", () => {
+  const root = checkout();
+  writeFileSync(join(root, "web", "src", "App.tsx"), "export const a = 2;");
+  const rebuilt = checkWebBuild(root, {});
+  assert.equal(rebuilt.status, "warn");
+  assert.match(rebuilt.message, /web\/dist was built from other source; serve rebuilds it/);
+  const off = checkWebBuild(root, { AGENTFLOWS_NO_WEB_BUILD: "1" });
+  assert.equal(off.status, "fail");
+  assert.equal(off.fix, "npm run build:web");
+});
+
+test("folders: passes for a fixture with no AGENTS.md or CLAUDE.md above it, even with its own", () => {
+  const fixture = join(temp("doctor-clean-"), "fixture");
+  mkdirSync(fixture);
+  writeFileSync(join(fixture, "AGENTS.md"), "the fixture's own");
+  const [f] = checkFolders([{ path: fixture, kind: "fixture" }]);
+  assert.equal(f.status, "ok");
+});
+
+test("folders: fails for a fixture or worktrees folder under an AGENTS.md or CLAUDE.md, naming the file and where to move it", () => {
+  const parent = temp("doctor-parent-");
+  writeFileSync(join(parent, "CLAUDE.md"), "parent rules");
+  const [fixture, worktrees] = checkFolders([
+    { path: join(parent, "a", "fixture"), kind: "fixture" },
+    { path: join(parent, "worktrees"), kind: "worktrees" },
+  ]);
+  assert.equal(fixture.status, "fail");
+  assert.match(fixture.message, new RegExp(`would load ${join(parent, "CLAUDE.md")}`));
+  assert.match(fixture.fix!, /make the fixture in a folder with no AGENTS\.md or CLAUDE\.md above it/);
+  assert.equal(worktrees.status, "fail");
+  assert.match(worktrees.fix!, /set AGENTFLOWS_WORKTREES/);
+});
+
+test("tracker env: passes with a GitHub tracker and no Azure token; not checked for other trackers", () => {
+  assert.equal(checkTrackerEnv("github", {})?.status, "ok");
+  assert.equal(checkTrackerEnv("azure", { AZURE_DEVOPS_EXT_PAT: "x" }), null);
+  assert.equal(checkTrackerEnv(undefined, { AZURE_DEVOPS_EXT_PAT: "x" }), null);
+});
+
+test("tracker env: fails with AZURE_DEVOPS_EXT_PAT set and a GitHub tracker, naming the unset", () => {
+  const f = checkTrackerEnv("github", { AZURE_DEVOPS_EXT_PAT: "secret-token-123" })!;
+  assert.equal(f.status, "fail");
+  assert.match(f.fix!, /unset AZURE_DEVOPS_EXT_PAT/);
+  assert.doesNotMatch(report([f]), /secret-token-123/);
+});
+
+test("doctor runs every check, and the report prints each failure's fix", () => {
+  const findings = doctor({
+    env: { PATH: binDir("node") },
+    node: "26.3.0",
+    nodeVersionOf: () => "22.13.1",
+    packageDir: checkout(),
+    agents: DEFAULT_AGENTS,
+    configuredAgents: ["claude"],
+    folders: [{ path: join(temp("doctor-w-"), "worktrees"), kind: "worktrees" }],
+    tickets: "github",
+  });
+  assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"], ["tracker", "ok"]]);
+  assert.match(report(findings), /^FAIL {2}node: node on PATH is 22\.13\.1 .*\n {6}fix: put Node 26 first on PATH/m);
+});
+
+/** `agentflows serve` with the given args and env; resolves once it exits or prints that it listens (then it is killed). */
+const serve = (args: string[], env: Record<string, string>) =>
+  new Promise<{ code: number | null; out: string }>((done) => {
+    const child = spawn(process.execPath, [join(repo, "src", "cli.ts"), "serve", "--port", "0", ...args], {
+      env: { ...process.env, AGENTFLOWS_HOME: temp("doctor-home-"), T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_NO_WEB_BUILD: "1", ...env },
+      cwd: temp("doctor-cwd-"),
+    });
+    let out = "";
+    const timer = setTimeout(() => child.kill(), 20_000);
+    const collect = (b: Buffer) => {
+      out += b;
+      if (/agentflows on http/.test(out)) child.kill();
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({ code, out });
+    });
+  });
+
+test("serve runs the doctor first and stops on a failure, unless --skip-doctor", async () => {
+  const parent = temp("doctor-serve-");
+  writeFileSync(join(parent, "AGENTS.md"), "parent rules");
+  const env = { AGENTFLOWS_WORKTREES: join(parent, "worktrees") };
+  const stopped = await serve([], env);
+  assert.equal(stopped.code, 1);
+  assert.match(stopped.out, /FAIL {2}worktrees .*would load .*AGENTS\.md\n {6}fix: set AGENTFLOWS_WORKTREES/);
+  assert.match(stopped.out, /serve did not start; fix the FAIL lines above, or start it with --skip-doctor/);
+  assert.doesNotMatch(stopped.out, /agentflows on http/);
+  const skipped = await serve(["--skip-doctor"], env);
+  assert.match(skipped.out, /agentflows on http/);
+  assert.doesNotMatch(skipped.out, /FAIL/);
+});
+
+test("doctor --agents checks only the agents it names, and fails on a missing one", () => {
+  const bin = binDir();
+  symlinkSync(process.execPath, join(bin, "node"));
+  const run = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], {
+    env: { PATH: bin, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: temp("doctor-home-"), T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: join(temp("doctor-w-"), "worktrees") },
+    cwd: temp("doctor-cwd-"),
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /^FAIL {2}agent claude: claude-agent-acp is not on PATH$/m);
+  assert.doesNotMatch(run.stdout, /agent copilot|agent codex|none of the default agents/);
+});

@@ -73,7 +73,7 @@ A correction loop is a wire back to an earlier node. Readiness requires every lo
 
 - Every node outputs `{ exit, message }`. The message flows along the chosen exit's edges.
 - An agent's brief is its rendered `prompt`, then "Incoming message", then "How to finish", which lists the exits and asks for `{exit, message}` through the `submit_output` tool. A wrong shape gets up to two correction prompts. Agents that create files or links list them as `Produced: <path or URL>` lines, which the run canvas shows.
-- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given.
+- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given. `{{<any of these>|raw}}` renders it as is. In `command` and `cwd`, each of these must carry `|sh` or `|raw`; a bare one is a readiness error, so a flow says on purpose when it runs a value as shell code.
 - A human answer passes on its reason, a `---` line and the incoming message, or just the incoming message when there is no reason.
 - A join's output is one Markdown section per source node, in source order (`## From <name>`).
 - Messages are cut at 60,000 characters.
@@ -90,7 +90,7 @@ Names are a pure function of the graph and the journaled results, so a replay af
 
 **Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
 
-**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
+**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `bare_placeholder` (bare `{{message}}`, `{{input.*}}` or `{{nodes.*}}` in `command` or `cwd`), `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
 
 **Models:** against T3's model caches (`src/model/models.ts`: `model_cache_missing`, `unknown_model`, `unknown_option`, ...), and with `check --runner`, against the agents detected on this machine (`src/runner/agents.ts`: `agent_unknown`, `needs_substitution`, `no_model_option`, `no_asking_mode`, `skill_missing`, ...).
 
@@ -122,7 +122,7 @@ These hold on every engine; they live in the inlined graph walker.
 
 ## 7. Editor and run canvas
 
-`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`.
+`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`, after the `agentflows doctor` environment preflight passes (`--skip-doctor` skips it).
 
 - **Home:** flow cards with their layer, a "new flow" field, the run list (runner, simulator and T3 runs) with live status, usage by flow and by run, and the project settings.
 - **Editor:**
@@ -149,6 +149,7 @@ These hold on every engine; they live in the inlined graph walker.
 | `wait <run>` | blocks until the run ends, pauses or needs you |
 | `compile <flow> [--out file]`, `install <flow>` | T3 workflow file (section 9) |
 | `checks <pr\|branch>` | reads a PR's (number or link) or a branch's or SHA's CI checks on the project origin's GitHub host, now and read only. Prints `checks: passing`, `failing`, `pending` or `none`, then each failing or pending check (name, state, link). Exits 0, 1, 2 or 3 (none or error); skipped and neutral checks pass |
+| `checks <pr\|branch> --wait --timeout <dur> [--interval <dur>]` | while pending, sleeps `--interval` (default 30s, at least 10s, doubled up to 5m on a rate-limit reply) and reads again, until `passing`, `failing` or `none`. When `--timeout` (required, at most 6h; `90s`, `30m`, `2h`, `1h30m`) runs out while pending it prints `checks: timeout` and the pending checks and exits 4. If every read was rate-limited until then it ends as an error instead (exit 3, the last reply on stderr); a timeout whose last read was rate-limited says so on stderr. Ctrl-C or SIGTERM stops the sleep at once: it prints `checks: cancelled` and exits 130. A run cancelled on the Flows runner doesn't reach that handler: the runner SIGKILLs the step's process group, so the wait dies at once with no exit code and leaves no orphan, and the run ends cancelled. The `ci-gate` flow (section 10) wraps it |
 
 ## 9. T3 Code (optional)
 
@@ -168,6 +169,7 @@ These hold on every engine; they live in the inlined graph walker.
 | `morning-digest` | Gathers PRs, the board and bugs in parallel, writes a digest, and asks for the day's focus. |
 | `ticket-to-fix` | Triage, then a person picks fix or drop, then `implement-chain` as a subflow. |
 | `investigate-and-decide` | Investigates an unclear ticket, settles decisions one at a time, writes `decisions.md` and `plan.md`, and can hand over to `implement-chain`. |
+| `ci-gate` | Waits for a PR's or branch's CI with `agentflows checks --wait` (inputs `project`, `pr`, `timeout`, default `25m`) and ends Pass, Fail (failing, no checks, or CI not read) or Timeout. A flow drops it in as a subflow and wires the three endings; like any subflow it gets the parent's inputs by id, so the parent needs `project` and `pr` inputs. Read only; needs `agentflows` on PATH. T3 cuts a command step at 30 minutes, so on T3 a `timeout` of 30m or more ends Fail. |
 | `live-smoke` | Command steps only, to test the runner without agents. |
 
 Review, verify and digest prompts are read only on GitHub and Azure: they never post, comment, change state, push or create.
