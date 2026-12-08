@@ -66,7 +66,8 @@ const USAGE = `agentflows <command>
                                   or none, or the timeout runs out: then it prints "checks: timeout" and the
                                   pending checks, and exits 4. --timeout is required, at most 6h (90s, 30m, 2h,
                                   1h30m); --interval defaults to 30s, at least 10s, and doubles (up to 5m) on a
-                                  rate-limit reply. Ctrl-C or SIGTERM stops the wait at once (exit 130); a
+                                  rate-limit reply; if every read was rate-limited it ends as an error (exit 3),
+                                  and a timeout whose last read was rate-limited says so on stderr. Ctrl-C or SIGTERM stops the wait at once (exit 130); a
                                   cancelled run kills the wait outright (SIGKILL), with no exit code.
                                   The ci-gate flow wraps this, for a flow to drop in as a subflow
 
@@ -322,6 +323,7 @@ try {
         const repo = origin ? repoOf(origin) : null;
         const read = () => readChecks(target, repo, (args) => runGh(args, ctrl.signal));
         const result = wait ? await waitForChecks(read, { ...wait, signal: ctrl.signal }) : await read();
+        if ("note" in result && result.note) console.error(result.note);
         console.log(renderChecks(result));
         process.exitCode = CHECKS_EXIT[result.state];
       } catch (e) {

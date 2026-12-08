@@ -1,11 +1,11 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { CHECKS_EXIT, durationMs, fromCommit, fromPrChecks, type Gh, loginHint, readChecks, renderChecks, repoOf, summarize, targetOf, WAIT, type WaitClock, waitForChecks, waitOptions } from "../src/checks.ts";
+import { CHECKS_EXIT, durationMs, fromCommit, fromPrChecks, type Gh, isRateLimit, loginHint, readChecks, renderChecks, repoOf, summarize, targetOf, WAIT, type WaitClock, waitForChecks, waitOptions } from "../src/checks.ts";
 import { hostKind } from "../src/model/host.ts";
 
 // Recorded gh output, see test/fixtures/checks/README.md.
@@ -262,6 +262,42 @@ test("--wait backs off on a rate-limit reply, doubling up to a ceiling, and fail
   assert.deepEqual(broken.sleeps, []);
 });
 
+test("--wait that is rate-limited until the timeout: an error when no read ever worked, else a timeout with a note", async () => {
+  const limited = new Error("gh pr checks 12 failed: HTTP 403: API rate limit exceeded for user");
+  const always = fakeClock();
+  await assert.rejects(
+    waitForChecks(async () => { throw limited; }, { timeoutMs: minute, intervalMs: 10_000, clock: always.clock }),
+    /^Error: No read of the checks worked before the timeout ran out: every one was rate-limited\. The last: .*API rate limit exceeded/,
+  );
+  let reads = 0;
+  const late = fakeClock();
+  const result = await waitForChecks(async () => {
+    if (++reads > 1) throw limited;
+    return summarize(fromPrChecks(json("pr-pending.json")));
+  }, { timeoutMs: minute, intervalMs: 10_000, clock: late.clock });
+  assert.equal(result.state, "timeout");
+  assert.deepEqual(result.checks, summarize(fromPrChecks(json("pr-pending.json"))).checks, "the checks of the last read that worked");
+  assert.match(result.note ?? "", /^The last read before the timeout was rate-limited: .*API rate limit exceeded/);
+  const plain = await waitForChecks(async () => summarize(fromPrChecks(json("pr-pending.json"))), { timeoutMs: minute, intervalMs: 10_000, clock: fakeClock().clock });
+  assert.equal(plain.note, undefined);
+});
+
+test("only GitHub's rate-limit replies count as rate-limited, not any failure that says rate limit", () => {
+  for (const message of [
+    "gh pr checks 12 failed: HTTP 403: API rate limit exceeded for user ID 1.",
+    "gh pr checks 12 failed: GraphQL: API rate limit exceeded for user ID 1.",
+    "reading the check runs of main failed: HTTP 429: Too Many Requests",
+    "reading the check runs of main failed: HTTP 403: You have exceeded a secondary rate limit.",
+  ]) assert.ok(isRateLimit(new Error(message)), message);
+  for (const message of [
+    "gh pr checks 12 failed: Could not resolve to a PullRequest",
+    "reading the commit status of rate-limit-fix failed: HTTP 404: Not Found",
+    "gh pr checks 12 failed: HTTP 4290: odd",
+    "gh pr checks 12 failed: the rate limit config is invalid",
+  ]) assert.ok(!isRateLimit(new Error(message)), message);
+  assert.equal(isRateLimit(undefined), false);
+});
+
 test("an aborted --wait stops in the middle of its sleep, with no read after it", async () => {
   const ctrl = new AbortController();
   let reads = 0;
@@ -294,7 +330,7 @@ test("--wait needs --timeout, capped at 6h; the interval defaults to 30s with a 
 
 // --wait through the CLI on a GHE origin, with the same gh stub as above: a settled state ends at once, a bad flag is refused
 // before any gh call, and SIGINT stops a pending wait in its sleep (the stub's branch is always pending; the interval is 10s+).
-test("checks --wait on a GitHub Enterprise origin: ends on the first settled read, refuses bad flags, and Ctrl-C stops it at once", async () => {
+test("checks --wait on a GitHub Enterprise origin: ends on the first settled read, refuses bad flags, and Ctrl-C stops it at once", async (t) => {
   const project = mkdtempSync(join(tmpdir(), "flows-ghe-"));
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: project, stdio: "ignore" });
   execFileSync("git", ["remote", "add", "origin", "https://ghe.example.com/team/app.git"], { cwd: project, stdio: "ignore" });
@@ -335,17 +371,16 @@ test("checks --wait on a GitHub Enterprise origin: ends on the first settled rea
 
   // Wait for the first read of the pending branch (its two gh calls, in a file of its own), then Ctrl-C it in its sleep.
   const pendingCalls = join(bin, "pending-calls.jsonl");
-  const watcher = watch(bin);
   const run = checks(["t3/some-branch", "--wait", "--timeout", "30m", "--interval", "10s"], pendingCalls);
-  await new Promise<void>((r) => {
-    const look = () => {
-      try {
-        if (recorded(pendingCalls).length >= 2) (watcher.close(), r());
-      } catch {} // a line still being written; the next change event reads it whole
-    };
-    watcher.on("change", look);
-    look();
-  });
+  t.after(() => run.child.kill("SIGKILL"));
+  const until = Date.now() + 5_000;
+  for (;;) {
+    try {
+      if (recorded(pendingCalls).length >= 2) break;
+    } catch {} // a line still being written; the next look reads it whole
+    if (Date.now() > until) throw new Error(`the pending wait never made its first read: ${JSON.stringify(recorded(pendingCalls))}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
   const sent = Date.now();
   run.child.kill("SIGINT");
   const cancelled = await run.done;

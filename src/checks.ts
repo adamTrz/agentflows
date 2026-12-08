@@ -10,8 +10,11 @@ export type ChecksState = "passing" | "failing" | "pending" | "none";
 /** One check, normalized: `state` is the host's own word for it, kept for the printed line. */
 export type Check = { name: string; outcome: "pass" | "fail" | "pending"; state: string; link: string };
 export type ChecksResult = { state: ChecksState; checks: Check[] };
-/** What `--wait` ends with: a settled state, or `timeout` with the checks still pending at the last read. */
-export type WaitResult = { state: ChecksState | "timeout"; checks: Check[] };
+/**
+ * What `--wait` ends with: a settled state, or `timeout` with the checks still pending at the last read that worked. `note`, for
+ * stderr, says when the reads before a timeout were rate-limited.
+ */
+export type WaitResult = { state: ChecksState | "timeout"; checks: Check[]; note?: string };
 
 /**
  * Exit codes, so a command step's `pass` and `fail` exits work without parsing the output. `error` (the host could not be read)
@@ -173,8 +176,11 @@ export function waitOptions(flags: { wait?: boolean; timeout?: string; interval?
   return { timeoutMs, intervalMs };
 }
 
-/** True when a failed read is the host's rate limit, which `--wait` backs off from instead of failing. */
-export const isRateLimit = (error: unknown) => /rate limit|HTTP 429/i.test((error as Error)?.message ?? "");
+/**
+ * True when a failed read is the host's rate limit, which `--wait` backs off from instead of failing: gh's `HTTP 429`, or GitHub's
+ * "API rate limit exceeded" and "secondary rate limit" replies. Any other failure that merely says "rate limit" is not one.
+ */
+export const isRateLimit = (error: unknown) => /\bHTTP 429\b|\bAPI rate limit exceeded\b|\bsecondary rate limit\b/i.test((error as Error)?.message ?? "");
 
 export type WaitClock = { now: () => number; sleep: (ms: number, signal?: AbortSignal) => Promise<void> };
 const realClock: WaitClock = { now: Date.now, sleep: (ms, signal) => sleepFor(ms, undefined, { signal }) };
@@ -182,7 +188,9 @@ const realClock: WaitClock = { now: Date.now, sleep: (ms, signal) => sleepFor(ms
 /**
  * Reads with `read` until the state is not pending, sleeping `intervalMs` between reads (never a busy loop: one read per sleep).
  * When the time runs out while pending it reads once more at the deadline, then ends with `timeout`. A rate-limited read doubles
- * the interval, up to `WAIT.maxBackoffMs`, and the next read that works puts it back. Any other failed read throws. An aborted
+ * the interval, up to `WAIT.maxBackoffMs`, and the next read that works puts it back. When the time runs out with no read that
+ * worked, every one rate-limited, it throws the last one, since CI was never read; when only the last reads were rate-limited, the
+ * `timeout` carries a `note` saying so. Any other failed read throws. An aborted
  * `signal` stops the sleep at once and throws its reason.
  */
 export async function waitForChecks(
@@ -193,6 +201,8 @@ export async function waitForChecks(
   const deadline = now() + opts.timeoutMs;
   let interval = opts.intervalMs;
   let pending: Check[] = [];
+  let readOnce = false;
+  let limited: Error | null = null;
   for (;;) {
     opts.signal?.throwIfAborted();
     try {
@@ -200,14 +210,20 @@ export async function waitForChecks(
       opts.signal?.throwIfAborted();
       if (result.state !== "pending") return result;
       pending = result.checks;
+      readOnce = true;
+      limited = null;
       interval = opts.intervalMs;
     } catch (e) {
       opts.signal?.throwIfAborted();
       if (!isRateLimit(e)) throw e;
+      limited = e as Error;
       interval = Math.min(interval * 2, WAIT.maxBackoffMs);
     }
     const left = deadline - now();
-    if (left <= 0) return { state: "timeout", checks: pending };
+    if (left <= 0) {
+      if (!readOnce) throw new Error(`No read of the checks worked before the timeout ran out: every one was rate-limited. The last: ${limited!.message}`);
+      return limited ? { state: "timeout", checks: pending, note: `The last read before the timeout was rate-limited: ${limited.message}` } : { state: "timeout", checks: pending };
+    }
     await sleep(Math.min(interval, left), opts.signal);
   }
 }
