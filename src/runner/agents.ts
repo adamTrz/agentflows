@@ -224,7 +224,8 @@ export async function startAgents(
 
 /**
  * Opens one session per resolved agent and model, sets the model and closes it, so a model the agent does not offer (or
- * an agent that does not start) stops the run before any step spends tokens. No prompt is sent.
+ * an agent that does not start) stops the run before any step spends tokens. An agent with no model to set gets one
+ * session too, so a signed-out agent stops the run here as well (#117). No prompt is sent.
  */
 // shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot lists no models over ACP (1.0.119) and takes any value; check it once Copilot reports them.
 export async function checkModels(
@@ -260,14 +261,24 @@ export async function checkModels(
     if (missing) throw fail(id, missing, "missing");
   }
   const seen = new Set<string>();
+  const opened = new Set<string>();
   for (const { agent: id, model } of Object.values(models)) {
     if (!model || agents[id].modelArg || seen.has(`${id}/${model}`)) continue;
     seen.add(`${id}/${model}`);
     try {
       await probe({ id, ...agents[id], model }, signal, timeoutMs, () => {});
+      opened.add(id);
     } catch (e) {
       const why = (e as Error).message;
       throw isModelMisfit(e) ? fail(id, why, "misfit", model) : fail(id, why);
+    }
+  }
+  for (const id of new Set(Object.values(models).map((m) => m.agent))) {
+    if (opened.has(id)) continue;
+    try {
+      await probe({ id, ...agents[id] }, signal, timeoutMs, () => {});
+    } catch (e) {
+      throw fail(id, (e as Error).message);
     }
   }
 }

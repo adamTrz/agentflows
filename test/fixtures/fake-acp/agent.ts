@@ -60,8 +60,21 @@ export const FAKE_MODES = { "approval-required": { option: "mode", value: "ask" 
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
  * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
+ * `auth` makes the fake offer `auth/status` as codex-acp does: it answers `answer` (by default "unknown") and, with
+ * `push`, sends that state as `auth/status_update` just after `initialize`. `methods` are the sign-in methods it lists.
  */
-export type Scenario = { log?: string; state?: string; continues?: "resume" | "load"; sessions: SessionScript[]; flows?: Record<string, FlowScript>; models?: string[]; options?: Record<string, string[]>; modes?: false; setConfig?: "no-options" | "ignore" };
+export type Scenario = {
+  log?: string;
+  state?: string;
+  continues?: "resume" | "load";
+  sessions: SessionScript[];
+  flows?: Record<string, FlowScript>;
+  models?: string[];
+  options?: Record<string, string[]>;
+  modes?: false;
+  setConfig?: "no-options" | "ignore";
+  auth?: { answer?: string; push?: string; methods?: string[] };
+};
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
 type Saved = { sessions: Record<string, { cwd: string; script?: string; turns: number; prompts: string[] }>; once: string[] };
@@ -111,13 +124,25 @@ if (import.meta.main) {
       if (s) s.cancelled ? s.cancelled() : (s.cancelSeen = true);
     },
     request: async (method, params) => {
-      if (method === "initialize")
+      if (method === "initialize") {
+        const push = scenario.auth?.push;
+        if (push) setTimeout(() => acp.notify("auth/status_update", { state: push }), 5);
         return {
           protocolVersion: 1,
-          agentCapabilities: { loadSession: scenario.continues === "load", mcpCapabilities: {}, sessionCapabilities: scenario.continues === "resume" ? { resume: {} } : {} },
+          agentCapabilities: {
+            loadSession: scenario.continues === "load",
+            mcpCapabilities: {},
+            sessionCapabilities: scenario.continues === "resume" ? { resume: {} } : {},
+            ...(scenario.auth ? { auth: { status: {} } } : {}),
+          },
           agentInfo: { name: "fake-acp", version: "0" },
-          authMethods: [],
+          authMethods: (scenario.auth?.methods ?? []).map((name) => ({ id: name, name })),
         };
+      }
+      if (method === "auth/status" && scenario.auth) {
+        logLine({ auth: "status" });
+        return { state: scenario.auth.answer ?? "unknown" };
+      }
       const tools = async () => new Map<string, Peer>((await Promise.all((params.mcpServers ?? []).map((s: never) => startMcp(s, params.cwd)))).flat());
       if (method === "session/new") {
         const id = `fake-${process.pid}-${++n}`;

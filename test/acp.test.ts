@@ -1035,3 +1035,41 @@ test("a sim run journaled before steps kept their session still continues one; o
     }
   }
 });
+
+/** Opens a session on the fake with `auth` as its sign-in setup and closes it again; resolves to the session id. */
+async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>) {
+  const agent = fakeAgent([{ name: "any", turns: [{}] }], { auth });
+  const backend = acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, join(agent.dir, "scenario.json")], ...(env ? { env } : {}) });
+  try {
+    const session = await backend.open(
+      { runId: "r", step: "a", nodeId: "a", cwd: agent.dir, options: { project: agent.dir }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
+      new AbortController().signal,
+    );
+    await session.close();
+    return { id: session.id, log: agent.log() };
+  } finally {
+    await assertNoLeaks(agent);
+    rmSync(agent.dir, { recursive: true, force: true });
+  }
+}
+
+test("a signed-out agent fails the session open with how to sign in (#117)", async () => {
+  // As codex-acp 2.13.0 does: auth/status answers "unknown" until its first read, then the state comes as a push.
+  await assert.rejects(
+    openSignedIn({ push: "unauthenticated", methods: ["API Key", "ChatGPT"] }),
+    /^Error: fake-acp is not signed in \(its auth\/status says unauthenticated\); sign fake-acp in \(it offers API Key, ChatGPT\), then try again$/,
+  );
+  await assert.rejects(openSignedIn({ answer: "unauthenticated" }), /fake-acp is not signed in .*; sign fake-acp in, then try again$/);
+});
+
+test("a signed-in agent, one that needs no sign-in, or one that never says opens its session; DEFAULT_AUTH_REQUEST skips the check (#117)", async () => {
+  for (const auth of [{ push: "authenticated" }, { answer: "authenticated" }, { answer: "not_required" }, { answer: "unknown", push: "unknown" }]) {
+    const opened = await openSignedIn(auth);
+    assert.match(opened.id, /^fake-/, JSON.stringify(auth));
+    assert.ok(opened.log.some((l) => l.auth === "status"), "it asked auth/status");
+  }
+  // codex-acp signs in itself at session open with DEFAULT_AUTH_REQUEST set, so its unauthenticated is not the last word.
+  const opened = await openSignedIn({ answer: "unauthenticated" }, { DEFAULT_AUTH_REQUEST: '{"methodId":"api-key"}' });
+  assert.match(opened.id, /^fake-/);
+  assert.ok(!opened.log.some((l) => l.auth === "status"), "it did not ask");
+});
