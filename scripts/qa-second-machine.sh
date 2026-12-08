@@ -232,7 +232,7 @@ HELPER="$STATE_DIR/qa-helper.mjs"
 PG_DIR="$QA_DIR/playground"
 GHE_DIR="$QA_DIR/ghe"
 BB_DIR="$QA_DIR/bb"
-MIN_VERSION=0.4.1         # the first release with the #174 fix
+MIN_VERSION=0.4.1         # the release #174's fix is planned for (check the release notes)
 VERSION=""                # the release under test, resolved at start (resolve_version)
 CODEX_ACP_VERSION=2.13.0  # the codex-acp the runner is pinned to (src/runner/agents.ts)
 
@@ -273,6 +273,7 @@ ver_ge() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | h
 
 # resolve_version: QA_VERSION, else the latest on npm, else the last one used.
 resolve_version() {
+  if [[ -n "${QA_AF:-}" && -n "$(get QA_AF_VERSION)" ]]; then VERSION=$(get QA_AF_VERSION); return; fi
   VERSION="${QA_VERSION:-$(npm view agentflows-studio version 2>/dev/null || true)}"
   [[ -n "$VERSION" ]] || VERSION=$(get LAST_VERSION)
   [[ -n "$VERSION" ]] || VERSION=$MIN_VERSION
@@ -729,7 +730,10 @@ setup_playground() {
 
 setup_install() {
   stage "Setup: install agentflows-studio $VERSION"
-  if [[ -n "${QA_AF:-}" ]]; then note "QA_AF is set: agentflows runs as '$QA_AF'"; save S_install "$VERSION"; return; fi
+  if [[ -n "${QA_AF:-}" ]]; then
+    note "QA_AF is set: agentflows runs as '$QA_AF'; rows record the version you give"
+    askv QA_AF_VERSION "Which agentflows-studio version does it run?"; VERSION=$QA_AF_VERSION; save S_install "$VERSION"; return
+  fi
   local got; got=$(npm ls -g agentflows-studio --depth=0 2>/dev/null | grep -o 'agentflows-studio@[0-9.]*' || true)
   if [[ "$got" != "agentflows-studio@$VERSION" ]]; then
     say "installed: ${got:-nothing}"
@@ -740,6 +744,11 @@ setup_install() {
   runc help "$HOME" agentflows --help
   runc npm-ls "$HOME" npm ls -g agentflows-studio
   (( RC == 0 )) || { warn "agentflows-studio isn't installed globally."; exit 1; }
+  got=$(grep -o 'agentflows-studio@[0-9][0-9A-Za-z.-]*' "$OUT" | head -n1 | cut -d@ -f2 || true)
+  if [[ "$got" != "$VERSION" ]]; then
+    warn "agentflows-studio ${got:-?} is installed, not $VERSION: rows run and are recorded on ${got:-?}."
+    VERSION=${got:-$VERSION}
+  fi
   save S_install "$VERSION"
 }
 
@@ -1099,7 +1108,7 @@ chain_run() {
   [[ "$before" == "$after" ]] && TREE=same || TREE=changed
   evid "clone's working tree: $TREE"
   evid "new worktrees: $(comm -13 <(printf '%s\n' $wts | sort) <(ls "$AGENTFLOWS_WORKTREES" 2>/dev/null | sort) | tr '\n' ' ')"
-  REMOTE=$(git -C "$dir" ls-remote origin 'refs/heads/flows/*' 2>/dev/null | wc -l | tr -d ' ' || echo "?")
+  if REMOTE=$(git -C "$dir" ls-remote origin 'refs/heads/flows/*' 2>/dev/null); then REMOTE=$(printf '%s' "$REMOTE" | grep -c . || true); else REMOTE="?"; fi
   evid "flows/* branches on the remote: $REMOTE"
   evid "steps: $(helper steps "$id")"
   PERMS=$(helper perms "$id"); evid "permission questions: ${PERMS:-0}"
@@ -1681,8 +1690,10 @@ on_err() { [[ $- == *e* ]] && ERR_AT="line $1: $2"; return 0; }
 on_exit() {
   local rc=$?
   if (( rc != 0 && rc != 130 )); then
-    printf '\n'; warn "the wizard stopped (exit $rc)${ERR_AT:+ at $ERR_AT}."
-    note "Progress is saved; re-run to resume. Please report this with the line above."
+    if [[ -n "$ERR_AT" ]]; then
+      printf '\n'; warn "the wizard stopped (exit $rc) at $ERR_AT."
+      note "Progress is saved; re-run to resume. Please report this with the line above."
+    fi
   fi
   restore_config 2>/dev/null || true
   if [[ -n "${BG_PID:-}" ]] && kill -0 "$BG_PID" 2>/dev/null; then

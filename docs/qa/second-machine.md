@@ -9,7 +9,7 @@ A manual test plan for the latest `agentflows-studio` on npm, at least 0.4.1 (co
 - **C.** A test repo on Bitbucket.
 - **D.** Codex through `codex-acp`, new in 0.4.0 (#153).
 
-**Use 0.4.1 or later.** In 0.4.0 and older from npm, every agent step that returns a result fails with "the agent did not return a result": the `submit_output` MCP server path points at a `.ts` file the package doesn't ship (#174, fixed in 0.4.1). On those versions only rows 0.1 to 0.4 mean anything, and every agent row is expected to fail. The wizard installs the latest release, warns when it's older than 0.4.1, and runs an agent row judged on an older release again.
+**Use 0.4.1 or later, once it ships with the #174 fix.** In 0.4.0 and older from npm, every agent step that returns a result fails with "the agent did not return a result": the `submit_output` MCP server path points at a `.ts` file the package doesn't ship (#174, still open on 2026-12-08; its fix is planned for 0.4.1). On those versions only rows 0.1 to 0.4 mean anything, and every agent row is expected to fail. Before the rerun, check that #174 is closed and named in the release notes. The wizard installs the latest release, warns when it's older than 0.4.1, and runs an agent row judged on an older release again.
 
 What is and isn't built, as of 2026-12-08:
 
@@ -173,16 +173,16 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
 
 #### B3. Substitution instead of `--agent`
 
-- **Goal:** a flow whose models have no agent here runs through `substitutions.json`, and the run records the swap. `two-axis-review` names `claudeAgent/claude-opus-5-5`, which `claude-agent-acp` doesn't offer by that id (it lists `opus`), so it needs one.
+- **Goal:** a flow whose models have no agent here runs through `substitutions.json`, and the run records the swap. `two-axis-review` names `claudeAgent/claude-opus-5-5`, which `claude-agent-acp` doesn't offer by that id (it lists `opus`), and `acpRegistry_github_copilot/gpt-6.1-terra` for its flow default, which has no agent while Copilot isn't installed. Both need a line.
 - **Steps:** first, on the canvas, with no `substitutions.json`: open `two-axis-review` and press Start. The dialog shows the inputs, "Flows runner" and an **Agent** picker. Leave the picker on "Each step on the agent its model names" and press Start. The dialog should then say "Some steps cannot run here as written" and ask, per model, which agent to run it on. Press Cancel. Then:
   ```sh
-  agentflows check two-axis-review --runner          # names the line, e.g. { "claudeAgent/claude-opus-5-5": "claude/opus" }
-  echo '{ "claudeAgent/claude-opus-5-5": "claude/opus" }' > $AGENTFLOWS_HOME/substitutions.json
+  agentflows check two-axis-review --runner          # names a line per model
+  echo '{ "claudeAgent/claude-opus-5-5": "claude/opus", "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }' > $AGENTFLOWS_HOME/substitutions.json
   agentflows check two-axis-review --runner          # now clean
   agentflows start two-axis-review --input project=$PWD
   ```
   Without the file, `start` refuses the run and names the line to add; no run is made. The wizard writes every line `check` suggests.
-- **Expected:** `check` names the exact line, the run starts without `--agent`, and each step's details show the substitution, any options it dropped (`reasoning_effort`) and the model that ran.
+- **Expected:** `check` names the exact lines (use the targets it suggests if they differ from the example), the run starts without `--agent`, and each step's details show the substitution, any options it dropped (`reasoning_effort`) and the model that ran.
 - **Record:** the lines `check` suggested, whether the Start dialog asked, and how the step shows the substitution. Delete `substitutions.json` afterwards if A needs Copilot.
 
 #### B4. Implement chain up to the ship question
@@ -528,7 +528,7 @@ Known before the run: these are expected, and the scenarios confirm them and add
 
 | Gap | Seen in | Known before? | Notes |
 | --- | --- | --- | --- |
-| On 0.4.0 and older from npm, every agent step with a result fails: the `submit_output` server path points at an unshipped `.ts` file | B1, B2 (first run) | yes | #174, fixed in 0.4.1 |
+| On 0.4.0 and older from npm, every agent step with a result fails: the `submit_output` server path points at an unshipped `.ts` file | B1, B2 (first run) | yes | #174, fix planned for 0.4.1 |
 | GHE isn't a known host: `init` doesn't infer a tracker, and nothing sets `GH_HOST` per project | A2, A4, A5 | yes (ticket being filed) | `src/init.ts` `trackerOf` |
 | `gh issue view --repo <tickets.url>` with a GHE URL | A5 | likely | depends on what A5 shows |
 | Bitbucket PR links are refused by `change`, and the message doesn't say that Bitbucket is unsupported | C3 | yes | `flows/two-axis-review.flow.json` `change` step |
