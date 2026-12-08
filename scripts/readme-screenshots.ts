@@ -8,6 +8,7 @@
 // with Chrome over the DevTools protocol. A flow wider than one row is cut into rows stacked top to
 // bottom, so the whole flow stays readable in GitHub's ~830px README column.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { chrome } from "./cdp.ts";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +21,6 @@ const SHOTS: Shot[] = [
 const PORT = 4791;
 const WIDTH = 830; // CSS px of one stacked row: GitHub's README column
 const SCALE = 2; // device pixels per CSS px
-const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const OUT = "docs/img";
 const PAD = 28; // canvas px kept around the nodes
 type Box = { left: number; right: number; top: number; bottom: number };
@@ -59,35 +59,6 @@ async function simulate(shot: Shot): Promise<string> {
   // Only a finished run goes in the README.
   if (status !== "completed") throw new Error(`${shot.flow}: run ${runId} ended ${status}, not completed`);
   return runId;
-}
-
-// Minimal DevTools protocol client over Node's built-in WebSocket.
-// onSpawn gets Chrome's process before the handshake, so the caller can kill it if that fails.
-async function chrome(onSpawn: (p: ChildProcess) => void): Promise<{ send: (method: string, params?: object) => Promise<any> }> {
-  const proc = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--hide-scrollbars", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  onSpawn(proc);
-  const wsUrl = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`no DevTools port from ${CHROME}`)), 15000);
-    // A missing binary rejects instead of crashing past the finally; the timer goes with it.
-    proc.on("error", (e) => (clearTimeout(timer), reject(e)));
-    let err = "";
-    proc.stderr!.on("data", (d) => {
-      err += d;
-      const url = /ws:\/\/\S+/.exec(err)?.[0];
-      if (url) (clearTimeout(timer), resolve(url));
-    });
-  });
-  const targets = await (await fetch(`http://${new URL(wsUrl).host}/json/list`)).json();
-  const ws = new WebSocket(targets.find((t: any) => t.type === "page").webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => (ws.addEventListener("open", resolve), ws.addEventListener("error", () => reject(new Error("DevTools WebSocket failed")))));
-  let id = 0;
-  const pending = new Map<number, (v: any) => void>();
-  ws.addEventListener("message", (e) => {
-    const msg = JSON.parse(String(e.data));
-    if (msg.id && pending.has(msg.id)) (pending.get(msg.id)!(msg.error ? Promise.reject(new Error(msg.error.message)) : msg.result), pending.delete(msg.id));
-  });
-  const send = (method: string, params = {}) => new Promise<any>((r) => (pending.set(++id, r), ws.send(JSON.stringify({ id, method, params }))));
-  return { send };
 }
 
 // Canvas only: no top bar, inspector or zoom controls, and every node at zoom 1.
@@ -158,7 +129,7 @@ try {
   const runs: [Shot, string][] = [];
   for (const shot of SHOTS) runs.push([shot, await simulate(shot)]);
   server = cli(["serve", "--port", String(PORT)]);
-  const { send } = await chrome((p) => (browser = p));
+  const { send } = await chrome(tmp, (p) => (browser = p));
   await sleep(1500);
   await send("Page.enable");
   for (const [shot, runId] of runs)

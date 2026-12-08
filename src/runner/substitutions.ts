@@ -2,6 +2,7 @@
 // and the flow's model options mapped by meaning onto the options the target session offers.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { EFFORT_IDS } from "../model/effort.ts";
 import type { ModelSelection } from "../model/flow.ts";
 import type { DroppedOption, MappedOption } from "../model/run.ts";
 import type { SessionOption } from "./agent.ts";
@@ -57,7 +58,7 @@ export const substitutionHint = (file: string, key: string, example: string) => 
 
 /** Option ids that mean the same thing on different agents. */
 // shortcut: one pair, the only one the shipped flows and the two tested agents need; add pairs when a flow or agent needs one.
-const MEANINGS = [["effort", "reasoning_effort"]];
+const MEANINGS = [EFFORT_IDS];
 
 /**
  * Each of the flow's options onto the session's: by id, else by an id that means the same. One is dropped with the

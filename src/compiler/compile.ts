@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_RUNTIME_MODE, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, failedExitWired, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow, type Issue } from "../model/validate.ts";
 
 const INTERPRETER = readFileSync(new URL("../runtime/interpreter.ts", import.meta.url), "utf8").split("// --- inline below ---\n")[1];
@@ -37,7 +37,8 @@ export class FlowIssues extends Error {
   }
 }
 
-export type Layer = { dir: string; source: FlowSource };
+/** A folder of flows, and for a project, its folder of sim scripts. */
+export type Layer = { dir: string; source: FlowSource; sims?: string };
 
 /** A flow file that did not load: its id (or file name), where it is, and why. */
 export type InvalidFlow = { id: string; file: string; source: FlowSource; issues: Issue[] };
@@ -48,15 +49,29 @@ export class Library extends Map<string, Flow> {
   readonly invalid: InvalidFlow[] = [];
   sourceOf = (id: string) => this.origins.get(id)?.source;
   fileOf = (id: string) => this.origins.get(id)?.file;
+  /** The built-in or personal file that holds an id, loaded or broken, so a project file may not take it (#129). */
+  ownerOf = (id: string) => {
+    const owner = this.origins.get(id) ?? this.invalid.findLast((i) => i.id === id && i.source !== "project");
+    return owner && owner.source !== "project" ? { source: owner.source, file: owner.file } : undefined;
+  };
 }
 
+/** Why a project file is refused: its id is a built-in or personal flow's, which a repo may not replace (#129). */
+const shadows = (kind: "flow" | "sim script", id: string, owner: { source: FlowSource; file: string }): Issue => ({
+  code: "shadows",
+  path: "id",
+  message: `This project ${kind} uses the id "${id}", which ${owner.file} (${owner.source}) already has. A project cannot replace a built-in or personal flow, so it is not loaded; ${kind === "flow" ? "give the project flow its own id" : "a project sim script only drives the project's own flows"}.`,
+});
+
 /**
- * Reads the layers in order; a later layer wins an id clash. A flow file that does not load is listed in `invalid`
- * and hides the same id from lower layers, so nothing silently runs in its place.
+ * Reads the layers in order; personal wins an id clash with built-in. A project file may not take an id a lower layer
+ * has: it is refused and listed in `invalid`, and the lower flow stays (#129); so is a project sim script for a flow
+ * the project does not own. Any other flow file that does not load is listed in `invalid` and hides the same id from
+ * lower layers, so nothing silently runs in its place.
  */
 export function loadLibrary(layers: string | Layer[]): Library {
   const library = new Library();
-  for (const { dir, source } of typeof layers === "string" ? [{ dir: layers, source: "built-in" as const }] : layers) {
+  for (const { dir, source, sims } of typeof layers === "string" ? [{ dir: layers, source: "built-in" as const }] : layers) {
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir).filter((f) => f.endsWith(".flow.json")).sort()) {
       const file = join(dir, name);
@@ -69,6 +84,11 @@ export function loadLibrary(layers: string | Layer[]): Library {
         issues = [{ code: "unreadable", path: "", message: (e as Error).message }];
       }
       const id = typeof flow?.id === "string" && flow.id ? flow.id : name.replace(/\.flow\.json$/, "");
+      const owner = source === "project" ? library.ownerOf(id) : undefined;
+      if (owner) {
+        library.invalid.push({ id, file, source, issues: [shadows("flow", id, owner)] });
+        continue;
+      }
       if (issues.length) {
         library.delete(id);
         library.origins.delete(id);
@@ -78,6 +98,12 @@ export function loadLibrary(layers: string | Layer[]): Library {
       library.set(id, flow);
       library.origins.set(id, { source, file });
     }
+    if (!sims || !existsSync(sims)) continue;
+    for (const name of readdirSync(sims).filter((f) => f.endsWith(".sim.json")).sort()) {
+      const id = name.replace(/\.sim\.json$/, "");
+      const owner = library.origins.get(id);
+      if (owner && owner.source !== source) library.invalid.push({ id, file: join(sims, name), source, issues: [shadows("sim script", id, owner)] });
+    }
   }
   return library;
 }
@@ -85,6 +111,9 @@ export function loadLibrary(layers: string | Layer[]): Library {
 export const hashOf = (body: string) => createHash("sha256").update(body).digest("hex").slice(0, 16);
 
 export const workflowName = (flowId: string) => `flow-${flowId}`;
+
+/** The flow id a workflow name stands for: the inverse of `workflowName`, also for a bundled subflow (`flow-<root>--<id>`). */
+export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
 
 /** Subflows first, root last, each once. */
 function bundleOrder(root: Flow, library: Map<string, Flow>): string[] {
@@ -96,6 +125,23 @@ function bundleOrder(root: Flow, library: Map<string, Flow>): string[] {
   };
   visit(root);
   return order;
+}
+
+/**
+ * Retries and the failed exit (#74) catch a failed agent step inside the walker, which only the Flows runner is known to
+ * allow; how T3 treats a failed step inside another step is untested, so a T3 compile refuses them.
+ */
+export function runnerOnly(flow: Flow): Issue[] {
+  return flow.nodes.flatMap((node, i) => {
+    if (node.kind !== "agent" && node.kind !== "command") return [];
+    const at = `nodes[${i}]`;
+    const out: Issue[] = [];
+    if (node.retries || node.retryDelay)
+      out.push({ code: "t3_no_retries", path: `${at}.${node.retries ? "retries" : "retryDelay"}`, message: `"${node.name}" sets retries, which only the Flows runner supports so far; run it there, or remove them to install in T3.` });
+    if (node.kind === "agent" && failedExitWired(flow, node))
+      out.push({ code: "t3_no_failed_exit", path: at, message: `"${node.name}" wires its failed exit, which only the Flows runner supports so far; run it there, or remove the wire to install in T3.` });
+    return out;
+  });
 }
 
 /**
@@ -117,6 +163,7 @@ export function compileFlow(flowId: string, library: Map<string, Flow>, engine: 
     const bad = sub?.kind === "subflow" && broken.findLast((i) => i.id === sub.flow);
     if (bad) throw new FlowIssues(bad.file, bad.issues);
     const issues = checkReadiness(library.get(id)!, library);
+    if (engine === "t3") issues.push(...runnerOnly(library.get(id)!));
     if (issues.length) throw new FlowIssues(id, issues);
   }
   // Layout is editor state; leaving it out keeps the hash and version tied to behavior only.

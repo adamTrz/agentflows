@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compileFlow, FlowIssues, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
+import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
@@ -19,6 +19,7 @@ import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, 
 import { openRunFolders, runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { agentRuns } from "./agent-runs.ts";
+import { agentModelsCache } from "./agent-models.ts";
 import { simRuns } from "./sim-runs.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
 
@@ -59,8 +60,6 @@ export function insideAny(file: string, roots: string[]) {
 export const STUCK_MS = 30 * 60_000;
 /** How often the server looks for open runs it does not watch yet, and asks an unreachable T3 CLI again. */
 const REWATCH_MS = 30_000;
-
-export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").split("--").pop()!;
 
 /** What the run list shows about a run. Outcome is the ending's name once ended, otherwise the node the run is at. */
 export function summarizeRun(
@@ -508,6 +507,8 @@ export function startServer(opts: ServerOptions) {
   };
   const settingsOf = (project: string | null) => ({ project, projectFile: project ? projectFile(projectRoot(project)) : null, defaults: defaultsOf(project) });
 
+  const detectedModels = agentModelsCache(() => loadAgents(agentsFile(opts.home.dir)), agentsFile(opts.home.dir));
+
   const routes: [string, RegExp, (m: RegExpMatchArray, body: any, req: IncomingMessage, res: ServerResponse) => Promise<unknown> | unknown][] = [
     [
       "GET",
@@ -534,6 +535,8 @@ export function startServer(opts: ServerOptions) {
         return { workflowsDir: opts.workflowsDir, t3: t3Status.ok, t3Cli: !!opts.t3Cli, t3Detail: t3Status.detail, agents, agentsError, runtimeMode, runtimeModeSet, runtimeModeError, projects: projectSuggestions(), ...settingsOf(active) };
       },
     ],
+    // The editor's model picker (#159): each agent's detected models; `?fresh=1` detects again.
+    ["GET", /^\/api\/agents\/models$/, (_m, _body, req) => detectedModels(new URL(req.url ?? "/", "http://localhost").searchParams.get("fresh") === "1").then((agents) => ({ agents }))],
     [
       "PUT",
       /^\/api\/settings$/,
@@ -582,6 +585,9 @@ export function startServer(opts: ServerOptions) {
         if (body.id !== m[1]) throw Object.assign(new Error("Flow id does not match the URL."), { status: 400 });
         const to = new URL(req.url ?? "", "http://localhost").searchParams.get("to");
         if (to !== "project" && to !== "personal") throw Object.assign(new Error("Say where to save the flow: ?to=project or ?to=personal."), { status: 400 });
+        const taken = to === "project" ? library().ownerOf(body.id) : undefined;
+        if (taken)
+          throw Object.assign(new Error(`A ${taken.source} flow already uses the id "${body.id}" (${taken.file}), and a project flow cannot take it. Save it to the project under a new id, or to your flows.`), { status: 409 });
         const file = writeFlow(body, to, active);
         const lib = library();
         return { flow: body, source: lib.sourceOf(body.id), file, issues: checkReadiness(body, lib) };
@@ -716,7 +722,7 @@ export function startServer(opts: ServerOptions) {
           watchRun(runId, flow, "runner");
           return { runId };
         }
-        const scriptFile = simScriptFile(flow.id, active);
+        const scriptFile = simScriptFile(flow.id, active, lib.sourceOf(flow.id));
         const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
         const runId = `sim-${flow.id}-${Date.now().toString(36)}`;
         noteRetry(runId);
