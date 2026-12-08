@@ -78,16 +78,18 @@ export function matching(all: Suggestion[], query: string): Suggestion[] {
 export type KeyAction = "next" | "previous" | "pick" | "close" | "none";
 
 /**
- * Tab picks only once something has been typed after `{{`, and never with Shift: a bare `{{` with Tab (or any Shift+Tab)
- * leaves the field as usual, so focus never gets stuck in it. Enter always picks. With no list shown, every key is the field's.
+ * Enter and Tab pick only once a choice is made: something typed after `{{`, or the highlight moved with the arrows.
+ * On a bare `{{` both keys stay the field's, so Enter starts a new line or submits as usual and Tab leaves the field,
+ * and focus never gets stuck in it. Shift+Tab never picks. With no list shown, every key is the field's.
  */
-export function keyAction(key: { key: string; shiftKey: boolean }, open: { query: string; shown: number }): KeyAction {
+export function keyAction(key: { key: string; shiftKey: boolean }, open: { query: string; shown: number; moved: boolean }): KeyAction {
   if (!open.shown) return "none";
   if (key.key === "ArrowDown") return "next";
   if (key.key === "ArrowUp") return "previous";
-  if (key.key === "Enter") return "pick";
-  if (key.key === "Tab") return !key.shiftKey && open.query ? "pick" : "none";
   if (key.key === "Escape") return "close";
+  const chosen = !!open.query || open.moved;
+  if (key.key === "Enter") return !key.shiftKey && chosen ? "pick" : "none";
+  if (key.key === "Tab") return !key.shiftKey && chosen ? "pick" : "none";
   return "none";
 }
 
@@ -106,4 +108,15 @@ export function insert(text: string, at: { from: number; caret: number }, path: 
   const closed = rest.match(REST_OF_PLACEHOLDER);
   const after = closed ? rest.slice(closed[0].length) : rest;
   return { text: text.slice(0, at.from) + placeholder + after, caret: at.from + placeholder.length };
+}
+
+/**
+ * A pick into the field as it is now: the placeholder open at the caret is read from the same text the pick edits,
+ * so a caret that moved since the list opened never splices out the text in between. Null when no placeholder is
+ * open at the caret any more, or text is selected.
+ */
+export function pickAt(text: string, selection: { start: number; end: number }, path: string, filter?: Filter): { text: string; caret: number } | null {
+  if (selection.start !== selection.end) return null;
+  const open = openPlaceholder(text, selection.start);
+  return open ? insert(text, { from: open.from, caret: selection.start }, path, filter) : null;
 }

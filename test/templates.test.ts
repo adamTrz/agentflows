@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Flow, FlowNode } from "../src/model/flow.ts";
-import { insert, keyAction, matching, openPlaceholder, suggestionsFor, upstreamOf } from "../web/src/templates.ts";
+import { insert, keyAction, matching, openPlaceholder, pickAt, suggestionsFor, upstreamOf } from "../web/src/templates.ts";
 
 const cmd = (id: string): FlowNode => ({ id, kind: "command", name: `Step ${id}`, command: "true", position: { x: 0, y: 0 } });
 // plan -> review(human) -> build -> check, check fails back to build; side runs in parallel to review and never reaches build.
@@ -84,19 +84,35 @@ test("insert takes over a }} already after the caret", () => {
   assert.deepEqual(insert("Fix {{inp}} now", { from: 4, caret: 9 }, "input.topic"), { text: "Fix {{input.topic}} now", caret: 19 });
 });
 
-test("keyAction lets Tab and Shift+Tab leave the field unless a typed query is open", () => {
+test("keyAction picks with Enter or Tab only once a query is typed or the arrows moved", () => {
   const tab = { key: "Tab", shiftKey: false };
   const shiftTab = { key: "Tab", shiftKey: true };
-  // `cd {{` then Tab: nothing typed yet, so focus moves on.
-  assert.equal(keyAction(tab, { query: "", shown: 5 }), "none");
-  assert.equal(keyAction(shiftTab, { query: "", shown: 5 }), "none");
-  assert.equal(keyAction(shiftTab, { query: "mes", shown: 1 }), "none");
-  assert.equal(keyAction(tab, { query: "mes", shown: 1 }), "pick");
+  const enter = { key: "Enter", shiftKey: false };
+  const bare = { query: "", shown: 5, moved: false };
+  // `cd {{` then Tab or Enter: nothing chosen yet, so both keys are the field's.
+  assert.equal(keyAction(tab, bare), "none");
+  assert.equal(keyAction(enter, bare), "none");
+  assert.equal(keyAction(shiftTab, bare), "none");
+  // A typed query or an arrow move makes a choice, and both keys pick it.
+  assert.equal(keyAction(tab, { query: "mes", shown: 1, moved: false }), "pick");
+  assert.equal(keyAction(enter, { query: "mes", shown: 1, moved: false }), "pick");
+  assert.equal(keyAction(tab, { ...bare, moved: true }), "pick");
+  assert.equal(keyAction(enter, { ...bare, moved: true }), "pick");
+  assert.equal(keyAction(shiftTab, { query: "mes", shown: 1, moved: true }), "none");
+  assert.equal(keyAction({ key: "Enter", shiftKey: true }, { query: "mes", shown: 1, moved: true }), "none");
   // No list shown (closed with Esc, or nothing matches): every key is the field's.
-  assert.equal(keyAction(tab, { query: "mes", shown: 0 }), "none");
-  assert.equal(keyAction({ key: "Enter", shiftKey: false }, { query: "", shown: 0 }), "none");
-  assert.equal(keyAction({ key: "Enter", shiftKey: false }, { query: "", shown: 5 }), "pick");
-  assert.equal(keyAction({ key: "Escape", shiftKey: false }, { query: "", shown: 5 }), "close");
-  assert.equal(keyAction({ key: "ArrowDown", shiftKey: false }, { query: "", shown: 5 }), "next");
-  assert.equal(keyAction({ key: "ArrowUp", shiftKey: false }, { query: "", shown: 5 }), "previous");
+  assert.equal(keyAction(tab, { query: "mes", shown: 0, moved: true }), "none");
+  assert.equal(keyAction(enter, { query: "mes", shown: 0, moved: true }), "none");
+  assert.equal(keyAction({ key: "Escape", shiftKey: false }, bare), "close");
+  assert.equal(keyAction({ key: "ArrowDown", shiftKey: false }, bare), "next");
+  assert.equal(keyAction({ key: "ArrowUp", shiftKey: false }, bare), "previous");
+});
+
+test("pickAt reads the open placeholder from the text it edits", () => {
+  // The caret is still in the `{{`: the pick replaces just the typed query.
+  assert.deepEqual(pickAt("See {{mes\nmore", { start: 9, end: 9 }, "message"), { text: "See {{message}}\nmore", caret: 15 });
+  // The caret moved to a later line (PageDown) since the list opened: no placeholder is open there, so nothing is spliced.
+  assert.equal(pickAt("See {{\nline two\nline three", { start: 24, end: 24 }, "message"), null);
+  // Text is selected: no pick.
+  assert.equal(pickAt("See {{mes", { start: 6, end: 9 }, "message"), null);
 });

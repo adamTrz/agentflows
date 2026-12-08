@@ -1,8 +1,8 @@
 // A step's text field that suggests `{{…}}` placeholders while you type `{{` (#170). The pick goes through
 // `onChange` like any other edit, so the editor's history records it and Undo takes it back.
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Flow } from "../../src/model/flow.ts";
-import { insert, keyAction, matching, openPlaceholder, placeholderText, suggestionsFor, type Filter, type OpenPlaceholder } from "./templates.ts";
+import { keyAction, matching, openPlaceholder, pickAt, placeholderText, suggestionsFor, type Filter, type OpenPlaceholder } from "./templates.ts";
 
 type Props = {
   flow: Flow;
@@ -25,13 +25,17 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
   const ref = useRef<Field>(null);
   const [typing, setTyping] = useState<OpenPlaceholder | null>(null);
   const [active, setActive] = useState(0);
+  // Whether the arrows moved the highlight for this `{{`: then Enter and Tab pick even before anything is typed.
+  const [moved, setMoved] = useState(false);
   // Where the `{{` closed with Esc starts: its list stays closed while you keep typing in it.
   const [dismissed, setDismissed] = useState<number | null>(null);
   const caretAfter = useRef<number | null>(null);
+  const list = useRef<HTMLUListElement>(null);
   const all = useMemo(() => suggestionsFor(flow, nodeId), [flow, nodeId]);
   const shown = typing && typing.from !== dismissed ? matching(all, typing.query) : [];
   const current = Math.min(active, shown.length - 1);
-  const listId = `template-suggestions-${nodeId}`;
+  const uid = useId();
+  const listId = `template-suggestions-${uid}`;
 
   // After a pick, the new value renders first; then the caret goes after the inserted placeholder.
   useLayoutEffect(() => {
@@ -40,28 +44,37 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
     caretAfter.current = null;
   });
 
+  // The list scrolls, so keep the highlighted row in view as the arrows move it.
+  useLayoutEffect(() => {
+    if (current >= 0) list.current?.children[current]?.scrollIntoView({ block: "nearest" });
+  }, [current, shown.length]);
+
   const readCaret = (el: Field) => {
     const next = el.selectionStart === el.selectionEnd ? openPlaceholder(el.value, el.selectionStart ?? 0) : null;
-    if (next?.from !== typing?.from || next?.query !== typing?.query) setActive(0);
+    if (next?.from !== typing?.from || next?.query !== typing?.query) (setActive(0), setMoved(false));
     if (next?.from !== dismissed) setDismissed(null);
     setTyping(next);
   };
 
+  // Reads the placeholder from the field as it is now, not from `typing`, which a caret move may have left behind.
   const pick = (path: string) => {
     const el = ref.current;
-    if (!el || !typing) return;
-    const inserted = insert(el.value, { from: typing.from, caret: el.selectionStart ?? typing.from }, path, filter);
-    caretAfter.current = inserted.caret;
+    if (!el) return;
+    const inserted = pickAt(el.value, { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0 }, path, filter);
     setTyping(null);
+    if (!inserted) return;
+    caretAfter.current = inserted.caret;
     onChange(inserted.text);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<Field>) => {
-    const action = keyAction(e, { query: typing?.query ?? "", shown: shown.length });
+    const action = keyAction(e, { query: typing?.query ?? "", shown: shown.length, moved });
     if (action === "none") return;
     e.preventDefault();
-    if (action === "next" || action === "previous") setActive((i) => (i + (action === "next" ? 1 : shown.length - 1)) % shown.length);
-    else if (action === "pick") pick(shown[current].path);
+    if (action === "next" || action === "previous") {
+      setActive((i) => (i + (action === "next" ? 1 : shown.length - 1)) % shown.length);
+      setMoved(true);
+    } else if (action === "pick") pick(shown[current].path);
     else {
       e.stopPropagation();
       setDismissed(typing?.from ?? null);
@@ -76,12 +89,12 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
     role: "combobox",
     "aria-autocomplete": "list" as const,
     "aria-expanded": shown.length > 0,
-    "aria-controls": listId,
+    "aria-controls": shown.length ? listId : undefined,
     "aria-activedescendant": shown.length ? `${listId}-${current}` : undefined,
     onChange: (e: React.ChangeEvent<Field>) => (onChange(e.target.value), readCaret(e.target)),
     onKeyDown,
-    onKeyUp: (e: React.KeyboardEvent<Field>) => (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") && readCaret(e.currentTarget),
-    onClick: (e: React.MouseEvent<Field>) => readCaret(e.currentTarget),
+    // Fires on every caret move (keys, clicks, PageDown, drag), so `typing` follows the caret.
+    onSelect: (e: React.SyntheticEvent<Field>) => readCaret(e.currentTarget),
     onBlur: () => (setTyping(null), setDismissed(null)),
   };
 
@@ -89,7 +102,7 @@ export function TemplateField({ flow, nodeId, value, onChange, filter, multiline
     <div className="template-field">
       {multiline ? <textarea ref={ref as React.Ref<HTMLTextAreaElement>} rows={rows} {...fieldProps} /> : <input ref={ref as React.Ref<HTMLInputElement>} {...fieldProps} />}
       {shown.length > 0 && (
-        <ul className="template-suggestions" id={listId} role="listbox" aria-label="Placeholders">
+        <ul ref={list} className="template-suggestions" id={listId} role="listbox" aria-label="Placeholders">
           {shown.map((s, i) => (
             <li
               key={s.path}
