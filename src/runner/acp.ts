@@ -4,17 +4,19 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
+import { agentEnv, withWithheldEnvHint } from "./agent-env.ts";
 import { peer, RpcError, type Peer } from "./jsonrpc.ts";
 import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
 
-const SUBMIT_MCP = fileURLToPath(new URL("./submit-mcp.ts", import.meta.url));
+// By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no submit-mcp.ts (#174).
+export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
 const PROTOCOL_VERSION = 1;
 const KILL_GRACE_MS = 2000;
 const STDERR_KEEP = 4000;
@@ -42,6 +44,58 @@ export type AcpAgent = {
   substitution?: StepRan["substitution"];
   modes?: Record<string, ModeSetting>;
 };
+
+/** How long to wait for the agent's first sign-in report when `auth/status` still answers `unknown`. */
+const AUTH_WAIT_MS = 10_000;
+
+/** How to sign each adapter in, by its command; any other agent gets the sign-in methods it lists. */
+const SIGN_IN: Record<string, string> = {
+  "codex-acp": "sign in with  codex login  (the Codex CLI, or  npx @openai/codex login ; add --device-auth on a machine with no browser), then try again",
+};
+
+/** Why the agent cannot run signed out, with the way to sign in. */
+const notSignedIn = (agent: AcpAgent, methods: unknown) => {
+  const names = (Array.isArray(methods) ? methods : []).map((m) => m?.name).filter((n): n is string => typeof n === "string" && n !== "");
+  const how = SIGN_IN[basename(agent.command[0])] ?? `sign ${agent.id} in${names.length ? ` (it offers ${names.join(", ")})` : ""}, then try again`;
+  return `${agent.id} is not signed in; ${how}`;
+};
+
+/**
+ * The agent's sign-in state from ACP `auth/status` (unstable in ACP; codex-acp offers it). codex-acp answers `unknown`
+ * until its first read, about 5 ms after `initialize`, then pushes `auth/status_update`, so an `unknown` waits for that
+ * push; a push that is still `unknown` waits on. An agent that refuses the request, or never says, opens its session as before.
+ */
+async function authState(rpc: Peer, reported: { state?: string; next: () => Promise<void> }, signal: AbortSignal) {
+  let state: string | undefined;
+  try {
+    state = (await rpc.request("auth/status", {}))?.state;
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    return undefined;
+  }
+  // A push that came first is as new as the answer, and one that came after it is newer.
+  state = reported.state ?? state;
+  const done = new AbortController();
+  let waited = false;
+  const timer = sleep(AUTH_WAIT_MS, undefined, { signal: AbortSignal.any([signal, done.signal]) }).then(
+    () => (waited = true),
+    (e) => {
+      if (signal.aborted) throw e;
+    },
+  );
+  // The loop below may never race it (a known state, or a caller already aborted) and stops racing it once the wait runs
+  // out with the state still unknown, so its rejection needs a handler here.
+  timer.catch(() => {});
+  try {
+    while (state === "unknown" && !waited) {
+      await Promise.race([reported.next(), timer]);
+      state = reported.state ?? state;
+    }
+  } finally {
+    done.abort();
+  }
+  return state;
+}
 
 /** The transcript's "model" line: what a step asked for, what it ran on and how the flow's options landed. */
 export type ModelLine = { kind: "model" } & StepRan;
@@ -190,8 +244,9 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       writeFileSync(results, "");
       const [command, ...args] = agent.command;
       if (agent.model && agent.modelArg) args.push(agent.modelArg, agent.model);
+      const env = agentEnv(agent.env);
       // Its own process group, so closing the session also ends the MCP server and any tool the agent started.
-      const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...agent.env } });
+      const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"], env });
       if (child.pid) o.group?.started(child.pid, dir);
       let stderr = "";
       child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-STDERR_KEEP)));
@@ -203,8 +258,17 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       };
       let turn: { reply: string; signal: AbortSignal; cut?: string } | undefined;
       let lastCost: Usage["cost"] | undefined;
+      // The latest auth/status_update, and a promise of the next one.
+      let pushed = () => {};
+      let nextPush = new Promise<void>((r) => (pushed = r));
+      const auth = { state: undefined as string | undefined, next: () => nextPush };
       const rpc = peer(child.stdout, child.stdin, {
         notification: (method, params) => {
+          if (method === "auth/status_update" && typeof params?.state === "string") {
+            auth.state = params.state;
+            pushed();
+            nextPush = new Promise<void>((r) => (pushed = r));
+          }
           if (method !== "session/update") return;
           // A tool call's own `kind` is kept as toolKind, since `kind` names the update in the transcript.
           const { sessionUpdate, kind: toolKind, ...rest } = params?.update ?? {};
@@ -269,6 +333,12 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         });
         if (init?.protocolVersion !== PROTOCOL_VERSION) throw new Error(`the agent speaks ACP version ${init?.protocolVersion}, agentflows speaks ${PROTOCOL_VERSION}`);
         o.onUpdate({ kind: "agent", info: init.agentInfo ?? null });
+        // Before the session, so a signed-out agent says so instead of failing to open one (#117).
+        // codex-acp signs in at session open when DEFAULT_AUTH_REQUEST is set, so it reports unauthenticated until then.
+        // Read from the env the agent got: one set only in the server's shell never reaches it (#244).
+        if (init.agentCapabilities?.auth?.status && !env.DEFAULT_AUTH_REQUEST) {
+          if ((await authState(rpc, auth, signal)) === "unauthenticated") throw new Error(notSignedIn(agent, init.authMethods));
+        }
         const mcpServers = [];
         if (o.outputSchema) {
           const schemaFile = join(dir, "schema.json");
@@ -301,7 +371,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
               const res = await pending.catch((e) => {
                 // A failed turn still reports the cost the agent told us about during it.
                 const usage = lastCost !== costBefore ? usageOf(undefined, lastCost) : undefined;
-                throw usage && e instanceof Error ? Object.assign(e, { usage }) : e;
+                const err = withWithheldEnvHint(e, agent.id, agent.env, false);
+                throw usage && err instanceof Error ? Object.assign(err, { usage }) : err;
               });
               const lines = readFileSync(results, "utf8").split("\n").filter(Boolean).map((l): Submitted => JSON.parse(l));
               const fresh = lines.slice(seen);
@@ -324,7 +395,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         return session;
       } catch (e) {
         await close();
-        throw signal.aborted ? new Error(`opening the session was aborted: ${signal.reason}`) : e;
+        throw signal.aborted ? new Error(`opening the session was aborted: ${signal.reason}`) : withWithheldEnvHint(e, agent.id, agent.env, true);
       }
     },
   };

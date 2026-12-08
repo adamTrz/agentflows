@@ -1,27 +1,42 @@
-import { Marked } from "marked";
-import { decodeSafe, fileUrl, outputsIn, PATH, splitVerdict } from "./outputs.ts";
+import { fileUrl as rawFileUrl, linkLabel, outputsIn, splitVerdict } from "./outputs.ts";
+import { markdown } from "./markdown.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isLaunchStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
+import { attemptOf, isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
-import { api } from "./api.ts";
+import { api, withToken } from "./api.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { exitOfStep, nodeRuns } from "./graph.ts";
-import { idHint, kindHint, threadWord, timeoutHint } from "./hostText.ts";
+import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
+import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "./retry-fields.ts";
 import { KIND_LABEL } from "./nodes.tsx";
+import { TemplateField } from "./TemplateField.tsx";
+import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
+import type { AgentModels } from "../../src/server/agent-models.ts";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
+import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
 
-const MODELS = [
-  { label: "Flow default", value: "" },
-  { label: "Claude Opus 5.5", value: "claudeAgent|claude-opus-5-5" },
-  { label: "Claude Sonnet 5.5", value: "claudeAgent|claude-sonnet-5-5" },
-  { label: "Copilot GPT-6.1 Terra, medium effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|medium" },
-  { label: "Copilot GPT-6.1 Terra, high effort", value: "acpRegistry_github_copilot|gpt-6.1-terra|high" },
-  // shortcut: the Codex slug and effort values come from Codex's models.json (rust-v0.174.0), not a live codex-acp session; check them in #116.
-  { label: "Codex GPT-6.2 Sol, medium effort", value: "codex|gpt-6.2-sol|medium" },
-  { label: "Codex GPT-6.2 Sol, high effort", value: "codex|gpt-6.2-sol|high" },
-];
+/** An output file's URL with the API token, since images, videos and links cannot send a header (#130). */
+const fileUrl = (path: string) => withToken(rawFileUrl(path));
+
+// Detection opens a session per agent, so the page asks once and every inspector shares the answer. A failed answer
+// isn't kept, so the next inspector asks again.
+type Detected = { agents: AgentModels[] } | { error: string };
+let detected: Promise<Detected> | undefined;
+const detectModels = (fresh = false) => {
+  if (fresh || !detected) {
+    const mine = api.agentModels(fresh).then(
+      (r): Detected => (Array.isArray(r?.agents) ? { agents: r.agents } : { error: "the server's answer had no agents" }),
+      (e: Error): Detected => ({ error: e.message }),
+    );
+    detected = mine;
+    mine.then((d) => "error" in d && detected === mine && (detected = undefined));
+  }
+  return detected;
+};
 
 type Props = {
   flow: Flow;
@@ -32,6 +47,8 @@ type Props = {
   onRenameNode: (from: string, to: string) => void;
   /** T3's CLI is set; without it the hints don't name T3 (#76). */
   t3Cli: boolean;
+  /** The runtime mode a step that sets none runs in, for the inspector's hint. */
+  settings: ModeSettings;
 };
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
@@ -77,9 +94,22 @@ function ExitsEditor({ exits, onChange, noun, withReason }: { exits: Exit[]; onC
   );
 }
 
-export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli }: Props) {
+export function EditInspector({ flow, library, selected, issues, onChange, onRenameNode, t3Cli, settings }: Props) {
   const update = (patch: Partial<FlowNode>) =>
     onChange({ ...flow, nodes: flow.nodes.map((n) => (n.id === selected!.id ? ({ ...n, ...patch } as FlowNode) : n)) });
+  // undefined while the agents are being detected. Only the latest request's answer is kept.
+  const [detection, setDetection] = useState<Detected | undefined>(undefined);
+  const request = useRef(0);
+  const detect = (fresh: boolean) => {
+    const mine = ++request.current;
+    setDetection(undefined);
+    detectModels(fresh).then((d) => mine === request.current && setDetection(d));
+  };
+  useEffect(() => {
+    detect(false);
+    return () => void request.current++;
+  }, []);
+  const agents = detection && "agents" in detection ? detection.agents : null;
 
   if (!selected) {
     return (
@@ -121,8 +151,10 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
   }
 
   const n = selected;
-  const effort = n.kind === "agent" && n.model?.options?.find((o) => o.id === "reasoning_effort")?.value;
-  const modelValue = n.kind === "agent" && n.model ? [n.model.instanceId, n.model.model, ...(effort ? [effort] : [])].join("|") : "";
+  const effort = n.kind === "agent" && effortOption(n.model?.options)?.value;
+  const current = n.kind === "agent" && n.model ? pickerValue(agents, n.model.instanceId, n.model.model, typeof effort === "string" ? effort : undefined) : "";
+  const picker = withSaved(modelGroups(agents), agents, current);
+  const detectionHint = !detection ? "Finding the agents on this machine…" : "error" in detection ? `Couldn't detect the agents (${detection.error}), so this is the fixed list.` : undefined;
   return (
     <div className="inspector">
       <h2>
@@ -136,24 +168,31 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       </Field>
       {n.kind === "agent" && (
         <>
-          <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in">
-            <textarea rows={9} value={n.prompt} onChange={(e) => update({ prompt: e.target.value })} />
+          <Field label="Prompt" hint="{{input.x}}, {{message}} and {{nodes.<id>.message}} are filled in; type {{ for a list">
+            <TemplateField multiline rows={9} aria-label="Prompt" flow={flow} nodeId={n.id} value={n.prompt} onChange={(prompt) => update({ prompt })} />
           </Field>
-          <Field label="Model">
+          <Field label="Model" hint={[detectionHint, picker.hint].filter(Boolean).join(" ") || undefined}>
             <select
-              value={MODELS.some((m) => m.value === modelValue) ? modelValue : "__custom"}
+              value={current}
               onChange={(e) => {
                 const [instanceId, model, effort] = e.target.value.split("|");
-                update({ model: instanceId ? { instanceId, model, ...(effort && { options: [{ id: "reasoning_effort", value: effort }] }) } : undefined });
+                update({ model: instanceId ? { instanceId, model, ...(effort && { options: [{ id: EFFORT_ID, value: effort }] }) } : undefined });
               }}
             >
-              {MODELS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
+              <option value="">Flow default</option>
+              {picker.groups.map((g) => (
+                <optgroup key={g.label} label={g.label}>
+                  {g.choices.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
-              {!MODELS.some((m) => m.value === modelValue) && <option value="__custom">{modelValue}</option>}
             </select>
+            <button className="ghost small" disabled={!detection} onClick={(e) => (e.preventDefault(), detect(true))}>
+              Detect agents again
+            </button>
           </Field>
           <Field label="Mode">
             <select value={n.interactionMode ?? "default"} onChange={(e) => update({ interactionMode: e.target.value === "plan" ? "plan" : undefined })}>
@@ -161,6 +200,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
               <option value="plan">Plan mode</option>
             </select>
           </Field>
+          <StepOptions node={n} flow={flow} settings={settings} update={update} />
           <Field label={`Continue ${threadWord(t3Cli)} of`} hint={`Reuse an agent node's ${threadWord(t3Cli)} (itself: keep context on loops)`}>
             <select value={n.continueThreadOf ?? ""} onChange={(e) => update({ continueThreadOf: e.target.value || undefined })}>
               <option value="">New {threadWord(t3Cli)}</option>
@@ -173,6 +213,12 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
                 ))}
             </select>
           </Field>
+          <Field label="Retries" hint={retriesHint(t3Cli, MAX_RETRIES)}>
+            <input type="number" min={0} max={MAX_RETRIES} step={1} placeholder="0" value={n.retries ?? ""} onChange={(e) => update(retriesPatch(e.target.value))} />
+          </Field>
+          <Field label="Retry delay" hint={retryDelayHint(t3Cli)}>
+            <input value={n.retryDelay ?? ""} placeholder="none" onChange={(e) => update(retryDelayPatch(e.target.value))} />
+          </Field>
           <Field label="Exits" hint="The agent picks one when it finishes">
             <ExitsEditor noun="exit" exits={n.exits} onChange={(exits) => update({ exits })} />
           </Field>
@@ -181,7 +227,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "human" && (
         <>
           <Field label="Question">
-            <input value={n.title} onChange={(e) => update({ title: e.target.value })} />
+            <TemplateField aria-label="Question" flow={flow} nodeId={n.id} value={n.title} onChange={(title) => update({ title })} />
           </Field>
           <Field label="Choices">
             <ExitsEditor noun="choice" withReason exits={n.choices} onChange={(choices) => update({ choices })} />
@@ -194,10 +240,10 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       {n.kind === "command" && (
         <>
           <Field label="Command" hint="Runs in the project folder; exit code 0 = pass">
-            <input className="mono" value={n.command} onChange={(e) => update({ command: e.target.value })} />
+            <TemplateField filter="sh" aria-label="Command" className="mono" flow={flow} nodeId={n.id} value={n.command} onChange={(command) => update({ command })} />
           </Field>
           <Field label="Working folder">
-            <input className="mono" value={n.cwd ?? ""} placeholder="flow project" onChange={(e) => update({ cwd: e.target.value || undefined })} />
+            <TemplateField filter="raw" aria-label="Working folder" className="mono" flow={flow} nodeId={n.id} value={n.cwd ?? ""} placeholder="flow project" onChange={(cwd) => update({ cwd: cwd || undefined })} />
           </Field>
           <Field label="Timeout" hint={timeoutHint(t3Cli)}>
             <input value={n.timeout ?? ""} placeholder="30 minutes" onChange={(e) => update({ timeout: e.target.value || undefined })} />
@@ -255,6 +301,52 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
   );
 }
 
+/** An agent step's runtime mode and workspace. A step that continues another one's thread keeps that one's, so an unset
+ * field is shown as kept; a set one stays editable, so the conflict it raises can be cleared. */
+function StepOptions({ node: n, flow, settings, update }: { node: AgentNode; flow: Flow; settings: Props["settings"]; update: (patch: Partial<AgentNode>) => void }) {
+  const keptFrom = continuedFrom(n, flow);
+  const kept = keptFrom && `Kept from ${keptFrom}`;
+  const keptHint = kept && `${kept}, whose thread this step continues`;
+  const ws = n.workspace;
+  return (
+    <>
+      <Field label="Runtime mode" hint={keptHint || RUNTIME_MODE_HINT}>
+        <select value={n.runtimeMode ?? ""} disabled={!!kept && !n.runtimeMode} onChange={(e) => update(runtimeModePatch(e.target.value))}>
+          <option value="">{kept || runtimeModeDefault(settings)}</option>
+          {RUNTIME_MODES.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Workspace" hint={keptHint || (ws?.type === "worktree" ? "A new git worktree of the project from this base, made when the step starts" : undefined)}>
+        <select value={ws?.type ?? ""} disabled={!!kept && !ws} onChange={(e) => update(workspacePatch(e.target.value, ws))}>
+          <option value="">{kept || workspaceDefault(flow)}</option>
+          <option value="root">The project folder</option>
+          <option value="worktree">A new worktree</option>
+        </select>
+        {ws?.type === "worktree" && (
+          <>
+            <input
+              className="mono"
+              value={ws.baseRef}
+              placeholder={DEFAULT_BASE_REF}
+              aria-label="Worktree base"
+              onChange={(e) => update(worktreePatch(ws, { baseRef: e.target.value }))}
+              onBlur={() => committedBaseRef(ws.baseRef) !== ws.baseRef && update(worktreePatch(ws, { baseRef: committedBaseRef(ws.baseRef) }))}
+            />
+            <label className="check">
+              <input type="checkbox" checked={!!ws.startFromOrigin} onChange={(e) => update(worktreePatch(ws, { startFromOrigin: e.target.checked }))} />
+              start from origin (fetch the branch first)
+            </label>
+          </>
+        )}
+      </Field>
+    </>
+  );
+}
+
 function IssueList({ issues }: { issues: Issue[] }) {
   if (!issues.length) return null;
   return (
@@ -278,29 +370,6 @@ function resultText(step: RunStep): string {
   if (typeof r.output === "string") return `exit code ${r.code}\n${r.output}`;
   return JSON.stringify(r, null, 2);
 }
-
-const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-// Agent output is untrusted: raw HTML is shown as text and only web links and output files survive.
-const markdown = new Marked({
-  renderer: { html: ({ text }) => escapeHtml(text) },
-  extensions: [
-    {
-      name: "path",
-      level: "inline",
-      start: (src) => src.match(PATH)?.index,
-      tokenizer: (src) => {
-        const m = src.match(PATH);
-        return m?.index === 0 ? { type: "path", raw: m[0] } : undefined;
-      },
-      renderer: (t) => `<code class="path">${escapeHtml(t.raw)}</code>`,
-    },
-  ],
-  walkTokens: (t) => {
-    if (t.type !== "link" && t.type !== "image") return;
-    const local = outputsIn(decodeSafe(t.href))[0];
-    t.href = /^(https?:|mailto:)/i.test(t.href) ? t.href : local ? fileUrl(local) : "#";
-  },
-});
 
 function Markdown({ text, className }: { text: string; className: string }) {
   const html = useMemo(() => markdown.parse(text, { async: false }), [text]);
@@ -360,12 +429,6 @@ function Result({ title, text, raw }: { title: string; text: string; raw?: boole
     </>
   );
 }
-
-const linkLabel = (url: string) => {
-  const pr = /\/pull\/(\d+)/.exec(url)?.[1];
-  const item = /_workitems\/edit\/(\d+)/.exec(url)?.[1];
-  return pr ? `Pull request #${pr}` : item ? `Work item ${item}` : url.replace(/^https?:\/\//, "");
-};
 
 function Produced({ items }: { items: { target: string; step: string; how: string }[] }) {
   const files = items.filter((i) => i.target.startsWith("/"));
@@ -481,12 +544,14 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
         <ol className="timeline">
           {detail.steps.filter((s) => !isLaunchStep(s.name)).map((s) => {
             const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
-            const visit = s.name.match(/#(\d+)$/)?.[1];
+            const { step: retried, attempt } = attemptOf(s.name);
+            const visit = retried.match(/#(\d+)$/)?.[1];
             const exit = node && exitOfStep(node, s);
             return (
               <li key={s.name}>
                 {node?.name ?? s.name}
-                {visit && ` (run ${visit})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
+                {visit && ` (run ${visit})`}
+                {attempt > 1 && ` (attempt ${attempt})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
                 <span className={`status status-${s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
                 <span className="muted small">
                   {exit && ` → ${exit}`} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
@@ -518,7 +583,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
           <div className="muted small">
             started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
           </div>
-          {s.threadId && <div className="muted small mono">{detail.source === "t3" ? "thread" : "session"} {s.threadId}</div>}
+          {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
           {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
           {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
           {s.kind === "ask" && s.status === "running" ? (

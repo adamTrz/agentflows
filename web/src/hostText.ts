@@ -36,11 +36,25 @@ export const KIND_HINT: Record<NodeKind, string> = {
 export const kindHint = (kind: NodeKind, t3Cli: boolean): string => (kind === "agent" && t3Cli ? "An agent works in a T3 thread and picks an exit" : KIND_HINT[kind]);
 
 /** The agent inspector's word for a step's conversation: T3 calls it a thread, the runner's agents a session. */
-export const threadWord = (t3Cli: boolean) => (t3Cli ? "thread" : "session");
+export type ThreadWord = "thread" | "session";
+export const threadWord = (t3Cli: boolean): ThreadWord => (t3Cli ? "thread" : "session");
+
+/** A run's word for a step's conversation, from the run's source: only T3 runs have threads (#104). */
+export const runThreadWord = (source: RunSource): ThreadWord => (source === "t3" ? "thread" : "session");
+
+/** The canvas block's word: in the run view it follows the run's source, as the inspector does; the editor, with no run, follows the host (#104). */
+export const blockThreadWord = (t3Cli: boolean, source?: RunSource): ThreadWord => (source ? runThreadWord(source) : threadWord(t3Cli));
 
 /** The inspector's hints for a step's id and a command's timeout. */
 export const idHint = (t3Cli: boolean) => (t3Cli ? "Step name in T3; renaming rewires edges" : "Step name; renaming rewires edges");
 export const timeoutHint = (t3Cli: boolean) => (t3Cli ? 'e.g. "10 minutes"; runner only (T3 stops at 30 minutes); ends in "fail"' : 'e.g. "10 minutes"; ends in "fail"');
+
+/** The inspector's hints for a step's retries and retry delay. Keep the T3 caveat while a T3 compile refuses either
+ * (`t3_no_retries` in src/compiler/compile.ts): remove it when T3 runs them too. */
+export const retriesHint = (t3Cli: boolean, max: number) =>
+  t3Cli ? `More attempts after a failed one, up to ${max}; runner only (T3 can't install a flow that sets retries)` : `More attempts after a failed one, up to ${max}`;
+export const retryDelayHint = (t3Cli: boolean) =>
+  t3Cli ? 'Wait between attempts, e.g. "30 seconds"; runner only (T3 can\'t install a flow that sets a retry delay)' : 'Wait between attempts, e.g. "30 seconds"';
 
 /** The Usage page's notes on where usage comes from and what each engine reports. */
 export function usageNotes(t3Cli: boolean): { empty: string; about: string } {

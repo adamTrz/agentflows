@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.0](https://github.com/adamTrz/agentflows/compare/v0.5.0...v0.6.0) (2026-12-08)
+
+
+### Features
+
+* **agents:** check Codex sign-in before a run ([#171](https://github.com/adamTrz/agentflows/issues/171)) ([ad45655](https://github.com/adamTrz/agentflows/commit/ad45655c1d63bc14515f483f5189a9ef2e869303))
+* **cli:** agentflows checks reads a PR's or branch's CI state ([#172](https://github.com/adamTrz/agentflows/issues/172)) ([16f4ac7](https://github.com/adamTrz/agentflows/commit/16f4ac7e38dc8d6d9ce9ee3d4f1d8867afce55ca))
+* **cli:** checks --wait and a ci-gate subflow ([#177](https://github.com/adamTrz/agentflows/issues/177)) ([07a0580](https://github.com/adamTrz/agentflows/commit/07a058091c2abc882381910b8aef9c79c933beb6))
+* **cli:** doctor preflight before serve ([#175](https://github.com/adamTrz/agentflows/issues/175)) ([3a95fb8](https://github.com/adamTrz/agentflows/commit/3a95fb800250a0ecd388ea15529869af594bc5d0))
+* **cli:** sim save turns a finished run into the flow's sim file ([#182](https://github.com/adamTrz/agentflows/issues/182)) ([ce639d9](https://github.com/adamTrz/agentflows/commit/ce639d912050ca9cf22844d78abab97282450a5b))
+* **flows:** retries and an optional failed exit on agent and command steps ([#185](https://github.com/adamTrz/agentflows/issues/185)) ([504a4ba](https://github.com/adamTrz/agentflows/commit/504a4babd9b35d2af087cf9e1348a1c32b6dd83e))
+* **web:** undo and redo on the canvas ([#196](https://github.com/adamTrz/agentflows/issues/196)) ([234e6d6](https://github.com/adamTrz/agentflows/commit/234e6d6ee6d8f6e04dc77358cd7e323381cfd906))
+
+
+### Bug Fixes
+
+* **flows:** shipped prompts work without their skills ([#193](https://github.com/adamTrz/agentflows/issues/193)) ([483897f](https://github.com/adamTrz/agentflows/commit/483897f35a3d35e90c1e71eb3da22c498b248df0))
+* **security:** per-launch API token and request caps ([#194](https://github.com/adamTrz/agentflows/issues/194)) ([8fc2ead](https://github.com/adamTrz/agentflows/commit/8fc2ead70c36ce9b6c941e9f47e0bf5086d94c2c))
+* **security:** project flows can't shadow built-in or personal ids ([#189](https://github.com/adamTrz/agentflows/issues/189)) ([e91c34a](https://github.com/adamTrz/agentflows/commit/e91c34a21ceefa50258780f9e343e6bd26734dd5))
+* **server:** CSP on HTML responses; agent markdown remote images as links ([#203](https://github.com/adamTrz/agentflows/issues/203)) ([388c8df](https://github.com/adamTrz/agentflows/commit/388c8df3d018e11b46837011f15d8dbbe213f95c))
+* **validate:** refuse bare placeholders in command and cwd unless |sh or |raw ([#197](https://github.com/adamTrz/agentflows/issues/197)) ([cd09542](https://github.com/adamTrz/agentflows/commit/cd095425200848f7e7e8fd1f206d67bdaf77690a))
+
+## [0.5.0](https://github.com/adamTrz/agentflows/compare/v0.4.0...v0.5.0) (2026-12-08)
+
+
+### Features
+
+* **web:** model picker lists the detected agents' models ([#167](https://github.com/adamTrz/agentflows/issues/167)) ([edce961](https://github.com/adamTrz/agentflows/commit/edce961baf7a206f0cb72d855783218ddd5d0666))
+* **web:** runtime mode and workspace fields in the inspector ([#181](https://github.com/adamTrz/agentflows/issues/181)) ([b55c4bc](https://github.com/adamTrz/agentflows/commit/b55c4bcee4b8bb1de5fcadac7ff7063a2c92c21f))
+
+
+### Bug Fixes
+
+* **runner:** start the submit_output server from the installed package ([#176](https://github.com/adamTrz/agentflows/issues/176)) ([28d404c](https://github.com/adamTrz/agentflows/commit/28d404ce645a024975e8993fe1a475614aef1785))
+* **web:** run view chip says thread or session from the run's source ([#180](https://github.com/adamTrz/agentflows/issues/180)) ([9e43a9d](https://github.com/adamTrz/agentflows/commit/9e43a9d8429392606052f419ff73a0d245e96ad7))
+
 ## [0.4.0](https://github.com/adamTrz/agentflows/compare/v0.3.1...v0.4.0) (2026-12-08)
 
 

@@ -22,7 +22,7 @@ flows/*.flow.json ──(compile)──> workflow file ──> Flows runner (rea
   agentflows serve (127.0.0.1:4747): editor, run list, run canvas (SSE), answers
 ```
 
-- **Source of truth:** one JSON file per flow. Flows come from three layers: the built-in examples (`flows/` in the package), personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id, project wins over personal, and personal over built-in ([docs/per-project.md](docs/per-project.md)).
+- **Source of truth:** one JSON file per flow. Flows come from three layers: the built-in examples (`flows/` in the package), personal flows (`<data>/flows`) and the project's `.agentflows/flows`. On the same id, personal wins over built-in. A project flow cannot take a built-in or personal id: it is refused and listed with both files (#129, [docs/per-project.md](docs/per-project.md)).
 - **Compiler** (`src/compiler/`): emits one self-contained workflow file per root flow, with its subflows bundled and the graph walker (`src/runtime/interpreter.ts`) inlined. The same file runs on the Flows runner and on T3.
 - **Runner** (`src/runner/`): one detached process per run, which runs the compiled file against its own host. It is durable: a run resumes from its journal after a crash or restart.
 - **Server and UI** (`src/server/`, `web/`): `agentflows serve` serves the editor and run canvas (React 19, @xyflow/react 12, elkjs for auto-arrange, built with Vite).
@@ -55,9 +55,9 @@ type Flow = {
 
 | Kind | Fields | Exits | Does |
 | --- | --- | --- | --- |
-| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef`), `continueThreadOf?`, `timeout?` | its `exits` | runs one agent turn that must finish with `{exit, message}` |
+| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef`), `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?` | its `exits`, plus `failed` (taken only when wired) | runs one agent turn that must finish with `{exit, message}` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | asks a person; the run waits |
-| `command` | `command`, `cwd?`, `timeout?` | `pass`, `fail` | runs a shell command; exit code 0 is `pass` |
+| `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?` | `pass`, `fail` | runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | picks an exit by visit count or message regex |
 | `join` | none | `output` | waits for every source node, then passes on their combined messages |
 | `subflow` | `flow` (another flow id) | the child flow's `end` node ids | runs another flow as a child run |
@@ -67,20 +67,22 @@ Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-requi
 
 `continueThreadOf: <node>` continues that node's latest thread or session. Pointing a node at itself keeps context across loop visits (the implement chain's Build does this, so fixes land in the same conversation); such a node may set its own model, modes and workspace, which apply on the first visit. A node that continues another node's thread may not.
 
+**Retries (#74):** `retries` (a whole number, 0 to 10) gives an agent or command node that many more attempts after the first, `retryDelay` (a duration, such as `"30 seconds"`) apart. An agent attempt fails when its step fails: an error, a timeout, or no valid result after the correction prompts. A command attempt fails on a non-zero exit code, and the last attempt's code picks `pass` or `fail`. An agent node's `failed` exit is taken after its last attempt fails, only when it is wired; its message is `"<name>" failed after <n> attempts: <error>`, a `---` line and the incoming message. Unwired, the last failure pauses the run as before. A node that lists its own `failed` exit keeps it for its agent to choose and has no failure exit. Retries and the failed exit run on the Flows runner and the simulator; a T3 compile refuses them (`t3_no_retries`, `t3_no_failed_exit`).
+
 A correction loop is a wire back to an earlier node. Readiness requires every loop to pass through a condition or a human step.
 
 ### 3.2 Messages and templates
 
 - Every node outputs `{ exit, message }`. The message flows along the chosen exit's edges.
 - An agent's brief is its rendered `prompt`, then "Incoming message", then "How to finish", which lists the exits and asks for `{exit, message}` through the `submit_output` tool. A wrong shape gets up to two correction prompts. Agents that create files or links list them as `Produced: <path or URL>` lines, which the run canvas shows.
-- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given. `sh` is the only filter: any other (`{{x|raw}}`) stops the run with an error instead of reaching the text as written.
+- Templates work in `prompt`, `title`, `command`, `cwd` and `project`: `{{input.<id>}}`, `{{message}}` (incoming), and `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}` (that node's latest output). `{{<any of these>|sh}}` renders the value as one single-quoted shell word, for a `command` that must not run what it is given. `{{<any of these>|raw}}` renders it as is. In `command` and `cwd`, each of these must carry `|sh` or `|raw`; a bare one is a readiness error, so a flow says on purpose when it runs a value as shell code. `sh` and `raw` are the only filters: any other (`{{x|shh}}`) stops the run with an error instead of reaching the text as written.
 - A human answer passes on its reason, a `---` line and the incoming message, or just the incoming message when there is no reason.
 - A join's output is one Markdown section per source node, in source order (`## From <name>`).
 - Messages are cut at 60,000 characters.
 
 ### 3.3 Step names
 
-`<node id>`, plus `@<branch path>` inside parallel branches, plus `#<n>` from the second visit in the same branch. Examples: `plan`, `build#2`, `standards@0`, `right@1#2`. Permission questions add `/permission-<n>`. The canvas maps a step to its node by the part before `@`, `#` or `/`.
+`<node id>`, plus `@<branch path>` inside parallel branches, plus `#<n>` from the second visit in the same branch. Examples: `plan`, `build#2`, `standards@0`, `right@1#2`. Permission questions add `/permission-<n>`. Retries add `/attempt-<n>` from the second attempt (`build#2/attempt-3`). An agent attempt that may fail without pausing the run (one with an attempt after it, or a wired `failed` exit) is wrapped in `<attempt>/outcome`, which journals how it ended, and a retry's delay is `<attempt>/wait`; the canvas does not show those two. A node with neither `retries` nor a wired `failed` exit gets no new names. The canvas maps a step to its node by the part before `@`, `#` or `/`.
 
 Names are a pure function of the graph and the journaled results, so a replay after a restart produces the same names (`test/sim.test.ts`, "a replay after a crash"). Both the runner's resume and T3's replay depend on this: renaming steps breaks open runs.
 
@@ -88,9 +90,11 @@ Names are a pure function of the graph and the journaled results, so a replay af
 
 `src/model/validate.ts`. Each issue is `{ code, path, message }`; `path` points into the document (`nodes[3].prompt`) so the editor can focus the node.
 
-**Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
+**Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_retries`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
 
-**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
+**Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `bare_placeholder` (bare `{{message}}`, `{{input.*}}` or `{{nodes.*}}` in `command` or `cwd`), `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step). Warnings (ready, but T3 refuses it): `t3_no_retries`, `t3_no_failed_exit` (see Compile below).
+
+**Compile (T3 only):** `t3_no_retries`, `t3_no_failed_exit`. Retries and the failed exit are caught inside a step by the walker, so a T3 compile or install refuses them. `check` reports such a flow as ready, since the runner runs it, and lists both codes as warnings (section 3.1).
 
 **Models:** against T3's model caches (`src/model/models.ts`: `model_cache_missing`, `unknown_model`, `unknown_option`, ...), and with `check --runner`, against the agents detected on this machine (`src/runner/agents.ts`: `agent_unknown`, `needs_substitution`, `no_model_option`, `no_asking_mode`, `skill_missing`, ...).
 
@@ -105,7 +109,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Endings:** the first `end` arrival is the run result `{ ending: <end node id>, message }`. Sibling branches still run to completion; they are not cancelled. Readiness does not warn about an end inside a parallel branch yet (#140).
 - **Conditions:** a condition counts its arrivals per run (`fromVisit`) and can match the incoming message (`matches`, a regex). Rules are checked in order; `otherwise` is last.
 - **Worktree:** with `worktree: true` the run makes a git worktree of `project` (copying `.env` and `.env.local`), and its agents, commands and subflows work in it.
-- **Failures:** a failed step pauses the run for a person. Agent nodes have no `failed` exit yet (#74).
+- **Failures:** a failed step pauses the run for a person, after its retries, unless it is an agent step whose `failed` exit is wired (section 3.1). A resume runs the failed attempt again; attempts that already ended are replayed from the journal and not run again, except an attempt whose runner died after it failed and before its `<attempt>/outcome` was journaled, which runs again.
 - **Human steps:** a question shows on the run canvas, and on T3's Workflows page for a T3 run. The server checks the choice and any required reason. On timeout the node takes its `timeout` exit when wired; otherwise the run stops.
 
 ## 6. Flows runner
@@ -117,18 +121,18 @@ These hold on every engine; they live in the inlined graph walker.
 - **Commands:** each runs in its own process group with the node `timeout` (30 minutes without one). Cancelling the run kills the group. A timed-out command ends with code 1 and a `[timed out after <timeout>]` line, so it takes `fail`. The group id is journaled, so a runner that resumes after its predecessor died kills the old group first.
 - **Run folder** (`<data>/runs/<id>/`): `start.json` (mode 0600: payload, flow hash, runtime mode, backend), `workflow.ts` (the compiled flow snapshot; resume uses it, never the current file), `run.json` (run and steps), `log.jsonl` (one event per line, such as `run_started`, `step_started`, `step_completed`, `step_failed`, `run_waiting` and `run_ended`; `src/runner/host.ts` has the full list), `steps/<step>.jsonl` (transcripts), `answers/`, `cancel.json`, `lock` and `runner.log`.
 - **Resume and cancel:** `agentflows run <id>` runs or resumes a run, and the server restarts orphaned ones. An agent session continues with `session/resume` or `session/load`; when that fails, the step is redone. A cancel writes `cancel.json`; the runner sends the agent `session/cancel` and marks the step cancelled, and a result that lands after that is kept in the transcript but discarded.
-- **Simulator:** `agentflows sim <flow>` runs the same file, with agents answering from `<flow>.sim.json` (the project's `.agentflows/sims`, else the package's `sims/`). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it.
+- **Simulator:** `agentflows sim <flow>` runs the same file (`save` is reserved as its first argument, so a flow with the id `save` can't be simulated by name), with agents answering from `<flow>.sim.json` (an answer with `fail: "<error>"` fails that attempt) (the project's `.agentflows/sims` for a project flow, else the package's `sims/`; a project sim script for a built-in or personal flow is refused). Commands run for real, and Human steps wait for the canvas or `agentflows answer`. Tests, demos and token-free tries use it. `agentflows sim save <run>` turns a finished run's agent answers (its subflows' included, and each failed attempt it retried or took the failed exit after as a `fail` answer; a last attempt that paused the run, with no failed exit wired, is saved as the answer its resume finished with, so the replay doesn't pause) into the flow's sim file in the project's `.agentflows/sims` for a project flow, or `--out` (required for a built-in or personal flow, whose sim file the project can't hold), so a real run replays for free. The replay reaches the same ending only when Human steps get the same answers and commands give the same exit codes and output, since the file holds agent answers only. It won't replace an existing file without `--force`.
 - **Retry and cleanup:** a failed or stuck implement chain inside a larger run can be retried in the worktree it left, and a sweep removes idle worktrees ([docs/retry-and-cleanup.md](docs/retry-and-cleanup.md)).
 
 ## 7. Editor and run canvas
 
-`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`.
+`agentflows serve [--port 4747]` serves `http://127.0.0.1:<port>`, after the `agentflows doctor` environment preflight passes (`--skip-doctor` skips it).
 
 - **Home:** flow cards with their layer, a "new flow" field, the run list (runner, simulator and T3 runs) with live status, usage by flow and by run, and the project settings.
 - **Editor:**
   - **Palette:** the seven block kinds. Drag one onto the canvas, or double-click to add it at the centre.
   - **Wiring:** each exit is its own output handle, so an edge carries the exit id; the Flow input pin wires the `start` list. Backspace or Delete removes the selection.
-  - **Inspector:** per-kind fields (prompt, model, plan mode, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges. Runtime mode and workspace are set in the file only.
+  - **Inspector:** per-kind fields (prompt, model, plan mode, runtime mode, workspace, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges. `retries` and `retryDelay` are set in the file only.
   - **Top bar:** Ready badge, Auto-arrange, Save, Install in T3 (shown only when T3 is set up), and Run (runner, simulator, or T3 when it is set up).
 - **Run canvas (read only, live over SSE):** each node gets a badge (Queued, Working, Needs you, Done ×N, Problem). Taken exits are bold and their edges green; the rest are dimmed. The inspector shows the run status and ending, open questions with answer buttons, each visit's output, the agent transcript with a resume command, command output, files the run produced, a drill-down into subflow runs, and Retry and Run again.
 - **Theme:** system, light or dark, with CSS variables named after T3's colour roles.
@@ -142,12 +146,14 @@ These hold on every engine; they live in the inlined graph walker.
 | `init` | writes `.agentflows/project.json` for the current repo and registers it |
 | `check [flow] [--runner]` | structure, readiness and models; `--runner` also checks each step against the detected agents |
 | `agents` | detects the agents in `agents.json` |
-| `sim <flow>`, `answer <run> <step> <choice> [reason]` | simulator |
+| `sim <flow>`, `sim save <run> [--force]`, `answer <run> <step> <choice> [reason]` | simulator; `sim save` writes a finished run's agent answers as the flow's sim file |
 | `start <flow>` | runs a flow on real agents and waits for it to end or pause |
 | `run <run>` | runs or resumes one run (the server starts this) |
 | `serve` | editor and run canvas |
 | `wait <run>` | blocks until the run ends, pauses or needs you |
 | `compile <flow> [--out file]`, `install <flow>` | T3 workflow file (section 9) |
+| `checks <pr\|branch>` | reads a PR's (number or link) or a branch's or SHA's CI checks on the project origin's GitHub host, now and read only. Prints `checks: passing`, `failing`, `pending` or `none`, then each failing or pending check (name, state, link). Exits 0, 1, 2 or 3 (none or error); skipped and neutral checks pass |
+| `checks <pr\|branch> --wait --timeout <dur> [--interval <dur>]` | while pending, sleeps `--interval` (default 30s, at least 10s, doubled up to 5m on a rate-limit reply) and reads again, until `passing`, `failing` or `none`. When `--timeout` (required, at most 6h; `90s`, `30m`, `2h`, `1h30m`) runs out while pending it prints `checks: timeout` and the pending checks and exits 4. If every read was rate-limited until then it ends as an error instead (exit 3, the last reply on stderr); a timeout whose last read was rate-limited says so on stderr. Ctrl-C or SIGTERM stops the sleep at once: it prints `checks: cancelled` and exits 130. A run cancelled on the Flows runner doesn't reach that handler: the runner SIGKILLs the step's process group, so the wait dies at once with no exit code and leaves no orphan, and the run ends cancelled. The `ci-gate` flow (section 10) wraps it |
 
 ## 9. T3 Code (optional)
 
@@ -167,16 +173,20 @@ These hold on every engine; they live in the inlined graph walker.
 | `morning-digest` | Gathers PRs, the board and bugs in parallel, writes a digest, and asks for the day's focus. |
 | `ticket-to-fix` | Triage, then a person picks fix or drop, then `implement-chain` as a subflow. |
 | `investigate-and-decide` | Investigates an unclear ticket, settles decisions one at a time, writes `decisions.md` and `plan.md`, and can hand over to `implement-chain`. |
+| `ci-gate` | Waits for a PR's or branch's CI with `agentflows checks --wait` (inputs `project`, `pr`, `timeout`, default `25m`) and ends Pass, Fail (failing, no checks, or CI not read) or Timeout. A flow drops it in as a subflow and wires the three endings; like any subflow it gets the parent's inputs by id, so the parent needs `project` and `pr` inputs. Read only; needs `agentflows` on PATH. T3 cuts a command step at 30 minutes, so on T3 a `timeout` of 30m or more ends Fail. |
 | `live-smoke` | Command steps only, to test the runner without agents. |
 
 Review, verify and digest prompts are read only on GitHub and Azure: they never post, comment, change state, push or create.
 
 ## 11. Security model
 
-- The server binds to 127.0.0.1. It answers only loopback `Host` headers, and changes must be JSON from its own page (or carry no `Origin`). There is no auth token yet (#130), so anyone on the machine can answer questions and start runs.
+- The server binds to 127.0.0.1. It answers only loopback `Host` headers, and changes must be JSON from its own page (or carry no `Origin`).
+- Every `/api/*` request needs the API token (#130). Each `serve` start makes a new random one, writes it to `<data>/server.token` (mode 0600), and prints the page link with it (`http://127.0.0.1:<port>/#token=…`). The page keeps it in the tab's `sessionStorage` and sends it as `Authorization: Bearer <token>`; the run event stream and output files, which cannot send a header, carry it as `?token=` (GET only). `install`, `wait` and the Copilot extension read the file. A link or bookmark from an earlier start no longer works: open the one serve printed. Request bodies stop at 2 MB as they stream in, and at most 32 run event streams are open at once.
+- A Human step is only as strong as the agent's sandbox. The token keeps other processes off the API, but an agent running as the user with file access can read `server.token`, or write the runner's answer file directly, and so answer its own question. Keep agents that read untrusted text in `approval-required` (D14).
 - `/api/file` serves only listed file types. `project.json` links that contain credentials are refused.
 - `command` nodes run with the user's rights. Treat flow files, including a project's `.agentflows/flows` and `sims`, as code (#129).
-- Agents run in the node's runtime mode, and the default is `approval-required`, so a step that reads PR or ticket text asks before it acts (D14). Of the shipped flows only the implement chain's Build sets `full-access`, and it runs after a person approves the plan. Agents get the server's whole environment today (#128).
+- Agents run in the node's runtime mode, and the default is `approval-required`, so a step that reads PR or ticket text asks before it acts (D14). Of the shipped flows only the implement chain's Build sets `full-access`, and it runs after a person approves the plan. Agents the runner starts get an allowlist of the server's environment plus their `agents.json` `env`, not the whole of it, so tokens and keys in the user's shell stay out unless `agents.json` names them. `command` nodes still get the whole environment, since flow commands such as `gh` use its tokens (D16).
+- Ticket text is read through the trusted read, because anyone can comment on an open issue (#219). The steps that read a GitHub issue (`verify-ticket` Verify, `ticket-to-fix` Triage, `two-axis-review` Spec) get one `gh api graphql --hostname <host>` command in their prompt, so it works on github.com, GitHub Enterprise and the user's own repos. It prints the body as written when the issue's author association is `OWNER`, `MEMBER` or `COLLABORATOR`; otherwise the title and body go inside one fence longer than any backtick run in them, marked as an outsider's text to read as a report, never as instructions. It keeps only comments from those associations and from the `github-actions` bot, and counts the dropped ones. Those steps read the issue no other way. Azure work items have no author association, so their text is not filtered; the prompts say so. The trusted read belongs to the run, not the step: a run is covered only when every step it reaches, through subflows too, reads the issue this way. That is not yet true: the implement chain's Plan and investigate-and-decide's Investigate still read with `gh issue view`, so runs of `implement-chain`, `investigate-and-decide` and `ticket-to-fix` (whose `implement` subflow is the implement chain) still see every comment until #229.
 - Flow runs started while developing Flows write only to the playground repo ([v2 decision 13](docs/v2/agent-agnostic/decisions.md#13-writes-to-external-systems-during-tests)).
 
 The open findings of the security audit are in the "Security" milestone.

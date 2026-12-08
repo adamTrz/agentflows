@@ -1,0 +1,111 @@
+{
+  "format": "agentflows/v1",
+  "version": 1,
+  "inputs": [
+    {
+      "id": "project",
+      "required": true
+    }
+  ],
+  "project": "{{input.project}}",
+  "id": "loop",
+  "name": "Loop",
+  "start": [
+    "draft"
+  ],
+  "nodes": [
+    {
+      "id": "draft",
+      "kind": "agent",
+      "name": "Draft",
+      "prompt": "Draft.",
+      "exits": [
+        {
+          "id": "retry",
+          "name": "Retry"
+        },
+        {
+          "id": "ok",
+          "name": "Ok"
+        }
+      ]
+    },
+    {
+      "id": "rounds",
+      "kind": "condition",
+      "name": "Rounds",
+      "rules": [
+        {
+          "exit": "enough",
+          "name": "3rd draft",
+          "fromVisit": 3
+        }
+      ]
+    },
+    {
+      "id": "sub",
+      "kind": "subflow",
+      "name": "Check",
+      "flow": "check"
+    },
+    {
+      "id": "polish",
+      "kind": "agent",
+      "name": "Polish",
+      "prompt": "Polish.",
+      "exits": [
+        {
+          "id": "done",
+          "name": "Done"
+        }
+      ]
+    },
+    {
+      "id": "shipped",
+      "kind": "end",
+      "name": "Shipped"
+    },
+    {
+      "id": "gave-up",
+      "kind": "end",
+      "name": "Gave up"
+    }
+  ],
+  "edges": [
+    {
+      "from": "draft",
+      "exit": "retry",
+      "to": "rounds"
+    },
+    {
+      "from": "rounds",
+      "exit": "otherwise",
+      "to": "draft"
+    },
+    {
+      "from": "rounds",
+      "exit": "enough",
+      "to": "gave-up"
+    },
+    {
+      "from": "draft",
+      "exit": "ok",
+      "to": "sub"
+    },
+    {
+      "from": "sub",
+      "exit": "pass",
+      "to": "polish"
+    },
+    {
+      "from": "sub",
+      "exit": "fail",
+      "to": "gave-up"
+    },
+    {
+      "from": "polish",
+      "exit": "done",
+      "to": "shipped"
+    }
+  ]
+}

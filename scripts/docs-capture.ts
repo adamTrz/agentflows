@@ -1,0 +1,451 @@
+// Regenerates the user guide's screenshots in docs/guide/assets: `npm run docs:capture` (it builds the web canvas
+// first). Rerun it after a UI change; it redoes every image. Needs Chrome (set CHROME when it is not at the macOS
+// default path); pngquant comes through npx.
+//
+// Everything starts clean: a fresh data folder and a demo repo, my-app, both in /tmp/flows-demo, so
+// no image shows your own projects, paths or agents. Runs use the simulator, or the Flows runner on the fake ACP agent
+// from the tests, so every take is the same and spends no tokens. T3 is left unconfigured, so no T3 text shows.
+// The recordings and the Copilot app clips are made by hand; see docs/guide/assets/README.md.
+import { spawn, spawnSync, execFileSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { chrome, type Send } from "./cdp.ts";
+
+const OUT = "docs/guide/assets";
+// Both live in /tmp, not the checkout: the Start dialog prints the data folder's path, and it must not show yours.
+const DEMO_ROOT = "/tmp/flows-demo";
+const HOME = join(DEMO_ROOT, "data");
+const DEMO = join(DEMO_ROOT, "my-app");
+const PORT = 4792;
+const VIEW = { width: 1280, height: 800 };
+const TALL = 1500;
+const FAKE = resolve("test/fixtures/fake-acp/agent.ts");
+const NEW_FLOW = "fix-and-test";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The server and the CLI see no T3, and keep worktrees and T3 lookups inside the sandbox.
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  T3CODE_HOME: join(HOME, "no-t3"),
+  AGENTFLOWS_WORKTREES: join(HOME, "worktrees"),
+};
+for (const k of ["T3CODE_WORKFLOWS", "AGENTFLOWS_T3_CLI", "AGENTFLOWS_ALLOW_LIVE_T3", "AGENTFLOWS_HOME"]) delete env[k];
+const cli = (args: string[], cwd?: string) =>
+  spawn(process.execPath, [resolve("src/cli.ts"), ...args, "--root", HOME], {
+    stdio: ["ignore", "ignore", "inherit"],
+    env,
+    cwd,
+  });
+const exited = (p: ChildProcess) => new Promise((r) => p.on("exit", r));
+
+/** The flow scene 3 builds: fix, test, and give up after three failed tests. */
+const fixAndTest = (wired = true) => ({
+  format: "agentflows/v1",
+  id: NEW_FLOW,
+  name: "Fix and test",
+  version: 1,
+  description: "An agent fixes the bug you describe, then the tests run. Three failures and it gives up.",
+  inputs: [
+    { id: "project", description: "Repo to work in", required: true },
+    { id: "bug", description: "What is wrong", required: true },
+  ],
+  project: "{{input.project}}",
+  start: ["fix"],
+  nodes: [
+    {
+      id: "fix",
+      kind: "agent",
+      name: "Fix",
+      prompt: "Fix this bug: {{input.bug}}\nAdd a test that fails without the fix. If the incoming message holds failing test output, fix that.",
+      exits: [{ id: "fixed", name: "Fixed", description: "Code and tests changed" }],
+      model: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+      position: { x: 222, y: 40 },
+    },
+    {
+      id: "test",
+      kind: "command",
+      name: "Test",
+      command: "node --test",
+      position: { x: 552, y: 40 },
+    },
+    {
+      id: "attempts",
+      kind: "condition",
+      name: "Attempts",
+      rules: [{ exit: "give-up", name: "3rd failure", fromVisit: 3 }],
+      position: { x: 882, y: 200 },
+    },
+    {
+      id: "done",
+      kind: "end",
+      name: "Fixed",
+      description: "Tests pass",
+      position: { x: 882, y: 40 },
+    },
+    {
+      id: "gave-up",
+      kind: "end",
+      name: "Gave up",
+      position: { x: 1212, y: 200 },
+    },
+  ],
+  edges: [
+    { from: "fix", exit: "fixed", to: "test" },
+    { from: "test", exit: "pass", to: "done" },
+    { from: "test", exit: "fail", to: "attempts" },
+    { from: "attempts", exit: "give-up", to: "gave-up" },
+    ...(wired ? [{ from: "attempts", exit: "otherwise", to: "fix" }] : []),
+  ],
+  startPosition: { x: 12, y: 70 },
+});
+
+/** A clean data folder, fake agents and the demo repo. */
+function setUp() {
+  rmSync(DEMO_ROOT, { recursive: true, force: true });
+  mkdirSync(join(HOME, "no-t3"), { recursive: true });
+  mkdirSync(join(HOME, "runs"), { recursive: true });
+  // The demo repo: one commit, one uncommitted change for the reviews to read, a test that passes, and the playground as its remote.
+  mkdirSync(DEMO, { recursive: true });
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=demo", "-c", "user.email=demo@example.com", ...a], { cwd: DEMO, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(DEMO, "slugify.js"), "export const slugify = (s) => s.toLowerCase();\n");
+  writeFileSync(
+    join(DEMO, "slugify.test.js"),
+    'import test from "node:test";\nimport assert from "node:assert";\nimport { slugify } from "./slugify.js";\n\ntest("lowercases", () => assert.equal(slugify("Hi"), "hi"));\n',
+  );
+  writeFileSync(join(DEMO, "package.json"), '{ "name": "my-app", "type": "module", "scripts": { "test": "node --test" } }\n');
+  git("add", ".");
+  git("commit", "-qm", "init");
+  git("remote", "add", "origin", "https://github.com/adamTrz/agentflows-playground.git");
+  writeFileSync(join(DEMO, "slugify.js"), 'export const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");\n');
+  // The demo repo is the only project; nothing is scanned from your folders.
+  writeFileSync(join(HOME, "config.json"), JSON.stringify({ projectDirs: [], knownProjects: [DEMO], project: DEMO }, null, 2));
+  // Fake Claude and Copilot, so the Start dialog and the runner look the same on every machine.
+  const claude = {
+    modes: false,
+    models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+    options: { mode: ["default", "auto"] },
+    sessions: [
+      {
+        name: "fix",
+        turns: [
+          {
+            say: "slugify kept a dash at each end: `Hello, World!` became `hello-world-`. It now trims them, and slugify.test.js checks both ends.",
+            submit: [
+              {
+                exit: "fixed",
+                message: "Trimmed leading and trailing dashes in slugify; added a test for each end.",
+              },
+            ],
+            usage: {
+              inputTokens: 18200,
+              outputTokens: 940,
+              totalTokens: 19140,
+            },
+            cost: 0.071,
+          },
+        ],
+      },
+    ],
+  };
+  const copilot = {
+    modes: false,
+    options: { allow_all: ["off", "on"] },
+    sessions: [{ name: "any", turns: [{ say: "Done." }] }],
+  };
+  writeFileSync(join(HOME, "claude.scenario.json"), JSON.stringify(claude));
+  writeFileSync(join(HOME, "copilot.scenario.json"), JSON.stringify(copilot));
+  const fake = (who: string) => ({
+    command: [process.execPath, FAKE, join(HOME, `${who}.scenario.json`)],
+  });
+  writeFileSync(join(HOME, "agents.json"), JSON.stringify({ claude: fake("claude"), copilot: fake("copilot") }, null, 2));
+}
+
+const runJson = (runId: string) => {
+  const file = join(HOME, "runs", runId, "run.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).run : null;
+};
+
+/** Starts a simulated run and returns its id once its run.json exists. */
+async function simulate(flow: string, input: Record<string, string>) {
+  const proc = cli(["sim", flow, ...Object.entries(input).flatMap(([k, v]) => ["--input", `${k}=${v}`])]);
+  const before = new Set(existsSync(join(HOME, "runs")) ? readdirSync(join(HOME, "runs")) : []);
+  for (let i = 0; i < 120; i++) {
+    await sleep(250);
+    const id = readdirSync(join(HOME, "runs")).find((d) => !before.has(d) && d.startsWith(`sim-${flow}-`) && !d.includes("."));
+    if (id && runJson(id)) return { id, proc };
+  }
+  throw new Error(`${flow}: no run started`);
+}
+
+async function until(runId: string, ok: (run: any) => boolean, what: string) {
+  for (let i = 0; i < 240; i++) {
+    const run = runJson(runId);
+    if (run && ok(run)) return run;
+    await sleep(250);
+  }
+  throw new Error(`${runId}: never ${what}; last ${JSON.stringify(runJson(runId))}`);
+}
+
+/** Page helpers over the DevTools protocol. Elements are found by a JS expression, so a label change fails loudly. */
+function page(send: Send) {
+  const view = { ...VIEW };
+  const evaluate = async (expression: string) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+    return result.value;
+  };
+  // `find` is a JS expression for one element; byText finds the smallest element of a selector with that exact text.
+  const byText = (selector: string, text: string) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.trim() === ${JSON.stringify(text)})`;
+  const waitFor = async (find: string, what = find) => {
+    for (let i = 0; i < 80; i++) {
+      if (await evaluate(`!!(${find})`)) return;
+      await sleep(125);
+    }
+    throw new Error(`not found: ${what}`);
+  };
+  const center = async (find: string) => {
+    await waitFor(find);
+    return evaluate(`(() => { const e = ${find}; e.scrollIntoView({ block: "nearest" }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+  };
+  const click = async (find: string) => {
+    const { x, y } = await center(find);
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+    await sleep(300);
+  };
+  const type = async (find: string, text: string) => {
+    await click(find);
+    await send("Input.insertText", { text });
+  };
+  // A fresh load each time, so the page reads flows changed on disk.
+  const go = async (hash: string, ready: string) => {
+    await send("Page.navigate", { url: "about:blank" });
+    // serve writes a new API token on every start (#130); the page takes it from the link and drops it from the address bar.
+    const token = readFileSync(join(HOME, "server.token"), "utf8").trim();
+    await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/#token=${token}&${hash.replace(/^#/, "")}` });
+    await waitFor(ready);
+    await sleep(800);
+  };
+  /** Terminal output as an image: the command and what it printed, in a dark box, wrapped at the viewport width. */
+  const terminal = async (name: string, command: string, output: string) => {
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const html = `<body style="margin:0;background:#fff"><pre id="t" style="margin:16px;padding:16px 20px;background:#1d1b2e;color:#e8e6f5;border-radius:10px;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;width:${VIEW.width - 72}px"><span style="color:#8f8ff0">$ ${esc(command)}</span>\n${esc(output.trimEnd())}</pre></body>`;
+    await send("Page.navigate", { url: `data:text/html;base64,${Buffer.from(html).toString("base64")}` });
+    await sleep(500);
+    await shot(name, `document.getElementById("t")`, 0);
+  };
+  /** Fits the canvas to its nodes, then zooms in `zoomIns` steps around the middle, so a wide flow's blocks stay readable. */
+  const fit = async (zoomIns = 0) => {
+    await click(`document.querySelector(".react-flow__controls-fitview")`);
+    for (let i = 0; i < zoomIns; i++) await click(`document.querySelector(".react-flow__controls-zoomin")`);
+    await sleep(600);
+  };
+  /** Runs `use` in a taller window, for a dialog that would scroll in the usual one. */
+  const tall = async (use: () => Promise<void>) => {
+    await send("Emulation.setDeviceMetricsOverride", {
+      ...VIEW,
+      height: TALL,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    view.height = TALL;
+    try {
+      await use();
+    } finally {
+      view.height = VIEW.height;
+      await send("Emulation.setDeviceMetricsOverride", {
+        ...VIEW,
+        deviceScaleFactor: 2,
+        mobile: false,
+      });
+    }
+  };
+  /** The whole viewport, or one element with some room around it. */
+  const shot = async (name: string, find?: string, pad = 16) => {
+    let clip = { x: 0, y: 0, ...view, scale: 1 };
+    if (find) {
+      await waitFor(find);
+      const b = await evaluate(`(() => { const b = (${find}).getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; })()`);
+      const x = Math.max(0, b.x - pad),
+        y = Math.max(0, b.y - pad);
+      clip = {
+        x,
+        y,
+        width: Math.min(view.width - x, b.width + 2 * pad),
+        height: Math.min(view.height - y, b.height + 2 * pad),
+        scale: 1,
+      };
+    }
+    await sleep(300);
+    const { data } = await send("Page.captureScreenshot", {
+      format: "png",
+      clip,
+    });
+    const file = join(OUT, `${name}.png`);
+    writeFileSync(file, Buffer.from(data, "base64"));
+    // Quantise to a palette: about a third of the size, no visible change.
+    execFileSync("npx", ["-y", "pngquant-bin@9.0.0", "--quality=70-90", "--speed=1", "--force", "--ext=.png", file], { stdio: "ignore" });
+    written.add(`${name}.png`);
+    console.log(`wrote ${file}`);
+  };
+  return {
+    evaluate,
+    byText,
+    waitFor,
+    click,
+    type,
+    go,
+    fit,
+    tall,
+    shot,
+    terminal,
+  };
+}
+
+const written = new Set<string>();
+let server: ChildProcess | undefined;
+let browser: ChildProcess | undefined;
+const sims: ChildProcess[] = [];
+try {
+  setUp();
+  mkdirSync(OUT, { recursive: true });
+
+  // Two simulated runs for scene 5: one finished, and one waiting at its last Human step.
+  const finished = await simulate("two-axis-review", { project: DEMO });
+  sims.push(finished.proc);
+  await until(finished.id, (r) => r.status === "completed", "completed");
+  const waiting = await simulate("implement-chain", {
+    project: DEMO,
+    ticket: "Trim the dashes slugify leaves at each end",
+    verify: "node --test",
+  });
+  sims.push(waiting.proc);
+  await until(waiting.id, (r) => r.status === "waiting" && /^question approve-plan/.test(r.detail ?? ""), "waited at approve-plan");
+  await exited(cli(["answer", waiting.id, "approve-plan", "implement"]));
+  await until(waiting.id, (r) => r.status === "waiting" && /^question approve-ship/.test(r.detail ?? ""), "waited at approve-ship");
+
+  server = spawn(process.execPath, [resolve("src/cli.ts"), "serve", "--port", String(PORT), "--root", HOME], {
+    stdio: ["ignore", "ignore", "inherit"],
+    env: { ...env, AGENTFLOWS_NO_WEB_BUILD: "1" },
+  });
+  const { send } = await chrome(HOME, (p) => (browser = p));
+  await sleep(1500);
+  await send("Page.enable");
+  await send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "light" }],
+  });
+  await send("Emulation.setDeviceMetricsOverride", {
+    ...VIEW,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  const p = page(send);
+  const node = (id: string) => `document.querySelector('.react-flow__node[data-id="${id}"]')`;
+  const dialog = `document.querySelector(".dialog")`;
+
+  // Scene 1: first look.
+  await p.go("#/", `document.querySelector(".cards .card")`);
+  await p.shot("01-home");
+
+  // Scene 2: a built-in flow, then one step's settings.
+  await p.go("#/flow/implement-chain", node("build"));
+  await p.fit(3);
+  await p.shot("02-editor");
+  await p.click(node("build"));
+  await p.shot("02-step-settings");
+  await p.click(node("verify"));
+  await p.shot("02-command-settings", `document.querySelector(".body > :last-child")`, 0);
+
+  // Scene 3: a new flow, saved to the project.
+  await p.go("#/", `document.querySelector('input[aria-label="New flow id"]')`);
+  await p.type(`document.querySelector('input[aria-label="New flow id"]')`, NEW_FLOW);
+  await p.click(p.byText("button", "+ New flow"));
+  await p.waitFor(`location.hash === "#/flow/${NEW_FLOW}"`);
+  await sleep(800);
+  await p.shot("03-new-flow");
+  // The flow as built by hand (see the recording), first with one exit left unwired.
+  const file = join(DEMO, ".agentflows", "flows", `${NEW_FLOW}.flow.json`);
+  if (!existsSync(file)) throw new Error(`the new flow did not save to the project: no ${file}`);
+  writeFileSync(file, JSON.stringify(fixAndTest(false), null, 2) + "\n");
+  await p.go(`#/flow/${NEW_FLOW}`, node("attempts"));
+  await p.fit(1);
+  await p.click(`document.querySelector(".ready-badge")`);
+  await p.shot("03-not-ready");
+  writeFileSync(file, JSON.stringify(fixAndTest(), null, 2) + "\n");
+  await p.go(`#/flow/${NEW_FLOW}`, node("attempts"));
+  await p.fit(1);
+  await p.click(node("fix"));
+  await p.shot("03-new-flow-done");
+
+  // Scene 4: `check --runner` names what a flow lacks here, then the Start dialog asks which model to use for one the agent lacks.
+  // check exits non-zero when a flow is not ready, which is the point here, so its output is read either way.
+  const check = spawnSync(process.execPath, [resolve("src/cli.ts"), "check", "implement-chain", "--runner", "--root", HOME], { env, encoding: "utf8" });
+  // check warns about T3's model cache even with T3 unset (#190); those lines are T3 text, so they're left out until it's fixed.
+  const checked = (check.stdout + check.stderr).split("\n").filter((l) => !l.includes("model_cache_missing")).join("\n");
+  await p.tall(() => p.terminal("04-check", "agentflows check implement-chain --runner", checked));
+  // Scene 4: the Start dialog asks which model to use for one the agent lacks.
+  await p.go("#/flow/implement-chain", node("build"));
+  await p.tall(async () => {
+    await p.click(p.byText("button", "Run…"));
+    await p.type(
+      `[...document.querySelectorAll(".dialog label.field")].find((l) => l.querySelector(".field-label")?.textContent.startsWith("ticket")).querySelector("input")`,
+      "Trim the dashes slugify leaves at each end",
+    );
+    await p.click(`[...document.querySelectorAll(".dialog .mode label")].find((l) => l.textContent.includes("Flows runner")).querySelector("input")`);
+    await p.click(`${dialog}.querySelector("button.primary")`);
+    await p.waitFor(p.byText(".dialog button.primary", "Save and start")).catch(async (e) => {
+      throw new Error(`no substitution question in the Start dialog: ${await p.evaluate(`${dialog}?.innerText`)}`, { cause: e });
+    });
+    await p.shot("04-substitution", dialog);
+  });
+
+  // Scene 5: start a run, watch it, answer a Human step, read a transcript.
+  await p.go("#/flow/two-axis-review", node("standards"));
+  await p.tall(async () => {
+    await p.click(p.byText("button", "Run…"));
+    await p.click(`[...document.querySelectorAll(".dialog .mode label")].find((l) => l.textContent.includes("Simulate")).querySelector("input")`);
+    await p.shot("05-start-dialog", dialog);
+  });
+  await p.go(`#/run/${waiting.id}`, node("approve-ship"));
+  await p.fit();
+  await p.click(node("approve-ship"));
+  await p.shot("05-run-waiting");
+  await exited(cli(["answer", waiting.id, "approve-ship", "approve"]));
+  await until(waiting.id, (r) => r.status === "completed", "completed");
+  await p.go(`#/run/${finished.id}`, node("report"));
+  await p.fit(1);
+  await p.shot("05-run-done");
+  // A runner run on the fake Claude, for an agent step's transcript.
+  const start = cli(["start", NEW_FLOW, "--input", `project=${DEMO}`, "--input", "bug=slugify leaves a dash at each end", "--agent", "claude", "--model", "claude-opus-5-5"], DEMO);
+  await exited(start);
+  const runnerRun = readdirSync(join(HOME, "runs")).find((d) => d.startsWith(`run-${NEW_FLOW}-`) && !d.includes("."));
+  if (!runnerRun || runJson(runnerRun)?.status !== "completed") throw new Error(`${NEW_FLOW} on the fake agent: ${runnerRun} ${JSON.stringify(runnerRun && runJson(runnerRun))}`);
+  await p.go(`#/run/${runnerRun}`, node("fix"));
+  await p.fit(1);
+  await p.click(node("fix"));
+  await p.click(p.byText("button", "Transcript (Flows)"));
+  await sleep(800);
+  await p.shot("05-transcript");
+
+  // Scene 6: the project's flows on the home page.
+  await p.go("#/", p.byText(".card strong", "Fix and test"));
+  await p.shot("06-project-flows");
+  // Only now, after every shot worked, drop the ones this script no longer makes; a failed run leaves the old set in place.
+  for (const f of readdirSync(OUT)) if (f.endsWith(".png") && !/^(rec|real)-/.test(f) && !written.has(f)) rmSync(join(OUT, f));
+} finally {
+  for (const s of sims) s.kill();
+  browser?.kill();
+  server?.kill();
+  await sleep(500);
+}

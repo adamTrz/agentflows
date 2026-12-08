@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { agentStepModes, isLaunchStep, nodeIdOfStep, type Flow } from "../src/model/flow.ts";
+import { hostLabel } from "../src/model/host.ts";
 import { isActiveRun, isOpenRun, type RunStep, type RunView } from "../src/model/run.ts";
-import { nodeRuns } from "../web/src/graph.ts";
+import { nodeRuns, toReactFlow, type FlowNodeData } from "../web/src/graph.ts";
 
 test("a step name maps back to the node it ran", () => {
   assert.equal(nodeIdOfStep("digest"), "digest");
@@ -28,6 +29,14 @@ test("an invoke's launch entry is not a visit of its subflow node", () => {
   const step = (name: string): RunStep => ({ name, kind: "step", status: "completed", attempts: 1, detail: null, threadId: null, result: null, startedAt: "", endedAt: "" });
   const detail = { steps: [step("implement/start"), step("implement")] } as RunView;
   assert.deepEqual(nodeRuns(flow, detail).get("implement")?.steps.map((s) => s.name), ["implement"]);
+});
+
+test("a block's thread word follows the run's source in the run view and the host in the editor (#104)", () => {
+  const flow = { nodes: [{ id: "fix", kind: "agent", name: "Fix", prompt: "p", exits: [], continueThreadOf: "fix" }], edges: [], start: [], inputs: [] } as unknown as Flow;
+  const word = (t3Cli: boolean, source?: RunView["source"]) =>
+    (toReactFlow(flow, new Map(), { t3Cli, detail: source && ({ source, steps: [] } as unknown as RunView) }).nodes.find((n) => n.id === "fix")!.data as FlowNodeData).threadWord;
+  assert.deepEqual([word(true), word(false)], ["thread", "session"], "editor: the host");
+  assert.deepEqual([word(true, "runner"), word(true, "sim"), word(true, "t3"), word(false, "runner")], ["session", "session", "thread", "session"], "run view: the run's source");
 });
 
 test("a permission question shows on its agent step's node, as waiting while open, and is not a visit", () => {
@@ -67,4 +76,14 @@ test("agentStepModes lists each agent step's mode, subflows included, and where 
     ["child/c", "approval-required", "default"],
   ]);
   assert.deepEqual(rows("auto-accept-edits")[0], ["root/a", "auto-accept-edits", "default"], "config.json's default applies to steps that set none");
+});
+
+test("the settings page names a host GitHub Enterprise only when something says it is GitHub (#154)", () => {
+  assert.equal(hostLabel("github.com"), "GitHub");
+  assert.equal(hostLabel("acme.ghe.com"), "GitHub Enterprise (acme.ghe.com)");
+  assert.equal(hostLabel("ghe.example.com", true), "GitHub Enterprise (ghe.example.com)");
+  assert.equal(hostLabel("ghe.example.com", false), "ghe.example.com");
+  assert.equal(hostLabel("dev.azure.com", true), "Azure DevOps");
+  assert.equal(hostLabel("gitlab.com", true), "gitlab.com");
+  assert.equal(hostLabel("gitlab.example.com", false), "gitlab.example.com");
 });

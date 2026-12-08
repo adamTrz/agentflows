@@ -12,18 +12,23 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
+import { hostLabel } from "../../src/model/host.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
-import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
-import { defaultTarget, saveNote, sourceBadge, type SaveTarget } from "./layers.ts";
+import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
+import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
-import { nodeRuns, START_ID, toReactFlow } from "./graph.ts";
+import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
+import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
+import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
+import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
+import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 
@@ -34,6 +39,8 @@ const parseRoute = (): Route => {
   if (view === "usage") return { view };
   return { view: "home" };
 };
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl+";
 
 const PALETTE: NodeKind[] = ["agent", "human", "command", "condition", "join", "subflow", "end"];
 
@@ -62,6 +69,9 @@ export function App() {
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
+  // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
+  const [refusedBy, setRefusedBy] = useState<string | null>(null);
+  useEffect(() => onRefused(setRefusedBy), []);
   const reload = () => api.flows().then(setLib);
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
@@ -78,6 +88,11 @@ export function App() {
 
   return (
     <ReactFlowProvider>
+      {refusedBy && (
+        <div className="error server-refused" role="alert">
+          {refusedBy}
+        </div>
+      )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
       {route.view === "flow" && library.get(route.id) && (
@@ -92,7 +107,7 @@ export function App() {
           onSaved={saved}
         />
       )}
-      {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} settings={settings} go={go} />}
+      {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} sources={lib.sources} settings={settings} go={go} />}
     </ReactFlowProvider>
   );
 }
@@ -188,7 +203,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
         <label className="field">
           <span className="field-label">Code host</span>
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
-          <span className="field-hint">{host ? `${host === "github.com" ? "GitHub" : `GitHub Enterprise (${host})`}. ` : ""}Filled in from the folder's origin remote.</span>
+          <span className="field-hint">{host ? `${hostLabel(host, d.tickets.kind === "github")}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
         {error && <div className="error">{error}</div>}
         {wrote && (
@@ -328,11 +343,13 @@ function SourceBadge({ source, project }: { source: FlowSource | undefined; proj
 }
 
 /** Where a save goes: the project or the personal flows. */
-function TargetPicker({ target, onChange, project, label }: { target: SaveTarget; onChange: (t: SaveTarget) => void; project: string | null; label: string }) {
+function TargetPicker({ target, onChange, project, label, source }: { target: SaveTarget; onChange: (t: SaveTarget) => void; project: string | null; label: string; source?: FlowSource }) {
+  const allowed = canSaveToProject(project, source);
+  const name = project?.split("/").pop();
   return (
     <select aria-label={label} className="target-picker" value={target} onChange={(e) => onChange(e.target.value as SaveTarget)}>
-      <option value="project" disabled={!project}>
-        {project ? `To project ${project.split("/").pop()}` : "To project (choose one first)"}
+      <option value="project" disabled={!allowed}>
+        {!project ? "To project (choose one first)" : allowed ? `To project ${name}` : `To project ${name} (needs a new id)`}
       </option>
       <option value="personal">To my flows</option>
     </select>
@@ -346,6 +363,9 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
+  const [createError, setCreateError] = useState<{ error: string; file?: string } | null>(null);
+  const newCleanId = cleanFlowId(newId);
+  const newHint = createHint(newId, lib);
   const [hideSims, setHideSims] = useState(() => {
     try {
       return localStorage.getItem("hideSims") === "1";
@@ -380,24 +400,46 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
             className="card new"
             onSubmit={async (e) => {
               e.preventDefault();
-              const id = newId.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-");
-              if (!id) return;
-              const flow: Flow = { format: "agentflows/v1", id, name: id, version: 1, inputs: [{ id: "project", required: true }], project: "{{input.project}}", start: [], nodes: [], edges: [] };
-              const saved = await api.save(flow, target);
-              onCreated(saved.flow, saved.source);
+              const id = cleanFlowId(newId);
+              if (createHint(id, lib)) return;
+              setCreateError(null);
+              const made = await createFlow(id, target, api.save);
+              if (!made.ok) return setCreateError(made);
+              onCreated(made.flow, made.source);
               go(`#/flow/${id}`);
             }}
           >
-            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <input aria-label="New flow id" placeholder="new-flow-id" value={newId} onChange={(e) => (setNewId(e.target.value), setCreateError(null))} />
+            {newCleanId && newCleanId !== newId && (
+              <span className="small muted">
+                Id: <code>{newCleanId}</code>
+              </span>
+            )}
             <TargetPicker target={target} onChange={setNewTarget} project={project} label="Save the new flow" />
-            <button type="submit" disabled={!newId.trim()}>
+            <button type="submit" disabled={!!newHint} aria-describedby={newHint ? "new-flow-hint" : undefined}>
               + New flow
             </button>
+            {newHint && (
+              <span id="new-flow-hint" className={`small ${newId.trim() ? "warning" : "muted"}`}>
+                {newHint}
+              </span>
+            )}
+            {createError && (
+              <span className="small error" role="alert">
+                {createError.error}
+                {createError.file && (
+                  <>
+                    {" "}
+                    <code>{createError.file}</code>
+                  </>
+                )}
+              </span>
+            )}
           </form>
         </div>
         {invalid.length > 0 && (
           <div className="error" role="alert">
-            {invalid.length === 1 ? "One flow file did not load" : `${invalid.length} flow files did not load`}, so they are left out:
+            {invalid.length === 1 ? "One flow or sim file did not load" : `${invalid.length} flow or sim files did not load`}, so they are left out:
             <ul>
               {invalid.map((f) => (
                 <li key={f.file}>
@@ -607,7 +649,10 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
 }
 
 function Editor({ initial, source, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
-  const [flow, setFlow] = useState<Flow>(initial);
+  const [hist, setHist] = useState(() => undoHistory.start(initial));
+  const flow = hist.present;
+  // Server answers (save, install) swap the flow in place, without an undo step.
+  const setFlow = useCallback((f: Flow | ((f: Flow) => Flow)) => setHist((h) => undoHistory.replace(h, typeof f === "function" ? f(h.present) : f)), []);
   const project = settings?.project ?? null;
   const t3Cli = !!settings?.t3Cli;
   const [picked, setPicked] = useState<SaveTarget | null>(null);
@@ -622,26 +667,70 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   const rf = useReactFlow();
   const lib = useMemo(() => new Map(library).set(flow.id, flow), [library, flow]);
 
-  const change = useCallback((next: Flow) => {
-    setFlow(next);
+  const change = useCallback((next: Flow, key?: string) => {
+    setHist((h) => undoHistory.record(h, next, { key: key ?? undoHistory.editKey(h.present, next), at: Date.now() }));
     setDirty(true);
   }, []);
 
-  // Lay out flows that were written by hand (no positions) once, on open.
+  // Undo and redo keep the version the server last gave, so a save after an undo isn't stale.
+  const undoRedo = useCallback(
+    (dir: "undo" | "redo") => {
+      const next = dir === "undo" ? undoHistory.undo(hist) : undoHistory.redo(hist);
+      if (next === hist) return;
+      setHist(undoHistory.replace(next, { ...next.present, version: hist.present.version }));
+      setDirty(true);
+      if (selected && !next.present.nodes.some((n) => n.id === selected)) setSelected(null);
+    },
+    [hist, selected],
+  );
+
   useEffect(() => {
-    if (initial.nodes.some((n) => !n.position)) autoLayout(initial, library).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)));
+    if (runDialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      const action = undoHistory.historyShortcut(e);
+      if (!action) return;
+      e.preventDefault();
+      undoRedo(action);
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [runDialog, undoRedo]);
+
+  const fitSoon = () => setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250);
+
+  // Lay out flows that were written by hand (no positions) once, on open. The layout is
+  // the starting point, so it is not an undo step. It only fills in positions, so an edit
+  // made while it ran stays, and so does its undo step.
+  useEffect(() => {
+    if (initial.nodes.some((n) => !n.position))
+      autoLayout(initial, library).then((laid) => {
+        const at = new Map(laid.nodes.map((n) => [n.id, n.position]));
+        setHist((h) =>
+          undoHistory.replace(h, {
+            ...h.present,
+            startPosition: h.present.startPosition ?? laid.startPosition,
+            nodes: h.present.nodes.map((n) => (n.position || !at.get(n.id) ? n : { ...n, position: at.get(n.id) })),
+          }),
+        );
+        setDirty(true);
+        fitSoon();
+      });
   }, []);
 
   const issues: Issue[] = useMemo(() => checkReadiness(flow, lib), [flow, lib]);
-  const issuesByNode = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const i of issues) {
-      const idx = /^nodes\[(\d+)\]/.exec(i.path)?.[1];
-      if (idx !== undefined) m.set(flow.nodes[Number(idx)].id, (m.get(flow.nodes[Number(idx)].id) ?? 0) + 1);
+  const issueCounts = useMemo(() => issuesByNode(flow, issues), [issues, flow]);
+  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode: issueCounts, selected, t3Cli }), [flow, lib, issueCounts, selected, t3Cli]);
+
+  // React Flow removes a node's edges and the node in separate calls; one key for the
+  // whole event makes the delete a single undo step.
+  const removal = useRef<string | null>(null);
+  const removalKey = () => {
+    if (!removal.current) {
+      removal.current = `remove:${Date.now()}`;
+      setTimeout(() => (removal.current = null));
     }
-    return m;
-  }, [issues, flow]);
-  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode, selected, t3Cli }), [flow, lib, issuesByNode, selected, t3Cli]);
+    return removal.current;
+  };
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
@@ -657,7 +746,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           next = { ...next, nodes: next.nodes.filter((n) => n.id !== c.id), edges: next.edges.filter((e) => e.from !== c.id && e.to !== c.id), start: next.start.filter((s) => s !== c.id) };
         }
       }
-      if (next !== flow) change(next);
+      if (next !== flow) change(next, changes.some((c) => c.type === "remove") ? removalKey() : undefined);
     },
     [flow, selected, change],
   );
@@ -666,11 +755,14 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
     (changes: EdgeChange[]) => {
       const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
       if (!removed.size) return;
-      change({
-        ...flow,
-        start: flow.start.filter((to) => !removed.has(`${START_ID}->${to}`)),
-        edges: flow.edges.filter((e) => !removed.has(`${e.from}/${e.exit}->${e.to}`)),
-      });
+      change(
+        {
+          ...flow,
+          start: flow.start.filter((to) => !removed.has(`${START_ID}->${to}`)),
+          edges: flow.edges.filter((e) => !removed.has(`${e.from}/${e.exit}->${e.to}`)),
+        },
+        removalKey(),
+      );
     },
     [flow, change],
   );
@@ -692,7 +784,12 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   const addNode = (kind: NodeKind, position: { x: number; y: number }) => {
     let n = 1;
     while (flow.nodes.some((x) => x.id === `${kind}-${n}`)) n++;
-    const node = newNode(kind, `${kind}-${n}`, position);
+    const taken = rf.getNodes().map((x) => ({ ...x.position, width: x.measured?.width ?? NEW_BLOCK.width, height: x.measured?.height ?? NEW_BLOCK.height }));
+    const box = wrapper.current?.getBoundingClientRect();
+    const corner = box && rf.screenToFlowPosition({ x: box.x, y: box.y });
+    const far = box && rf.screenToFlowPosition({ x: box.right, y: box.bottom });
+    const visible = corner && far ? { ...corner, width: far.x - corner.x, height: far.y - corner.y } : undefined;
+    const node = newNode(kind, `${kind}-${n}`, freeSpot(position, taken, NEW_BLOCK, visible));
     change({ ...flow, nodes: [...flow.nodes, node] });
     setSelected(node.id);
   };
@@ -750,11 +847,17 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           {issues.length ? `Not ready · ${issues.length}` : "Ready"}
         </button>
         <span className="spacer" />
+        <button className="ghost" onClick={() => undoRedo("undo")} disabled={!undoHistory.canUndo(hist)} title={`Undo (${MOD}Z)`} aria-label="Undo">
+          ↶ Undo
+        </button>
+        <button className="ghost" onClick={() => undoRedo("redo")} disabled={!undoHistory.canRedo(hist)} title={`Redo (${MOD}⇧Z)`} aria-label="Redo">
+          ↷ Redo
+        </button>
         <ProjectPicker settings={settings} onSettings={onSettings} />
-        <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), setTimeout(() => rf.fitView({ padding: 0.15, duration: 200, maxZoom: 1 }), 250)))}>
+        <button className="ghost" onClick={() => autoLayout(flow, lib).then((f) => (change(f), fitSoon()))}>
           Auto-arrange
         </button>
-        <TargetPicker target={target} onChange={setPicked} project={project} label="Save to" />
+        <TargetPicker target={target} onChange={setPicked} project={project} label="Save to" source={source} />
         <button onClick={save} disabled={!dirty}>
           Save
         </button>
@@ -793,7 +896,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
                 e.dataTransfer.setData("application/agentflows-kind", kind);
                 e.dataTransfer.effectAllowed = "move";
               }}
-              onDoubleClick={() => addNode(kind, rf.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }))}
+              onDoubleClick={() => wrapper.current && addNode(kind, rf.screenToFlowPosition(canvasCentre(wrapper.current.getBoundingClientRect(), NEW_BLOCK, rf.getZoom())))}
             >
               <strong>{KIND_LABEL[kind]}</strong>
               <span className="small">{kindHint(kind, t3Cli)}</span>
@@ -811,7 +914,9 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           onDrop={(e) => {
             e.preventDefault();
             const kind = e.dataTransfer.getData("application/agentflows-kind") as NodeKind;
-            if (kind) addNode(kind, rf.screenToFlowPosition({ x: e.clientX - 100, y: e.clientY - 30 }));
+            if (!kind) return;
+            const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            addNode(kind, { x: at.x - NEW_BLOCK.width / 2, y: at.y - NEW_BLOCK.height / 2 });
           }}
         >
           <ReactFlow
@@ -835,9 +940,9 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
-        <EditInspector t3Cli={t3Cli} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
+        <EditInspector t3Cli={t3Cli} settings={settings} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
-      {runDialog && <RunDialog flow={flow} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
+      {runDialog && <RunDialog flow={flow} source={source} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
         <div className="toast" role="status" onClick={() => setToast("")}>
           {toast}
@@ -847,9 +952,10 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
   );
 }
 
-function RunDialog({ flow, library, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; library: Map<string, Flow>; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
+function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
   const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
+  const fromProject = startNote(source, settings?.project ?? null);
   const [pick] = useState(() => (rerunOf ? rerunPick(settings, rerunOf) : { mode: defaultMode(settings), agent: "", model: "" }));
   const [mode, setMode] = useState<RunSource>(pick.mode);
   const modes = startModes(settings);
@@ -889,7 +995,14 @@ function RunDialog({ flow, library, settings, prefill, rerunOf, note, retryOf, o
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
-        <h2>Run “{flow.name}”</h2>
+        <h2>
+          Run “{flow.name}” <SourceBadge source={source} project={settings?.project ?? null} />
+        </h2>
+        {fromProject && (
+          <p className="small start-warning" role="note">
+            This flow comes from <code>{fromProject.folder}</code>. {fromProject.text}
+          </p>
+        )}
         {note && <p className="small">{note}</p>}
         {shared && (
           <p className="small">
@@ -970,12 +1083,12 @@ function StepModes({ flow, library, settings }: { flow: Flow; library: Map<strin
           </li>
         ))}
       </ul>
-      <span className="field-hint">approval-required asks you on the step's node before the agent acts; the other modes approve every request.</span>
+      <span className="field-hint">{RUNTIME_MODE_HINT}</span>
     </div>
   );
 }
 
-function RunView({ runId, library: activeLibrary, settings, go }: { runId: string; library: Map<string, Flow>; settings: Settings | null; go: (h: string) => void }) {
+function RunView({ runId, library: activeLibrary, sources, settings, go }: { runId: string; library: Map<string, Flow>; sources: Record<string, FlowSource>; settings: Settings | null; go: (h: string) => void }) {
   const t3Cli = !!settings?.t3Cli;
   const [detail, setDetail] = useState<RunView>();
   const [implementing, setImplementing] = useState(false);
@@ -1048,11 +1161,12 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         </button>
       </header>
       {rerunning && rerun && (
-        <RunDialog flow={flow} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={flow} source={sources[flow.id]} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       {retrying && detail.retry && chain && (
         <RunDialog
           flow={chain}
+          source={sources[chain.id]}
           library={library}
           settings={settings}
           prefill={detail.retry.input}
@@ -1066,7 +1180,7 @@ function RunView({ runId, library: activeLibrary, settings, go }: { runId: strin
         />
       )}
       {implementing && plan && chain && (
-        <RunDialog flow={chain} library={library} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
+        <RunDialog flow={chain} source={sources[chain.id]} library={library} settings={settings} prefill={{ ticket: plan }} rerunOf={detail} onClose={() => setImplementing(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
       <div className="body run">
         <div className="canvas">

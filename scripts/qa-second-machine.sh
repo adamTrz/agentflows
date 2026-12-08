@@ -198,17 +198,20 @@ finish() {
 # and exit codes, and asks you only what a person has to judge. Progress is
 # saved, so you can quit and re-run to resume.
 #
-#   scripts/qa-second-machine.sh [--setup common|claude|ghe|bitbucket|all]
+#   scripts/qa-second-machine.sh [--setup common|claude|codex|ghe|bitbucket|all]
 #                                [--redo <row>] [--report] [--list] [--reset]
 #
-# <row> is a results-table row such as 0.3, B1, B1@main, B6c (B6 on Copilot).
+# It tests the latest agentflows-studio on npm, at least 0.4.1: 0.4.0 and
+# older ship a broken submit_output server path (#174), so every agent step
+# with a result fails there. QA_VERSION pins another version. <row> is a results-table row such as 0.3,
+# B1, D2, B6c (B6 on Copilot).
 # Files, all under $QA_HOME (default ~/af-qa, also used as AGENTFLOWS_HOME):
 #   qa-wizard/state.env   progress and the values you gave
 #   qa-wizard/logs/       every command's output, tokens redacted
 #   qa-wizard/results.md  the plan's results table, filled in
 #   qa-wizard/gaps.md     the gaps found, one block per ticket
 # Testing hooks: QA_HOME, QA_DIR (clones, default ~/qa), QA_PORT (4747),
-# QA_AF_OLD (command for 0.3.1, default "agentflows").
+# QA_AF (the agentflows command line, default "agentflows").
 #
 # Write limits: the only GitHub writes this wizard makes are the optional
 # playground issue and PR, and only to adamTrz/agentflows-playground. It never
@@ -229,18 +232,19 @@ HELPER="$STATE_DIR/qa-helper.mjs"
 PG_DIR="$QA_DIR/playground"
 GHE_DIR="$QA_DIR/ghe"
 BB_DIR="$QA_DIR/bb"
-MAIN_DIR="$QA_DIR/agentflows"
-PR150_SHA=82bf7ea   # "agent steps ask before they act by default" (#150), merged into main
+MIN_VERSION=0.4.1         # the release #174's fix is planned for (check the release notes)
+VERSION=""                # the release under test, resolved at start (resolve_version)
+NPM_LATEST=""             # the latest on npm, for npx in 0.1
+CODEX_ACP_VERSION=2.13.0  # the codex-acp the runner is pinned to (src/runner/agents.ts)
 
-# Plan order: setup items and results rows. "row:<id>:<old|new>": old is 0.3.1,
-# new is main (or the first release after 0.3.1). New rows come last in each
-# group, so the canvas switches version once per group.
+# Plan order: setup items and results rows ("row:<id>").
 PREREQ="setup:node setup:git setup:home setup:gh_com"
-PLAN_common="$PREREQ setup:playground row:0.1:old setup:install row:0.2:old row:0.3:old row:0.4:old"
-PLAN_claude="$PREREQ setup:install setup:playground setup:claude row:B1:old row:B2:old row:B3:old row:B4:old row:B5:old row:B6:old row:B6c:old setup:after row:B1:new row:B4:new row:B6:new row:B7:new"
-PLAN_ghe="$PREREQ setup:install setup:copilot setup:gh_ghe setup:ghe_repo row:A1:old row:A2:old row:A3:old row:A4:old row:A5:old row:A6:old row:A7:old setup:after row:A3:new"
-PLAN_bitbucket="$PREREQ setup:install setup:claude setup:bb_repo row:C1:old row:C2:old row:C3:old row:C4:old row:C5:old row:C6:old setup:after row:C4:new"
-RESULT_ORDER="0.1:old 0.2:old 0.3:old 0.4:old B1:old B1:new B2:old B3:old B4:old B4:new B5:old B6:old B6:new B6c:old B7:new A1:old A2:old A3:old A3:new A4:old A5:old A6:old A7:old C1:old C2:old C3:old C4:old C4:new C5:old C6:old"
+PLAN_common="$PREREQ setup:playground row:0.1 setup:install row:0.2 row:0.3 row:0.4"
+PLAN_claude="$PREREQ setup:install setup:playground setup:claude row:B1 row:B2 row:B3 row:B4 row:B5 row:B6 row:B6c row:B7"
+PLAN_codex="$PREREQ setup:install setup:playground setup:codex row:D1 row:D2 row:D3"
+PLAN_ghe="$PREREQ setup:install setup:copilot setup:gh_ghe setup:ghe_repo row:A1 row:A2 row:A3 row:A4 row:A5 row:A6 row:A7"
+PLAN_bitbucket="$PREREQ setup:install setup:claude setup:bb_repo row:C1 row:C2 row:C3 row:C4 row:C5 row:C6"
+RESULT_ORDER="0.1 0.2 0.3 0.4 B1 B2 B3 B4 B5 B6 B6c B7 D1 D2 D3 A1 A2 A3 A4 A5 A6 A7 C1 C2 C3 C4 C5 C6"
 
 # row_meta ID prints "scenario|agent" for the results table.
 row_meta() {
@@ -257,18 +261,32 @@ row_meta() {
     A7) echo "implement chain|copilot" ;;        C1) echo "local review and sim|claude" ;;
     C2) echo "init on Bitbucket|—" ;;            C3) echo "Bitbucket PR fails clearly|claude" ;;
     C4) echo "Bitbucket PR via MCP|claude" ;;    C5) echo "Jira key as ticket|claude" ;;
-    C6) echo "morning digest|claude" ;;          *) echo "?|?" ;;
+    C6) echo "morning digest|claude" ;;          D1) echo "Codex sign-in and detection|codex" ;;
+    D2) echo "local review|codex" ;;             D3) echo "permission question and resume|codex" ;;
+    *) echo "?|?" ;;
   esac
 }
 
 # ── small helpers ─────────────────────────────────────────────────────────
 
+# ver_ge A B: A >= B, for x.y.z versions.
+ver_ge() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" == "$2" ]]; }
+
+# resolve_version: QA_VERSION, else the latest on npm, else the last one used.
+resolve_version() {
+  NPM_LATEST=$(npm view agentflows-studio version 2>/dev/null || true)
+  if [[ -n "${QA_AF:-}" && -n "$(get QA_AF_VERSION)" ]]; then VERSION=$(get QA_AF_VERSION); return; fi
+  VERSION="${QA_VERSION:-$NPM_LATEST}"
+  [[ -n "$VERSION" ]] || VERSION=$(get LAST_VERSION)
+  [[ -n "$VERSION" ]] || VERSION=$MIN_VERSION
+  save LAST_VERSION "$VERSION"
+}
+
 save() { write_env "$1" "$2" >/dev/null; }
 get()  { _existing "$1" || true; }
 have() { command -v "$1" >/dev/null 2>&1; }
 ts()   { date +%Y%m%d-%H%M%S; }
-rowkey() { local id="${1//./_}"; printf 'R_%s_%s' "$id" "$2"; }
-ver_label() { if [[ "$1" == new ]]; then printf '%s' "${NEW_LABEL:-main}"; else printf '0.3.1'; fi; }
+rowkey() { printf 'R_%s' "${1//./_}"; }
 newrun() { printf 'qa-%s-%s' "${1//./-}" "$(date +%m%d-%H%M%S)"; }
 # read_t VAR: read a line, waiting up to 3 s. Returns 0 on a line, 2 on a
 # timeout, 1 when stdin is closed. bash 3.2 returns 1 for a timeout too, so
@@ -287,9 +305,11 @@ redact() {
   perl -pe 'BEGIN { $| = 1 }
     s/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}/$1\[redacted]/g;
     s/\bsk-ant-[A-Za-z0-9_-]{8,}/sk-ant-[redacted]/g;
+    s/\b(sk-(?:proj-|svcacct-|admin-)?)[A-Za-z0-9_-]{16,}/$1\[redacted]/g;
     s/\b(ATATT|ATCTT|ATBB|xox[abprs]-)[A-Za-z0-9_=-]{8,}/$1\[redacted]/g;
-    s/((?:^|\s|")(?:Token|token|Authorization|authorization|Password|password)"?:\s*"?(?:(?:Bearer|bearer|Basic|basic|token|Token)\s+)?)[^\s"]+/$1\[redacted]/g;
-    s/\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+\/=-]{8,}/$1\[redacted]/g;
+    s/((?:^|\s|")(?:Token|token|Authorization|authorization|Password|password|PRIVATE-TOKEN|Private-Token|X-Api-Key|x-api-key|X-API-Key)"?:\s*"?(?:(?:Bearer|bearer|Basic|basic|token|Token)\s+)?)[^\s"]+/$1\[redacted]/g;
+    s/((?:^|[?&\s"])(?:access_token|refresh_token|id_token|api_key|apikey|token|password|secret)=)[^&\s"]+/$1\[redacted]/gi;
+    s/\b((?:Bearer|Basic)\s+)(?=[A-Za-z0-9._~+\/=-]*[0-9+\/=])[A-Za-z0-9._~+\/=-]{8,}/$1\[redacted]/g;
     s/(\bhttps?:\/\/[^\/\s:@]+:)[^\/\s@]+@/$1\[redacted]@/g;'
 }
 
@@ -319,16 +339,25 @@ ROW_RUNS=()
 evid() { EVIDENCE+=("$1"); printf '  %s→ %s%s\n' "$GREEN" "$1" "$RESET"; }
 
 # runc LABEL DIR CMD...: shows and runs a command in DIR, prints its output
-# (redacted) and keeps it in a log. Sets RC and OUT (the log path).
-RC=0; OUT=""
+# (redacted) and keeps it in a log. Sets RC and OUT (the log path). With
+# RUNC_QUIET=1 it prints each distinct line once, at most 12, and keeps the
+# full output in the log.
+RC=0; OUT=""; RUNC_QUIET=""
 runc() {
   local label="$1" dir="$2"; shift 2
   OUT="$LOG_DIR/${CUR_ROW:-setup}-${label}.log"
-  printf '  %s$ (in %s) %s%s\n' "$DIM" "${dir/#$HOME/~}" "$*" "$RESET"
+  printf '  %s$ (in %s) %s%s\n' "$DIM" "${dir/#$HOME/~}" "$*" "$RESET" | redact
   trap 'printf "\n"' INT
   set +e
-  ( cd "$dir" && "$@" ) 2>&1 | redact | tee "$OUT"
-  RC=${PIPESTATUS[0]}
+  if [[ -n "$RUNC_QUIET" ]]; then
+    ( cd "$dir" && "$@" ) 2>&1 | redact > "$OUT"
+    RC=${PIPESTATUS[0]}
+    awk '!seen[$0]++' "$OUT" | head -n 12
+    (( $(awk '!seen[$0]++' "$OUT" | wc -l) > 12 )) && note "(more in the log)"
+  else
+    ( cd "$dir" && "$@" ) 2>&1 | redact | tee "$OUT"
+    RC=${PIPESTATUS[0]}
+  fi
   set -e
   trap - INT
   printf '  %sexit %s · log %s%s\n' "$DIM" "$RC" "${OUT/#$HOME/~}" "$RESET"
@@ -338,26 +367,14 @@ runc() {
 # this terminal, so only its exit code is kept.
 runi() {
   local dir="$1"; shift
-  printf '  %s$ (in %s) %s%s\n' "$DIM" "${dir/#$HOME/~}" "$*" "$RESET"
+  printf '  %s$ (in %s) %s%s\n' "$DIM" "${dir/#$HOME/~}" "$*" "$RESET" | redact
   set +e; ( cd "$dir" && "$@" ); RC=$?; set -e
   printf '  %sexit %s%s\n' "$DIM" "$RC" "$RESET"
 }
 
-# The command for each version. af runs the current one.
-AFC=()
-use_ver() {
-  CUR_VER="$1"
-  if [[ "$1" == new ]]; then
-    case "$(get NEW_KIND)" in
-      release) AFC=("$(get NEW_PATH)") ;;
-      main)    AFC=(node "$(get NEW_PATH)/src/cli.ts") ;;
-      *)       AFC=() ;;
-    esac
-  else
-    # shellcheck disable=SC2206 # QA_AF_OLD is a command line, split on purpose
-    AFC=(${QA_AF_OLD:-agentflows})
-  fi
-}
+# The agentflows command line; af runs it.
+# shellcheck disable=SC2206 # QA_AF is a command line, split on purpose
+AFC=(${QA_AF:-agentflows})
 af() { "${AFC[@]}" "$@"; }
 
 # Group environment: A scenarios run with GH_HOST set to the GHE host,
@@ -367,7 +384,13 @@ group_env() {
   else unset GH_HOST; fi
 }
 
-helper() { node "$HELPER" "$1" "$PORT" "${2:-}" 2>/dev/null || true; }
+helper() { QA_TOKEN_FILE="$QA_HOME/server.token" node "$HELPER" "$1" "$PORT" "${2:-}" 2>/dev/null || true; }
+# canvas_url: the canvas link, with #token=… when serve wrote one (#130).
+canvas_url() {
+  local f="$QA_HOME/server.token"
+  if [[ -s "$f" ]]; then printf 'http://127.0.0.1:%s/#token=%s' "$PORT" "$(tr -d '\n' < "$f")"
+  else printf 'http://127.0.0.1:%s' "$PORT"; fi
+}
 port_up() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/api/runs"; }
 
 kill_tree() {
@@ -389,7 +412,7 @@ stop_serve() {
   local i=0; while port_up && (( i < 20 )); do sleep 0.5; i=$((i + 1)); done
 }
 ensure_serve() {
-  local want="$CUR_VER|${GH_HOST:-}" pid
+  local want="$VERSION|${GH_HOST:-}" pid
   pid=$(get SERVE_PID)
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ "$(get SERVE_KEY)" == "$want" ]] && port_up; then
     SERVE_PID="$pid"; return 0
@@ -397,10 +420,10 @@ ensure_serve() {
   [[ -n "$pid" ]] && stop_serve
   while port_up; do
     warn "Something this wizard didn't start is serving on port $PORT."
-    say "Stop it (Ctrl-C in its terminal), so the wizard can run the canvas for $(ver_label "$CUR_VER")${GH_HOST:+ with GH_HOST=$GH_HOST}."
+    say "Stop it (Ctrl-C in its terminal), so the wizard can run the canvas${GH_HOST:+ with GH_HOST=$GH_HOST}."
     pause "Press Enter once it's stopped."
   done
-  local log; log="$LOG_DIR/serve-$(ver_label "$CUR_VER" | tr -c 'A-Za-z0-9.@\n' '-')-$(ts).log"
+  local log; log="$LOG_DIR/serve-$(ts).log"
   ( cd "$QA_DIR" && exec "${AFC[@]}" serve --port "$PORT" ) > >(redact > "$log") 2>&1 &
   SERVE_PID=$!
   save SERVE_PID "$SERVE_PID"; save SERVE_KEY "$want"
@@ -412,18 +435,28 @@ ensure_serve() {
       return 1
     fi
   done
-  note "canvas: http://127.0.0.1:$PORT ($(ver_label "$CUR_VER")${GH_HOST:+, GH_HOST=$GH_HOST}, log ${log/#$HOME/~})"
+  note "canvas: $(canvas_url) ($VERSION${GH_HOST:+, GH_HOST=$GH_HOST}, log ${log/#$HOME/~})"
 }
 
 # start_bg LABEL DIR ARGS...: `af start ARGS` in the background, so the wizard
-# can watch the run and take answers. Sets BG_PID and BG_LOG.
-BG_PID=""; BG_LOG=""; BG_RAW=""; NO_GH_HOST=""
-start_bg() {
+# can watch the run and take answers. Sets BG_PID and BG_LOG. The output is
+# redacted as it's written, so a run that outlives the wizard keeps logging.
+BG_PID=""; BG_LOG=""; NO_GH_HOST=""
+start_bg() { local label="$1" dir="$2"; shift 2; bg_af "$label" "$dir" start "$@"; }
+# bg_af LABEL DIR SUBCOMMAND ARGS...: any af command in the background.
+bg_af() {
   local label="$1" dir="$2"; shift 2
-  BG_LOG="$LOG_DIR/${CUR_ROW}-${label}.log"; BG_RAW="$BG_LOG.raw"
-  printf '  %s$ (in %s) %s start %s%s\n' "$DIM" "${dir/#$HOME/~}" "${AFC[*]}" "$*" "$RESET"
-  ( cd "$dir" && { [[ -n "$NO_GH_HOST" ]] && unset GH_HOST; true; } && exec "${AFC[@]}" start "$@" ) >"$BG_RAW" 2>&1 &
+  BG_LOG="$LOG_DIR/${CUR_ROW}-${label}.log"
+  printf '  %s$ (in %s) %s %s%s\n' "$DIM" "${dir/#$HOME/~}" "${AFC[*]}" "$*" "$RESET" | redact
+  ( cd "$dir" && { [[ -n "$NO_GH_HOST" ]] && unset GH_HOST; true; } && exec "${AFC[@]}" "$@" ) > >(redact > "$BG_LOG") 2>&1 &
   BG_PID=$!
+}
+# reap_bg: waits for the background command, sets START_RC, and gives the
+# redactor a moment to write its last lines.
+reap_bg() {
+  [[ -n "$BG_PID" ]] || return 0
+  set +e; wait "$BG_PID"; START_RC=$?; set -e
+  sleep 1; BG_PID=""
 }
 
 # watch_run RUN: follows a run until it ends. Questions can be answered on the
@@ -436,8 +469,7 @@ watch_run() {
   say "Run ${BOLD}$id${RESET}: watch it on http://127.0.0.1:$PORT"
   while :; do
     if [[ -n "$BG_PID" && -z "$START_RC" ]] && ! kill -0 "$BG_PID" 2>/dev/null; then
-      set +e; wait "$BG_PID"; START_RC=$?; set -e
-      redact < "$BG_RAW" > "$BG_LOG"; rm -f "$BG_RAW"
+      local pid="$BG_PID"; reap_bg; BG_PID="$pid"
       START_LEFT_AT="$(helper summary "$id" | cut -d' ' -f1)"
       note "start exited ($START_RC) with the run ${START_LEFT_AT:-unknown} · log ${BG_LOG/#$HOME/~}"
     fi
@@ -454,6 +486,9 @@ watch_run() {
       *) [[ -n "$START_RC" || -z "$BG_PID" ]] && break ;;
     esac
     if [[ "$info" == *stuck* ]]; then warn "the run looks stuck"; fi
+    if [[ -n "$START_RC" && "$START_RC" != 0 && "$info" == missing* ]]; then
+      warn "start refused it, so there's no run: $(tail -n 1 "$BG_LOG" | cut -c1-300)"; break
+    fi
     if [[ -z "$BG_PID" || -n "$START_RC" ]] && [[ "$info" == missing* ]] && (( SECONDS - started > 30 )); then
       warn "no run $id on the canvas"; break
     fi
@@ -469,14 +504,15 @@ watch_run() {
       runc "answer-$(date +%H%M%S)" "$QA_DIR" af answer "$id" "$step" "$choice" ${1:+"$*"}
     fi
   done
-  if [[ -n "$BG_PID" && -z "$START_RC" ]]; then
-    set +e; wait "$BG_PID"; START_RC=$?; set -e
-    redact < "$BG_RAW" > "$BG_LOG"; rm -f "$BG_RAW"
-  fi
+  if [[ -n "$BG_PID" && -z "$START_RC" ]]; then reap_bg; fi
   BG_PID=""
   RUN_STATUS=$(helper summary "$id" | cut -d' ' -f1)
   RUN_OUTCOME=$(helper summary "$id" | cut -d' ' -f2)
-  evid "run $id: $RUN_STATUS, ending ${RUN_OUTCOME}, $(helper facts "$id")"
+  if [[ $RUN_STATUS == missing ]]; then
+    evid "run $id was never started (start exit ${START_RC:-?}): $(tail -n 1 "$BG_LOG" 2>/dev/null | cut -c1-200)"
+  else
+    evid "run $id: $RUN_STATUS, ending ${RUN_OUTCOME}, $(helper facts "$id")"
+  fi
 }
 
 # Run folder facts for evidence.
@@ -525,7 +561,7 @@ guard_playground() {
 # record ROWKEY STATUS NOTE: saves the row and redraws the results files.
 record() {
   local k="$1"
-  save "${k}_st" "$2"; save "${k}_note" "$3"; save "${k}_when" "$(date '+%Y-%m-%d %H:%M')"
+  save "${k}_st" "$2"; save "${k}_note" "$3"; save "${k}_when" "$(date '+%Y-%m-%d %H:%M')"; save "${k}_ver" "$VERSION"
   if (( ${#ROW_RUNS[@]} )); then save "${k}_run" "${ROW_RUNS[*]}"; fi
   write_results
   printf '  %s✓ recorded%s %s: %s\n' "$GREEN" "$RESET" "$CUR_ROW" "$2"
@@ -559,6 +595,11 @@ auto() {
 judge() {
   local suggested="${1:-}" st="" reply note gap
   printf '\n'
+  if [[ $suggested == fail ]]; then
+    warn "Suggested fail: what was checked automatically didn't hold. The evidence:"
+    local e; for e in "${EVIDENCE[@]:-}"; do [[ -n "$e" ]] && note "  - $e"; done
+    say "Type another status if you judge it differently."
+  fi
   while [[ -z "$st" ]]; do
     readv reply "Status? pass / fail / gap / blocked / skip" "$suggested"
     st=$(normalize_status "$reply")
@@ -568,14 +609,14 @@ judge() {
   record "$CUR_KEY" "$st" "$all"
   while :; do
     readv gap "A new gap to file from this? One line (Enter for none):"
-    [[ -z "$gap" ]] && break
+    [[ "$gap" =~ [[:alnum:]] ]] || break
     add_gap "$gap"
   done
 }
 
 add_gap() {
   local n; n=$(get GAP_COUNT); n=$(( ${n:-0} + 1 ))
-  save "GAP_${n}_text" "$1"; save "GAP_${n}_seen" "$CUR_ROW ($(ver_label "$CUR_VER"))"
+  save "GAP_${n}_text" "$1"; save "GAP_${n}_seen" "$CUR_ROW ($VERSION)"
   save "GAP_${n}_runs" "${ROW_RUNS[*]:-}"; save GAP_COUNT "$n"
   write_results
   printf '  %s✓ gap %s noted%s\n' "$GREEN" "$n" "$RESET"
@@ -584,21 +625,21 @@ add_gap() {
 md() { printf '%s' "$1" | tr '\n' ' ' | sed 's/|/\\|/g'; }
 
 write_results() {
-  local item id ver k meta name agent st run note n i
+  local id k meta name agent st run note n i
   {
     printf '# Manual QA results: second machine\n\n'
     printf 'Plan: docs/qa/second-machine.md. Written by scripts/qa-second-machine.sh on %s.\n' "$(date '+%Y-%m-%d %H:%M')"
     printf 'Data folder: `%s`. Command logs: `%s`.\n\n' "${QA_HOME/#$HOME/~}" "${LOG_DIR/#$HOME/~}"
-    printf '| # | Scenario | Agent | Version (0.3.1 / main) | Status | Run id | Notes and gap ref |\n'
+    printf '| # | Scenario | Agent | Version | Status | Run id | Notes and gap ref |\n'
     printf '| --- | --- | --- | --- | --- | --- | --- |\n'
-    for item in $RESULT_ORDER; do
-      id="${item%%:*}"; ver="${item##*:}"; k=$(rowkey "$id" "$ver")
+    for id in $RESULT_ORDER; do
+      k=$(rowkey "$id")
       meta=$(row_meta "$id"); name="${meta%%|*}"; agent="${meta##*|}"
       st=$(get "${k}_st"); run=$(get "${k}_run"); note=$(get "${k}_note")
-      printf '| %s | %s | %s | %s | %s | %s | %s |\n' "${id%c}" "$name" "$agent" "$(ver_label "$ver")" "$st" "$(md "$run")" "$(md "$note")"
+      printf '| %s | %s | %s | %s | %s | %s | %s |\n' "${id%c}" "$name" "$agent" "$(get "${k}_ver")" "$st" "$(md "$run")" "$(md "$note")"
     done
-    printf '\nMachine: %s, Node %s, npm %s, `claude-agent-acp` %s, Copilot CLI %s, gh %s, GHE version %s.\n' \
-      "$(get M_OS)" "$(get M_NODE)" "$(get M_NPM)" "$(get M_ACP)" "$(get M_COPILOT)" "$(get M_GH)" "$(get M_GHE)"
+    printf '\nMachine: %s, Node %s, npm %s, `claude-agent-acp` %s, `codex-acp` %s, Codex sign-in %s, Copilot CLI %s, gh %s, GHE version %s.\n' \
+      "$(get M_OS)" "$(get M_NODE)" "$(get M_NPM)" "$(get M_ACP)" "$(get M_CODEX_ACP)" "$(get M_CODEX_LOGIN)" "$(get M_COPILOT)" "$(get M_GH)" "$(get M_GHE)"
     printf '\n## Gaps found in this run\n\n| Gap | Seen in | Known before? | Notes |\n| --- | --- | --- | --- |\n'
     n=$(get GAP_COUNT); n=${n:-0}
     for (( i = 1; i <= n; i++ )); do
@@ -696,19 +737,29 @@ setup_playground() {
 }
 
 setup_install() {
-  stage "Setup: install agentflows-studio 0.3.1"
-  if [[ -n "${QA_AF_OLD:-}" ]]; then note "QA_AF_OLD is set: 0.3.1 runs as '$QA_AF_OLD'"; save S_install "done"; return; fi
+  stage "Setup: install agentflows-studio $VERSION"
+  if [[ -n "${QA_AF:-}" ]]; then
+    note "QA_AF is set: agentflows runs as '$QA_AF'; rows record the version you give"
+    QA_AF_VERSION=""
+    while [[ -z "$QA_AF_VERSION" ]]; do askv QA_AF_VERSION "Which agentflows-studio version does it run (e.g. 0.4.1)?"; done
+    VERSION=$QA_AF_VERSION; save S_install "$VERSION"; return
+  fi
   local got; got=$(npm ls -g agentflows-studio --depth=0 2>/dev/null | grep -o 'agentflows-studio@[0-9.]*' || true)
-  if [[ "$got" != "agentflows-studio@0.3.1" ]]; then
+  if [[ "$got" != "agentflows-studio@$VERSION" ]]; then
     say "installed: ${got:-nothing}"
-    if confirm "Install it now (npm i -g agentflows-studio@0.3.1)?"; then
-      runc npm-install "$HOME" npm i -g agentflows-studio@0.3.1
+    if confirm "Install it now (npm i -g agentflows-studio@$VERSION)?"; then
+      runc npm-install "$HOME" npm i -g "agentflows-studio@$VERSION"
     else pause "Install it yourself, then press Enter."; fi
   fi
   runc help "$HOME" agentflows --help
   runc npm-ls "$HOME" npm ls -g agentflows-studio
   (( RC == 0 )) || { warn "agentflows-studio isn't installed globally."; exit 1; }
-  save S_install "done"
+  got=$(grep -o 'agentflows-studio@[0-9][0-9A-Za-z.-]*' "$OUT" | head -n1 | cut -d@ -f2 || true)
+  if [[ "$got" != "$VERSION" ]]; then
+    warn "agentflows-studio ${got:-?} is installed, not $VERSION: rows run and are recorded on ${got:-?}."
+    VERSION=${got:-$VERSION}
+  fi
+  save S_install "$VERSION"
 }
 
 setup_claude() {
@@ -726,7 +777,6 @@ setup_claude() {
   say "${BOLD}Only you can do this:${RESET} sign in to Claude Code on this machine."
   step "If you haven't yet: the wizard starts ${BOLD}claude${RESET}; log in, then type /exit."
   if confirm "Start claude now to sign in?"; then runi "$HOME" claude; fi
-  use_ver old
   runc agents-claude "$HOME" af agents --agents claude
   (( RC == 0 )) || warn "claude isn't ready here yet; the B scenarios will show it."
   save S_claude "done"
@@ -743,7 +793,6 @@ setup_copilot() {
   open_url "https://docs.github.com/en/copilot"
   pause "Press Enter once copilot is signed in."
   askv COPILOT_SIGNIN "Which sign-in method worked?"
-  use_ver old
   runc agents-copilot "$HOME" af agents --agents copilot
   save S_copilot "done"
 }
@@ -771,8 +820,8 @@ setup_ghe_repo() {
   step "File one issue in it (for example: add a sum helper with a test)."
   pause "Press Enter when the repo, the PR and the issue exist."
   askv GHE_REPO "Repo, as owner/name:"
-  askv GHE_PR "PR number:"
-  askv GHE_ISSUE "Issue number:"
+  askn GHE_PR "PR number:" || exit 1
+  askn GHE_ISSUE "Issue number:" || exit 1
   runc ghe-view "$HOME" env GH_HOST="$host" gh repo view "$GHE_REPO" --json nameWithOwner,url
   (( RC == 0 )) || { warn "gh can't see $GHE_REPO on $host"; exit 1; }
   if [[ ! -d "$GHE_DIR/.git" ]]; then runc clone "$QA_DIR" git clone "https://$host/$GHE_REPO.git" ghe; fi
@@ -799,28 +848,43 @@ setup_bb_repo() {
   save S_bb_repo "done"
 }
 
-setup_after() {
-  stage "Setup: the version after #150"
-  say "#150 (agent steps ask before they act) has merged into main. The 'after' rows run main,"
-  say "or the first release after 0.3.1 once there is one, with the same data folder."
-  local latest; latest=$(npm view agentflows-studio version 2>/dev/null || true)
-  if [[ -n "$latest" && "$latest" != 0.3.1 ]] && confirm "agentflows-studio $latest is out. Use it (installed into ${QA_HOME/#$HOME/~}/after)?"; then
-    runc after-install "$HOME" npm i --prefix "$QA_HOME/after" "agentflows-studio@$latest"
-    (( RC == 0 )) || exit 1
-    save NEW_KIND release; save NEW_PATH "$QA_HOME/after/node_modules/.bin/agentflows"; save NEW_LABEL "$latest"
-  else
-    if [[ ! -d "$MAIN_DIR/.git" ]]; then runc clone "$QA_DIR" git clone https://github.com/adamTrz/agentflows.git agentflows; fi
-    runc fetch "$MAIN_DIR" git fetch origin main
-    runc checkout "$MAIN_DIR" git checkout -q --detach origin/main
-    if ! git -C "$MAIN_DIR" merge-base --is-ancestor "$PR150_SHA" HEAD 2>/dev/null; then warn "this main doesn't hold #150 ($PR150_SHA)"; exit 1; fi
-    runc npm-ci "$MAIN_DIR" npm ci
-    runc build-web "$MAIN_DIR" npm run build:web
-    (( RC == 0 )) || exit 1
-    save NEW_KIND main; save NEW_PATH "$MAIN_DIR"; save NEW_LABEL "main@$(git -C "$MAIN_DIR" rev-parse --short HEAD)"
+# codex_bin: the codex CLI, for signing in. codex-acp brings its own, which
+# may not be on PATH.
+codex_bin() {
+  if have codex; then command -v codex; return; fi
+  local root; root=$(npm root -g 2>/dev/null) || return 1
+  find "$root/@agentclientprotocol/codex-acp" "$root/@openai/codex" -maxdepth 5 -path '*/.bin/codex' 2>/dev/null | head -n1
+}
+
+setup_codex() {
+  stage "Setup: Codex agent"
+  if ! have codex-acp; then
+    if confirm "Install the adapter (npm install -g @agentclientprotocol/codex-acp@$CODEX_ACP_VERSION)?"; then
+      runc codex-acp-install "$HOME" npm install -g "@agentclientprotocol/codex-acp@$CODEX_ACP_VERSION"
+    fi
   fi
-  NEW_LABEL=$(get NEW_LABEL)
-  say "after rows run on ${BOLD}$NEW_LABEL${RESET}; the canvas switches to it for those rows."
-  save S_after "done"
+  save M_CODEX_ACP "$(npm ls -g @agentclientprotocol/codex-acp --depth=0 2>/dev/null | grep -o 'codex-acp@[0-9.]*' | cut -d@ -f2 || true)"
+  [[ "$(get M_CODEX_ACP)" == "$CODEX_ACP_VERSION" ]] || warn "codex-acp is '$(get M_CODEX_ACP)', not $CODEX_ACP_VERSION, the version Flows is pinned to; record it."
+  local cx; cx=$(codex_bin || true)
+  if [[ -z "$cx" ]]; then
+    warn "no codex CLI found (codex-acp brings one, but it isn't where the wizard looked)."
+    if confirm "Install the Codex CLI for signing in (npm install -g @openai/codex)?"; then runc codex-install "$HOME" npm install -g @openai/codex; fi
+    cx=$(codex_bin || true)
+  fi
+  [[ -n "$cx" ]] || { warn "can't sign in without the codex CLI; D1 will show what a signed-out Codex looks like."; save S_codex "done"; return; }
+  note "codex CLI: ${cx/#$HOME/~} ($("$cx" --version 2>/dev/null | head -n1))"
+  runc codex-login-status "$HOME" "$cx" login status
+  if (( RC != 0 )); then
+    say "${BOLD}Only you can do this:${RESET} sign in to Codex on this machine."
+    step "Pick ChatGPT (your subscription) in the browser it opens, or use an API key."
+    step "On a machine with no browser: codex login --device-auth (enable device codes in ChatGPT's security settings first)."
+    note "CODEX_API_KEY in the environment isn't seen by 'codex login status'; prefer a real sign-in."
+    if confirm "Run codex login now?"; then runi "$HOME" "$cx" login; fi
+    runc codex-login-status "$HOME" "$cx" login status
+  fi
+  save M_CODEX_LOGIN "$(grep -m1 -oiE 'logged in using [A-Za-z -]+|not logged in' "$OUT" || true)"
+  (( RC == 0 )) || warn "codex isn't signed in; the D scenarios will show how that looks."
+  save S_codex "done"
 }
 
 # ── scenarios ─────────────────────────────────────────────────────────────
@@ -833,17 +897,22 @@ sc_0_1() {
     say "Expect: the home page lists the 8 built-in flows, each marked built-in; the sim run shows live"
     say "and ends at clean or findings; nothing is written outside ${QA_HOME/#$HOME/~}."; return
   fi
+  # npx needs a published version: with QA_AF a local build may not be on npm.
+  local NPX_VERSION=$VERSION; [[ -n "${QA_AF:-}" ]] && NPX_VERSION=${NPM_LATEST:-latest}
+  # This row runs the npx version, so it's recorded as that one (record reads VERSION).
+  local VERSION=$NPX_VERSION
+  evid "npx ran agentflows-studio@$NPX_VERSION"
   stop_serve
   while port_up; do warn "port $PORT is busy; stop what's serving there"; pause "Enter when stopped."; done
   local t0=$SECONDS log="$LOG_DIR/0.1-npx-serve.log" pid id
-  printf '  %s$ npx -y agentflows-studio@0.3.1 serve --port %s  (background)%s\n' "$DIM" "$PORT" "$RESET"
-  ( cd "$PG_DIR" && exec npx -y agentflows-studio@0.3.1 serve --port "$PORT" ) > >(redact > "$log") 2>&1 &
+  printf '  %s$ npx -y agentflows-studio@%s serve --port %s  (background)%s\n' "$DIM" "$NPX_VERSION" "$PORT" "$RESET"
+  ( cd "$PG_DIR" && exec npx -y "agentflows-studio@$NPX_VERSION" serve --port "$PORT" ) > >(redact > "$log") 2>&1 &
   pid=$!
   until port_up; do sleep 1; if ! kill -0 "$pid" 2>/dev/null || (( SECONDS - t0 > 600 )); then break; fi; done
   if port_up; then evid "npx serve up in $((SECONDS - t0))s"; else evid "npx serve didn't come up: $(tail -n 3 "$log" | tr '\n' ' ')"; fi
-  open_url "http://127.0.0.1:$PORT"
+  open_url "$(canvas_url)"
   id=$(newrun 0.1)
-  runc npx-sim "$PG_DIR" npx -y agentflows-studio@0.3.1 sim two-axis-review --input "project=$PG_DIR" --run-id "$id"
+  runc npx-sim "$PG_DIR" npx -y "agentflows-studio@$NPX_VERSION" sim two-axis-review --input "project=$PG_DIR" --run-id "$id"
   ROW_RUNS+=("$id")
   evid "sim exit $RC, ending $(helper summary "$id" | cut -d' ' -f2)"
   local warns; warns=$(cat "$log" "$OUT" | grep -iE 'warn|experimental' | sort -u | head -n 5 | tr '\n' ' ' || true)
@@ -857,10 +926,17 @@ sc_0_1() {
 sc_0_2() {
   if [[ $1 == info ]]; then
     say "Goal: agents and check --runner describe this machine truthfully."
-    say "Expect: agents finds claude/copilot (what's installed) and exits 0; check marks all 8 flows ready;"
+    say "Expect: agents finds claude/copilot/codex (what's installed) and exits 0; check marks all 8 flows ready;"
     say "check --runner names each step with no agent here and the substitutions.json line to add;"
     say "with --agent claude those issues go away."; return
   fi
+  local a found=""
+  for a in claude-agent-acp copilot codex-acp; do have "$a" && found="$found $a"; done
+  say "Agent commands on PATH now:${found:- none}."
+  [[ -z "$found" ]] && say "So expect: agents lists each agent as missing, with how to install it, and exits 1;
+  check --runner --agent claude is NOT READY for each flow with 'claude-agent-acp is not on PATH'.
+  That is right until the Claude setup (B) installs the adapter. Only the first lines are shown."
+  RUNC_QUIET=1
   runc agents "$PG_DIR" af agents; evid "agents exit $RC"
   runc check "$PG_DIR" af check
   evid "check: $(grep -c '^ready' "$OUT" || true) ready, $(grep -c '^NOT READY' "$OUT" || true) not ready"
@@ -868,8 +944,10 @@ sc_0_2() {
   evid "check --runner: $(grep -c '^NOT READY' "$OUT" || true) not ready"
   runc check-runner-claude "$PG_DIR" af check --runner --agent claude
   evid "check --runner --agent claude: $(grep -c '^NOT READY' "$OUT" || true) not ready"
-  say "Judge: is each message true for this machine, and does it say what to do next?"
-  judge
+  RUNC_QUIET=""
+  say "Judge: check (no --runner) should mark all 8 flows ready. For each agent that isn't installed,"
+  say "does the message name the install command? That's a pass; a message that doesn't say what to do is a gap."
+  judge "$(grep -q '^NOT READY' "$LOG_DIR/0.2-check.log" 2>/dev/null && echo fail)"
 }
 
 sc_0_3() {
@@ -886,7 +964,7 @@ sc_0_3() {
   rm -f "$PG_DIR/retry-ok"
   evid "start exited with the run ${START_LEFT_AT:-?}"
   say "Judge: did the CLI answer show on the canvas at once? Step names right, right#2?"
-  judge "$([[ $RUN_OUTCOME == ok ]] && echo pass)"
+  judge "$([[ $RUN_OUTCOME == ok ]] && echo pass || echo fail)"
 }
 
 sc_0_4() {
@@ -899,21 +977,19 @@ sc_0_4() {
   local pj="$PG_DIR/.agentflows/project.json"
   if [[ -f "$pj" ]]; then cat "$pj" | sed 's/^/    /'; evid "project.json: $(tr -d ' \n' < "$pj")"; else evid "no project.json"; fi
   runc git-status "$PG_DIR" git status --short
+  say "Expected: no questions, and project.json is {\"tickets\":{\"kind\":\"github\",\"url\":\"$PLAYGROUND_URL\"},\"code\":{\"url\":\"$PLAYGROUND_URL\"}}"
   say "Judge: did it ask anything? Does the repo show in the home page's project picker?"
-  judge "$(grep -q '"github"' "$pj" 2>/dev/null && grep -q "$PLAYGROUND" "$pj" && echo pass)"
+  judge "$(grep -q '"github"' "$pj" 2>/dev/null && grep -q "$PLAYGROUND" "$pj" && echo pass || echo fail)"
   if confirm "Remove .agentflows so later scenarios start clean (B4 sets it up again)?"; then rm -rf "$PG_DIR/.agentflows"; else evid "kept .agentflows"; fi
 }
 
 review_info() {
-  say "Goal: the main read-only flow runs end to end on a real agent ($2)."
-  if [[ $1 == old ]]; then
-    say "Expect: change prints the diff; standards and spec run in parallel; claim checkers run; it ends at"
-    say "clean or findings with one report keeping Standards and Spec apart. No permission question."
-  else
-    say "Expect: the same ending, but each agent step stops at <step>/permission-<n> questions."
-    say "Approve them on the canvas. Deny one to see it doesn't crash the step. Leave one open a few"
-    say "minutes: the 45-minute timeout should stay paused."
-  fi
+  say "Goal: the main read-only flow runs end to end on a real agent ($1)."
+  say "Expect: change prints the diff; standards and spec run in parallel; claim checkers run; it ends at"
+  say "clean or findings with one report keeping Standards and Spec apart."
+  say "Agent steps ask before they act (#150): each stops at <step>/permission-<n> questions."
+  say "Approve them on the canvas. Deny one to see it doesn't crash the step. Leave one open a few"
+  say "minutes: the 45-minute timeout should stay paused."
   say "The working tree must stay unchanged."
 }
 
@@ -921,40 +997,34 @@ review_info() {
 review_run() {
   local dir="$1" agent="$2" before after id
   need_change "$dir"; ensure_serve
-  [[ $CUR_VER == new ]] && check_no_runtime_mode
-  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
-  id=$(newrun "$CUR_ROW-$CUR_VER")
+  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
+  id=$(newrun "$CUR_ROW")
   start_bg start "$dir" two-axis-review --input "project=$dir" --agent "$agent" --run-id "$id"
   watch_run "$id"
-  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
+  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
   if [[ "$before" == "$after" ]]; then TREE=same; evid "working tree unchanged"; else TREE=changed; evid "WORKING TREE CHANGED (a bug)"; fi
   PERMS=$(helper perms "$id"); evid "permission questions: ${PERMS:-0}"
-  restore_config
 }
 
 sc_B1() {
-  if [[ $1 == info ]]; then review_info "$2" claude; return; fi
+  if [[ $1 == info ]]; then review_info claude; return; fi
   review_run "$PG_DIR" claude
-  if [[ $2 == old ]]; then
-    if [[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same && ${PERMS:-0} == 0 ]]; then auto pass; else judge fail; fi
-  else
-    say "Judge: does each question say what the agent wants to run? Was a denial handled clearly?"
-    say "Did the timeout stay paused while a question was open?"
-    judge
-  fi
+  say "Judge: does each question say what the agent wants to run? Was a denial handled clearly?"
+  say "Did the timeout stay paused while a question was open?"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same && ${PERMS:-0} -gt 0 ]] && echo pass || echo fail)"
 }
 
 sc_B2() {
   if [[ $1 == info ]]; then
     say "Goal: the GitHub PR path works on github.com with Claude."
     say "Expect: change shows 'PR #<n>: <title>', the body and the diff; both forms end at clean or"
-    say "findings; nothing is posted on the PR."; return
+    say "findings; nothing is posted on the PR. Approve the permission questions as they come."; return
   fi
   ensure_serve
   if [[ -z "$(get PG_PR)" ]] && confirm "Have the wizard open a small PR in $PLAYGROUND (the only repo it writes to)?"; then
     make_playground_pr
   fi
-  askv PG_PR "Playground PR number:"
+  askn PG_PR "Playground PR number:" || { judge skip; return 0; }
   local before after id1 id2 o1 o2
   before=$(gh pr view "$PG_PR" --repo "$PLAYGROUND" --json comments,reviews --jq '(.comments|length)+(.reviews|length)' 2>/dev/null || echo "?")
   id1=$(newrun B2-number)
@@ -967,7 +1037,7 @@ sc_B2() {
   evid "PR comments+reviews before $before, after $after"
   local seen; seen=$(transcript_grep "$id1" "PR #$PG_PR: [^\\\"]{0,60}" | head -n1)
   evid "change line: ${seen:-not found}"
-  if [[ $o1 =~ ^(clean|findings)$ && $o2 =~ ^(clean|findings)$ && "$before" == "$after" && -n "$seen" ]]; then auto pass; else judge; fi
+  if [[ $o1 =~ ^(clean|findings)$ && $o2 =~ ^(clean|findings)$ && "$before" == "$after" && -n "$seen" ]]; then auto pass; else judge fail; fi
 }
 
 make_playground_pr() {
@@ -989,28 +1059,38 @@ make_playground_pr() {
 
 sc_B3() {
   if [[ $1 == info ]]; then
-    say "Goal: a flow written for Copilot runs on Claude through substitutions.json, and the run"
-    say "records the swap. Expect: check names the exact line; the run uses Claude; each step shows the"
-    say "substitution, any options it dropped (reasoning_effort) and the model that ran."; return
+    say "Goal: a flow whose models have no agent here runs through substitutions.json, and the run"
+    say "records the swap. Expect: check --runner names the exact lines to add; with them the run starts"
+    say "without --agent; each step shows the substitution, any options it dropped (reasoning_effort)"
+    say "and the model that ran. Approve the permission questions as they come."; return
   fi
   ensure_serve
-  local subs="$QA_HOME/substitutions.json"
+  local subs="$QA_HOME/substitutions.json" pairs
   [[ -f "$subs" ]] && mv "$subs" "$subs.qa-before-B3"
-  step "First, on the canvas: open two-axis-review's Start dialog with no substitutions.json."
-  step "Check that it asks for a substitution. Don't start it."
+  say "First, on the canvas (http://127.0.0.1:$PORT), with no substitutions.json:"
+  step "Open two-axis-review and press Start. The dialog shows the inputs, 'Flows runner', and an"
+  step "Agent picker. Leave it on ${BOLD}Each step on the agent its model names${RESET} and press Start."
+  step "The dialog should then say 'Some steps cannot run here as written' and ask, per model,"
+  step "which agent to run it on. That is the substitution question. Press Cancel; don't pick."
   pause "Press Enter when you've looked."
   runc check-before "$PG_DIR" af check two-axis-review --runner
-  evid "check suggested: $(grep -oE '"[A-Za-z_]+/[^"]+" *: *"[^"]+"' "$OUT" | head -n1 || echo none)"
-  printf '{ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }\n' > "$subs"
-  note "wrote $subs"
+  # Each needs_substitution / agent_unavailable message ends in an example line; take every one.
+  pairs=$(grep -oE '\{ *"[A-Za-z_]+/[^"]+" *: *"[^"]+" *\}' "$OUT" | sed -E 's/^\{ *//; s/ *\}$//; s/"[a-z]+\/<[^"]*>"/"claude\/opus"/' | sort -u | paste -sd, - || true)
+  evid "check suggested: ${pairs:-none}"
+  if [[ -z "$pairs" ]]; then
+    warn "check suggested no substitution: every model already has an agent here, so B3 has nothing to test."
+    judge gap; [[ -f "$subs.qa-before-B3" ]] && mv "$subs.qa-before-B3" "$subs"; return 0
+  fi
+  printf '{ %s }\n' "$pairs" > "$subs"
+  note "wrote $subs: $(cat "$subs")"
   runc check-after "$PG_DIR" af check two-axis-review --runner
-  evid "check after: $(grep -c 'NOT READY' "$OUT" || true) not ready"
+  evid "check after: $(grep -c 'NOT READY' "$OUT" || true) not ready, $(grep -c 'needs_substitution' "$OUT" || true) substitutions still asked"
   local id; id=$(newrun B3)
   start_bg start "$PG_DIR" two-axis-review --input "project=$PG_DIR" --run-id "$id"
   watch_run "$id"
   evid "start printed: $(grep '^substituted:' "$BG_LOG" | tr '\n' ' ' || true)"
-  say "Judge: did claude/opus resolve? Does each step's details show the substitution and dropped options?"
-  judge
+  say "Judge: did the run start with the substitution? Does each step's details show it and any dropped options?"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ ]] && echo pass || echo fail)"
   if confirm "Delete substitutions.json now (A needs Copilot itself)?"; then rm -f "$subs"; fi
   [[ -f "$subs.qa-before-B3" && ! -f "$subs" ]] && mv "$subs.qa-before-B3" "$subs"
   true
@@ -1022,52 +1102,86 @@ chain_info() {
   say "Answer ${BOLD}approve-plan${RESET} with ${BOLD}implement${RESET}. At ${BOLD}approve-ship${RESET}, read the PR title and body, then ${BOLD}reject${RESET}."
   say "Expect: Build works only in a new worktree under ${AGENTFLOWS_WORKTREES/#$HOME/~}; Verify runs your test"
   say "command; the review runs as a child run; it ends at rejected; nothing committed, pushed or opened."
-  [[ $1 == new ]] && say "After #150: Build runs full-access and asks nothing; Plan and the review steps ask."
-  true
+  say "Build runs full-access (the flow says so) and asks nothing; Plan and the review steps ask (#150)."
 }
 chain_run() {
   local dir="$1" agent="$2" ticket="$3" before after id sim wts
   ensure_serve
-  [[ $CUR_VER == new ]] && check_no_runtime_mode
   if [[ ! -f "$dir/.agentflows/project.json" ]]; then runc init "$dir" af init --yes; fi
   askv VERIFY_CMD "Test command for Verify:" "npm test"
-  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
-  wts=$(ls "$AGENTFLOWS_WORKTREES" 2>/dev/null | sort | tr '\n' ' ')
+  before=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
+  mkdir -p "$AGENTFLOWS_WORKTREES"
+  wts=$(ls "$AGENTFLOWS_WORKTREES" 2>/dev/null | sort | tr '\n' ' ' || true)
   sim=$(newrun "$CUR_ROW-sim")
   say "Dry run in the simulator first; answer its questions the same way."
   runc sim "$dir" af sim implement-chain --input "project=$dir" --input "ticket=$ticket" --run-id "$sim"
   ROW_RUNS+=("$sim"); evid "sim exit $RC"
-  id=$(newrun "$CUR_ROW-$CUR_VER")
+  id=$(newrun "$CUR_ROW")
   start_bg start "$dir" implement-chain --input "project=$dir" --input "ticket=$ticket" --input "verify=$VERIFY_CMD" --agent "$agent" --run-id "$id"
   watch_run "$id"
-  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum)
+  after=$(git -C "$dir" status --porcelain; git -C "$dir" diff | shasum || true)
   [[ "$before" == "$after" ]] && TREE=same || TREE=changed
   evid "clone's working tree: $TREE"
   evid "new worktrees: $(comm -13 <(printf '%s\n' $wts | sort) <(ls "$AGENTFLOWS_WORKTREES" 2>/dev/null | sort) | tr '\n' ' ')"
-  REMOTE=$(git -C "$dir" ls-remote origin 'refs/heads/flows/*' 2>/dev/null | wc -l | tr -d ' ')
+  if REMOTE=$(git -C "$dir" ls-remote origin 'refs/heads/flows/*' 2>/dev/null); then REMOTE=$(printf '%s' "$REMOTE" | grep -c . || true); else REMOTE="?"; fi
   evid "flows/* branches on the remote: $REMOTE"
   evid "steps: $(helper steps "$id")"
   PERMS=$(helper perms "$id"); evid "permission questions: ${PERMS:-0}"
-  restore_config
+}
+
+# askn KEY "Prompt": like askv, but only a number; asks again otherwise.
+# Enter with no saved value returns 1.
+askn() {
+  local key="$1" prompt="$2"
+  while :; do
+    askv "$key" "$prompt"
+    [[ "${!key}" =~ ^[0-9]+$ ]] && return 0
+    if [[ -z "${!key}" ]]; then return 1; fi
+    warn "'${!key}' isn't a number; type just the number, such as 12."; save "$key" ""
+  done
+}
+
+# pick_playground_issue: sets PG_ISSUE to an open issue in the playground, or
+# returns 1 when the tester skips.
+pick_playground_issue() {
+  local cur choice state; cur=$(get PG_ISSUE)
+  if [[ "$cur" =~ ^[0-9]+$ ]] && [[ "$(gh issue view "$cur" --repo "$PLAYGROUND" --json state --jq .state 2>/dev/null || true)" == OPEN ]]; then PG_ISSUE=$cur; return 0; fi
+  save PG_ISSUE ""
+  say "B4 needs an ${BOLD}open issue in $PLAYGROUND${RESET} for implement-chain to plan from."
+  while :; do
+    readv choice "f: the wizard files one (the only repo it writes to)   n: give an issue number   s: skip B4" "f"
+    case "$choice" in
+      f)
+        guard_playground || return 1
+        runc issue "$PG_DIR" gh issue create --repo "$PLAYGROUND" --title "QA: add a sum helper with a test" --body "Filed by the second-machine QA wizard for implement-chain (B4). Close it afterwards."
+        save PG_ISSUE "$(grep -oE '/issues/[0-9]+' "$OUT" | grep -oE '[0-9]+' | tail -n1 || true)"
+        PG_ISSUE=$(get PG_ISSUE)
+        [[ -n "$PG_ISSUE" ]] && return 0
+        warn "filing it didn't work; see the output above." ;;
+      n)
+        askn PG_ISSUE "Playground issue number:" || continue
+        state=$(gh issue view "$PG_ISSUE" --repo "$PLAYGROUND" --json state --jq .state 2>/dev/null || true)
+        [[ $state == OPEN ]] && return 0
+        warn "#$PG_ISSUE in $PLAYGROUND is ${state:-not found}, not open."; save PG_ISSUE "" ;;
+      s) return 1 ;;
+    esac
+  done
 }
 
 sc_B4() {
-  if [[ $1 == info ]]; then chain_info "$2"; return; fi
-  if [[ -z "$(get PG_ISSUE)" ]] && guard_playground && confirm "Have the wizard file the issue in $PLAYGROUND?"; then
-    runc issue "$PG_DIR" gh issue create --repo "$PLAYGROUND" --title "QA: add a sum helper with a test" --body "Filed by the second-machine QA wizard for implement-chain (B4). Close it afterwards."
-    save PG_ISSUE "$(grep -oE '/issues/[0-9]+' "$OUT" | grep -oE '[0-9]+' | tail -n1 || true)"
-  fi
-  askv PG_ISSUE "Playground issue number:"
+  if [[ $1 == info ]]; then chain_info; return; fi
+  pick_playground_issue || { judge skip; return 0; }
   chain_run "$PG_DIR" claude "$PG_ISSUE"
   local prs; prs=$(gh pr list --repo "$PLAYGROUND" --state all --json headRefName --jq '[.[]|select(.headRefName|startswith("flows/"))]|length' 2>/dev/null || echo "?")
   evid "PRs from flows/* branches: $prs"
-  if [[ $2 == old && $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 && $prs == 0 ]]; then auto pass; else judge; fi
+  if [[ $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 && $prs == 0 ]]; then auto pass; else judge fail; fi
 }
 
 sc_B5() {
   if [[ $1 == info ]]; then
     say "Goal: a run survives its runner dying, and cancel works."
     say "Part 1: the wizard starts B1, kills the runner while standards is Working, then resumes it."
+    say "Answer the permission questions on the canvas, in both parts."
     say "Part 2: another run in the foreground: press Ctrl-C once, mid-step."
     say "Expect: the resumed run keeps finished steps and ends normally; Ctrl-C marks the step and run"
     say "cancelled; no agent process is left."; return
@@ -1084,7 +1198,7 @@ sc_B5() {
   done
   runc kill-runner "$PG_DIR" pkill -f " run $id"
   evid "killed the runner (pkill exit $RC)"
-  set +e; wait "$BG_PID"; set -e; redact < "$BG_RAW" > "$BG_LOG"; rm -f "$BG_RAW"; BG_PID=""
+  reap_bg
   runc resume "$PG_DIR" af run "$id"
   evid "resume: $(tail -n1 "$OUT")"
   evid "steps: $(helper steps "$id")"
@@ -1135,7 +1249,7 @@ JSON
 
 # probe DIR AGENT ASK: one mcp-probe run.
 probe() {
-  local id; id=$(newrun "$CUR_ROW-$CUR_VER")
+  local id; id=$(newrun "$CUR_ROW")
   start_bg start "$1" mcp-probe --agent "$2" --input "project=$1" --input "ask=$3" --run-id "$id"
   watch_run "$id"
   evid "MCP lines: $(transcript_grep "$id" 'MCP: [^\\"]{1,60}' | tr '\n' ' ')"
@@ -1148,12 +1262,11 @@ sc_B6() {
     say "Goal: an agent step can use an MCP server you set up for $agent, and the run shows what it used."
     say "Expect: with a server, it ends at ok with MCP: lines and real content; with none, at no-mcp,"
     say "listing the servers it has, inventing nothing."
-    [[ $2 == new ]] && say "After #150: each MCP tool call should show as a permission question. Does it name the tool?"
+    say "Each MCP tool call should show as a permission question (#150). Does it name the tool?"
     return
   fi
   if [[ $agent == copilot ]] && ! have copilot; then warn "Copilot CLI isn't installed here"; judge blocked; return; fi
   ensure_serve; probe_flow
-  [[ $CUR_VER == new ]] && check_no_runtime_mode
   [[ $agent == claude ]] && runc mcp-list "$PG_DIR" claude mcp list
   runc check "$PG_DIR" af check mcp-probe; evid "check: $(grep mcp-probe "$OUT" | head -n1)"
   # Claude runs all three probes; Copilot repeats one (the first you give).
@@ -1169,7 +1282,6 @@ sc_B6() {
     readv a "A server you don't have (Enter keeps Linear; '-' to skip):" "Linear"
     [[ -n "$a" && "$a" != - ]] && probe "$PG_DIR" "$agent" "Read the $a issue ENG-1 with the $a MCP server."
   fi
-  restore_config
   say "Judge: which servers did the ACP session see, compared with an interactive $agent session?"
   say "Did an expired MCP sign-in fail clearly or hang?"
   judge
@@ -1181,7 +1293,7 @@ sc_B7() {
     say "Part 1: B1 with every question left unanswered; 'wait' should return 'needs you'."
     say "Part 2: config.json runtimeMode full-access: no questions, and the Start dialog says why."; return
   fi
-  need_change "$PG_DIR"; ensure_serve; check_no_runtime_mode
+  need_change "$PG_DIR"; ensure_serve
   local id; id=$(newrun B7-unattended)
   start_bg start "$PG_DIR" two-axis-review --input "project=$PG_DIR" --agent claude --run-id "$id"
   ROW_RUNS+=("$id")
@@ -1191,7 +1303,7 @@ sc_B7() {
   local wait_ok=""; grep -q '"needsYou": true' "$OUT" && wait_ok=1
   say "Cancelling the unattended run."
   kill -INT "$BG_PID" 2>/dev/null || true
-  set +e; wait "$BG_PID"; set -e; redact < "$BG_RAW" > "$BG_LOG"; rm -f "$BG_RAW"; BG_PID=""
+  reap_bg
   local cfg="$QA_HOME/config.json"
   [[ -f "$cfg" ]] && cp "$cfg" "$cfg.qa-before-B7"
   node -e 'const fs=require("fs"),f=process.argv[1];let c={};try{c=JSON.parse(fs.readFileSync(f,"utf8"))}catch{};c.runtimeMode="full-access";fs.writeFileSync(f,JSON.stringify(c,null,2)+"\n")' "$cfg"
@@ -1204,7 +1316,130 @@ sc_B7() {
   if [[ -f "$cfg.qa-before-B7" ]]; then mv "$cfg.qa-before-B7" "$cfg"; else rm -f "$cfg"; fi
   note "config.json restored"
   say "Judge: was 'needs you' visible enough (canvas home, notification)? Is the opt-out easy to find?"
-  judge "$([[ -n $wait_ok && ${PERMS:-0} == 0 ]] && echo pass)"
+  judge "$([[ -n $wait_ok && ${PERMS:-0} == 0 ]] && echo pass || echo fail)"
+}
+
+# ── D: Codex through codex-acp ───────────────────────────────────────────
+
+sc_D1() {
+  if [[ $1 == info ]]; then
+    say "Goal: Codex is signed in, found and described truthfully, and a signed-out Codex says so."
+    say "Expect: agents finds codex, opens a session and lists its models and the mode option with"
+    say "read-only, workspace-write, agent (Auto review) and agent-full-access; check --runner --agent codex"
+    say "is clean. Then the wizard probes Codex with an empty CODEX_HOME: Flows has no sign-in check yet,"
+    say "so expect a failed session. Record whether its message says to sign in to Codex (a gap if not)."; return
+  fi
+  local cx; cx=$(codex_bin || true)
+  if [[ -n "$cx" ]]; then runc login-status "$PG_DIR" "$cx" login status; evid "codex login status exit $RC"; fi
+  runc agents "$PG_DIR" af agents --agents codex
+  local agents_rc=$RC modes="" m
+  evid "agents exit $RC; $(grep -m1 'models:' "$OUT" | sed 's/^ *//' | cut -c1-120)"
+  local mline; mline=$(grep -m1 '^  mode:' "$OUT" | sed 's/^  mode: //' || true)
+  for m in read-only workspace-write agent agent-full-access; do [[ ", $mline, " == *", $m, "* ]] && modes="$modes$m "; done
+  evid "modes seen: ${modes:-none}"
+  runc check-runner "$PG_DIR" af check --runner --agent codex
+  evid "check --runner --agent codex: $(grep -c 'NOT READY' "$OUT" || true) not ready"
+  local empty; empty=$(mktemp -d)
+  note "probing Codex with an empty CODEX_HOME (a signed-out Codex); your own sign-in isn't touched"
+  runc agents-signed-out "$PG_DIR" env -u CODEX_API_KEY -u OPENAI_API_KEY CODEX_HOME="$empty" "${AFC[@]}" agents --agents codex
+  evid "signed out: exit $RC, $(grep -m1 -iE 'missing|error|sign|log|auth' "$OUT" | cut -c1-140)"
+  rm -rf "$empty"
+  say "Judge the signed-in part. For the signed-out probe, note whether it says to sign in or only that"
+  say "a session failed; the second is expected today, so add it as a gap rather than failing the row."
+  say "(With the keyring credential store, an empty CODEX_HOME may still be signed in: record it.)"
+  judge "$([[ $agents_rc == 0 && $modes == "read-only workspace-write agent agent-full-access " ]] && echo pass || echo fail)"
+}
+
+sc_D2() {
+  if [[ $1 == info ]]; then
+    review_info codex
+    say "On Codex, approval-required is its read-only mode: it asks before edits and network."
+    say "Record whether submitting the result (the agentflows submit_output tool) asks too."
+    return
+  fi
+  review_run "$PG_DIR" codex
+  local id="${ROW_RUNS[${#ROW_RUNS[@]}-1]}"
+  evid "permission asks: $(helper asks_all "$id" | head -n 6 | tr '\n' ';')"
+  say "Optional: the step's transcript shows a 'codex resume <id>' line. Run it in another terminal:"
+  say "does it open the same Codex thread? (#116 checks that the ACP session id is the thread id.)"
+  say "Judge: do the questions say what Codex wants to do? Did submit_output ask? Was a denial clear?"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same && ${PERMS:-0} -gt 0 ]] && echo pass || echo fail)"
+}
+
+codex_probe_flow() {
+  local f="$QA_HOME/flows/codex-probe.flow.json"
+  [[ -f "$f" ]] && return 0
+  mkdir -p "$QA_HOME/flows"
+  cat > "$f" <<'JSON'
+{
+  "format": "agentflows/v1",
+  "id": "codex-probe",
+  "name": "Codex permission probe",
+  "version": 1,
+  "description": "One agent step that has to ask twice: a file write in the project, then network. QA only.",
+  "inputs": [{ "id": "project", "required": true }],
+  "project": "{{input.project}}",
+  "start": ["probe"],
+  "nodes": [
+    { "id": "probe", "kind": "agent", "name": "Write, then fetch", "position": { "x": 0, "y": 0 },
+      "prompt": "QA probe. Do these two things in order, then submit.\n\n1. Create the file qa-codex-probe.txt in the project folder, holding the one line: written by the agent.\n2. Run: curl -sI https://example.com and keep its first line.\n\nIf either is refused or blocked, don't try another way: say which one and go on. Take the done exit. Your message has two lines: `write: <done | refused: why>` and `network: <first line | refused: why>`.",
+      "exits": [{ "id": "done", "name": "Done" }] },
+    { "id": "ok", "kind": "end", "name": "Probed", "position": { "x": 300, "y": 0 } }
+  ],
+  "edges": [{ "from": "probe", "exit": "done", "to": "ok" }]
+}
+JSON
+  note "wrote the codex-probe flow to $f"
+}
+
+sc_D3() {
+  if [[ $1 == info ]]; then
+    say "Goal: a permission question on a Codex step can be answered, and survives the runner dying."
+    say "Part 1: a one-step probe writes qa-codex-probe.txt in the playground (local, untracked), then"
+    say "runs curl. Approve the write, deny the network (on the canvas or typed here)."
+    say "Expect: ending ok, the file exists, and the message says the network was refused."
+    say "Part 2: the same probe; at the first question the wizard kills the runner, resumes the run with"
+    say "'agentflows run', and you answer whatever it asks then."
+    say "Expect: the step comes back (resumed or redone) and asks again; no dead question, no duplicate step."; return
+  fi
+  ensure_serve; codex_probe_flow
+  runc check "$PG_DIR" af check codex-probe; evid "check: $(grep codex-probe "$OUT" | head -n1)"
+  local probe_file="$PG_DIR/qa-codex-probe.txt" id id2 line="" rc
+  rm -f "$probe_file"
+  id=$(newrun D3-answer)
+  start_bg start "$PG_DIR" codex-probe --agent codex --input "project=$PG_DIR" --run-id "$id"
+  watch_run "$id"
+  local o1=$RUN_OUTCOME
+  PERMS=$(helper perms "$id"); evid "part 1: permission questions ${PERMS:-0}; file written: $([[ -f $probe_file ]] && echo yes || echo no)"
+  evid "part 1 message: $(helper step "$id" probe)"
+  rm -f "$probe_file"
+  id2=$(newrun D3-resume)
+  start_bg start "$PG_DIR" codex-probe --agent codex --input "project=$PG_DIR" --run-id "$id2"
+  say "Waiting for the first permission question (don't answer it; Enter kills the runner now)..."
+  local ended=""
+  while :; do
+    [[ "$(helper perms "$id2")" =~ ^[1-9] ]] && break
+    kill -0 "$BG_PID" 2>/dev/null || { ended=1; break; }
+    set +e; read_t line; rc=$?; set -e
+    (( rc == 0 )) && break; (( rc == 1 )) && sleep 3
+  done
+  if [[ -n "$ended" ]]; then
+    warn "the run ended before it asked anything, so there's nothing to kill and resume"
+    watch_run "$id2"; evid "part 2 ended before any question: nothing resumed"
+  else
+    evid "before the kill: $(helper steps "$id2")"
+    runc kill-runner "$PG_DIR" pkill -f " run $id2"
+    evid "killed the runner (pkill exit $RC)"
+    reap_bg
+    bg_af resume "$PG_DIR" run "$id2"
+    watch_run "$id2"
+  fi
+  evid "after resume: $(helper steps "$id2")"
+  evid "agent processes left: $(pgrep -fl 'codex-acp|codex app-server' | wc -l | tr -d ' ')"
+  rm -f "$probe_file"
+  say "Judge: did the question come back after the resume? Was the step resumed or redone? Any"
+  say "duplicate step, or a question that stayed open with nothing behind it?"
+  judge "$([[ $o1 == ok && $RUN_OUTCOME == ok ]] && echo pass || echo fail)"
 }
 
 sc_A1() {
@@ -1237,10 +1472,10 @@ sc_A2() {
 }
 
 sc_A3() {
-  if [[ $1 == info ]]; then review_info "$2" copilot; say "After #150, questions come from Copilot's allow_all: off."; return; fi
+  if [[ $1 == info ]]; then review_info copilot; say "The questions come from Copilot's allow_all: off."; return; fi
   review_run "$GHE_DIR" copilot
   say "Judge: any difference from Claude in how Copilot submits {exit, message} (correction prompts)?"
-  judge "$([[ $2 == old && $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same ]] && echo pass)"
+  judge "$([[ $RUN_OUTCOME =~ ^(clean|findings)$ && $TREE == same && ${PERMS:-0} -gt 0 ]] && echo pass || echo fail)"
 }
 
 sc_A4() {
@@ -1295,10 +1530,10 @@ sc_A6() {
 }
 
 sc_A7() {
-  if [[ $1 == info ]]; then chain_info old; say "On GHE, with Copilot and the GHE issue as the ticket."; return; fi
+  if [[ $1 == info ]]; then chain_info; say "On GHE, with Copilot and the GHE issue as the ticket."; return; fi
   evid "origin/HEAD in the fresh clone: $(get GHE_ORIGIN_HEAD)"
   chain_run "$GHE_DIR" copilot "$(get GHE_ISSUE)"
-  if [[ $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 ]]; then auto pass; else judge; fi
+  if [[ $RUN_OUTCOME == rejected && $TREE == same && $REMOTE == 0 ]]; then auto pass; else judge fail; fi
 }
 
 sc_C1() {
@@ -1321,7 +1556,7 @@ sc_C1() {
   local ghs; ghs=$(transcript_grep "$id" '"gh [a-z]+ [a-z]+' | tr '\n' ' ')
   evid "gh calls: ${ghs:-none}"
   say "Judge: did any agent step call gh? (the change step's own script mentions gh pr view; that's fine)"
-  judge "$([[ $r1 == 0 && $r2 == 0 && $RUN_OUTCOME =~ ^(clean|findings)$ ]] && echo pass)"
+  judge "$([[ $r1 == 0 && $r2 == 0 && $RUN_OUTCOME =~ ^(clean|findings)$ ]] && echo pass || echo fail)"
 }
 
 sc_C2() {
@@ -1363,13 +1598,11 @@ sc_C4() {
   if [[ $1 == info ]]; then
     say "Goal: an agent can still read a Bitbucket PR with its own MCP server (the fallback)."
     say "Expect: with Rovo MCP and a linked workspace, ok with the PR's real title and diff; else no-mcp."
-    [[ $2 == new ]] && say "After #150: record the permission questions."
+    say "Record the permission questions (#150)."
     return
   fi
   ensure_serve; probe_flow
-  [[ $CUR_VER == new ]] && check_no_runtime_mode
   probe "$BB_DIR" claude "Read Bitbucket pull request $(get BB_PR_URL) (title, description and diff) with the Atlassian MCP server, then review the diff in three bullets."
-  restore_config
   say "Judge: which route worked? Was an Atlassian admin setting needed?"
   judge
 }
@@ -1411,8 +1644,13 @@ sc_C6() {
 
 item_done() {
   case "$1" in
+    setup:install) [[ "$(get S_install)" == "$VERSION" ]] ;;   # again when a newer release is out
     setup:*) [[ "$(get "S_${1#setup:}")" == "done" ]] ;;
-    row:*) local r="${1#row:}"; [[ -n "$(get "$(rowkey "${r%%:*}" "${r##*:}")_st")" ]] ;;
+    row:*)
+      local k; k=$(rowkey "${1#row:}")
+      [[ -n "$(get "${k}_st")" ]] || return 1
+      # An agent row judged on a release with #174 runs again on a fixed one.
+      [[ "$(row_meta "${1#row:}")" == *"|—" ]] || ver_ge "$(get "${k}_ver")" "$MIN_VERSION" ;;
   esac
 }
 
@@ -1420,30 +1658,33 @@ run_item() {
   case "$1" in
     setup:*) "setup_${1#setup:}" ;;
     row:*)
-      local r="${1#row:}" reply
-      CUR_ROW="${r%%:*}"; CUR_VER="${r##*:}"; CUR_KEY=$(rowkey "$CUR_ROW" "$CUR_VER")
+      local reply
+      CUR_ROW="${1#row:}"; CUR_KEY=$(rowkey "$CUR_ROW")
       EVIDENCE=(); ROW_RUNS=()
-      if [[ $CUR_VER == new && "$(get S_after)" != "done" ]]; then setup_after; fi
-      use_ver "$CUR_VER"; group_env "$CUR_ROW"
+      group_env "$CUR_ROW"
       local fn="sc_${CUR_ROW//./_}"; [[ $CUR_ROW == B6c ]] && fn=sc_B6
-      stage "${CUR_ROW%c} $(row_meta "$CUR_ROW" | tr '|' ' ' | sed 's/ —$//') · $(ver_label "$CUR_VER")"
-      "$fn" info "$CUR_VER"
+      stage "${CUR_ROW%c} $(row_meta "$CUR_ROW" | tr '|' ' ' | sed 's/ —$//') · $VERSION"
+      "$fn" info
       printf '\n  %s[Enter] run   [s] skip   [l] later   [q] quit%s ' "$DIM" "$RESET"
       read -r reply || reply=q
       case "$reply" in
         s) local why; readv why "Why skip? (Enter for none):"; record "$CUR_KEY" skip "$why" ;;
         l) note "left for later" ;;
         q) say "Progress is saved in ${ENV_FILE/#$HOME/~}; re-run to resume."; exit 0 ;;
-        *) "$fn" run "$CUR_VER" ;;
+        *)
+          # Any agent row: a runtimeMode in config.json would win over the default and hide the questions.
+          [[ "$(row_meta "$CUR_ROW")" != *"|—" ]] && check_no_runtime_mode
+          "$fn" run
+          restore_config ;;
       esac ;;
   esac
 }
 
 show_progress() {
-  local item id ver st
-  for item in $RESULT_ORDER; do
-    id="${item%%:*}"; ver="${item##*:}"; st=$(get "$(rowkey "$id" "$ver")_st")
-    printf '  %-4s %-32s %-12s %s\n' "${id%c}" "$(row_meta "$id" | tr '|' ' ')" "$(ver_label "$ver")" "${st:-·}"
+  local id st
+  for id in $RESULT_ORDER; do
+    st=$(get "$(rowkey "$id")_st")
+    printf '  %-4s %-40s %s\n' "${id%c}" "$(row_meta "$id" | tr '|' ' ')" "${st:-·}"
   done
 }
 
@@ -1457,7 +1698,18 @@ redact_raw_logs() {
   done
 }
 
+# A crash is never silent: the ERR trap notes the failing line while errexit
+# is on (a failure that will stop the wizard), and on_exit prints it.
+ERR_AT=""
+on_err() { [[ $- == *e* ]] && ERR_AT="line $1: $2"; return 0; }
 on_exit() {
+  local rc=$?
+  if (( rc != 0 && rc != 130 )); then
+    if [[ -n "$ERR_AT" ]]; then
+      printf '\n'; warn "the wizard stopped (exit $rc) at $ERR_AT."
+      note "Progress is saved; re-run to resume. Please report this with the line above."
+    fi
+  fi
   restore_config 2>/dev/null || true
   if [[ -n "${BG_PID:-}" ]] && kill -0 "$BG_PID" 2>/dev/null; then
     note "a start is still running in the background (pid $BG_PID); its run goes on"
@@ -1471,7 +1723,11 @@ write_helper() {
 // Reads runs from the running canvas, for the QA wizard. Usage: <cmd> <port> <run>
 const [cmd, port, id, arg] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}/api`;
-const get = async (p) => { const r = await fetch(base + p); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+// Serve writes a per-launch token from the first release with #130; older ones don't.
+import { readFileSync } from "node:fs";
+let headers = {};
+try { const t = readFileSync(process.env.QA_TOKEN_FILE, "utf8").trim(); if (t) headers = { authorization: `Bearer ${t}` }; } catch {}
+const get = async (p) => { const r = await fetch(base + p, { headers }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
 const detail = () => get(`/runs/${encodeURIComponent(id)}`);
 const short = (s, n = 160) => String(s ?? "").replace(/\s+/g, " ").slice(0, n);
 try {
@@ -1484,6 +1740,9 @@ try {
     for (const s of (await detail()).steps)
       if (s.kind === "ask" && s.status === "running")
         console.log(`${s.name}  ${short(s.request?.title ?? s.request?.data?.message, 100)}  [${(s.request?.choices ?? []).map((c) => (typeof c === "string" ? c : c.value)).join(" / ")}]`);
+  } else if (cmd === "asks_all") {
+    for (const s of (await detail()).steps)
+      if (/\/permission-\d+$/.test(s.name)) console.log(`${s.name}: ${short(s.request?.title ?? s.request?.data?.message, 100)} -> ${short(s.result?.choice ?? s.status, 20)}`);
   } else if (cmd === "steps") {
     console.log((await detail()).steps.map((s) => `${s.name}:${s.status}`).join(" "));
   } else if (cmd === "perms") {
@@ -1520,16 +1779,20 @@ while (( $# )); do
   esac
 done
 
+set -E
+trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
+trap on_exit EXIT
+
 if [[ -n "${AGENTFLOWS_HOME:-}" && "$AGENTFLOWS_HOME" != "$QA_HOME" ]]; then
   warn "AGENTFLOWS_HOME is $AGENTFLOWS_HOME; this QA uses $QA_HOME (set QA_HOME to change it)."
 fi
 export AGENTFLOWS_HOME="$QA_HOME"
 export AGENTFLOWS_WORKTREES="${AGENTFLOWS_WORKTREES:-$QA_HOME/worktrees}"
-mkdir -p "$LOG_DIR" "$QA_DIR"; chmod 700 "$STATE_DIR"
+mkdir -p "$LOG_DIR" "$QA_DIR" "$AGENTFLOWS_WORKTREES"; chmod 700 "$STATE_DIR"
 redact_raw_logs
 [[ -e "$ENV_FILE" ]] || (umask 077 && : > "$ENV_FILE")
 write_helper
-NEW_LABEL=$(get NEW_LABEL)
+resolve_version
 
 case "$only_report" in
   1) write_results; say "wrote $RESULTS and $GAPS"; return 0 ;;
@@ -1540,30 +1803,28 @@ case "$only_report" in
 esac
 
 if [[ -n "$redo" ]]; then
-  local rid="${redo%@*}" rver=old
-  [[ "$redo" == *@* && "${redo#*@}" != 0.3.1 ]] && rver=new
-  if [[ " $RESULT_ORDER " != *" $rid:$rver "* ]]; then
+  if [[ " $RESULT_ORDER " != *" $redo "* ]]; then
     warn "no row '$redo' in the results table; --list shows the rows"; return 2
   fi
-  local k; k=$(rowkey "$rid" "$rver")
+  local k; k=$(rowkey "$redo")
   save "${k}_st" ""; save "${k}_note" ""; save "${k}_run" ""
-  note "cleared $rid ($(ver_label "$rver")); it runs again"
+  note "cleared $redo; it runs again"
 fi
 
 if [[ -z "$setup" ]]; then
   _clear
   printf '\n%s%s  Flows QA on a second machine%s\n\n' "$BOLD" "$BLUE" "$RESET"
   show_progress; printf '\n'
-  say "Which setup?  1 common   2 Claude (B)   3 GHE + Copilot (A)   4 Bitbucket (C)   5 all, in plan order"
-  local pick; readv pick "Pick 1-5:" "$(get LAST_SETUP)"
-  case "$pick" in 1|common) setup=common ;; 2|claude) setup=claude ;; 3|ghe) setup=ghe ;; 4|bitbucket) setup=bitbucket ;; *) setup=all ;; esac
+  say "Which setup?  1 common   2 Claude (B)   3 Codex (D)   4 GHE + Copilot (A)   5 Bitbucket (C)   6 all, in plan order"
+  local pick; readv pick "Pick 1-6:" "$(get LAST_SETUP)"
+  case "$pick" in 1|common) setup=common ;; 2|claude) setup=claude ;; 3|codex) setup=codex ;; 4|ghe) setup=ghe ;; 5|bitbucket) setup=bitbucket ;; *) setup=all ;; esac
 fi
 save LAST_SETUP "$setup"
 
 local plan="" item list
 case "$setup" in
-  common) list="$PLAN_common" ;; claude) list="$PLAN_claude" ;; ghe) list="$PLAN_ghe" ;; bitbucket) list="$PLAN_bitbucket" ;;
-  all) list="$PLAN_common $PLAN_claude $PLAN_ghe $PLAN_bitbucket" ;;
+  common) list="$PLAN_common" ;; claude) list="$PLAN_claude" ;; codex) list="$PLAN_codex" ;; ghe) list="$PLAN_ghe" ;; bitbucket) list="$PLAN_bitbucket" ;;
+  all) list="$PLAN_common $PLAN_claude $PLAN_codex $PLAN_ghe $PLAN_bitbucket" ;;
   *) warn "unknown setup $setup"; return 1 ;;
 esac
 for item in $list; do
@@ -1577,8 +1838,12 @@ if (( TOTAL_STAGES == 0 )); then
   write_results; say "results: $RESULTS"; return 0
 fi
 
-trap on_exit EXIT
-banner "Flows QA: $setup"
+if ! ver_ge "$VERSION" "$MIN_VERSION"; then
+  warn "agentflows-studio $VERSION is older than $MIN_VERSION: its agent steps fail to return a result (#174)."
+  say "Rows 0.1 to 0.4 still work. Every agent row is expected to fail until $MIN_VERSION is on npm."
+  confirm "Go on with $VERSION anyway?" || exit 0
+fi
+banner "Flows QA: $setup · agentflows-studio $VERSION"
 for item in $plan; do run_item "$item"; done
 
 write_results

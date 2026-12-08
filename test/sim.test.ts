@@ -224,6 +224,45 @@ test("two-axis-review reads a given PR with gh and never the local diff, and eve
   for (const axis of ["standards", "spec"]) assert.deepEqual(flow.edges.filter((e) => e.to === axis), [{ from: "change", exit: "pass", to: axis }]);
 });
 
+// #154 end to end, with no GHE instance: a gh stub on PATH records the host and repo each call was for. A link names its own;
+// a bare number is for the repo behind the cwd's origin, as gh resolves it, and GH_HOST is the host gh falls back to.
+test("two-axis-review reads a GitHub Enterprise PR, by link or by bare number, from the PR's own host and repo (#154)", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  execFileSync("git", ["remote", "add", "origin", "git@ghe.example.com:team/app.git"], { cwd: sample });
+  const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
+  const bin = mkdtempSync(join(tmpdir(), "t3f-bin-"));
+  const log = join(bin, "calls.log");
+  const gh = [
+    `target=$3; case "$target" in https://*) where=\${target#https://}; where=\${where%/pull/*} ;; *) where=$(git remote get-url origin | sed -E 's#^git@([^:]+):#\\1/#; s#\\.git$##') ;; esac`,
+    `echo "gh $1 $2 $3 -> $where (GH_HOST=$GH_HOST)" >> "${log}"`,
+    `[ "$2" = view ] && { echo "PR #12: GHE-TITLE"; exit 0; }`,
+    `printf 'diff --git a/slugify.js b/slugify.js\\n+// GHE-PR-LINE\\n'`,
+  ];
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n${gh.join("\n")}\n`, { mode: 0o755 });
+  const saved = { path: process.env.PATH, host: process.env.GH_HOST };
+  process.env.PATH = `${bin}:${saved.path}`;
+  process.env.GH_HOST = "ghe.example.com";
+  t.after(() => {
+    process.env.PATH = saved.path;
+    if (saved.host === undefined) delete process.env.GH_HOST;
+    else process.env.GH_HOST = saved.host;
+  });
+  for (const [pr, where] of [
+    ["https://ghe.example.com/team/app/pull/12", "ghe.example.com/team/app"],
+    ["https://acme.ghe.com/o/r/pull/12", "acme.ghe.com/o/r"],
+    ["#12", "ghe.example.com/team/app"],
+  ]) {
+    writeFileSync(log, "");
+    const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr }, script, mkdtempSync(join(tmpdir(), "t3f-runs-")), "r");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    const number = pr.replace(/^#/, "");
+    assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(Boolean), [`gh pr view ${number} -> ${where} (GH_HOST=ghe.example.com)`, `gh pr diff ${number} -> ${where} (GH_HOST=ghe.example.com)`], pr);
+    const change = (detail.steps.find((s) => s.name === "change")!.result as { output: string }).output;
+    assert.ok(change.startsWith("PR #12: GHE-TITLE") && change.includes("GHE-PR-LINE"), change);
+  }
+});
+
 test("two-axis-review stops when the change cannot be read, and never hands a shell hostile input (#81)", async (t) => {
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
   const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
@@ -375,4 +414,33 @@ test("a command with an unknown template filter stops the run and runs nothing",
   assert.equal(detail.run.status, "paused", JSON.stringify(detail.run));
   assert.match(String(detail.run.detail), /unknown template filter "\|shh" in \{\{input\.x\|shh\}\}/);
   assert.ok(!existsSync(join(project, "ran.txt")), "the command never ran");
+});
+
+// #162: ci-gate maps `agentflows checks --wait`'s exit codes to its three endings. A stand-in `agentflows` exits as the real one would.
+test("ci-gate ends Pass, Fail or Timeout from agentflows checks --wait, and hands the shell its inputs quoted", async (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "t3f-bin-"));
+  const log = join(bin, "calls.log");
+  const fake = [
+    `printf '%s\\n' "$*" >> "${log}"`,
+    `case "$2" in`,
+    `  pass) echo "checks: passing" ;;`,
+    `  fail) printf 'checks: failing\\nci\\tfailure\\thttps://ci.invalid/1\\n'; exit 1 ;;`,
+    `  none) echo "checks: none"; exit 3 ;;`,
+    `  slow) printf 'checks: timeout\\nci\\tin_progress\\n'; exit 4 ;;`,
+    `  *) echo "Not a PR number, PR link, branch or SHA" >&2; exit 3 ;;`,
+    `esac`,
+  ];
+  writeFileSync(join(bin, "agentflows"), `#!/bin/sh\n${fake.join("\n")}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => void (process.env.PATH = path));
+  const project = mkdtempSync(join(tmpdir(), "t3f-repo-"));
+  for (const [pr, ending] of [["pass", "pass"], ["fail", "fail"], ["none", "fail"], ["slow", "timeout"], ["x'; touch pwned.txt; '", "fail"]]) {
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+    const detail = await simulate("ci-gate", library, { project, pr, timeout: "2h" }, { agents: {} }, runsDir, "r");
+    assert.equal(detail.run.status, "completed", `${pr}: ${detail.run.detail}`);
+    assert.equal((detail.run.result as { ending: string }).ending, ending, pr);
+  }
+  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n").map((l) => l.split(" ").slice(-4).join(" ")).slice(0, 4), ["pass --wait --timeout 2h", "fail --wait --timeout 2h", "none --wait --timeout 2h", "slow --wait --timeout 2h"]);
+  assert.ok(!existsSync(join(project, "pwned.txt")));
 });

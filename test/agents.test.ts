@@ -6,11 +6,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { AgentNode, Flow } from "../src/model/flow.ts";
+import { RUNTIME_MODES, type AgentNode, type Flow } from "../src/model/flow.ts";
 import { loadSubstitutions, mapOptions, parseTarget, substitutionsFile } from "../src/runner/substitutions.ts";
 import { CLAUDE_ACP, CODEX_ACP, DEFAULT_AGENTS, agentOf, commandProblem, checkModels, checkRunner as checkRunnerIn, detectAgents, limitAgents, loadAgents, resolveModels } from "../src/runner/agents.ts";
 import { alive, readRun } from "../src/runner/host.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
+import { isAllowed } from "../src/runner/agent-env.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 const FAKE = join(repo, "test/fixtures/fake-acp/agent.ts");
@@ -520,6 +521,30 @@ test("every runtime mode applies the agent's mode for it at session start, and f
   }
 });
 
+// codex-acp 2.13.0's `mode` option (src/AgentMode.ts): `agent` ("Auto review") is its default, so it comes first here as the fake's current value.
+const CODEX_ACP_MODES = ["agent", "read-only", "workspace-write", "agent-full-access"];
+
+test("codex's default entry, on a fake offering codex-acp's mode values: every runtime mode sets and confirms its Codex mode before the prompt (#116)", async () => {
+  const codex = DEFAULT_AGENTS.codex;
+  const s = setup([SUBMIT], { modes: false, options: { mode: CODEX_ACP_MODES } }, { modes: codex.modes, env: codex.env });
+  try {
+    for (const runtimeMode of RUNTIME_MODES) {
+      writeFileSync(join(s.data, "config.json"), JSON.stringify({ runtimeMode }));
+      const before = s.lines().length;
+      const out = await cli(["start", "one", "--run-id", runtimeMode], s.data, s.dir);
+      assert.equal(out.code, 0, `${runtimeMode}: ${out.out}`);
+      const wanted = codex.modes![runtimeMode]!;
+      const mode = readLines(join(s.data, "runs", runtimeMode, "steps", "a.jsonl")).find((l) => l.kind === "mode");
+      assert.deepEqual([mode.runtimeMode, mode.set, mode.agentMode], [runtimeMode, wanted, { mode: wanted.value }], runtimeMode);
+      const log = s.lines().slice(before);
+      assert.ok(log.findIndex((l) => l.mode === wanted.value) < log.findIndex((l) => "text" in l), `${runtimeMode}: the mode is set before the prompt`);
+    }
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
 test("start runs a flow whose step continues another step's session, on the same agent and session (#26)", async () => {
   const s = setup([SUBMIT], { continues: "load" });
   try {
@@ -818,4 +843,60 @@ test("check --runner prints the skill note for the implement chain's PR draft st
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/**
+ * Leaves the test process (the server) only variables an agent gets anyway, until the test ends, so a sign-in error's
+ * withheld-variable hint (#128) doesn't depend on the tokens in the developer's shell.
+ */
+const onlyAllowedServerEnv = (t: { after: (fn: () => void) => void }) => {
+  const saved = Object.entries(process.env).filter(([n]) => !isAllowed(n));
+  for (const [n] of saved) delete process.env[n];
+  t.after(() => Object.assign(process.env, Object.fromEntries(saved)));
+};
+
+/** Writes a `codex-acp` into `dir`/bin that runs the fake on `dir`/scenario.json, so the hint is the one Codex gets; returns its path. */
+const codexAcpShim = (dir: string) => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const shim = join(bin, "codex-acp");
+  writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} ${JSON.stringify(join(dir, "scenario.json"))}\n`, { mode: 0o755 });
+  return shim;
+};
+
+test("the check before the run stops a signed-out Codex with how to sign in, even with no model to check (#117)", async (t) => {
+  onlyAllowedServerEnv(t);
+  const s = setup([SUBMIT], { auth: { push: ["unauthenticated"], methods: ["API Key", "ChatGPT"] } });
+  t.after(() => rmSync(s.dir, { recursive: true, force: true }));
+  const codex = { command: [codexAcpShim(s.dir)] };
+  await assert.rejects(
+    checkModels({ codex }, { default: { agent: "codex" } }),
+    /^Error: checking codex before the run: codex is not signed in; sign in with {2}codex login {2}\(the Codex CLI, or {2}npx @openai\/codex login ; add --device-auth on a machine with no browser\), then try again; the run was not started$/,
+  );
+  assert.ok(s.lines().some((l) => l.auth === "status"), "the check asked auth/status");
+  await noneLeft(s.pids());
+});
+
+test("a signed-out Codex's check names the shell's withheld tokens after how to sign in (#244)", async (t) => {
+  onlyAllowedServerEnv(t);
+  // Made-up names with credential endings, so the agent doesn't get them and the hint names them; the values are markers.
+  Object.assign(process.env, { AGENTFLOWS_TEST_TOKEN: "marker", AGENTFLOWS_TEST_API_KEY: "marker" });
+  t.after(() => {
+    delete process.env.AGENTFLOWS_TEST_TOKEN;
+    delete process.env.AGENTFLOWS_TEST_API_KEY;
+  });
+  const s = setup([SUBMIT], { auth: { answer: "unauthenticated" } });
+  t.after(() => rmSync(s.dir, { recursive: true, force: true }));
+  const err = await checkModels({ codex: { command: [codexAcpShim(s.dir)] } }, { default: { agent: "codex" } }).then(
+    () => assert.fail("the check passed"),
+    (e: Error) => e,
+  );
+  assert.equal(
+    err.message,
+    "checking codex before the run: codex is not signed in; sign in with  codex login  (the Codex CLI, or  npx @openai/codex login ; add --device-auth on a machine with no browser), then try again" +
+      ' (agents get only an allowlist of the server\'s environment; codex did not get AGENTFLOWS_TEST_API_KEY, AGENTFLOWS_TEST_TOKEN. If it needs one, add it to "codex".env in agents.json)' +
+      "; the run was not started",
+  );
+  assert.ok(!err.message.includes("marker"), "no value is shown");
+  await noneLeft(s.pids());
 });
