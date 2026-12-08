@@ -9,7 +9,7 @@ import { api, withToken } from "./api.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
-import { exitOfStep, nodeRuns } from "./graph.ts";
+import { failedAttemptSteps, nodeRuns, shownExitOfStep } from "./graph.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "./retry-fields.ts";
 import { KIND_LABEL } from "./nodes.tsx";
@@ -494,6 +494,7 @@ function Outputs({ paths }: { paths: string[] }) {
 
 export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow; detail: RunView; selected: FlowNode | null; onOpenRun: (id: string) => void }) {
   const runs = nodeRuns(flow, detail);
+  const failedAttempts = failedAttemptSteps(detail.steps);
   const open = detail.steps.filter((s) => s.kind === "ask" && s.status === "running");
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const endingName = result?.ending && (flow.nodes.find((n) => n.id === result.ending)?.name ?? result.ending);
@@ -546,7 +547,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
             const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
             const { step: retried, attempt } = attemptOf(s.name);
             const visit = retried.match(/#(\d+)$/)?.[1];
-            const exit = node && exitOfStep(node, s);
+            const exit = node && shownExitOfStep(node, s, failedAttempts);
             return (
               <li key={s.name}>
                 {node?.name ?? s.name}
@@ -574,28 +575,31 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
       {selected.kind === "subflow" && child && (
         <button onClick={() => onOpenRun(child.runId)}>Open subflow run</button>
       )}
-      {run?.steps.map((s) => (
-        <div key={s.name} className="visit">
-          <div>
-            <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
-            {exitOfStep(selected, s) && <span className="muted small"> → {exitOfStep(selected, s)}</span>}
+      {run?.steps.map((s) => {
+        const exit = shownExitOfStep(selected, s, failedAttempts);
+        return (
+          <div key={s.name} className="visit">
+            <div>
+              <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
+              {exit && <span className="muted small"> → {exit}</span>}
+            </div>
+            <div className="muted small">
+              started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
+            </div>
+            {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
+            {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
+            {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
+            {s.kind === "ask" && s.status === "running" ? (
+              <AskCard runId={detail.run.runId} step={s} />
+            ) : s.status === "failed" && s.result == null ? (
+              <Result title={`${selected.name}: ${s.name}`} text={stopNote(s, detail.run)} />
+            ) : (
+              <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
+            )}
+            {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
           </div>
-          <div className="muted small">
-            started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
-          </div>
-          {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
-          {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
-          {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
-          {s.kind === "ask" && s.status === "running" ? (
-            <AskCard runId={detail.run.runId} step={s} />
-          ) : s.status === "failed" && s.result == null ? (
-            <Result title={`${selected.name}: ${s.name}`} text={stopNote(s, detail.run)} />
-          ) : (
-            <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
-          )}
-          {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
-        </div>
-      ))}
+        );
+      })}
       {reportDialog}
     </div>
   );
