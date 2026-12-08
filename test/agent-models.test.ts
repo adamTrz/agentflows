@@ -34,12 +34,12 @@ test("the model picker endpoint lists each agent's detected models, detects once
     fake: { command: scenario("fake", { models: ["default", "m1", "m2"], options: { reasoning_effort: ["low", "high"] } }), aliases: ["fakeInstance"] },
   };
   writeFileSync(join(root, "agents.json"), JSON.stringify(agents));
-  const server = startServer({ home, port: 0, workflowsDir: null, t3Cli: null, runAdapters: [], notify: () => {} });
+  const server = startServer({ home, token: "test-token", port: 0, workflowsDir: null, t3Cli: null, runAdapters: [], notify: () => {} });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const get = async (path: string) => {
-    const res = await fetch(base + path);
+    const res = await fetch(base + path, { headers: { authorization: "Bearer test-token" } });
     assert.equal(res.status, 200);
     return ((await res.json()) as { agents: AgentModels[] }).agents;
   };

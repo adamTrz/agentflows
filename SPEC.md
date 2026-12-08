@@ -180,7 +180,9 @@ Review, verify and digest prompts are read only on GitHub and Azure: they never 
 
 ## 11. Security model
 
-- The server binds to 127.0.0.1. It answers only loopback `Host` headers, and changes must be JSON from its own page (or carry no `Origin`). There is no auth token yet (#130), so anyone on the machine can answer questions and start runs.
+- The server binds to 127.0.0.1. It answers only loopback `Host` headers, and changes must be JSON from its own page (or carry no `Origin`).
+- Every `/api/*` request needs the API token (#130). Each `serve` start makes a new random one, writes it to `<data>/server.token` (mode 0600), and prints the page link with it (`http://127.0.0.1:<port>/#token=…`). The page keeps it in the tab's `sessionStorage` and sends it as `Authorization: Bearer <token>`; the run event stream and output files, which cannot send a header, carry it as `?token=` (GET only). `install`, `wait` and the Copilot extension read the file. A link or bookmark from an earlier start no longer works: open the one serve printed. Request bodies stop at 2 MB as they stream in, and at most 32 run event streams are open at once.
+- A Human step is only as strong as the agent's sandbox. The token keeps other processes off the API, but an agent running as the user with file access can read `server.token`, or write the runner's answer file directly, and so answer its own question. Keep agents that read untrusted text in `approval-required` (D14).
 - `/api/file` serves only listed file types. `project.json` links that contain credentials are refused.
 - `command` nodes run with the user's rights. Treat flow files, including a project's `.agentflows/flows` and `sims`, as code (#129).
 - Agents run in the node's runtime mode, and the default is `approval-required`, so a step that reads PR or ticket text asks before it acts (D14). Of the shipped flows only the implement chain's Build sets `full-access`, and it runs after a person approves the plan. Agents get the server's whole environment today (#128).

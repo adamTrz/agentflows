@@ -18,3 +18,10 @@ export const splitVerdict = (text: string) => {
   const m = text.match(VERDICT);
   return m ? { label: m[1].trim(), tone: toneOf(m[1]), lead: m[2].trim(), rest: text.slice(m[0].length) } : null;
 };
+
+/** A produced link's label: a pull request or work item by number on any host, else the link without its scheme. */
+export const linkLabel = (url: string) => {
+  const pr = /\/pull\/(\d+)/.exec(url)?.[1];
+  const item = /_workitems\/edit\/(\d+)/.exec(url)?.[1];
+  return pr ? `Pull request #${pr}` : item ? `Work item ${item}` : url.replace(/^https?:\/\//, "");
+};

@@ -84,7 +84,7 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 
    **Owner**, before the next release (#132):
 
-   1. Create the `npm` environment (Settings → Environments) with Adam as required reviewer. Optionally limit its deployment branches to `main`.
+   1. Done (2026-12-08): the `npm` environment exists with Adam as required reviewer. Its deployment branches are still unrestricted; limiting them to `main` is in the security settings (#216).
    2. Tie the trusted publisher for `agentflows-studio` to environment `npm`, still allowing only stage publish (npmjs.com package settings → Trusted publishing, or `npm trust` from an interactive terminal).
    3. On npmjs.com, set package access to "Require two-factor authentication and disallow tokens".
 

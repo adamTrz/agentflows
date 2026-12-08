@@ -65,12 +65,12 @@ test("a step continuing another step's thread keeps that step's options; continu
 test("runtime mode and workspace set in the inspector save to the flow file, and clearing them removes them", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "flows-root-"));
   cpSync(join(repo, "flows"), join(root, "flows"), { recursive: true });
-  const server = startServer({ home: openHome(root), port: 0, workflowsDir: null, t3Cli: null, notify: () => {} });
+  const server = startServer({ home: openHome(root), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, token: "test-token" });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const save = async (flow: Flow) => {
-    const res = await fetch(`${base}/api/flows/${flow.id}?to=personal`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(flow) });
+    const res = await fetch(`${base}/api/flows/${flow.id}?to=personal`, { method: "PUT", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(flow) });
     const data = (await res.json()) as { file: string; error?: string };
     assert.equal(res.status, 200, data.error);
     return JSON.parse(readFileSync(data.file, "utf8")) as Flow;
