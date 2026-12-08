@@ -59,13 +59,14 @@ export function withSaved(groups: ModelGroup[], agents: AgentModels[] | null, va
   const [instanceId, model, effort] = value.split("|");
   const saved = { label: `${modelName(model)}${effort ? `, ${effort} effort` : ""} (saved)`, value };
   const agent = agents?.find((a) => a.instanceIds.includes(instanceId));
-  const own = agent && groups.findIndex((g) => g.choices.some((c) => c.value.startsWith(`${agent.instanceId}|`)));
+  const prefix = `${agent?.instanceId ?? instanceId}|`;
+  const own = groups.findIndex((g) => g.choices.some((c) => c.value.startsWith(prefix)));
   const placed =
-    own !== undefined && own >= 0
+    own >= 0
       ? groups.map((g, i) => (i === own ? { ...g, choices: [saved, ...g.choices] } : g))
-      : [...groups, { label: agent ? agentName(agent.id) : "Saved", choices: [saved] }];
-  // Until detection answers, or when it fails, the field's hint already says the fixed list stands in.
-  if (!agents) return { groups: placed };
+      : [...groups, { label: agent ? agentName(agent.id) : `Saved (${instanceId})`, choices: [saved] }];
+  // Until detection answers, or when it fails, the field's hint says the fixed list stands in; this says the saved model is shown beside it.
+  if (!agents) return { groups: placed, hint: `This step's model, ${model} for ${instanceId}, isn't in the fixed list, so it's shown as saved and can't be checked here.` };
   if (!agent) return { groups: placed, hint: `No agent in agents.json is named ${instanceId}, so a run can't start this step. Pick a listed model.` };
   const name = agentName(agent.id);
   if (agent.problem) return { groups: placed, hint: `${name} can't run here (${agent.problem}), so its models aren't listed.` };

@@ -107,7 +107,7 @@ test("the picker groups models by agent, and falls back to the fixed list for an
 
 test("a saved model the picker doesn't list stays one choice in its agent's group, with why", () => {
   const agent = (a: Partial<AgentModels> & Pick<AgentModels, "id" | "instanceIds">): AgentModels => ({ instanceId: a.instanceIds[0], models: null, efforts: [], ...a });
-  const agents = [agent({ id: "claude", instanceIds: ["claudeAgent", "claude"], models: ["sonnet"], efforts: ["high"] }), agent({ id: "codex", instanceIds: ["codex"], problem: "not on PATH" })];
+  const agents = [agent({ id: "claude", instanceIds: ["claudeAgent", "claude"], models: ["sonnet"], efforts: ["high"] }), agent({ id: "codex", instanceIds: ["codex"], problem: "not on PATH" }), agent({ id: "copilot", instanceIds: ["acpRegistry_github_copilot", "copilot"] })];
   const groups = modelGroups(agents);
 
   const stale = withSaved(groups, agents, "claudeAgent|opus-4-1");
@@ -116,13 +116,24 @@ test("a saved model the picker doesn't list stays one choice in its agent's grou
   assert.equal(stale.hint, "Claude doesn't list opus-4-1 now, so a run would stop at this step. Pick one it lists.");
   assert.match(withSaved(groups, agents, "claudeAgent|sonnet|low").hint!, /doesn't offer low effort for sonnet now, so a run drops it/);
   assert.match(withSaved(groups, agents, "codex|gpt-6.2-sol").hint!, /^Codex can't run here \(not on PATH\)/);
+  // Copilot lists no models, so its fixed entries stand in; a saved model outside them can't be checked.
+  const copilot = withSaved(groups, agents, "acpRegistry_github_copilot|gpt-5.2");
+  assert.equal(copilot.groups.find((g) => g.label === "Copilot (doesn't list its models)")?.choices[0].value, "acpRegistry_github_copilot|gpt-5.2");
+  assert.match(copilot.hint!, /doesn't list its models, so gpt-5\.2 can't be checked here; a run passes it as is/);
   const unknown = withSaved(groups, agents, "nobody|m1");
-  assert.deepEqual(unknown.groups.at(-1), { label: "Saved", choices: [{ label: "m1 (saved)", value: "nobody|m1" }] });
+  assert.deepEqual(unknown.groups.at(-1), { label: "Saved (nobody)", choices: [{ label: "m1 (saved)", value: "nobody|m1" }] });
   assert.match(unknown.hint!, /No agent in agents.json is named nobody/);
-  // A listed model, no model, and the fixed list before detection answers need no extra hint.
+  // A listed model and no model need no hint.
   assert.deepEqual(withSaved(groups, agents, "claudeAgent|sonnet"), { groups });
   assert.deepEqual(withSaved(groups, agents, ""), { groups });
-  assert.equal(withSaved(modelGroups(null), null, "claudeAgent|opus-4-1").hint, undefined);
+  // Before detection answers, or when it fails, a saved model outside the fixed list joins its agent's fixed group, or a
+  // group named after the id it carries, and the hint says it isn't from the fixed list.
+  const fixed = modelGroups(null);
+  const known = withSaved(fixed, null, "claudeAgent|opus-4-1");
+  assert.equal(known.groups.find((g) => g.label === "Claude")?.choices[0].value, "claudeAgent|opus-4-1");
+  assert.equal(known.hint, "This step's model, opus-4-1 for claudeAgent, isn't in the fixed list, so it's shown as saved and can't be checked here.");
+  assert.deepEqual(withSaved(fixed, null, "custom|m1").groups.at(-1), { label: "Saved (custom)", choices: [{ label: "m1 (saved)", value: "custom|m1" }] });
+  assert.deepEqual(withSaved(fixed, null, "claudeAgent|claude-opus-5-5"), { groups: fixed });
 });
 
 test("an agent's reasoning effort is found under either id an agent uses", () => {
