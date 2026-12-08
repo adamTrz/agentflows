@@ -18,8 +18,9 @@ import { simOf, simulate } from "./sim/run.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { init, lineAsker } from "./init.ts";
-import { checkProject, findProject, flowLayers, openHome, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
+import { CHECKS_EXIT, readChecks, renderChecks, repoOf, targetOf } from "./checks.ts";
 
 const USAGE = `agentflows <command>
 
@@ -55,6 +56,12 @@ const USAGE = `agentflows <command>
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
+  checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
+                                  GitHub, now, without waiting or writing anything. Prints "checks: passing",
+                                  "failing", "pending" or "none", then one line per failing or pending check
+                                  (name, state, link). Exits 0 passing, 1 failing, 2 pending, 3 none or error.
+                                  Skipped and neutral checks pass. The repo comes from the origin of --project,
+                                  else of the git repo you run it from; a PR link names its own repo
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
 ~/.agentflows). init, check, compile, sim, run and serve use it; install and wait talk to the running server,
@@ -291,6 +298,21 @@ try {
           break;
         }
         await new Promise((r) => setTimeout(r, 5000));
+      }
+      break;
+    }
+    case "checks": {
+      try {
+        if (!rest[0]) throw new Error("Which PR or branch? agentflows checks <pr|branch> [--project <folder>]");
+        const target = targetOf(rest[0]);
+        const dir = resolve(values.project ?? process.cwd());
+        const origin = originOf(gitRoot(dir) ?? dir);
+        const result = await readChecks(target, origin ? repoOf(origin) : null);
+        console.log(renderChecks(result));
+        process.exitCode = CHECKS_EXIT[result.state];
+      } catch (e) {
+        console.error((e as Error).message);
+        process.exitCode = CHECKS_EXIT.error;
       }
       break;
     }

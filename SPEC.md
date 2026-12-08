@@ -148,6 +148,7 @@ These hold on every engine; they live in the inlined graph walker.
 | `serve` | editor and run canvas |
 | `wait <run>` | blocks until the run ends, pauses or needs you |
 | `compile <flow> [--out file]`, `install <flow>` | T3 workflow file (section 9) |
+| `checks <pr\|branch>` | reads a PR's (number or link) or a branch's or SHA's CI checks on the project origin's GitHub host, now and read only. Prints `checks: passing`, `failing`, `pending` or `none`, then each failing or pending check (name, state, link). Exits 0, 1, 2 or 3 (none or error); skipped and neutral checks pass |
 
 ## 9. T3 Code (optional)
 

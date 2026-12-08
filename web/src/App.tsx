@@ -12,6 +12,7 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
+import { hostKind } from "../../src/model/host.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { defaultTarget, saveNote, sourceBadge, type SaveTarget } from "./layers.ts";
@@ -189,7 +190,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
         <label className="field">
           <span className="field-label">Code host</span>
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
-          <span className="field-hint">{host ? `${host === "github.com" ? "GitHub" : `GitHub Enterprise (${host})`}. ` : ""}Filled in from the folder's origin remote.</span>
+          <span className="field-hint">{host ? `${{ github: "GitHub", "github-enterprise": `GitHub Enterprise (${host})`, azure: "Azure DevOps", other: host }[hostKind(host)]}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
         {error && <div className="error">{error}</div>}
         {wrote && (
