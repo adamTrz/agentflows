@@ -6,10 +6,12 @@ import { attemptOf, isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, t
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken } from "./api.ts";
+import { ErrorNote } from "./ErrorNote.tsx";
+import { shown, type ShownError } from "./request-error.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
-import { exitOfStep, nodeRuns } from "./graph.ts";
+import { failedAttemptSteps, nodeRuns, shownExitOfStep } from "./graph.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "./retry-fields.ts";
 import { KIND_LABEL } from "./nodes.tsx";
@@ -29,8 +31,8 @@ let detected: Promise<Detected> | undefined;
 const detectModels = (fresh = false) => {
   if (fresh || !detected) {
     const mine = api.agentModels(fresh).then(
-      (r): Detected => (Array.isArray(r?.agents) ? { agents: r.agents } : { error: "the server's answer had no agents" }),
-      (e: Error): Detected => ({ error: e.message }),
+      (r): Detected => (Array.isArray(r?.agents) ? { agents: r.agents } : { error: "The server's answer had no agents." }),
+      (e: unknown): Detected => ({ error: shown(e).message }),
     );
     detected = mine;
     mine.then((d) => "error" in d && detected === mine && (detected = undefined));
@@ -154,7 +156,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
   const effort = n.kind === "agent" && effortOption(n.model?.options)?.value;
   const current = n.kind === "agent" && n.model ? pickerValue(agents, n.model.instanceId, n.model.model, typeof effort === "string" ? effort : undefined) : "";
   const picker = withSaved(modelGroups(agents), agents, current);
-  const detectionHint = !detection ? "Finding the agents on this machine…" : "error" in detection ? `Couldn't detect the agents (${detection.error}), so this is the fixed list.` : undefined;
+  const detectionHint = !detection ? "Finding the agents on this machine…" : "error" in detection ? `Couldn't detect the agents, so this is the fixed list. ${detection.error}` : undefined;
   return (
     <div className="inspector">
       <h2>
@@ -494,6 +496,7 @@ function Outputs({ paths }: { paths: string[] }) {
 
 export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow; detail: RunView; selected: FlowNode | null; onOpenRun: (id: string) => void }) {
   const runs = nodeRuns(flow, detail);
+  const failedAttempts = failedAttemptSteps(detail.steps);
   const open = detail.steps.filter((s) => s.kind === "ask" && s.status === "running");
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const endingName = result?.ending && (flow.nodes.find((n) => n.id === result.ending)?.name ?? result.ending);
@@ -546,7 +549,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
             const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
             const { step: retried, attempt } = attemptOf(s.name);
             const visit = retried.match(/#(\d+)$/)?.[1];
-            const exit = node && exitOfStep(node, s);
+            const exit = node && shownExitOfStep(node, s, failedAttempts);
             return (
               <li key={s.name}>
                 {node?.name ?? s.name}
@@ -574,28 +577,31 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
       {selected.kind === "subflow" && child && (
         <button onClick={() => onOpenRun(child.runId)}>Open subflow run</button>
       )}
-      {run?.steps.map((s) => (
-        <div key={s.name} className="visit">
-          <div>
-            <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
-            {exitOfStep(selected, s) && <span className="muted small"> → {exitOfStep(selected, s)}</span>}
+      {run?.steps.map((s) => {
+        const exit = shownExitOfStep(selected, s, failedAttempts);
+        return (
+          <div key={s.name} className="visit">
+            <div>
+              <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
+              {exit && <span className="muted small"> → {exit}</span>}
+            </div>
+            <div className="muted small">
+              started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
+            </div>
+            {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
+            {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
+            {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
+            {s.kind === "ask" && s.status === "running" ? (
+              <AskCard runId={detail.run.runId} step={s} />
+            ) : s.status === "failed" && s.result == null ? (
+              <Result title={`${selected.name}: ${s.name}`} text={stopNote(s, detail.run)} />
+            ) : (
+              <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
+            )}
+            {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
           </div>
-          <div className="muted small">
-            started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
-          </div>
-          {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
-          {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
-          {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
-          {s.kind === "ask" && s.status === "running" ? (
-            <AskCard runId={detail.run.runId} step={s} />
-          ) : s.status === "failed" && s.result == null ? (
-            <Result title={`${selected.name}: ${s.name}`} text={stopNote(s, detail.run)} />
-          ) : (
-            <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
-          )}
-          {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
-        </div>
-      ))}
+        );
+      })}
       {reportDialog}
     </div>
   );
@@ -642,12 +648,12 @@ const WHO = { prompt: "prompt", agent: "agent", thought: "thinking", tool: "tool
 function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
   const [open, setOpen] = useState(false);
   const [t, setT] = useState<Transcript | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [copied, setCopied] = useState(false);
   const live = step.status === "running";
   useEffect(() => {
     if (!open) return;
-    const load = () => api.transcript(runId, step.name).then((x) => (setT(x), setError("")), (e) => setError((e as Error).message));
+    const load = () => api.transcript(runId, step.name).then((x) => (setT(x), setError(null)), (e) => setError(shown(e)));
     load();
     if (!live) return;
     const timer = setInterval(load, 2000);
@@ -660,7 +666,7 @@ function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
       <button className="small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? "Hide transcript" : "Transcript (Flows)"}
       </button>
-      {open && error && <div className="muted small">{error}</div>}
+      {open && error && <ErrorNote className="muted small" error={error} />}
       {open && t && (
         <>
           <div className="muted small">
@@ -672,7 +678,7 @@ function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
               <code className="mono small">{resume}</code>
               <button
                 className="small"
-                onClick={() => navigator.clipboard?.writeText(resume).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => setError("Could not copy; select the command instead."))}
+                onClick={() => navigator.clipboard?.writeText(resume).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => setError({ message: "Could not copy; select the command instead." }))}
               >
                 {copied ? "Copied" : "Copy"}
               </button>
@@ -698,7 +704,7 @@ function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
 
 function CancelRun({ runId }: { runId: string }) {
   const [reason, setReason] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [sent, setSent] = useState(false);
   return (
     <div className="ask">
@@ -713,13 +719,13 @@ function CancelRun({ runId }: { runId: string }) {
             await api.cancel(runId, reason.trim());
           } catch (e) {
             setSent(false);
-            setError(String((e as Error).message));
+            setError(shown(e));
           }
         }}
       >
         {sent ? "Cancelling…" : "Cancel run"}
       </button>
-      {error && <div className="error">{error}</div>}
+      {error && <ErrorNote error={error} />}
     </div>
   );
 }
@@ -769,7 +775,7 @@ function AskDialog({ runId, step, title, onClose }: { runId: string; step: RunSt
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   const [reason, setReason] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [sent, setSent] = useState(false);
   const choices = (step.request?.choices ?? []).map((c) => (typeof c === "string" ? { value: c } : c));
   const label = (c: (typeof choices)[number]) => c.description?.split(":")[0] ?? c.value;
@@ -798,7 +804,7 @@ function AskDialog({ runId, step, title, onClose }: { runId: string; step: RunSt
                   ref.current?.close();
                 } catch (e) {
                   setSent(false);
-                  setError(String((e as Error).message));
+                  setError(shown(e));
                 }
               }}
             >
@@ -806,7 +812,7 @@ function AskDialog({ runId, step, title, onClose }: { runId: string; step: RunSt
             </button>
           ))}
         </div>
-        {error && <div className="error">{error}</div>}
+        {error && <ErrorNote error={error} />}
       </footer>
     </dialog>
   );

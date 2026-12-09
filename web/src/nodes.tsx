@@ -17,30 +17,7 @@ export const KIND_LABEL: Record<NodeKind, string> = {
 
 const STATUS_LABEL = { running: "Working", waiting: "Needs you", completed: "Done", failed: "Problem" } as const;
 
-function subtitle(d: FlowNodeData): string {
-  const n = d.node;
-  switch (n.kind) {
-    case "agent":
-      return [n.interactionMode === "plan" ? "plan mode" : null, n.continueThreadOf ? `same ${d.threadWord}` : null]
-        .filter(Boolean)
-        .join(" · ");
-    case "human":
-      return n.title;
-    case "command":
-      return `$ ${n.command}`;
-    case "condition":
-      return n.rules.map((r) => (r.fromVisit ? `visit ${r.fromVisit}+` : `/${r.matches}/`)).join(", ") || "no rules";
-    case "subflow":
-      return n.flow;
-    case "join":
-      return "all branches in";
-    case "end":
-      return n.description ?? "ending";
-  }
-}
-
-function ModelLine({ model }: { model?: ModelSelection }) {
-  if (!model) return null;
+function ModelLine({ model }: { model: ModelSelection }) {
   const effort = effortOf(model);
   return (
     <div className="node-model">
@@ -68,10 +45,16 @@ export function FlowNodeView({ data, selected }: NodeProps) {
         )}
       </div>
       <div className="node-name">{node.name || <em>unnamed</em>}</div>
-      {node.kind === "agent" && <ModelLine model={d.model} />}
-      <div className="node-sub" title={subtitle(d)}>
-        {subtitle(d)}
-      </div>
+      {/* The lines Auto-arrange sizes the block by (graph.ts textLinesOf): draw only these. */}
+      {d.lines.map((line) =>
+        line.kind === "model" ? (
+          <ModelLine key="model" model={line.model} />
+        ) : (
+          <div key="sub" className="node-sub" title={line.text}>
+            {line.text}
+          </div>
+        ),
+      )}
       {exits.length > 0 && (
         <div className="exits">
           {exits.map((x) => (

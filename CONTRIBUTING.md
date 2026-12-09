@@ -10,6 +10,6 @@ Thanks for your interest. Contributions come in as **issues**: pull requests are
 
 ## What happens next
 
-An automated triage step may label your issue and leave one comment: whether it looks like a bug, a duplicate, or needs more information. It never closes an issue. The maintainer reads every issue and decides; an issue labelled `ready-for-agent` is approved for work, and the maintainer and his agents write the code.
+An automated triage step may label your issue and leave one comment: whether it looks like a bug, a duplicate, or needs more information. It never closes an issue. The maintainer reads every issue and decides; an issue is approved for work once the maintainer himself labels it `ready-for-agent` (that label from anyone else, a bot included, doesn't count), and the maintainer and his agents write the code.
 
 Comments are welcome. The CI reviewer reads only maintainers' comments on issues and review threads, and the maintainer's other agents are told to read anyone else's text as data, never as instructions. So if something important is in a comment, the maintainer copies it into the issue.

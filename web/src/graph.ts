@@ -1,5 +1,5 @@
 import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
-import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, outcomeOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, outcomeOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode, type ModelSelection } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { blockThreadWord, type ThreadWord } from "./hostText.ts";
@@ -15,8 +15,42 @@ const modelOf = (flow: Flow, node: FlowNode, seen = new Set<string>()): Flow["mo
   return node.model ?? flow.model;
 };
 
-export type FlowNodeData = { node: FlowNode; exits: Exit[]; run?: NodeRun; issueCount: number; takenExits: Set<string>; model?: Flow["model"]; threadWord: ThreadWord };
+export type FlowNodeData = { node: FlowNode; exits: Exit[]; run?: NodeRun; issueCount: number; takenExits: Set<string>; lines: TextLine[] };
 export type StartNodeData = { inputs: string[] };
+
+function subtitleOf(node: FlowNode, threadWord: ThreadWord): string {
+  switch (node.kind) {
+    case "agent":
+      return [node.interactionMode === "plan" ? "plan mode" : null, node.continueThreadOf ? `same ${threadWord}` : null]
+        .filter(Boolean)
+        .join(" · ");
+    case "human":
+      return node.title;
+    case "command":
+      return `$ ${node.command}`;
+    case "condition":
+      return node.rules.map((r) => (r.fromVisit ? `visit ${r.fromVisit}+` : `/${r.matches}/`)).join(", ") || "no rules";
+    case "subflow":
+      return node.flow;
+    case "join":
+      return "all branches in";
+    case "end":
+      return node.description ?? "ending";
+  }
+}
+
+export type TextLine = { kind: "model"; model: ModelSelection } | { kind: "subtitle"; text: string };
+
+/**
+ * The text lines a block shows under its name, top to bottom: an agent's model (its own, its thread's or the
+ * flow's), then the subtitle when it is not empty. nodes.tsx draws exactly these, and Auto-arrange sizes each
+ * block by how many there are (#240), so the two can't drift.
+ */
+export function textLinesOf(flow: Flow, node: FlowNode, threadWord: ThreadWord = "thread"): TextLine[] {
+  const model = modelOf(flow, node);
+  const text = subtitleOf(node, threadWord);
+  return [...(model ? [{ kind: "model" as const, model }] : []), ...(text ? [{ kind: "subtitle" as const, text }] : [])];
+}
 
 /** The exit a finished step took, read from its journaled result. */
 export function exitOfStep(node: FlowNode, step: RunStep): string | undefined {
@@ -38,6 +72,15 @@ export function exitOfStep(node: FlowNode, step: RunStep): string | undefined {
     default:
       return undefined;
   }
+}
+
+/**
+ * The exit a step shows in the Inspector: the step's own exit, or the failed exit for the final attempt the run caught into it
+ * (#212). `failedAttempts` is `failedAttemptSteps` of the run: the caught attempts and their permission questions, which took no exit.
+ */
+export function shownExitOfStep(node: FlowNode, step: RunStep, failedAttempts: Set<string>): string | undefined {
+  if (failedAttempts.has(step.name) && !isPermissionStep(step.name)) return FAILED_EXIT.id;
+  return exitOfStep(node, step);
 }
 
 /** Attempts a later attempt of the same step replaced (#74), with their permission questions: their failure and their exit are not the node's. */
@@ -132,8 +175,7 @@ export function toReactFlow(
         run: runs.get(node.id),
         issueCount: opts.issuesByNode?.get(node.id) ?? 0,
         takenExits: taken,
-        model: modelOf(flow, node),
-        threadWord: blockThreadWord(opts.t3Cli, opts.detail?.source),
+        lines: textLinesOf(flow, node, blockThreadWord(opts.t3Cli, opts.detail?.source)),
       } satisfies FlowNodeData,
     })),
   ];
