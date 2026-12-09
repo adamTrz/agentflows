@@ -263,6 +263,67 @@ test("the model proxy refuses a path that resolves to another host, so the key g
   assert.equal(hits, 1);
 });
 
+/** Starts the model proxy in front of UPSTREAM with outage waits cut to 10 ms, and returns a POST helper. */
+const outageProxy = async (t: { after: (fn: () => void) => void }, handler: (attempt: number, body: string) => [number, string]) => {
+  const attempts: string[] = [];
+  const upstream = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      attempts.push(body);
+      const [status, text] = handler(attempts.length, body);
+      res.writeHead(status, { "content-type": "application/json" }).end(text);
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => upstream.close());
+  const probe = createServer();
+  const port = await listen(probe);
+  await new Promise((resolve) => probe.close(resolve));
+  const proxy = spawn(process.execPath, ["-e", envBlock("PROXY_JS"), `http://127.0.0.1:${upstreamPort}`], {
+    env: { PATH: process.env.PATH, PROXY_PORT: String(port), OUTAGE_WAIT_MS: "10", OUTAGE_TRIES: "3" },
+  });
+  let stderr = "";
+  proxy.stderr.on("data", (d) => (stderr += d));
+  t.after(() => proxy.kill());
+  proxy.stdin.end("the-real-key\n");
+  const send = async () => {
+    for (let i = 0; ; i++) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/v1/messages`, { method: "POST", headers: { "x-api-key": "placeholder" }, body: '{"model":"callstack/Apex"}' });
+        return { status: res.status, text: await res.text() };
+      } catch (error) {
+        if (i > 50) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+  };
+  return { send, attempts, stderr: () => stderr };
+};
+
+const noDeployments = JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "No deployments available for selected model, Try again in 5 seconds. Passed model=callstack/Apex." } });
+
+test("the model proxy retries an Apex outage and passes on the answer once the backend is back (#296)", async (t) => {
+  const { send, attempts, stderr } = await outageProxy(t, (n) => (n === 1 ? [429, noDeployments] : n === 2 ? [503, "no upstreams available"] : [200, "ok"]));
+  assert.deepEqual(await send(), { status: 200, text: "ok" });
+  assert.deepEqual(attempts, Array(3).fill('{"model":"callstack/Apex"}'), "each retry sends the same body");
+  assert.match(stderr(), /model outage \(429\), attempt 1 of 3/);
+});
+
+test("the model proxy passes an Apex outage on after OUTAGE_TRIES attempts (#296)", async (t) => {
+  const { send, attempts } = await outageProxy(t, () => [429, noDeployments]);
+  assert.deepEqual(await send(), { status: 429, text: noDeployments });
+  assert.equal(attempts.length, 3);
+});
+
+test("the model proxy passes other errors on at once, a plain rate limit included (#296)", async (t) => {
+  const limit = JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Number of request tokens has exceeded your per-minute rate limit" } });
+  const { send, attempts } = await outageProxy(t, (n) => (n === 1 ? [429, limit] : [500, "boom"]));
+  assert.deepEqual(await send(), { status: 429, text: limit });
+  assert.deepEqual(await send(), { status: 500, text: "boom" });
+  assert.equal(attempts.length, 2);
+});
+
 test("the reviewer's git refuses --output, which would write a file, however it is spelled", () => {
   const { dir, commit } = repo();
   commit({ "a.md": "one\n" });
@@ -502,7 +563,7 @@ const recover = (messages: unknown[]) => {
   writeFileSync(file, JSON.stringify(messages));
   const result = spawnSync("jq", ["-c", "--arg", "max_turns", "100", envBlock("RECOVER_JQ"), file], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout) as { result: unknown; from: string | null; why: string; detail: string };
+  return JSON.parse(result.stdout) as { result: unknown; from: string | null; why: string; detail: string; outage: boolean };
 };
 
 const review = { complete: true, findings: 1, notes: 0, comments: [{ path: "a.ts", line: 3, body: "**Standards · hard violation** x" }], summary: "### Standards\n- x" };
@@ -587,6 +648,34 @@ test("recover names the failure without letting result fields put markdown in th
   assert.equal(prose.detail, "", "only an API error's text goes to the log");
   const hostile = recover([init, apiErrorResult({ api_error_status: null, api_error_type: "x`](http://evil) @adam", api_error_code: "c<b>" })]);
   assert.equal(hostile.why, "the last model call failed with an API error (type `xhttpeviladam`, code `cb`)");
+});
+
+test("recover flags an Apex outage, the errors the proxy retries on, and nothing else (#296)", () => {
+  const outage = (result: string) => recover([init, apiErrorResult({ result, api_error_status: 429, api_error_type: "rate_limit_error" })]).outage;
+  assert.equal(outage("API Error: Request rejected (429) · No deployments available for selected model, Try again in 5 seconds. Passed model=callstack/Apex."), true);
+  assert.equal(outage("API Error: 503 no upstreams available"), true);
+  assert.equal(outage("API Error: Request rejected (429) · Number of request tokens has exceeded your per-minute rate limit"), false);
+  assert.equal(recover([init, apiErrorResult()]).outage, false);
+  // Only an errored result: a reviewer's prose that quotes the message is no outage.
+  assert.equal(recover([init, { type: "result", subtype: "success", is_error: false, result: "no deployments available" }]).outage, false);
+  assert.equal(recover([init]).outage, false);
+  // A review taken back is posted on its own merits, never skipped as an outage (#300 review).
+  const outageError = apiErrorResult({ result: "API Error: Request rejected (429) · No deployments available", api_error_status: 429 });
+  const recovered = recover([init, structuredCall("t1", review), toolResult("t1", false), outageError]);
+  assert.equal(recovered.from, "transcript");
+  assert.equal(recovered.outage, false);
+});
+
+test("an Apex outage with no review to take back skips the round and puts agent-needs-review back (#296)", () => {
+  assert.match(workflow, /outage: \$\{\{ steps\.recover\.outputs\.outage \}\}/);
+  assert.match(workflow, /OUTAGE: \$\{\{ needs\.review\.outputs\.outage \}\}/);
+  const finish = workflow.slice(workflow.indexOf("  finish:"));
+  const skip = finish.indexOf('if [ "$OUTAGE" = true ] && [ -z "$RECOVERED" ]; then');
+  assert.ok(skip > finish.indexOf('if [ -n "$SHIMS" ]; then'), "the shim check still comes first");
+  assert.ok(skip < finish.indexOf('why="no review to recover, $WHY"'), "an outage skips before the round is failed");
+  assert.match(finish.slice(skip, skip + 800), /Agent review skipped: round .* Apex outage[\s\S]*set_state agent-needs-review[\s\S]*exit 0/);
+  // The Review step's failure alone doesn't turn the job red; the recover step decides.
+  assert.match(workflow, /id: claude\n[\s\S]*?continue-on-error: true\n\s+uses: anthropics\/claude-code-action/);
 });
 
 test("a review the recover step took back reaches the finish job, which says so in the summary", () => {
