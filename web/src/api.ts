@@ -6,6 +6,7 @@ import type { Transcript } from "../../src/server/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import type { Question } from "./substitution.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
+import type { TrustAsk } from "../../src/model/trust.ts";
 import { refusal, unreachable, unreadable } from "./request-error.ts";
 
 export type Usage = {
@@ -93,7 +94,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
     throw unreadable(res.status, res.statusText, e);
   }
   if (res.status === 401 && data?.auth === "token") refused(data.error);
-  if (!res.ok) throw Object.assign(refusal(res.status, res.statusText, data?.error), { issues: data?.issues as Issue[] | undefined, question: data?.question as Question | undefined, file: data?.file as string | undefined });
+  if (!res.ok) throw Object.assign(refusal(res.status, res.statusText, data?.error), { issues: data?.issues as Issue[] | undefined, question: data?.question as Question | undefined, file: data?.file as string | undefined, trust: data?.trust as TrustAsk | undefined });
   return data as T;
 }
 
@@ -110,6 +111,8 @@ export const api = {
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
+  /** Trusts the project's flows and sims as the Start dialog showed them (#165). */
+  trust: (ask: TrustAsk) => call<{ ok: true }>("POST", "/api/trust", { project: ask.project, files: Object.fromEntries(ask.files.map((f) => [f.file, f.hash])) }),
   start: (id: string, body: { mode: RunSource; input: Record<string, string>; retryOf?: string; agent?: string; model?: string; substitutions?: Record<string, string> }) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, body),
   runs: () => call<RunSummary[]>("GET", "/api/runs"),
   usage: () => call<Usage>("GET", "/api/usage"),
