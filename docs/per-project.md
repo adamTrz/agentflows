@@ -59,7 +59,7 @@ Changed by #129 (security audit F2): a project flow can no longer take a built-i
 
 An invalid flow in any layer is reported with its path and skipped; it does not hide the others, and `check` exits non-zero.
 
-Changed by #260: a broken personal file used to hide a working built-in with the same id, so the built-in could not be opened or run. Now the built-in stays in use, and every surface warns with both files. A save or install that would write over the broken file is refused, so the user's own edits are kept. The choice to keep the built-in and warn is recorded on #260 (2026-12-08, the chief-of-staff chat).
+Changed by #260: a broken personal file used to hide a working built-in with the same id, so the built-in could not be opened or run. Now the built-in stays in use, and `check`, `compile`, `sim`, `start`, the library list and the editor warn with both files; the sentence lives in `src/model/override.ts`. A save or install that would write over the broken file is refused, so the user's own edits are kept. The choice to keep the built-in and warn is recorded on #260 (2026-12-08, the chief-of-staff chat).
 
 Project flows from two repos can share an id, and `install` writes `flow-<id>` into one T3 workflows folder. `install` refuses to replace an installed flow that came from another project and names both; namespacing project flow ids is left for later.
 

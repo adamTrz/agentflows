@@ -4,7 +4,7 @@
 // tests can load it under `node --test`.
 import type { InvalidFlow } from "../../src/compiler/compile.ts";
 import type { Issue } from "../../src/model/validate.ts";
-import { overrideWarning } from "../../src/model/override.ts";
+import { overrideParts, type WarningPart } from "../../src/model/override.ts";
 import type { ShownError } from "./request-error.ts";
 
 /** A problem in plain words, and the issue code and JSON path, which the page keeps behind a details toggle. */
@@ -53,13 +53,13 @@ export function noFlowView(id: string, l: LatestLoad): null | { kind: "failed"; 
 }
 
 /** A broken file that would have overridden the open flow, the file in effect instead, and the shared warning (#260). */
-export type BrokenOverride = { file: string; warning: string; problems: Problem[] };
+export type BrokenOverride = { file: string; warning: WarningPart[]; problems: Problem[] };
 
 /** The broken files of `id` that a lower-layer flow stands in for, so the editor can say which file it has open. */
 export function brokenOverrides(id: string, invalid: readonly InvalidFlow[]): BrokenOverride[] {
   return invalid.flatMap((f) =>
     f.id === id && f.inEffect
-      ? [{ file: f.file, warning: overrideWarning(f, f.inEffect), problems: problemsOf(f.issues) }]
+      ? [{ file: f.file, warning: overrideParts(f, f.inEffect), problems: problemsOf(f.issues) }]
       : [],
   );
 }

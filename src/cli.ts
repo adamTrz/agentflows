@@ -5,7 +5,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compileFlow, FlowIssues, loadLibrary, overrideWarning, runnerOnly, type Library } from "./compiler/compile.ts";
+import { compileFlow, FlowIssues, loadLibrary, runnerOnly, type InvalidFlow, type Library } from "./compiler/compile.ts";
+import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
@@ -181,8 +182,12 @@ const preflight = (folders: string[]) => {
 };
 /** The override warnings for the broken files of `id` (#260): `check` prints them in its report on stdout; the other
  * commands put them on stderr, since `compile` writes the workflow source to stdout. */
+const overrideLine = (f: InvalidFlow) => f.inEffect && `warning: ${overrideWarning(f, f.inEffect)}`;
 const warnOverride = (lib: Library, id: string) => {
-  for (const f of lib.invalid) if (f.id === id && f.inEffect) console.error(`warning: ${overrideWarning(f, f.inEffect)}`);
+  for (const f of lib.invalid) {
+    const line = f.id === id && overrideLine(f);
+    if (line) console.error(line);
+  }
 };
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
@@ -244,7 +249,8 @@ try {
         bad++;
         console.log(`INVALID   ${flow.file} (${flow.source})`);
         for (const i of flow.issues) console.log(`  ${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`);
-        if (flow.inEffect) console.log(`  warning: ${overrideWarning(flow, flow.inEffect)}`);
+        const line = overrideLine(flow);
+        if (line) console.log(`  ${line}`);
       }
       if (rest[0] && !lib.has(rest[0]) && !lib.invalid.some((f) => f.id === rest[0])) throw new Error(`No flow "${rest[0]}".`);
       process.exitCode = bad ? 1 : 0;

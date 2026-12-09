@@ -75,7 +75,12 @@ test("the editor names a broken override and the file it has open instead; other
   assert.deepEqual(brokenOverrides("pr-review", invalid), [
     {
       file: "/me/flows/pr-review.flow.json",
-      warning: '/me/flows/pr-review.flow.json (personal) doesn\'t load, so the built-in flow "pr-review" from /pkg/flows/pr-review.flow.json is used instead. Fix that file to use your version.',
+      warning: [
+        { path: "/me/flows/pr-review.flow.json" },
+        { text: ' (personal) doesn\'t load, so the built-in flow "pr-review" from ' },
+        { path: "/pkg/flows/pr-review.flow.json" },
+        { text: " is used instead. Fix that file to use your version." },
+      ],
       problems: [{ message: "Unexpected token", detail: "unreadable" }],
     },
   ]);

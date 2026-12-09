@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { compileFlow, loadLibrary, overrideWarning } from "../src/compiler/compile.ts";
+import { compileFlow, loadLibrary } from "../src/compiler/compile.ts";
+import { overrideWarning } from "../src/model/override.ts";
 import { activeProject, findProject, flowLayers, migrateDefaults, openHome, packageDir, projectFile, readConfig, simScriptFile, writeConfig, writeProject } from "../src/home.ts";
 import type { Flow } from "../src/model/flow.ts";
 

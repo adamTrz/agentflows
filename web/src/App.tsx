@@ -13,7 +13,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { hostLabel } from "../../src/model/host.ts";
-import { overrideWarning } from "../../src/model/override.ts";
+import { overrideParts, type WarningPart } from "../../src/model/override.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
@@ -135,6 +135,11 @@ export function App() {
       {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} sources={lib.sources} settings={settings} go={go} />}
     </ReactFlowProvider>
   );
+}
+
+/** A shared warning, with its file paths in the monospace font (CODING_STANDARDS.md, Shared styles). */
+function WarningText({ parts }: { parts: WarningPart[] }) {
+  return <>{parts.map((p, k) => ("path" in p ? <code key={k}>{p.path}</code> : <span key={k}>{p.text}</span>))}</>;
 }
 
 /** The editor link for a flow the library doesn't have: say which file did not load and why (#257). */
@@ -519,7 +524,12 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               {invalid.map((f) => (
                 <li key={f.file}>
                   <code>{f.file}</code>: {f.issues.map((i) => i.message).join(" ")}
-                  {f.inEffect && ` ${overrideWarning(f, f.inEffect)}`}
+                  {f.inEffect && (
+                    <>
+                      {" "}
+                      <WarningText parts={overrideParts(f, f.inEffect)} />
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -950,7 +960,7 @@ function Editor({ initial, source, overrides, library, settings, onSettings, go,
       </header>
       {overrides.map((o) => (
         <div key={o.file} className="save-note small warning" role="alert">
-          {o.warning} Then reload this page.
+          <WarningText parts={o.warning} /> Then reload this page.
           <details>
             <summary>What's wrong</summary>
             <ul>
