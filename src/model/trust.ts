@@ -1,9 +1,9 @@
 // The trust prompt's shape and text (#165), shared by the CLI, the server and the page; no Node imports, so the page can load it.
-import type { RuntimeMode } from "./flow.ts";
+import { APPROVING_MODES, type RuntimeMode } from "./flow.ts";
 
 /**
  * One project file as the trust prompt lists it: where it is (under `.agentflows/`), its hash, the commands it runs, and
- * its agent steps set to `full-access` (#288), which may run anything without asking.
+ * its agent steps whose mode approves their own requests (`APPROVING_MODES`: `full-access`, `auto`, `auto-accept-edits`; #288).
  */
 export type TrustFile = { file: string; hash: string; commands: { node: string; command: string }[]; agents: { node: string; mode: RuntimeMode }[] };
 
@@ -19,9 +19,16 @@ const ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" 
 export const visible = (text: string) =>
   text.replace(HIDDEN, (c) => ESCAPES[c] ?? (c.charCodeAt(0) < 0x100 ? `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}` : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`));
 
-// What the listed steps can do, said once for both headlines; the full-access clause only when a full-access step is listed.
-const risk = (ask: TrustAsk) =>
-  `Their command steps run on your machine, even in a simulated run${ask.files.some((f) => f.agents.length > 0) ? ", and agent steps set to full-access may run anything without asking" : ""}.`;
+/** "a", "a or b", "a, b or c". */
+const either = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+
+// What the listed steps can do, said once for both headlines. The agent clause names only the modes the listed files use.
+function risk(ask: TrustAsk) {
+  const used = new Set(ask.files.flatMap((f) => f.agents.map((a) => a.mode)));
+  const modes = APPROVING_MODES.filter((m) => used.has(m));
+  const agents = modes.length ? `, and agent steps set to ${either(modes)} approve their own requests without asking` : "";
+  return `Their command steps run on your machine, even in a simulated run${agents}.`;
+}
 
 export function trustHeadline(ask: TrustAsk) {
   const what = ask.firstTime
@@ -30,7 +37,7 @@ export function trustHeadline(ask: TrustAsk) {
   return `${what} ${risk(ask)}`;
 }
 
-/** The ask as the CLI prints it: each file, marked when new or changed, with its command steps and full-access agent steps. */
+/** The ask as the CLI prints it: each file, marked when new or changed, with its command steps and the agent steps that approve their own requests. */
 export function trustText(ask: TrustAsk) {
   const lines = [trustHeadline(ask), ""];
   for (const f of ask.files) {

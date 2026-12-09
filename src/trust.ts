@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Library } from "./compiler/compile.ts";
 import { projectFolder, projectRoot, readConfig, writeConfig, type Home } from "./home.ts";
+import { APPROVING_MODES, type RuntimeMode } from "./model/flow.ts";
 import { trustHeadline, type TrustAsk, type TrustFile } from "./model/trust.ts";
 
 export { hashesOf, trustText, type TrustAsk } from "./model/trust.ts";
@@ -22,12 +23,12 @@ const nodesOf = (text: string): any[] => {
 };
 const stepName = (n: any) => String(n.name ?? n.id ?? "?");
 
-/** A flow file's command steps and its agent steps set to `full-access` (#288); both run what they like on your machine. */
+/** A flow file's command steps, and its agent steps whose mode approves their own requests (#288, #290): neither asks a person first. */
 const stepsOf = (text: string): Pick<TrustFile, "commands" | "agents"> => {
   const nodes = nodesOf(text);
   return {
     commands: nodes.filter((n) => n?.kind === "command").map((n) => ({ node: stepName(n), command: String(n.command ?? "") })),
-    agents: nodes.filter((n) => n?.kind === "agent" && n.runtimeMode === "full-access").map((n) => ({ node: stepName(n), mode: "full-access" as const })),
+    agents: nodes.filter((n) => n?.kind === "agent" && APPROVING_MODES.includes(n.runtimeMode)).map((n) => ({ node: stepName(n), mode: n.runtimeMode as RuntimeMode })),
   };
 };
 

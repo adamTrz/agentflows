@@ -1188,7 +1188,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   );
 }
 
-/** The project's flows and sims, with their command steps and full-access agent steps (#288), for the user to read before trusting them (#165). */
+/** The project's flows and sims, with their command steps and the agent steps that approve their own requests (#288), for the user to read before trusting them (#165). */
 function TrustQuestion({ ask }: { ask: TrustAsk }) {
   return (
     <div className="start-warning small" role="group" aria-label="Trust this project">
@@ -1207,7 +1207,7 @@ function TrustQuestion({ ask }: { ask: TrustAsk }) {
                 ))}
                 {f.agents.map((a, i) => (
                   <li key={`a${i}`}>
-                    Agent step {visible(a.node)}: <code>{visible(a.mode)}</code>, so it may run anything without asking
+                    Agent step {visible(a.node)}: <code>{visible(a.mode)}</code>, so it approves its own requests without asking
                   </li>
                 ))}
               </ul>
