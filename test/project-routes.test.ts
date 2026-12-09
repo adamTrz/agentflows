@@ -231,6 +231,51 @@ test("a broken personal file over a built-in: the API serves the built-in with a
   assert.equal(readFileSync(personal, "utf8"), "{ half-edited");
 });
 
+test("no save overwrites a broken personal file, whatever stands behind it, or lands under one that would hide it (#266)", async (t) => {
+  const { call, home } = await serve(t);
+  mkdirSync(home.flowsDir, { recursive: true });
+  const builtIn = (await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "pr-review")!;
+
+  // A typo'd id at the save target: nothing stands behind that id, but the file is still the user's.
+  const typo = join(home.flowsDir, "pr-review.flow.json");
+  writeFileSync(typo, '{ "id": "pr-revew" }');
+  const overwrite = await call<{ error: string; file: string }>("PUT", "/api/flows/pr-review?to=personal", builtIn);
+  assert.deepEqual([overwrite.status, overwrite.data.error, overwrite.data.file], [409, `${typo} doesn't load, so it would be overwritten. Fix or delete that file first.`, typo]);
+  assert.equal(readFileSync(typo, "utf8"), '{ "id": "pr-revew" }');
+  rmSync(typo);
+
+  // A broken file under another name that holds the id: the saved file would load, then disappear behind it.
+  const other = join(home.flowsDir, "zz.flow.json");
+  writeFileSync(other, '{ "id": "pr-review" }');
+  const hidden = await call<{ error: string; file: string }>("PUT", "/api/flows/pr-review?to=personal", builtIn);
+  assert.deepEqual([hidden.status, hidden.data.error, hidden.data.file], [409, `${other} also has the id "pr-review" but doesn't load, so it would hide the flow saved at ${typo}. Fix or delete that file first.`, other]);
+  assert.equal(existsSync(typo), false);
+  assert.equal((await call<FlowLibrary>("GET", "/api/flows")).data.sources["pr-review"], "built-in");
+
+  // Once that file is fixed, the save goes through and the saved flow is the one in effect.
+  rmSync(other);
+  assert.equal((await call("PUT", "/api/flows/pr-review?to=personal", { ...builtIn, name: "Mine" })).status, 200);
+  const lib = (await call<FlowLibrary>("GET", "/api/flows")).data;
+  assert.deepEqual([lib.sources["pr-review"], lib.flows.find((f) => f.id === "pr-review")!.name], ["personal", "Mine"]);
+});
+
+test("install refuses to raise a built-in's version over a broken personal copy, before it writes anything (#266)", async (t) => {
+  const workflowsDir = temp("wf");
+  const { call, home } = await serve(t, { workflowsDir });
+  const installedFile = join(workflowsDir, "flow-investigate-and-decide.ts");
+  assert.equal((await call("POST", "/api/flows/investigate-and-decide/install")).status, 200);
+  // The installed body no longer matches under the same version, so install would raise the version into a personal copy.
+  const stale = readFileSync(installedFile, "utf8").replace(/\(hash \w+\)/, "(hash 0000000000000000)");
+  writeFileSync(installedFile, stale);
+  const personal = join(home.flowsDir, "investigate-and-decide.flow.json");
+  mkdirSync(home.flowsDir, { recursive: true });
+  writeFileSync(personal, "{ half-edited");
+  const refused = await call<{ error: string; file: string }>("POST", "/api/flows/investigate-and-decide/install");
+  assert.deepEqual([refused.status, refused.data.error, refused.data.file], [409, `${personal} doesn't load, so it would be overwritten. Fix or delete that file first.`, personal]);
+  assert.equal(readFileSync(personal, "utf8"), "{ half-edited");
+  assert.equal(readFileSync(installedFile, "utf8"), stale);
+});
+
 test("the library API labels project flows and lists a shadowing project flow or sim; a simulated run uses neither (#129)", async (t) => {
   const root = repo();
   const { call, home } = await serve(t, { projectFlag: root });

@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
@@ -326,11 +326,14 @@ export function startServer(opts: ServerOptions) {
     const dir = layerDir(target, project);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${flow.id}.flow.json`);
-    // With a valid lower flow, a broken file no longer hides it (#260), so the editor and install can reach a save
-    // that lands on that broken file. It holds the user's own edits: refuse rather than overwrite them.
-    const broken = libraryFor(project).invalid.find((f) => f.file === file && f.inEffect);
+    // A broken file in the layer holds the user's own edits (#260, #266). Refuse rather than overwrite it, whatever
+    // stands behind it. A broken file with this id under another name would hide the saved file on the next load, since
+    // a broken file hides a valid one from its own layer: refuse that too, rather than save a flow that disappears.
+    const broken = libraryFor(project).invalid.find((f) => f.file === file || (f.id === flow.id && dirname(f.file) === dir));
+    if (broken?.file === file)
+      throw Object.assign(new Error(`${file} doesn't load, so it would be overwritten. Fix or delete that file first.`), { status: 409, file });
     if (broken)
-      throw Object.assign(new Error(`${file} has your own version of "${flow.id}", but it doesn't load, so it would be overwritten. Fix or delete that file first.`), { status: 409, file });
+      throw Object.assign(new Error(`${broken.file} also has the id "${flow.id}" but doesn't load, so it would hide the flow saved at ${file}. Fix or delete that file first.`), { status: 409, file: broken.file });
     writeFileSync(file, JSON.stringify(flow, null, 2) + "\n");
     return file;
   };
