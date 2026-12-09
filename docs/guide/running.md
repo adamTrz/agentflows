@@ -47,7 +47,7 @@ agentflows answer <run> <step> <choice> [reason]
 agentflows answer sim-implement-chain-mxemm0ck approve-ship approve
 ```
 
-Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve or deny.
+Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve or deny. The one request they don't ask about is the step handing back its result through the runner's own `submit_output` tool.
 
 ## Read an agent's transcript
 

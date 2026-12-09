@@ -141,7 +141,7 @@ The tests named "every runtime mode" and "a parallel flow" run for every agent i
 | Cell | Contract test |
 | --- | --- |
 | run: a one-step flow through `agentflows start`, `submit_output` accepted, usage and transcript journaled | `codex: a one-agent-step run ...` |
-| the shared scenarios (correction loops, reply only), on full-access: on approval-required Codex asks before any MCP tool, `submit_output` included (#273) | `codex: every other shared scenario ...` |
+| the shared scenarios (correction loops, reply only), on full-access: written when approval-required Codex asked before `submit_output`, which the runner now allows itself (#273); the cell stays on full-access until a live run shows the scenarios pass on the default | `codex: every other shared scenario ...` |
 | cancel within 30 seconds | `codex: cancel stops a turn ...` |
 | permission request: approval-required sets `read-only`, Codex asks before a shell command, a deny stops it | `codex: on approval-required ...` |
 | resume: a new process continues the session | `codex: a new agent process continues the session ...` |

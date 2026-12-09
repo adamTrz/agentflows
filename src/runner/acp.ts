@@ -14,6 +14,7 @@ import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
+import { SUBMIT_SERVER, SUBMIT_TOOLS } from "./submit-mcp.ts";
 
 // By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no submit-mcp.ts (#174).
 export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
@@ -108,6 +109,23 @@ const describe = (toolCall: any) => {
   const input = toolCall?.rawInput === undefined ? "" : JSON.stringify(toolCall.rawInput, null, 2);
   return { title: String(toolCall?.title ?? "a tool call"), text: input.length > 2000 ? `${input.slice(0, 2000)}...` : input, ...(typeof toolCall?.kind === "string" ? { toolKind: toolCall.kind } : {}) };
 };
+
+/**
+ * The runner's own tool a permission request is for, or undefined (#273). codex-acp's request for an MCP tool carries only
+ * the call's id, and the call's identity is on the `tool_call` it announced earlier in the turn, built from Codex's own MCP call
+ * record: `rawInput.server` is the server Codex routed the call to, and the model only writes `rawInput.arguments`. So the
+ * identity is read from that announcement alone: an MCP call to the server this session started, for a tool it offers. The
+ * request must be codex-acp's MCP tool approval for that same id, and any field it repeats must agree with the announcement.
+ */
+export function ownTool(params: any, announced: any, ownServer: string | undefined): string | undefined {
+  const call = params?.toolCall;
+  if (!ownServer || !announced || params?._meta?.is_mcp_tool_approval !== true || typeof call?.toolCallId !== "string" || call.toolCallId !== announced.toolCallId) return undefined;
+  const input = announced.rawInput;
+  if (announced._meta?.is_mcp_tool_call !== true || input?.server !== ownServer || typeof input?.tool !== "string" || !SUBMIT_TOOLS.includes(input.tool)) return undefined;
+  for (const key of ["title", "kind", "rawInput"]) if (call[key] !== undefined && JSON.stringify(call[key]) !== JSON.stringify(announced[key])) return undefined;
+  if (call._meta?.is_mcp_tool_call !== undefined && call._meta.is_mcp_tool_call !== true) return undefined;
+  return input.tool;
+}
 
 type Submitted = { output: unknown; misfit?: string };
 
@@ -258,6 +276,11 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       };
       let turn: { reply: string; signal: AbortSignal; cut?: string } | undefined;
       let lastCost: Usage["cost"] | undefined;
+      // The tool calls the agent announced in the current turn and has not finished, by id, so a permission request naming only an id
+      // can be matched to its tool. Emptied when a turn starts and ends, and when the session closes, so no call outlives its turn.
+      const calls = new Map<string, any>();
+      // Set once the runner starts its own MCP server for this session.
+      let ownServer: string | undefined;
       // The latest auth/status_update, and a promise of the next one.
       let pushed = () => {};
       let nextPush = new Promise<void>((r) => (pushed = r));
@@ -273,6 +296,13 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           // A tool call's own `kind` is kept as toolKind, since `kind` names the update in the transcript.
           const { sessionUpdate, kind: toolKind, ...rest } = params?.update ?? {};
           o.onUpdate({ kind: String(sessionUpdate), ...rest, ...(toolKind !== undefined ? { toolKind } : {}) });
+          // Only a `tool_call` announcement sets a call's identity. A `tool_call_update` can only finish a call it names, so one for an
+          // id never announced creates nothing. A replayed history comes outside a turn and is not kept.
+          if (turn && typeof rest.toolCallId === "string") {
+            const finished = rest.status === "completed" || rest.status === "failed";
+            if (sessionUpdate === "tool_call" && !finished) calls.set(rest.toolCallId, { ...params.update });
+            else if ((sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update") && finished) calls.delete(rest.toolCallId);
+          }
           if (sessionUpdate === "agent_message_chunk" && rest.content?.type === "text" && turn) turn.reply += rest.content.text;
           if (sessionUpdate === "usage_update" && typeof rest.cost?.amount === "number") lastCost = { amount: rest.cost.amount, currency: String(rest.cost.currency ?? "USD") };
         },
@@ -286,17 +316,28 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           o.onUpdate({ kind: "permission_requested", toolCall: params?.toolCall ?? null, options });
           // Outside a turn, or once the turn is cancelled, the answer is cancelled, as ACP asks.
           if (!turn || turn.signal.aborted) return { outcome: { outcome: "cancelled" } };
+          const id = params?.toolCall?.toolCallId;
+          const announced = typeof id === "string" ? calls.get(id) : undefined;
+          // Fails closed: a request that offers no option to allow it goes the usual way, so the runner never journals an allow it can't give.
+          const own = options.some((op) => op.kind === "allow_once" || op.kind === "allow_always") ? ownTool(params, announced, ownServer) : undefined;
           let allowed: boolean;
-          try {
-            allowed = await o.permission(describe(params?.toolCall), turn.signal);
-          } catch {
-            return { outcome: { outcome: "cancelled" } };
+          if (own) {
+            // The runner's own tool (submit_output) is how the step hands back its result, so asking a person about it would only stall the step (#273).
+            allowed = true;
+            o.onUpdate({ kind: "permission_answered", title: `${ownServer}: ${own}`, text: "", allowed, by: "agentflows" });
+          } else {
+            try {
+              // The person sees the announced call's title and input (an MCP call's server and tool), with the request's own fields over them.
+              allowed = await o.permission(describe({ ...announced, ...params?.toolCall }), turn.signal);
+            } catch {
+              return { outcome: { outcome: "cancelled" } };
+            }
           }
           const kinds = allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"];
           const pick = kinds.map((k) => options.find((op) => op.kind === k)).find(Boolean);
           if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
           // ACP has no way to answer one request other than its options; "cancelled" ends the whole turn, so the step's failure says why.
-          const { title } = describe(params?.toolCall);
+          const { title } = describe({ ...announced, ...params?.toolCall });
           turn.cut = allowed
             ? `the agent asked to approve "${title}" but offered no option to allow it, so its turn was cancelled`
             : `the request "${title}" was denied and the agent offered no option to deny only that request, so its turn was cancelled`;
@@ -313,6 +354,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       });
       child.stdin.on("error", () => {});
       const close = async () => {
+        calls.clear();
         child.stdin.end();
         killGroup("SIGTERM");
         const timer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS);
@@ -343,7 +385,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         if (o.outputSchema) {
           const schemaFile = join(dir, "schema.json");
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
-          mcpServers.push({ name: "agentflows", command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
+          mcpServers.push({ name: SUBMIT_SERVER, command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
+          ownServer = SUBMIT_SERVER;
         }
         const opened = earlier
           ? await resume(rpc, init.agentCapabilities, { sessionId: earlier, cwd, mcpServers }, o.onUpdate)
@@ -358,6 +401,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           options: options.flatMap((c) => (c.id ? [{ id: c.id, ...(c.category ? { category: c.category } : {}), values: valuesOf(c) }] : [])),
           prompt: async (text, promptSignal) => {
             turn = { reply: "", signal: promptSignal };
+            calls.clear();
             // An abort asks the agent to stop; the turn still ends with a response, which may carry a late result.
             const stop = () => {
               o.onUpdate({ kind: "cancel_sent", reason: promptSignal.reason });
@@ -385,6 +429,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
             } finally {
               promptSignal.removeEventListener("abort", stop);
               turn = undefined;
+              calls.clear();
             }
           },
           close: async () => {

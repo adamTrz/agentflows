@@ -64,7 +64,7 @@ To skip substitutions for a single run, put every step on one agent: pick "Every
 
 ## Modes
 
-Each agent step runs in a **runtime mode**. The default, `approval-required`, turns every permission request into a question on the step's node, which you approve or deny. `auto`, `auto-accept-edits` and `full-access` approve requests themselves. The Start dialog lists each agent step's mode and where it comes from. To change the default for steps that set none, set `runtimeMode` in `config.json` in the data folder.
+Each agent step runs in a **runtime mode**. The default, `approval-required`, turns every permission request into a question on the step's node, which you approve or deny. The one request it answers itself is the step handing back its result through the runner's own `submit_output` tool, which Codex asks about. `auto`, `auto-accept-edits` and `full-access` approve requests themselves. The Start dialog lists each agent step's mode and where it comes from. To change the default for steps that set none, set `runtimeMode` in `config.json` in the data folder.
 
 `check --runner` flags an agent that can't enforce the mode a step needs. Such a step would fail rather than run unasked.
 
