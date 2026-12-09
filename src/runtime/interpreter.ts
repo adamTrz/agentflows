@@ -1,8 +1,8 @@
 // The graph walker the compiler inlines into every generated workflow file, after a header that
 // defines FLOWS (flow id -> flow JSON), ORDER (children before parents), PREFIX (workflow name
 // prefix) and DEFAULT_RUNTIME_MODE (the mode of agent nodes that set none; undefined leaves it to
-// the host). It runs inside T3's workflow loader: only the globals T3, Effect, Schema and Option exist,
-// so it is plain JS and tsconfig excludes it from the type-check.
+// the host), and imports exec (spawn on the runner) and node:vm. It runs inside T3's workflow loader: only the
+// globals T3, Effect, Schema and Option exist, so it is plain JS and tsconfig excludes it from the type-check.
 // Everything with a side effect goes through a named T3 primitive, so a replay walks the same path.
 // --- inline below ---
 
@@ -40,6 +40,27 @@ const render = (template, ctx, message) =>
 // One single-quoted shell word: nothing inside it expands. Defined after render, because the runner
 // compile swaps out everything from runShell up to render.
 const shQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
+
+// A condition's `matches` regex comes from the flow file, so a pattern such as `(a+)+$` could backtrack for hours on
+// a long message and hang the run (#195). The match runs in a vm context with a time limit, which V8 enforces even
+// inside a running regex, so the step fails with a clear error instead. Real patterns finish in microseconds.
+const MATCH_TIMEOUT_MS = 1000;
+let matchContext;
+const matchesWithin = (pattern, text, ruleName) => {
+  matchContext ??= createContext({});
+  matchContext.re = new RegExp(pattern);
+  matchContext.text = text;
+  try {
+    return runInContext("re.test(text)", matchContext, { timeout: MATCH_TIMEOUT_MS }) === true;
+  } catch (error) {
+    if (error?.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw error;
+    throw new Error(
+      `rule "${ruleName}": the matches pattern /${pattern}/ took over ${MATCH_TIMEOUT_MS / 1000} s on a ${text.length}-character message and was stopped; it backtracks too much, so simplify it (for example, no nested quantifiers like (a+)+)`,
+    );
+  } finally {
+    matchContext.re = matchContext.text = undefined;
+  }
+};
 
 const exitsOf = (flow, node) => {
   switch (node.kind) {
@@ -236,10 +257,14 @@ const makeBody = (flow, defs) =>
           case "condition": {
             const visit = (ctx.arrivals.get(node.id) ?? 0) + 1;
             ctx.arrivals.set(node.id, visit);
-            const rule = node.rules.find(
-              (r) => (r.fromVisit === undefined || visit >= r.fromVisit) && (r.matches === undefined || new RegExp(r.matches).test(message)),
-            );
-            const exit = yield* step(name, { returns: Schema.String }, Effect.succeed(rule ? rule.exit : "otherwise"));
+            // The rules run inside the step, so a pattern that times out fails this step, and a replay reads the journaled exit.
+            const pick = () => {
+              const rule = node.rules.find(
+                (r) => (r.fromVisit === undefined || visit >= r.fromVisit) && (r.matches === undefined || matchesWithin(r.matches, message, r.name)),
+              );
+              return rule ? rule.exit : "otherwise";
+            };
+            const exit = yield* step(name, { returns: Schema.String }, Effect.try({ try: pick, catch: (error) => error }));
             return { exit, message };
           }
           case "subflow": {
