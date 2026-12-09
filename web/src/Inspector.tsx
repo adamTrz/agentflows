@@ -215,10 +215,10 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
                 ))}
             </select>
           </Field>
-          <Field label="Retries" hint={retriesHint(t3Cli, MAX_RETRIES)}>
+          <Field label="Retries" hint={retriesHint(MAX_RETRIES)}>
             <input type="number" min={0} max={MAX_RETRIES} step={1} placeholder="0" value={n.retries ?? ""} onChange={(e) => update(retriesPatch(e.target.value))} />
           </Field>
-          <Field label="Retry delay" hint={retryDelayHint(t3Cli)}>
+          <Field label="Retry delay" hint={retryDelayHint()}>
             <input value={n.retryDelay ?? ""} placeholder="none" onChange={(e) => update(retryDelayPatch(e.target.value))} />
           </Field>
           <Field label="Exits" hint="The agent picks one when it finishes">

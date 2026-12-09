@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_RUNTIME_MODE, failedExitWired, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
+import { DEFAULT_RUNTIME_MODE, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow, type Issue } from "../model/validate.ts";
 import type { InEffect } from "../model/override.ts";
 
@@ -141,23 +141,6 @@ function bundleOrder(root: Flow, library: Map<string, Flow>): string[] {
 }
 
 /**
- * Retries and the failed exit (#74) catch a failed agent step inside the walker, which only the Flows runner is known to
- * allow; how T3 treats a failed step inside another step is untested, so a T3 compile refuses them.
- */
-export function runnerOnly(flow: Flow): Issue[] {
-  return flow.nodes.flatMap((node, i) => {
-    if (node.kind !== "agent" && node.kind !== "command") return [];
-    const at = `nodes[${i}]`;
-    const out: Issue[] = [];
-    if (node.retries || node.retryDelay)
-      out.push({ code: "t3_no_retries", path: `${at}.${node.retries ? "retries" : "retryDelay"}`, message: `"${node.name}" sets retries, which only the Flows runner supports so far; run it there, or remove them to install in T3.` });
-    if (node.kind === "agent" && failedExitWired(flow, node))
-      out.push({ code: "t3_no_failed_exit", path: at, message: `"${node.name}" wires its failed exit, which only the Flows runner supports so far; run it there, or remove the wire to install in T3.` });
-    return out;
-  });
-}
-
-/**
  * Compiles a ready flow and its subflows into one workflow file, for T3 (default) or the Flows runner. On T3, agent nodes
  * that set no mode get `defaultMode`, since T3's own default is `full-access` (#127); the runner applies config.json's at
  * start, so its file leaves the mode to the host.
@@ -176,7 +159,6 @@ export function compileFlow(flowId: string, library: Map<string, Flow>, engine: 
     const bad = sub?.kind === "subflow" && broken.findLast((i) => i.id === sub.flow);
     if (bad) throw new FlowIssues(bad.file, bad.issues);
     const issues = checkReadiness(library.get(id)!, library);
-    if (engine === "t3") issues.push(...runnerOnly(library.get(id)!));
     if (issues.length) throw new FlowIssues(id, issues);
   }
   // Layout is editor state; leaving it out keeps the hash and version tied to behavior only.

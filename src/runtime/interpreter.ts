@@ -69,10 +69,43 @@ const ATTEMPT_OUTCOME = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 
+const MAX_ERROR = 4000;
 const failureText = (cause) => {
   const reason = cause.reasons.find((r) => r._tag === "Fail" || r._tag === "Die");
   const error = reason ? (reason._tag === "Fail" ? reason.error : reason.defect) : cause;
-  return String(error instanceof Error ? error.message : error).slice(0, 4000);
+  return String(error instanceof Error ? error.message : error);
+};
+// The two shapes of ATTEMPT_OUTCOME, shared by both engines so they journal the same thing.
+const attemptDone = (value, thread) => ({ ok: true, exit: value.exit, message: value.message, thread });
+const attemptFailed = (error) => ({ ok: false, error: String(error).slice(0, MAX_ERROR) });
+
+// One agent attempt that may fail without pausing the run (#74), as an ATTEMPT_OUTCOME.
+// On T3 a failed `agent` pauses the run even when the walker catches the error, so T3 runs it as `agent.try` (#210). That
+// returns `done` or `failed` and lets the run go on; a cancel stays an interrupt, as on the runner, so it never spends a
+// retry, and any other outcome stops the walker rather than counting as a failed attempt. An `<attempt>/outcome` step after
+// it records how it ended, under the same name and shape as on the runner, which the run view reads. The Flows runner's host
+// has no `agent.try`: there the attempt runs inside its `<attempt>/outcome` step, so a replay returns how it ended.
+const tryAgent = (attempt, options) => {
+  if (typeof agent.try === "function")
+    return Effect.flatMap(agent.try(attempt, options), (r) => {
+      if (r.outcome !== "done" && r.outcome !== "failed")
+        return Effect.die(new Error(`agent.try("${attempt}") ended with outcome ${JSON.stringify(r.outcome)}, which is neither done nor failed`));
+      return step(
+        `${attempt}/outcome`,
+        { returns: ATTEMPT_OUTCOME },
+        Effect.succeed(r.outcome === "done" ? attemptDone(r.value, r.thread) : attemptFailed(r.reason)),
+      );
+    });
+  return step(
+    `${attempt}/outcome`,
+    { returns: ATTEMPT_OUTCOME },
+    Effect.flatMap(Effect.exit(agent(attempt, options)), (exit) => {
+      if (exit._tag === "Success") return Effect.succeed(attemptDone(exit.value.value, exit.value.thread));
+      // A cancel is not a failed attempt.
+      if (exit.cause.reasons.some((r) => r._tag === "Interrupt")) return exit;
+      return Effect.succeed(attemptFailed(failureText(exit.cause)));
+    }),
+  );
 };
 
 // The name of a step's nth attempt, after the pause before a retry, which is journaled as `<attempt>/wait` so a replay
@@ -143,8 +176,8 @@ const makeBody = (flow, defs) =>
             if (node.timeout) options.timeout = node.timeout;
             const attempts = 1 + (node.retries ?? 0);
             const failedExit = !node.exits.some((x) => x.id === "failed") && targetsOf(node.id, "failed").length > 0;
-            // Retries and the failed exit (#74). Each attempt that may fail without pausing the run is wrapped in an
-            // `<attempt>/outcome` step, so a replay returns how it ended and never runs a finished attempt again. The last
+            // Retries and the failed exit (#74). Each attempt that may fail without pausing the run goes through `tryAgent`,
+            // which journals how it ended, so a replay returns that and never runs a finished attempt again. The last
             // attempt with no failed exit wired runs bare, as every attempt did before: its failure pauses the run, and a
             // resume runs it again. A node with neither runs exactly as it always has, under the same step names.
             for (let n = 1; ; n++) {
@@ -154,16 +187,7 @@ const makeBody = (flow, defs) =>
                 ctx.threads[node.id] = done.thread;
                 return { exit: done.value.exit, message: clip(done.value.message) };
               }
-              const outcome = yield* step(
-                `${attempt}/outcome`,
-                { returns: ATTEMPT_OUTCOME },
-                Effect.flatMap(Effect.exit(agent(attempt, options)), (exit) => {
-                  if (exit._tag === "Success") return Effect.succeed({ ok: true, exit: exit.value.value.exit, message: exit.value.value.message, thread: exit.value.thread });
-                  // A cancel is not a failed attempt.
-                  if (exit.cause.reasons.some((r) => r._tag === "Interrupt")) return exit;
-                  return Effect.succeed({ ok: false, error: failureText(exit.cause) });
-                }),
-              );
+              const outcome = yield* tryAgent(attempt, options);
               if (outcome.ok) {
                 ctx.threads[node.id] = outcome.thread;
                 return { exit: outcome.exit, message: clip(outcome.message) };

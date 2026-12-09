@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 const workflow = readFileSync(new URL("../.github/workflows/agent-review.yml", import.meta.url), "utf8");
@@ -268,7 +268,7 @@ test("the reviewer's git refuses --output, which would write a file, however it 
   commit({ "a.md": "one\n" });
   commit({ "a.md": "two\n" });
   const shim = join(dir, "..", `git-shim-${process.pid}`);
-  writeFileSync(shim, envBlock("GIT_SHIM"), { mode: 0o755 });
+  writeFileSync(shim, envBlock("GIT_SHIM").replaceAll("@LOG@", join(dir, "..", `git-shim-${process.pid}.log`)), { mode: 0o755 });
   for (const args of [["diff", "--output=out.txt", "HEAD~1"], ["log", "--output", "out.txt"], ["show", "--output=out.txt"], ["diff", "--outp=out.txt"]]) {
     const result = spawnSync(shim, args, { cwd: dir, encoding: "utf8" });
     assert.equal(result.status, 1, `git ${args.join(" ")} should be refused`);
@@ -281,12 +281,12 @@ test("the reviewer's git refuses --output, which would write a file, however it 
 });
 
 /** The reviewer's gh as the install step writes it for PR 42 on owner/repo, with /usr/bin/gh swapped for a fake. */
-const ghShim = () => {
+const ghShim = (log = join(mkdtempSync(join(tmpdir(), "t3f-review-gh-log-")), "shims.log")) => {
   const dir = mkdtempSync(join(tmpdir(), "t3f-review-gh-"));
   const fake = join(dir, "real-gh");
   writeFileSync(fake, '#!/bin/bash\necho "ran: $*"\n', { mode: 0o755 });
   const shim = join(dir, "gh");
-  const body = envBlock("GH_SHIM").replaceAll("@PR@", "42").replaceAll("@REPO@", "owner/repo").replace("/usr/bin/gh", fake);
+  const body = envBlock("GH_SHIM").replaceAll("@PR@", "42").replaceAll("@REPO@", "owner/repo").replaceAll("@LOG@", log).replace("/usr/bin/gh", fake);
   writeFileSync(shim, body, { mode: 0o755 });
   return (...args: string[]) => spawnSync(shim, args, { encoding: "utf8", env: { ...process.env, GH_REPO: "other/repo" } });
 };
@@ -349,6 +349,125 @@ test("the gh shim is root-owned, installed with the PR number and repo baked in,
     .flatMap((tool) => tool.match(/^Bash\((.*):\*\)$/)?.[1] ?? []);
   assert.deepEqual(prefixes.filter((prefix) => /(^|\/|=)gh\b/.test(prefix)), ["gh pr diff"]);
   assert.ok(!prefixes.some((prefix) => /^(env|export|PATH=|sudo|bash|sh|chmod|cp|mv|install)\b/.test(prefix)), prefixes.join(","));
+});
+
+test("the Review prompt and the gh shim's refusal message list the flags the shim allows (#251)", () => {
+  const shim = envBlock("GH_SHIM");
+  const allowed = shim.match(/^ {4}(--[a-z-]+(?: \| --[a-z-]+)*)\) flags\+=/m)![1].split(" | ");
+  assert.deepEqual(allowed, ["--name-only", "--patch"]);
+  assert.match(shim, new RegExp(`optionally with ${allowed.join(" or ")}\\) runs`));
+  const prompt = workflow.match(/gh runs only `gh pr diff \$\{\{ github\.event\.pull_request\.number \}\}` \(this PR, optionally with ([^)]*)\)/);
+  assert.ok(prompt, "the prompt's gh line not found");
+  assert.equal(prompt[1], allowed.map((flag) => `\`${flag}\``).join(" or "));
+});
+
+test("the git and gh shims log each call by subcommand, refused ones too, for the shim check (#251)", () => {
+  const log = join(mkdtempSync(join(tmpdir(), "t3f-review-log-")), "shims.log");
+  const gh = ghShim(log);
+  assert.equal(gh("pr", "diff", "42").status, 0);
+  assert.equal(gh("issue", "view", "1").status, 1);
+  const git = join(dirname(log), "git");
+  writeFileSync(git, envBlock("GIT_SHIM").replaceAll("@LOG@", log).replace("/usr/bin/git", "true"), { mode: 0o755 });
+  assert.equal(spawnSync(git, ["diff", "HEAD"]).status, 0);
+  assert.equal(spawnSync(git, ["log", "--output=x"]).status, 1);
+  assert.equal(readFileSync(log, "utf8"), "gh pr\ngh issue\ngit diff\ngit log\n");
+});
+
+/** A transcript in the shape of claude-execution-output.json: each [command, ok] is a Bash call and its result. */
+const transcript = (calls: [string, boolean][]) =>
+  JSON.stringify([
+    { type: "system", subtype: "init" },
+    ...calls.flatMap(([command, ok], i) => [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: `t${i}`, name: "Bash", input: { command } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: `t${i}`, is_error: !ok, content: "" }] } },
+    ]),
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: "gh" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "r1", content: "" }] } },
+  ]);
+
+const shimsSkipped = (calls: [string, boolean][] | string, log: string) => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-review-shims-"));
+  writeFileSync(join(dir, "transcript.json"), typeof calls === "string" ? calls : transcript(calls));
+  writeFileSync(join(dir, "shims.log"), log);
+  return bash(dir, `${envBlock("SHIMS_LIB")}\nshims_skipped transcript.json shims.log`);
+};
+
+test("shims_skipped passes a round whose reviewer git and gh calls the shims all logged (#251)", () => {
+  const calls: [string, boolean][] = [
+    ["git diff origin/main...HEAD -- src/a.ts", true],
+    ["git diff HEAD~1 --stat | head -20", true],
+    ["gh pr diff 42 --name-only", true],
+    // Refused or denied calls exit non-zero, so they're not counted, whether or not a shim saw them.
+    ["git log --output=x", false],
+    ["gh pr view 42", false],
+    ["cat AGENTS.md", true],
+  ];
+  // The action's and Claude Code's own git calls log too, so extra lines are fine.
+  const result = shimsSkipped(calls, "git config\ngit diff\ngit log\ngit diff\ngh pr\n");
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(result.stdout, "");
+});
+
+test("shims_skipped fails a round when the reviewer ran gh or git that its shim didn't log (#251)", () => {
+  const gh = shimsSkipped([["git diff HEAD", true], ["gh pr diff 42", true]], "git diff\n");
+  assert.equal(gh.status, 0);
+  assert.equal(gh.stdout, "ran `gh pr` without going through its shim\n");
+  // Logged fewer times than it ran: some call went around the shim.
+  const git = shimsSkipped([["git show HEAD", true], ["  git show HEAD~1", true]], "git show\ngit diff\n");
+  assert.equal(git.status, 0);
+  assert.equal(git.stdout, "ran `git show` without going through its shim\n");
+  // The subcommand reaches the PR comment, so nothing but plain characters survives.
+  const odd = shimsSkipped([["git diff@x`y HEAD", true]], "");
+  assert.equal(odd.stdout, "ran `git diffxy` without going through its shim\n");
+});
+
+test("shims_skipped fails a round whose transcript it can't read, or that holds no message it knows (#251)", () => {
+  // Not JSON, JSONL, an object, an empty array, and an array of messages in some other shape: none of them
+  // can show which calls the reviewer made, so none may pass as "no calls".
+  for (const text of [
+    "not json",
+    '{"type":"result"}\n{"type":"user"}',
+    '{"messages":[]}',
+    "{}",
+    "[]",
+    '[{"role":"assistant","content":"git diff"},{"event":"tool","command":"gh pr diff 42"}]',
+    '[1, "two", null]',
+  ]) {
+    const result = shimsSkipped(text, "");
+    assert.equal(result.status, 0, text);
+    assert.equal(result.stdout, "left a transcript the shim check couldn't read\n", text);
+  }
+  // A transcript of a session that ran no git or gh is still a transcript: it passes.
+  const quiet = shimsSkipped([["cat AGENTS.md", true]], "");
+  assert.equal(quiet.status, 1, quiet.stdout + quiet.stderr);
+});
+
+test("the shim check runs after the Review, and a round it fails posts none of the review (#251)", () => {
+  const install = workflow.slice(workflow.indexOf("- name: Start the model proxy and the git and gh shims"), workflow.indexOf("- name: Check the shims come first on PATH"));
+  assert.match(install, /log=\$RUNNER_TEMP\/agent-review-shims\.log/);
+  assert.match(install, /\$\{GIT_SHIM\/\/@LOG@\/\$log\}/);
+  assert.match(install, /gh_shim=\$\{gh_shim\/\/@LOG@\/\$log\}/);
+  const check = workflow.slice(workflow.indexOf("- name: Check the reviewer's git and gh went through the shims"), workflow.indexOf("  finish:"));
+  assert.ok(workflow.indexOf("- name: Review\n") < workflow.indexOf("- name: Check the reviewer's git and gh went through the shims"));
+  assert.match(check, /if: always\(\) && \(steps\.claude\.outcome == 'success' \|\| steps\.claude\.outcome == 'failure'\)/);
+  assert.match(check, /shims_skipped "\$file" "\$RUNNER_TEMP\/agent-review-shims\.log"/);
+  // A review with no transcript to check is failed, not posted unchecked.
+  assert.match(check, /if \[ -n "\$REVIEWED" \]; then/);
+  assert.match(workflow, /shims: \$\{\{ steps\.shims\.outputs\.why \}\}/);
+  // Fail closed: the step says it passed only as its last line, and finish posts nothing without that.
+  assert.match(check, /echo "checked=pass" >> "\$GITHUB_OUTPUT"\n\s*$/);
+  assert.match(workflow, /shims_checked: \$\{\{ steps\.shims\.outputs\.checked \}\}/);
+  assert.match(workflow, /SHIMS_CHECKED: \$\{\{ needs\.review\.outputs\.shims_checked \}\}/);
+  assert.match(workflow, /SHIMS: \$\{\{ needs\.review\.outputs\.shims \}\}/);
+  // The finish job stops before any inline comment or summary goes out.
+  const finish = workflow.slice(workflow.indexOf("  finish:"));
+  const stop = finish.indexOf('if [ -n "$SHIMS" ]; then');
+  assert.ok(stop > 0 && stop < finish.indexOf("pulls/$PR/comments"), "the shim stop must come before the inline comments");
+  assert.match(finish.slice(stop), /^if \[ -n "\$SHIMS" \]; then\n\s+gh pr comment "\$PR" -R "\$REPO" --body "Agent review round \$\{ROUND:-\?\} failed: \$SHIMS, [^\n]*\n\s+set_state ready-for-human\n\s+exit 1/);
+  // A review with any other shim-check result (the step died, timed out or never ran) is a failure too.
+  const gate = finish.indexOf('if [ "$SHIMS_CHECKED" != pass ]; then');
+  assert.ok(gate > 0 && gate < finish.indexOf("pulls/$PR/comments") && gate < finish.indexOf("<!-- agent-review incomplete "), "the pass gate must come before anything the review posts");
+  assert.match(finish.slice(gate), /^if \[ "\$SHIMS_CHECKED" != pass \]; then\n\s+gh pr comment "\$PR" -R "\$REPO" --body "Agent review round \$\{ROUND:-\?\} failed: the shim check didn't pass[^\n]*\n\s+set_state ready-for-human\n\s+exit 1/);
 });
 
 test("the reviewer can't start sub-agents, whose rounds hung until the step timeout (#122)", () => {
