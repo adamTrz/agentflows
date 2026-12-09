@@ -109,7 +109,7 @@ built-in examples, your personal flows (<data>/flows) and the project's .agentfl
 id, personal wins over built-in. A project flow can't take a built-in or personal id: it is refused and
 listed with both paths, and the flow you know stays.
 
-Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/ when it has any or AGENTFLOWS_T3_CLI is set), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
+Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/, or says once it has none and AGENTFLOWS_T3_CLI is unset), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3,
 AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkout.`;
 
@@ -212,7 +212,7 @@ try {
     case "check": {
       const lib = library();
       const caches = join(t3Home(), "caches");
-      // With no T3 CLI and no T3 caches, T3 isn't used here: its model lists are skipped, not warned about per model (#190).
+      // With no T3 CLI and no T3 caches, T3's model lists are skipped, and one line says so instead of a warning per model (#190).
       const t3 = t3SetUp(caches);
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
       const agentsPath = agentsFile(home().dir);
@@ -235,6 +235,10 @@ try {
           return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkSkills(flow.id, lib, config, skills, pick, subs.map)]) };
         };
       }
+      if (!t3 && flows.length)
+        console.log(
+          `note models_not_checked: T3 has no model caches here, so the flows' models were not checked against T3${values.runner ? "; they were checked against the agents here." : "; run `check --runner` to check them against the agents here."}`,
+        );
       let bad = 0;
       for (const flow of flows) {
         const models = t3 ? checkModels(flow, caches) : { errors: [], warnings: [] };

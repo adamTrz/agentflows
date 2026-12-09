@@ -141,10 +141,13 @@ test("check skips T3's model lists when T3 isn't set up, and checks them once T3
   const unset = await check();
   assert.match(unset, /^ready     solo v1 \(project\)$/m);
   assert.doesNotMatch(unset, /model_cache_missing|T3's model list/);
+  assert.equal(unset.match(/^note models_not_checked: .*run `check --runner`/gm)?.length, 1);
   // Once T3 has written any provider cache, a provider with no cache is warned about again.
   mkdirSync(join(t3, "caches"));
   writeFileSync(join(t3, "caches", "codex.json"), JSON.stringify({ models: [] }));
-  assert.match(await check(), /warning model_cache_missing at nodes\[0\]\.model: Could not read T3's model list for claudeAgent/);
+  const cached = await check();
+  assert.match(cached, /warning model_cache_missing at nodes\[0\]\.model: Could not read T3's model list for claudeAgent/);
+  assert.doesNotMatch(cached, /models_not_checked/);
 });
 
 test("check, compile and sim in a repo refuse a project flow or sim that takes a personal id, and say so (#129)", async () => {
