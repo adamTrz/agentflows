@@ -474,9 +474,10 @@ try {
       // Asked here, where there is a terminal; the server reads the same config.json when it shares this --root.
       await gateTrust(library(), rest[0]);
       const out = await callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) }).catch((e) => {
-        // Trusted above, so a server that still refuses keeps its trust in another data folder than this command's.
+        // Trusted above, and the server reads the same data folder (the token is read from it), so a refusal means a project
+        // file changed between the two checks.
         if (e.trust)
-          throw new Error(`The server on ${server} still refuses: it reads trusted hashes from its own data folder, not ${home().configFile}, where this command recorded them. Run install again with the --root that serve uses, or trust the project from the Start dialog.`);
+          throw new Error(`${trustText(e.trust)}\n\nNothing was installed: the project's files changed after this command trusted them. Read the list above, then run install again.`);
         throw e;
       });
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);

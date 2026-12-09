@@ -76,14 +76,15 @@ export function trustProject(home: Home, project: string, read: Record<string, s
 
 /**
  * Re-records the hash of one project file that Flows itself just rewrote (install's version bump), so its own write does
- * not ask again. Only a file the project's trust already covers: anything else stays untrusted.
+ * not ask again. Only when `before`, the file's text just before that write, is the text the user trusted: a file that
+ * is untrusted, or changed since its trust, stays untrusted.
  */
-export function retrustOwnWrite(home: Home, project: string, file: string) {
+export function retrustOwnWrite(home: Home, project: string, file: string, before: string) {
   const root = projectRoot(project);
   const own = projectFolder(root);
   const record = readConfig(home).trustedProjects?.[root];
   const key = relative(own, file);
-  if (!record || !(key in record)) return;
+  if (record?.[key] !== sha256(before)) return;
   writeConfig(home, { trustedProjects: { ...readConfig(home).trustedProjects, [root]: { ...record, [key]: sha256(readFileSync(file, "utf8")) } } });
 }
 

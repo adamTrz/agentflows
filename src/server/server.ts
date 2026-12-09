@@ -943,9 +943,11 @@ export function startServer(opts: ServerOptions) {
       // freezes it and hides later built-in updates; give built-ins a version that outpaces such copies if that bites.
       const builtIn = lib.sourceOf(flowId) === "built-in";
       flow.version += 1;
+      const source = lib.fileOf(flowId);
+      const before = source && existsSync(source) ? readFileSync(source, "utf8") : "";
       const file = writeFlow(flow, lib.sourceOf(flowId) === "project" ? "project" : "personal", project);
       // The project's trust was checked before this write; the raised version is Flows' own change, not the repo's (#165).
-      if (project && lib.sourceOf(flowId) === "project") retrustOwnWrite(opts.home, project, file);
+      if (project && lib.sourceOf(flowId) === "project") retrustOwnWrite(opts.home, project, file, before);
       compiled = compileFlow(flowId, libraryFor(project), "t3", runtimeModeOf(opts.home));
       note = [note, "Raised the version because the flow changed; runs of the old version will show as retired.", builtIn ? `Saved your own copy at ${file}, so the built-in ${flowId} no longer applies; delete that file to go back to it.` : ""].filter(Boolean).join(" ");
     }

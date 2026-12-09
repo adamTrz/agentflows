@@ -24,7 +24,7 @@ import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
-import { trustHeadline, type TrustAsk } from "../../src/model/trust.ts";
+import { trustHeadline, visible, type TrustAsk } from "../../src/model/trust.ts";
 import { trustRefused } from "./trust-refused.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
@@ -1196,13 +1196,13 @@ function TrustQuestion({ ask }: { ask: TrustAsk }) {
       <ul>
         {ask.files.map((f) => (
           <li key={f.file}>
-            <code>.agentflows/{f.file}</code>
+            <code>.agentflows/{visible(f.file)}</code>
             {!ask.firstTime && ask.changed.includes(f.file) && <strong> (new or changed)</strong>}
             {f.commands.length > 0 && (
               <ul>
                 {f.commands.map((c, i) => (
                   <li key={i}>
-                    {c.node}: <code>{c.command}</code>
+                    {visible(c.node)}: <code>{visible(c.command)}</code>
                   </li>
                 ))}
               </ul>
