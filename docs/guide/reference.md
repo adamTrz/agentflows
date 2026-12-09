@@ -28,10 +28,10 @@ agentflows install <flow> [--force] [--port 4747]
 | `check` | Validation and readiness for one or all flows, with their layer. `--runner` also checks each step against its agent here |
 | `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it |
 | `sim` | Runs a flow in the simulator |
-| `sim save` | Writes a finished run's agent answers as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`) |
+| `sim save` | Writes a finished run's agent answers, its subflows' included, as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`). Each failed attempt the run retried or took the failed exit after becomes a `fail` answer. An attempt that paused the run is saved as the answer its resume finished with |
 | `answer` | Answers a waiting Human step |
 | `run` | Runs or resumes one run (the server starts it too) |
-| `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix |
+| `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix. A data folder, runs root or worktrees root that group or other users can open only warns, with the `chmod 700 <path>` to run |
 | `serve` | The editor and run canvas on `http://127.0.0.1:<port>`. It runs `doctor` first and stops on a failure, unless `--skip-doctor` |
 | `wait` | Blocks until a run ends, pauses, is stuck or needs you, then prints its summary |
 | `checks` | Reads a PR's or branch's CI checks on GitHub: passing, failing, pending or none. `--wait` polls until they settle or the timeout runs out. The `ci-gate` flow wraps it as a subflow |
@@ -94,7 +94,7 @@ It adds agents or overrides fields of the defaults, per id. A field it sets repl
 
 ### An agent's environment
 
-Agents the runner starts don't get the server's whole environment. They get `PATH`, `HOME`, `LANG`, `TERM`, `LC_*`, and the few more the supported agents need to run and sign in, such as `SHELL`, `TMPDIR`, proxies and company CAs; [src/runner/agent-env.ts](https://github.com/adamTrz/agentflows/blob/main/src/runner/agent-env.ts) lists them and says why each is there. Tokens and keys in your shell, such as `GH_TOKEN`, `ANTHROPIC_API_KEY` or `AWS_*`, stay out, so a prompt-injected step can't use them. The tools an agent runs, such as a step's tests, get the same environment, so a build that needs `JAVA_HOME` or `SSH_AUTH_SOCK` needs it passed too. `command` steps still get the whole environment, since flow commands such as `gh` use its tokens. To pass an agent one more variable, add it to that agent's `env`:
+Agents the runner starts don't get the server's whole environment. They get `PATH`, `HOME`, `LANG`, `TERM`, `LC_*`, and the few more the supported agents need to run and sign in, such as `SHELL`, `TMPDIR`, proxies and company CAs; [src/runner/agent-env.ts](https://github.com/adamTrz/agentflows/blob/main/src/runner/agent-env.ts) lists them and says why each is there. Tokens and keys in your shell's environment, such as `GH_TOKEN`, `ANTHROPIC_API_KEY` or `AWS_*`, stay out, so a prompt-injected step can't read them there. That doesn't wall off every sign-in: agents keep `HOME`, and on Linux the session bus to the keyring, so a tool signed in through a file in your home folder or the system keychain or keyring, such as `gh`, still works in an agent step. The tools an agent runs, such as a step's tests, get the same environment, so a build that needs `JAVA_HOME` or `SSH_AUTH_SOCK` needs it passed too. `command` steps still get the whole environment, since flow commands such as `gh` use its tokens. To pass an agent one more variable, add it to that agent's `env`:
 
 ```json
 { "claude": { "env": { "ANTHROPIC_API_KEY": "sk-ant-..." } } }

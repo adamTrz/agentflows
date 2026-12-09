@@ -5,34 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { compileFlow, FlowIssues } from "../src/compiler/compile.ts";
-import { exitsOf, type AgentNode, type CommandNode, type Flow, type FlowNode } from "../src/model/flow.ts";
+import { exitsOf, type CommandNode, type Flow, type FlowNode } from "../src/model/flow.ts";
 import type { RunDetail, RunStep } from "../src/model/run.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
 import { answerQuestion } from "../src/runner/host.ts";
-import { simulate, type SimScript } from "../src/sim/run.ts";
-import { nodeRuns, toReactFlow } from "../web/src/graph.ts";
-
-const project = mkdtempSync(join(tmpdir(), "t3f-retry-project-"));
-
-const agentNode = (extra: Partial<AgentNode> = {}): AgentNode => ({ id: "try", kind: "agent", name: "Try", prompt: "Do it.", exits: [{ id: "done", name: "Done" }], ...extra });
-const ends: FlowNode[] = [
-  { id: "ok", kind: "end", name: "OK" },
-  { id: "gave-up", kind: "end", name: "Gave up" },
-];
-
-function flowOf(node: FlowNode, edges: Flow["edges"]): Flow {
-  // Only the endings something wires to, so every node is reachable.
-  const wired = ends.filter((end) => edges.some((e) => e.to === end.id));
-  return { format: "agentflows/v1", id: "retry-test", name: "Retry test", version: 1, inputs: [], project, start: [node.id], nodes: [node, ...wired], edges };
-}
-const toOk = { from: "try", exit: "done", to: "ok" };
-const toGaveUp = { from: "try", exit: "failed", to: "gave-up" };
-
-const run = (flow: Flow, script: SimScript, runsDir: string, runId: string) => simulate(flow.id, new Map([[flow.id, flow]]), {}, script, runsDir, runId);
-const stepsOf = (detail: RunDetail, node: string) => detail.steps.filter((s) => s.name === node || s.name.startsWith(`${node}/`));
-const byName = (detail: RunDetail) => new Map(detail.steps.map((s) => [s.name, s] as const));
-const fail = (error: string, delayMs = 5) => ({ exit: "done", message: "", fail: error, delayMs });
-const done = (message: string, delayMs = 5) => ({ exit: "done", message, delayMs });
+import { simulate } from "../src/sim/run.ts";
+import { failedAttemptSteps, nodeRuns, shownExitOfStep, toReactFlow } from "../web/src/graph.ts";
+import { agentNode, byName, done, fail, flowOf, run, step, stepsOf, toGaveUp, toOk } from "./retry-flows.ts";
 
 test("an agent node with retries: N is tried up to N+1 times, each attempt journaled under its own name", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
@@ -76,12 +55,26 @@ test("a wired failed exit is taken after the last failed attempt, with the error
   assert.ok(!taken.has("try/done"));
   assert.equal(nodeRuns(flow, detail as never).get("try")!.visits, 1);
   assert.equal(nodeRuns(flow, detail as never).get("try")!.status, "completed", "the failed exit handled the failure");
+  // The Inspector timeline shows "→ failed" on the final attempt only, like any other exit (#212).
+  const failed = failedAttemptSteps(detail.steps);
+  assert.deepEqual(
+    detail.steps.filter((s) => s.name === "try" || s.name === "try/attempt-2").map((s) => [s.name, shownExitOfStep(flow.nodes[0], s, failed)]),
+    [["try", undefined], ["try/attempt-2", "failed"]],
+  );
+});
+
+test("the Inspector shows the failed exit on a caught attempt, not on its permission question, and other exits as before", () => {
+  const node = agentNode();
+  const caught = [step("try/outcome", "completed", "step", { ok: false, error: "x" }), step("try/permission-1", "failed", "ask"), step("try", "failed")];
+  const failed = failedAttemptSteps(caught);
+  assert.deepEqual(caught.map((s) => shownExitOfStep(node, s, failed)), [undefined, undefined, "failed"]);
+  // A step that failed with no caught outcome took no exit; a completed one shows its own.
+  assert.equal(shownExitOfStep(node, step("try", "failed"), new Set()), undefined);
+  assert.equal(shownExitOfStep(node, step("try", "completed", "agent", { value: { exit: "done" } }), new Set()), "done");
 });
 
 test("on the canvas, a retried attempt's failure and its open permission question do not mark the node as failed", () => {
   const flow = flowOf(agentNode({ retries: 1 }), [toOk]);
-  const step = (name: string, status: RunStep["status"], kind: RunStep["kind"] = "agent", result: unknown = null): RunStep =>
-    ({ name, kind, status, attempts: 1, detail: null, threadId: null, result, startedAt: "2026-12-08T00:00:00Z", endedAt: null }) as RunStep;
   const steps = [
     step("try/outcome", "completed", "step", { ok: false, error: "x" }),
     step("try/permission-1", "failed", "ask"),

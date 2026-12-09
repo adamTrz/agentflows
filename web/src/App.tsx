@@ -24,6 +24,10 @@ import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { autoLayout } from "./layout.ts";
+import { useMeasured } from "./useMeasured.ts";
+import { ErrorNote } from "./ErrorNote.tsx";
+import { shown, type ShownError } from "./request-error.ts";
+import { noFlowView, noLoad, settleLoad, startLoad, type LatestLoad } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
@@ -67,12 +71,30 @@ function newNode(kind: NodeKind, id: string, position: { x: number; y: number })
 export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
   const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
+  const [latest, setLatest] = useState<LatestLoad>(noLoad);
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
   // Every view reads the API, so a refused token or stream is said once, over all of them (#130).
   const [refusedBy, setRefusedBy] = useState<string | null>(null);
   useEffect(() => onRefused(setRefusedBy), []);
-  const reload = () => api.flows().then(setLib);
+  // `lib` is the last library that loaded, for the views that show it. `latest` is the outcome of
+  // the newest load only, and it alone decides what the editor route says about a flow the library
+  // lacks: nothing while it is in flight, so a project switch doesn't call a flow missing, and a
+  // failed load says so instead of a blank page or a stale diagnosis (missingFlow.ts).
+  const loads = useRef(noLoad);
+  const settle = (next: LatestLoad) => ((loads.current = next), setLatest(next));
+  const reload = () => {
+    const started = startLoad(loads.current);
+    settle(started);
+    return api.flows().then(
+      (l) => {
+        if (started.seq !== loads.current.seq) return;
+        setLib(l);
+        settle(settleLoad(loads.current, started.seq, { invalid: l.invalid }));
+      },
+      (e: unknown) => settle(settleLoad(loads.current, started.seq, { error: shown(e) })),
+    );
+  };
   useEffect(() => {
     const onHash = () => (setRoute(parseRoute()), reload());
     addEventListener("hashchange", onHash);
@@ -95,6 +117,7 @@ export function App() {
       )}
       {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
+      {route.view === "flow" && !library.get(route.id) && <NoFlow id={route.id} latest={latest} go={go} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
           key={route.id}
@@ -112,9 +135,65 @@ export function App() {
   );
 }
 
+/** The editor link for a flow the library doesn't have: say which file did not load and why (#257). */
+function NoFlow({ id, latest, go }: { id: string; latest: LatestLoad; go: (h: string) => void }) {
+  const missing = noFlowView(id, latest);
+  if (!missing) return null;
+  return (
+    <div className="home">
+      <section>
+        <button className="ghost" onClick={() => go("#/")}>
+          ← Flows
+        </button>
+        {missing.kind === "failed" ? (
+          <ErrorNote error={missing.error} alert>
+            The list of flows could not be read, so the editor can't open this flow. Reload the page to try again.
+          </ErrorNote>
+        ) : missing.kind === "invalid" ? (
+          <div className="error" role="alert">
+            <p>This flow's file has a mistake, so the editor can't open it. Fix the file, then reload this page.</p>
+            {missing.files.map((f) => (
+              <div key={f.file}>
+                <code>{f.file}</code>
+                <ul>
+                  {f.problems.map((p, k) => (
+                    <li key={k}>{p.message}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            <details>
+              <summary>Details</summary>
+              <p>
+                Flow id <code>{id}</code>
+              </p>
+              {missing.files.map((f) => (
+                <div key={f.file}>
+                  {missing.files.length > 1 && <code>{f.file}</code>}
+                  <ul>
+                    {f.problems.map((p, k) => (
+                      <li key={k}>
+                        <code>{p.detail}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </details>
+          </div>
+        ) : (
+          <p className="error" role="alert">
+            No flow has this link. It may have been renamed or deleted.
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function ProjectPicker({ settings, onSettings }: { settings: Settings | null; onSettings: (s: Settings) => void }) {
   const [value, setValue] = useState(settings?.project ?? "");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [typing, setTyping] = useState(false);
   const [editing, setEditing] = useState(false);
   useEffect(() => setValue(settings?.project ?? ""), [settings?.project]);
@@ -125,15 +204,15 @@ function ProjectPicker({ settings, onSettings }: { settings: Settings | null; on
     if (value === (settings.project ?? "")) return;
     try {
       const picked = await api.setProject(value);
-      setError("");
+      setError(null);
       onSettings({ ...settings, ...picked, projects: settings.projects.includes(value) ? settings.projects : [value, ...settings.projects] });
     } catch (e) {
-      setError((e as Error).message);
+      setError(shown(e));
     }
   };
   return (
     <>
-      <label className="project-picker" title={error || "Every run uses this folder as its project"}>
+      <label className="project-picker" title={error?.message || "Every run uses this folder as its project"}>
         <span className="muted small">Project</span>
         {typing ? (
           <input
@@ -169,7 +248,7 @@ function ProjectPicker({ settings, onSettings }: { settings: Settings | null; on
 
 function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; onClose: () => void; onSaved: (d: ProjectDefaults) => void }) {
   const [d, setD] = useState(settings.defaults);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [wrote, setWrote] = useState("");
   const host = /^https:\/\/([^/]+)/.exec(d.code.url)?.[1];
   const ticketsUrl = d.tickets.kind === "github" && !d.tickets.url ? d.code.url : d.tickets.url;
@@ -205,7 +284,7 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
           <input className="mono" placeholder="https://github.com/owner/repo" value={d.code.url} onChange={(e) => setD({ ...d, code: { url: e.target.value } })} />
           <span className="field-hint">{host ? `${hostLabel(host, d.tickets.kind === "github")}. ` : ""}Filled in from the folder's origin remote.</span>
         </label>
-        {error && <div className="error">{error}</div>}
+        {error && <ErrorNote error={error} />}
         {wrote && (
           <p className="small" role="status">
             Wrote <code>{wrote}</code>. Commit it to share these settings.
@@ -219,8 +298,8 @@ function DefaultsDialog({ settings, onClose, onSaved }: { settings: Settings; on
             className="primary"
             onClick={() =>
               api.setDefaults({ ...d, tickets: { ...d.tickets, url: ticketsUrl } }).then(
-                (res) => (setWrote(res.file), setError(""), onSaved(res.defaults)),
-                (e) => setError((e as Error).message),
+                (res) => (setWrote(res.file), setError(null), onSaved(res.defaults)),
+                (e) => setError(shown(e)),
               )
             }
           >
@@ -363,7 +442,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
-  const [createError, setCreateError] = useState<{ error: string; file?: string } | null>(null);
+  const [createError, setCreateError] = useState<{ error: ShownError; file?: string } | null>(null);
   const newCleanId = cleanFlowId(newId);
   const newHint = createHint(newId, lib);
   const [hideSims, setHideSims] = useState(() => {
@@ -425,15 +504,9 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               </span>
             )}
             {createError && (
-              <span className="small error" role="alert">
-                {createError.error}
-                {createError.file && (
-                  <>
-                    {" "}
-                    <code>{createError.file}</code>
-                  </>
-                )}
-              </span>
+              <ErrorNote className="small error" error={createError.error} alert>
+                {createError.file && <code>{createError.file}</code>}
+              </ErrorNote>
             )}
           </form>
         </div>
@@ -555,10 +628,10 @@ function UsageCells({ runs }: { runs: Usage["runs"] }) {
 
 function UsageView({ settings, onSettings }: { settings: Settings | null; onSettings: (s: Settings) => void }) {
   const [usage, setUsage] = useState<Usage>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [allProjects, setAllProjects] = useState(false);
   useEffect(() => {
-    api.usage().then(setUsage, (e) => setError(e.message));
+    api.usage().then(setUsage, (e) => setError(shown(e)));
   }, []);
   const runs = (usage?.runs ?? []).filter((r) => allProjects || !settings?.project || inProject(r, settings.project));
   const notes = usageNotes(!!settings?.t3Cli);
@@ -585,7 +658,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
             </label>
           )}
         </div>
-        {error && <p className="error">{error}</p>}
+        {error && <ErrorNote error={error} />}
         {usage && !usage.available && <p className="muted">{notes.empty}</p>}
         <p className="muted small">{notes.about}</p>
         <table className="runs usage">
@@ -719,7 +792,8 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
 
   const issues: Issue[] = useMemo(() => checkReadiness(flow, lib), [flow, lib]);
   const issueCounts = useMemo(() => issuesByNode(flow, issues), [issues, flow]);
-  const { nodes, edges } = useMemo(() => toReactFlow(flow, lib, { issuesByNode: issueCounts, selected, t3Cli }), [flow, lib, issueCounts, selected, t3Cli]);
+  const graph = useMemo(() => toReactFlow(flow, lib, { issuesByNode: issueCounts, selected, t3Cli }), [flow, lib, issueCounts, selected, t3Cli]);
+  const [canvasNodes, keepSizes] = useMeasured(graph.nodes);
 
   // React Flow removes a node's edges and the node in separate calls; one key for the
   // whole event makes the delete a single undo step.
@@ -734,6 +808,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
+      keepSizes(changes);
       let next = flow;
       for (const c of changes) {
         if (c.type === "position" && c.position) {
@@ -748,7 +823,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
       }
       if (next !== flow) change(next, changes.some((c) => c.type === "remove") ? removalKey() : undefined);
     },
-    [flow, selected, change],
+    [flow, selected, change, keepSizes],
   );
 
   const onEdgesChange = useCallback(
@@ -817,7 +892,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
       setDirty(false);
       setToast(`Saved to ${res.file}. ${res.issues.length ? `Not ready to run: ${res.issues.length} issue(s).` : "Ready to run."}`);
     } catch (e) {
-      setToast(`Not saved: ${(e as Error).message}`);
+      setToast(`Not saved: ${shown(e).message}`);
     }
   };
 
@@ -828,7 +903,7 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
       setFlow((f) => ({ ...f, version: res.version }));
       setToast(`Installed v${res.version} at ${res.path}. ${res.note}`);
     } catch (e) {
-      setToast(`Not installed: ${(e as Error).message}`);
+      setToast(`Not installed: ${shown(e).message}`);
     }
   };
 
@@ -920,8 +995,8 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           }}
         >
           <ReactFlow
-            nodes={nodes}
-            edges={edges}
+            nodes={canvasNodes}
+            edges={graph.edges}
             nodeTypes={nodeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
@@ -961,7 +1036,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   const modes = startModes(settings);
   const [agent, setAgent] = useState(pick.agent);
   const model = agent && agent === pick.agent ? pick.model : "";
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ShownError | null>(null);
   const [starting, setStarting] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
   const [picks, setPicks] = useState<Picks>({});
@@ -1030,7 +1105,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
           ))}
         </div>
         {mode !== "sim" && <StepModes flow={flow} library={library} settings={settings} />}
-        {error && <div className="error">{error}</div>}
+        {error && <ErrorNote error={error} />}
         <div className="dialog-buttons">
           <button className="ghost" onClick={onClose}>
             Cancel
@@ -1052,7 +1127,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
                   setQuestion(asked);
                   setPicks({ ...firstPicks(asked), ...Object.fromEntries(Object.entries(picks).filter(([k]) => asked.asks.some((a) => a.key === k))) });
                 }
-                setError(asked ? "" : (e as Error).message);
+                setError(asked ? null : shown(e));
                 setTries((n) => n + 1);
                 setStarting(false);
               }
@@ -1101,12 +1176,13 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   const runFlows = JSON.stringify(detail?.flows ?? {});
   const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
   const flow = detail ? library.get(detail.flowId) : undefined;
-  const { nodes, edges } = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected, t3Cli }) : { nodes: [], edges: [] }), [flow, detail, library, selected, t3Cli]);
+  const asSaved = useMemo(() => (flow && detail ? toReactFlow(flow, library, { detail, selected, t3Cli }) : { nodes: [], edges: [] }), [flow, detail, library, selected, t3Cli]);
   const [laidOut, setLaidOut] = useState<Flow>();
   useEffect(() => {
     if (flow && flow.nodes.some((n) => !n.position)) autoLayout(flow, library).then(setLaidOut);
   }, [flow]);
-  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : { nodes, edges }), [laidOut, nodes, edges, t3Cli]);
+  const shown = useMemo(() => (laidOut && flow && detail ? toReactFlow(laidOut, library, { detail, selected, t3Cli }) : asSaved), [laidOut, asSaved, t3Cli]);
+  const [canvasNodes, keepSizes] = useMeasured(shown.nodes);
   const runs = useMemo(() => (flow ? nodeRuns(flow, detail) : new Map()), [flow, detail]);
   const active = [...runs].find(([, r]) => r.status === "waiting")?.[0] ?? [...runs].find(([, r]) => r.status === "running")?.[0];
   const focus = (view: { fitView: typeof rf.fitView }) =>
@@ -1185,9 +1261,10 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
       <div className="body run">
         <div className="canvas">
           <ReactFlow
-            nodes={shown.nodes}
+            nodes={canvasNodes}
             edges={shown.edges}
             nodeTypes={nodeTypes}
+            onNodesChange={keepSizes}
             onInit={(instance) => setTimeout(() => focus(instance), 400)}
             nodesDraggable={false}
             nodesConnectable={false}

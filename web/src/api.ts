@@ -6,6 +6,7 @@ import type { Transcript } from "../../src/server/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import type { Question } from "./substitution.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
+import { refusal, unreachable, unreadable } from "./request-error.ts";
 
 export type Usage = {
   available: boolean;
@@ -78,10 +79,21 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   // The server takes changes only as JSON (refuseForeign in server.ts), and every call only with the token (#130).
   const change = method !== "GET";
   const headers: Record<string, string> = { ...(change ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) };
-  const res = await fetch(url, { method, headers, body: change ? JSON.stringify(body ?? {}) : undefined });
-  const data = await res.json();
-  if (res.status === 401 && data.auth === "token") refused(data.error);
-  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { issues: data.issues as Issue[] | undefined, question: data.question as Question | undefined, file: data.file as string | undefined });
+  // Every failure leaves as a RequestError in plain words, with any raw browser text as its detail (#259).
+  let res: Response;
+  try {
+    res = await fetch(url, { method, headers, body: change ? JSON.stringify(body ?? {}) : undefined });
+  } catch (e) {
+    throw unreachable(e);
+  }
+  let data;
+  try {
+    data = await res.json();
+  } catch (e) {
+    throw unreadable(res.status, res.statusText, e);
+  }
+  if (res.status === 401 && data?.auth === "token") refused(data.error);
+  if (!res.ok) throw Object.assign(refusal(res.status, res.statusText, data?.error), { issues: data?.issues as Issue[] | undefined, question: data?.question as Question | undefined, file: data?.file as string | undefined });
   return data as T;
 }
 

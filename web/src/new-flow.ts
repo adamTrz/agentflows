@@ -2,6 +2,7 @@
 import type { Flow, FlowSource } from "../../src/model/flow.ts";
 import type { FlowLibrary } from "./api.ts";
 import type { SaveTarget } from "./layers.ts";
+import { shown, type ShownError } from "./request-error.ts";
 
 /** What the form reads from the library: which ids are taken, by loaded or broken files from every layer. */
 type Ids = Pick<FlowLibrary, "sources" | "invalid">;
@@ -34,13 +35,13 @@ export const emptyFlow = (id: string): Flow => ({ format: "agentflows/v1", id, n
 
 type Save = (flow: Flow, to: SaveTarget, opts: { create: true }) => Promise<{ flow: Flow; source: FlowSource }>;
 
-/** Saves a new empty flow; a refusal or a network error comes back as the message to show, with the file that has the id when the server names one, never as a throw (#205). */
-export async function createFlow(id: string, target: SaveTarget, save: Save): Promise<{ ok: true; flow: Flow; source: FlowSource } | { ok: false; error: string; file?: string }> {
+/** Saves a new empty flow; a refusal or a network error comes back as the error to show, with the file that has the id when the server names one, never as a throw (#205). */
+export async function createFlow(id: string, target: SaveTarget, save: Save): Promise<{ ok: true; flow: Flow; source: FlowSource } | { ok: false; error: ShownError; file?: string }> {
   try {
     const saved = await save(emptyFlow(id), target, { create: true });
     return { ok: true, ...saved };
   } catch (e) {
-    const { message, file } = e as Error & { file?: string };
-    return file ? { ok: false, error: message, file } : { ok: false, error: message };
+    const { file } = e as Error & { file?: string };
+    return file ? { ok: false, error: shown(e), file } : { ok: false, error: shown(e) };
   }
 }

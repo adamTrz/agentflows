@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { flowIdOf } from "../compiler/compile.ts";
-import { nodeIdOfStep } from "../model/flow.ts";
+import { nodeIdOfStep, outcomeOf } from "../model/flow.ts";
 import { isOpenRun, type RunStep } from "../model/run.ts";
 import { readRun } from "../runner/host.ts";
 import type { SimScript } from "./run.ts";
@@ -13,10 +13,17 @@ const answerOf = (step: RunStep): Answer | null => {
   return typeof value?.exit === "string" ? { exit: value.exit, message: typeof value.message === "string" ? value.message : "" } : null;
 };
 
+/** A failed attempt that the run retried or took the failed exit after: the sim fails it with the same error (#200). */
+const failOf = (error: string): Answer => ({ fail: error, exit: "", message: "" });
+
 /**
  * The sim script that replays run `runId`: each agent node's answers in the order its steps started, child runs
- * included, since the sim backend counts a node's visits across a run and its subflows. Throws when the run is
- * missing, not finished, cancelled, or has an agent step with no answer: a replay can't reach those endings. Also
+ * included, since the sim backend counts a node's visits across a run and its subflows. An attempt that failed and was
+ * retried, or took the failed exit, becomes a `fail` answer, so the replay takes the same retries (#200). With no failed
+ * exit wired, the last attempt runs bare: if it failed, the run paused, and the resume ran that step again under the
+ * same name, so it is saved as the answer it finished with and the replay takes the same retries without pausing.
+ * Throws when the run is missing, not finished, cancelled, or has an agent step with no answer: a replay can't reach
+ * those endings. Also
  * throws when two visits of one node started in the same millisecond (parallel branches), since their order is unknown.
  */
 export function simFromRun(runsDir: string, runId: string): { flowId: string; script: SimScript } {
@@ -33,11 +40,22 @@ export function simFromRun(runsDir: string, runId: string): { flowId: string; sc
     .sort((a, b) => a.run.runId.length - b.run.runId.length);
   const family = [top];
   for (const d of candidates) if (family.some((f) => f.run.runId === d.run.parentRunId)) family.push(d);
-  const steps = family
-    .flatMap((d) => d.steps.map((s) => ({ ...s, run: d.run.runId })))
+  const all = family.flatMap((d) => d.steps.map((s) => ({ ...s, run: d.run.runId })));
+  // `<run>/<attempt>` -> the error its `<attempt>/outcome` step journaled, for each attempt that failed without pausing the run.
+  const errorOfAttempt = new Map<string, string>();
+  for (const s of all) {
+    const outcome = outcomeOf(s);
+    if (!outcome?.failed) continue;
+    const error = (s.result as { error?: unknown }).error;
+    errorOfAttempt.set(`${s.run}/${outcome.attempt}`, typeof error === "string" ? error : "");
+  }
+  const steps = all
     .filter((s) => s.kind === "agent")
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
-    .map((s) => ({ ...s, answer: s.status === "completed" ? answerOf(s) : null }));
+    .map((s) => {
+      const error = s.status === "failed" ? errorOfAttempt.get(`${s.run}/${s.name}`) : undefined;
+      return { ...s, answer: error !== undefined ? failOf(error) : s.status === "completed" ? answerOf(s) : null };
+    });
   const unanswered = steps.filter((s) => !s.answer).map((s) => `${s.run}/${s.name} (${s.status})`);
   if (unanswered.length) throw new Error(`run ${runId} has agent steps with no answer to replay, so a replay can't reach its ending: ${unanswered.join(", ")}`);
   const visits = new Map<string, typeof steps>();

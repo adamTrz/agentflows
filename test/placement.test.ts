@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
+import { textLinesOf, toReactFlow, type FlowNodeData } from "../web/src/graph.ts";
 import { autoLayout } from "../web/src/layout.ts";
-import { canvasCentre, EXIT_DOT_OVERHANG, freeSpot, NEW_BLOCK, START_NODE, type Rect } from "../web/src/placement.ts";
+import { blockHeight, canvasCentre, EXIT_DOT_OVERHANG, freeSpot, NEW_BLOCK, START_NODE, type Rect } from "../web/src/placement.ts";
 
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const block = (p: { x: number; y: number }): Rect => ({ ...p, ...NEW_BLOCK });
@@ -63,4 +64,57 @@ test("Auto-arrange sizes the Flow input as it renders and leaves its exit dot cl
   // The full between-layer spacing (90) sits between the dot and the next node, as it does between other layers.
   const dotEnd = start.x + START_NODE.width + EXIT_DOT_OVERHANG;
   assert.ok(next.x - dotEnd >= 90, `dot ends at ${dotEnd}, next node starts at ${next.x}`);
+});
+
+test("Auto-arrange keeps the node spacing between stacked Human and Command nodes as they render", async () => {
+  const flow = {
+    id: "t",
+    name: "t",
+    version: 1,
+    inputs: [],
+    start: ["h", "c"],
+    nodes: [
+      { id: "h", kind: "human", name: "Approve?", title: "Approve?", choices: [{ id: "approve", name: "Approve" }, { id: "changes", name: "Request changes" }] },
+      { id: "c", kind: "command", name: "Test", command: "npm test" },
+    ],
+    edges: [],
+  } as unknown as Flow;
+  const laid = await autoLayout(flow, new Map());
+  const [upper, lower] = laid.nodes.map((n) => n.position!).sort((a, b) => a.y - b.y);
+  assert.equal(upper.x, lower.x, "both sit in the same layer");
+  // What the editor renders for both (two exits, one subtitle line each); ELK's node spacing is 48.
+  const rendered = blockHeight({ exits: 2 });
+  assert.equal(rendered, 129);
+  assert.ok(lower.y - (upper.y + rendered) >= 48, `gap is ${lower.y - (upper.y + rendered)}px`);
+});
+
+test("a block's text lines are what the canvas draws and what Auto-arrange sizes it by: model, then a non-empty subtitle", () => {
+  const opus = { agent: "claude", model: "opus" };
+  const agent = (id: string, more: object = {}) => ({ id, kind: "agent", name: id, prompt: "p", exits: [{ id: "done", name: "Done" }], ...more });
+  const flow = {
+    id: "t",
+    name: "t",
+    version: 1,
+    inputs: [],
+    start: ["bare"],
+    nodes: [
+      agent("bare"),
+      agent("modelled", { model: opus }),
+      agent("planner", { interactionMode: "plan" }),
+      agent("continued", { continueThreadOf: "modelled", interactionMode: "plan" }),
+      agent("orphan", { continueThreadOf: "bare" }),
+      { id: "sub", kind: "subflow", name: "Sub", flow: "" },
+    ],
+    edges: [],
+  } as unknown as Flow;
+  const kinds = (id: string) => textLinesOf(flow, flow.nodes.find((n) => n.id === id)!).map((l) => l.kind);
+  assert.deepEqual(kinds("bare"), []);
+  assert.deepEqual(kinds("modelled"), ["model"]);
+  assert.deepEqual(kinds("planner"), ["subtitle"]);
+  assert.deepEqual(kinds("continued"), ["model", "subtitle"], "a continued thread shows its thread's model");
+  assert.deepEqual(kinds("orphan"), ["subtitle"], "no model anywhere: no model line");
+  assert.deepEqual(kinds("sub"), [], "an empty subtitle is not drawn");
+  // The canvas draws data.lines, so the editor and the estimate share one list.
+  const drawn = toReactFlow(flow, new Map(), { t3Cli: true }).nodes.find((n) => n.id === "continued")!.data as FlowNodeData;
+  assert.deepEqual(drawn.lines, textLinesOf(flow, flow.nodes[3]));
 });
