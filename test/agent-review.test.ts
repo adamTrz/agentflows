@@ -421,10 +421,25 @@ test("shims_skipped fails a round when the reviewer ran gh or git that its shim 
   assert.equal(odd.stdout, "ran `git diffxy` without going through its shim\n");
 });
 
-test("shims_skipped fails a round whose transcript it can't read (#251)", () => {
-  const result = shimsSkipped("not json", "");
-  assert.equal(result.status, 0);
-  assert.equal(result.stdout, "left a transcript the shim check couldn't read\n");
+test("shims_skipped fails a round whose transcript it can't read, or that holds no message it knows (#251)", () => {
+  // Not JSON, JSONL, an object, an empty array, and an array of messages in some other shape: none of them
+  // can show which calls the reviewer made, so none may pass as "no calls".
+  for (const text of [
+    "not json",
+    '{"type":"result"}\n{"type":"user"}',
+    '{"messages":[]}',
+    "{}",
+    "[]",
+    '[{"role":"assistant","content":"git diff"},{"event":"tool","command":"gh pr diff 42"}]',
+    '[1, "two", null]',
+  ]) {
+    const result = shimsSkipped(text, "");
+    assert.equal(result.status, 0, text);
+    assert.equal(result.stdout, "left a transcript the shim check couldn't read\n", text);
+  }
+  // A transcript of a session that ran no git or gh is still a transcript: it passes.
+  const quiet = shimsSkipped([["cat AGENTS.md", true]], "");
+  assert.equal(quiet.status, 1, quiet.stdout + quiet.stderr);
 });
 
 test("the shim check runs after the Review, and a round it fails posts none of the review (#251)", () => {
@@ -439,12 +454,20 @@ test("the shim check runs after the Review, and a round it fails posts none of t
   // A review with no transcript to check is failed, not posted unchecked.
   assert.match(check, /if \[ -n "\$REVIEWED" \]; then/);
   assert.match(workflow, /shims: \$\{\{ steps\.shims\.outputs\.why \}\}/);
+  // Fail closed: the step says it passed only as its last line, and finish posts nothing without that.
+  assert.match(check, /echo "checked=pass" >> "\$GITHUB_OUTPUT"\n\s*$/);
+  assert.match(workflow, /shims_checked: \$\{\{ steps\.shims\.outputs\.checked \}\}/);
+  assert.match(workflow, /SHIMS_CHECKED: \$\{\{ needs\.review\.outputs\.shims_checked \}\}/);
   assert.match(workflow, /SHIMS: \$\{\{ needs\.review\.outputs\.shims \}\}/);
   // The finish job stops before any inline comment or summary goes out.
   const finish = workflow.slice(workflow.indexOf("  finish:"));
   const stop = finish.indexOf('if [ -n "$SHIMS" ]; then');
   assert.ok(stop > 0 && stop < finish.indexOf("pulls/$PR/comments"), "the shim stop must come before the inline comments");
   assert.match(finish.slice(stop), /^if \[ -n "\$SHIMS" \]; then\n\s+gh pr comment "\$PR" -R "\$REPO" --body "Agent review round \$\{ROUND:-\?\} failed: \$SHIMS, [^\n]*\n\s+set_state ready-for-human\n\s+exit 1/);
+  // A review with any other shim-check result (the step died, timed out or never ran) is a failure too.
+  const gate = finish.indexOf('if [ "$SHIMS_CHECKED" != pass ]; then');
+  assert.ok(gate > 0 && gate < finish.indexOf("pulls/$PR/comments") && gate < finish.indexOf("<!-- agent-review incomplete "), "the pass gate must come before anything the review posts");
+  assert.match(finish.slice(gate), /^if \[ "\$SHIMS_CHECKED" != pass \]; then\n\s+gh pr comment "\$PR" -R "\$REPO" --body "Agent review round \$\{ROUND:-\?\} failed: the shim check didn't pass[^\n]*\n\s+set_state ready-for-human\n\s+exit 1/);
 });
 
 test("the reviewer can't start sub-agents, whose rounds hung until the step timeout (#122)", () => {

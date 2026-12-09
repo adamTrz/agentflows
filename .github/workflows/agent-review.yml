@@ -277,7 +277,9 @@ env:
   # gh, would skip both shims there (#251). This counts the reviewer's git and gh calls that exited 0 in
   # the transcript, by subcommand, against the lines the shims logged. For the first subcommand the reviewer
   # ran more often than its shim logged, or a transcript it can't read, it prints why and returns 0; it
-  # returns 1 when every call went through the shims. Other callers'
+  # returns 1 when every call went through the shims. It reads the transcript as RECOVER_JQ does, an
+  # array of SDK messages; one with no assistant, user or result message in it counts as unreadable, so a
+  # changed format can't pass as a session that ran nothing. Other callers'
   # git calls (the action's, Claude Code's own) log too, so a count can only come out high, never low.
   # It catches a skipped shim after the fact; a reviewer that got past the shims could rewrite the log.
   SHIMS_LIB: |
@@ -285,7 +287,9 @@ env:
       local calls ran key logged
       # shellcheck disable=SC2016 # $ok and $id are jq variables
       calls=$(jq -r '
-        [.[] | select(.type == "user") | .message.content | arrays | .[]
+        if type == "array" and any(.[]; type == "object" and (.type == "assistant" or .type == "user" or .type == "result"))
+        then . else error("no message this check knows") end
+        | [.[] | select(.type == "user") | .message.content | arrays | .[]
           | select(.type == "tool_result" and .is_error != true) | .tool_use_id] as $ok
         | [.[] | select(.type == "assistant") | .message.content | arrays | .[]
           | select(.type == "tool_use" and .name == "Bash" and (.id as $id | any($ok[]; . == $id)))
@@ -430,6 +434,8 @@ jobs:
       why: ${{ steps.recover.outputs.why }}
       # Set when the reviewer ran git or gh that didn't go through the shims; the finish job then posts nothing.
       shims: ${{ steps.shims.outputs.why }}
+      # "pass" only when the shim check got to its end; finish posts a review only then (fail closed).
+      shims_checked: ${{ steps.shims.outputs.checked }}
     steps:
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -665,6 +671,8 @@ jobs:
 
       - name: Check the reviewer's git and gh went through the shims
         # SHIMS_LIB in env says what this proves. A review with no transcript to check it against isn't posted.
+        # The last line writes checked=pass. The finish job posts a review only with it, so a step that dies
+        # or times out before then fails the round rather than let the review through unchecked.
         id: shims
         if: always() && (steps.claude.outcome == 'success' || steps.claude.outcome == 'failure')
         env:
@@ -687,6 +695,7 @@ jobs:
             echo "::error::The reviewer $skipped: its shell doesn't resolve git or gh to /opt/agent-review/bin."
             exit 1
           fi
+          echo "checked=pass" >> "$GITHUB_OUTPUT"
 
   finish:
     # Runs after a failed, timed-out or cancelled review too, so the PR never stays in agent-reviewing.
@@ -711,6 +720,8 @@ jobs:
           WHY: ${{ needs.review.outputs.why }}
           # Set when the shim check found a git or gh call that skipped the shims.
           SHIMS: ${{ needs.review.outputs.shims }}
+          # "pass" when the shim check finished clean; a review is posted only then.
+          SHIMS_CHECKED: ${{ needs.review.outputs.shims_checked }}
           ROUND: ${{ needs.gate.outputs.round }}
           LAST_AT: ${{ needs.gate.outputs.last_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -744,6 +755,14 @@ jobs:
               esac
             fi
             gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: $why. No round counted. Over to Adam; the author can ask the orchestrator for a re-request or a local review. Log: $RUN_URL"
+            set_state ready-for-human
+            exit 1
+          fi
+
+          # Fail closed: a review is posted only when the shim check ran to its end. It didn't when its step
+          # died, timed out or never ran.
+          if [ "$SHIMS_CHECKED" != pass ]; then
+            gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: the shim check didn't pass (it didn't finish or didn't run), so none of the review is posted. No round counted. Over to Adam; the author can ask the orchestrator for a re-request or a local review. Log: $RUN_URL"
             set_state ready-for-human
             exit 1
           fi
