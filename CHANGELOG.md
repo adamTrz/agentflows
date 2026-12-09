@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0](https://github.com/adamTrz/agentflows/compare/v0.7.0...v0.8.0) (2026-12-09)
+
+
+### Features
+
+* **security:** ask to trust a project's flows and sims before they run ([#279](https://github.com/adamTrz/agentflows/issues/279)) ([4d178b0](https://github.com/adamTrz/agentflows/commit/4d178b060f30592793d50c50b040b265d8825fae))
+* **security:** list full-access agent steps in the project trust prompt ([#290](https://github.com/adamTrz/agentflows/issues/290)) ([fead7bf](https://github.com/adamTrz/agentflows/commit/fead7bf583a40f35b72a7f25ec41e975a7bf9cd2))
+
+
+### Bug Fixes
+
+* **runtime:** stop a condition's matches regex at a 1 s time limit ([#276](https://github.com/adamTrz/agentflows/issues/276)) ([8720bc5](https://github.com/adamTrz/agentflows/commit/8720bc5d59d8a58971ff178c426fea7b58e0e00c)), closes [#195](https://github.com/adamTrz/agentflows/issues/195)
+
 ## [0.7.0](https://github.com/adamTrz/agentflows/compare/v0.6.0...v0.7.0) (2026-12-09)
 
 
