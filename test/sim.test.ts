@@ -122,7 +122,7 @@ test("implement chain: a plan passed in by the calling flow is built without a s
   assert.deepEqual(names.slice(0, 3), ["worktree", "has-plan", "build"]);
   assert.ok(!names.includes("plan") && !names.includes("approve-plan"));
   const worktree = (detail.steps.find((s) => s.name === "worktree")!.result as { output: string }).output.trim();
-  assert.equal(readFileSync(join(worktree, ".env"), "utf8"), "NPM_AUTH_TOKEN=x\n", ".env is carried into the new worktree");
+  assert.ok(!existsSync(join(worktree, ".env")), ".env stays out of the new worktree: project.json does not set copyEnv (#133)");
 });
 
 test("implement chain: a retry with the approved plan and an earlier worktree builds there without making another", async () => {

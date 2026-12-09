@@ -31,7 +31,7 @@ To redo a recording, run `npm run docs:capture` first so `/tmp/flows-demo` exist
 
 ## Still to record: the Copilot app canvas (scene 7)
 
-These need someone to drive the Copilot desktop app with the agentflows extension loaded (`.github/extensions/agentflows`; `scripts/copilot-canvas-check.sh` sets it up). This session had no computer use, so Adam records them:
+These need someone to drive the Copilot desktop app with the agentflows extension loaded (`extensions/copilot`; `scripts/copilot-canvas-check.sh` sets it up). This session had no computer use, so Adam records them:
 
 1. `rec-07-copilot-open.mp4`: ask the chat to open the canvas. It opens on the running `agentflows serve`.
 2. `rec-07-copilot-run.mp4`: ask the chat to launch `two-axis-review` in mode `sim`, then watch it run live on the canvas.

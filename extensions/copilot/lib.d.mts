@@ -33,3 +33,11 @@ export type Action = { name: string; description: string; inputSchema: object; r
 export type Connect = (cwd?: string) => Promise<Serve & { base: string; client: Client }>;
 export function makeActions(connect: (cwd?: string) => Promise<{ client: Client; base: string }>): Action[];
 export function makeConnector(config: Config, opts?: { fetchImpl?: typeof fetch; spawn?: Spawn }): Connect;
+export function connectFrom(dir: string, opts?: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; spawn?: Spawn }): Connect;
+
+export type Problem = { code: string; message: string; configFile?: string };
+export function errorPage(problem: Problem): string;
+export type ErrorPages = { show(problem: Problem): Promise<string>; close(): Promise<void> };
+export function makeErrorPages(): ErrorPages;
+export type Opened = { url: string; title: string; status?: string };
+export function makeOpener(connect: (cwd?: string) => Promise<{ client: Client; base: string; started: boolean; token: string | null }>, opts?: { configFile?: string; errorPages?: ErrorPages }): (input: unknown, cwd?: string) => Promise<Opened>;
