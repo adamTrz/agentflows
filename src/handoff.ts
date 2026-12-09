@@ -345,6 +345,14 @@ export async function handOff(
 /** One hand-off in `<data>/runs/<runId>/handoffs.json`. */
 export type HandoffRecord = { target: HandoffTarget; threadId: string | null; at: string; briefSha256: string };
 
+const isHandoffRecord = (r: unknown): r is HandoffRecord => {
+  const o = r as Record<string, unknown> | null;
+  return (
+    typeof o === "object" && o !== null && !Array.isArray(o) &&
+    isHandoffTarget(o.target) && (o.threadId === null || typeof o.threadId === "string") && typeof o.at === "string" && typeof o.briefSha256 === "string"
+  );
+};
+
 /**
  * Whether a run id can name its folder under runs/ for handoffs.json: the same test as the ids passed to the T3 CLI (no
  * leading `-` or `.`, no path characters), which the runner's ids also pass. The CLI checks it before anything is shown or opened.
@@ -358,14 +366,15 @@ const handoffsFile = (runsDir: string, runId: string) => {
 
 /**
  * The run's hand-offs, oldest first. It throws only for an id `isRecordableRunId` refuses. A missing file is no hand-offs;
- * a file that can't be read or isn't a JSON array gives no records and a `problem` saying so, for the reader to show.
+ * a file that can't be read, or isn't a JSON array of hand-off records (each with a known target, `at` and `briefSha256`),
+ * gives no records and a `problem` saying so, for the reader to show.
  */
 export function readHandoffs(runsDir: string, runId: string): { records: HandoffRecord[]; problem: string | null } {
   const file = handoffsFile(runsDir, runId);
   if (!existsSync(file)) return { records: [], problem: null };
   try {
-    const records = JSON.parse(readFileSync(file, "utf8"));
-    if (Array.isArray(records)) return { records, problem: null };
+    const records: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (Array.isArray(records) && records.every(isHandoffRecord)) return { records, problem: null };
     return { records: [], problem: `${file} can't be read: it is not a list of hand-offs.` };
   } catch (e) {
     return { records: [], problem: `${file} can't be read: ${(e as Error).message.split("\n")[0]}` };
@@ -399,9 +408,9 @@ export function recordHandoff(runsDir: string, runId: string, h: { target: Hando
 /**
  * What `t3 workflow show` leaves out of a T3 run, read from T3's database through serve's reader (src/server/t3-db.ts):
  * the run's input (its project and base branch) and the PRs T3 linked to its steps' threads. Empty when the database is
- * missing or can't be read.
+ * missing or can't be read; `onError` hears why a read failed.
  */
-export function t3RunFacts(t3HomeDir: string, runId: string, steps: { name: string; threadId?: string | null }[]) {
+export function t3RunFacts(t3HomeDir: string, runId: string, steps: { name: string; threadId?: string | null }[], onError?: (e: Error) => void) {
   const none = { input: null as Record<string, unknown> | null, linked: [] as { step: string; url: string }[] };
-  return readT3Db(t3HomeDir, (db) => ({ input: t3RunInputs(db, runId).get(runId) ?? null, linked: t3LinkedPrs(db, steps) }), none);
+  return readT3Db(t3HomeDir, (db) => ({ input: t3RunInputs(db, runId).get(runId) ?? null, linked: t3LinkedPrs(db, steps) }), none, onError);
 }

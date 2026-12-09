@@ -39,4 +39,11 @@ test("a missing or unreadable T3 database gives the fallback, and says why when 
   const errors: string[] = [];
   assert.equal(readT3Db(home, (db) => db.prepare("SELECT * FROM no_such_table").all().length, -1, (e) => errors.push(e.message)), -1);
   assert.match(errors[0], /no such table/);
+  // t3RunFacts passes the failure on too, so the CLI can warn instead of only saying the run names no project.
+  const broken = mkdtempSync(join(tmpdir(), "flows-t3home-"));
+  mkdirSync(join(broken, "userdata"));
+  new DatabaseSync(join(broken, "userdata", "statev2.sqlite")).close();
+  const heard: string[] = [];
+  assert.deepEqual(t3RunFacts(broken, "r1", [], (e) => heard.push(e.message)), { input: null, linked: [] });
+  assert.match(heard[0], /no such table: workflow_runs/);
 });

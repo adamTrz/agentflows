@@ -291,6 +291,23 @@ test("a handoffs.json that doesn't parse is reported, not thrown, and is moved a
   assert.equal(readdirSync(join(runsDir, "run-a")).filter((f) => f.endsWith(".bad")).length, 2);
 });
 
+test("a handoffs.json that is a JSON array but not of hand-off records is treated like one that doesn't parse", () => {
+  const runsDir = dir();
+  mkdirSync(join(runsDir, "run-b"));
+  const good = { target: "claude", threadId: null, at: "2026-12-09T11:00:00.000Z", briefSha256: "ab" };
+  for (const bad of [[1, 2], [good, { ...good, target: "cursor" }], [{ ...good, at: 1 }], [null], [[good]]]) {
+    writeFileSync(join(runsDir, "run-b", "handoffs.json"), JSON.stringify(bad));
+    const read = readHandoffs(runsDir, "run-b");
+    assert.deepEqual(read.records, [], JSON.stringify(bad));
+    assert.match(read.problem!, /it is not a list of hand-offs/);
+  }
+  const { warning } = recordHandoff(runsDir, "run-b", { target: "t3", threadId: null, brief: "b" });
+  assert.match(warning!, /moved it to .*handoffs\.json\.bad/);
+  assert.equal(readHandoffs(runsDir, "run-b").records.length, 1);
+  writeFileSync(join(runsDir, "run-b", "handoffs.json"), JSON.stringify([good, { ...good, threadId: "th-1" }]));
+  assert.deepEqual(readHandoffs(runsDir, "run-b"), { records: [good, { ...good, threadId: "th-1" }], problem: null });
+});
+
 test("AGENTFLOWS_T3_CLI is read in one place: split on spaces, null when unset or empty", () => {
   assert.deepEqual(t3CliOf({ AGENTFLOWS_T3_CLI: "node /x/bin.mjs" }), ["node", "/x/bin.mjs"]);
   assert.equal(t3CliOf({ AGENTFLOWS_T3_CLI: "" }), null);

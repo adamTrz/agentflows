@@ -243,7 +243,10 @@ async function handoffRun(runId: string): Promise<{ detail: RunDetail; source: "
   const shown = await adapter.detail(runId).catch((e) => {
     throw new Error(`No run ${runId} in ${runsDir}, and T3 can't show it: ${(e as Error).message.split("\n")[0]}`);
   });
-  const facts = t3RunFacts(t3Home(), runId, shown.steps);
+  // Warned at once: a run whose input only the database holds is refused next for naming no project folder, and this says why.
+  const facts = t3RunFacts(t3Home(), runId, shown.steps, (e) =>
+    console.error(`warning: T3's database could not be read, so the run's input and linked PRs may be missing: ${e.message.split("\n")[0]}`),
+  );
   return { detail: { ...shown, run: { ...shown.run, input: shown.run.input ?? facts.input } }, source: "t3", linked: facts.linked };
 }
 /** Opens the brief in $VISUAL or $EDITOR (vi when neither is set) and returns what was saved, escaped again (#288). */
@@ -535,13 +538,21 @@ try {
       const folder = typeof input.project === "string" && input.project.startsWith("/") ? input.project : null;
       if (!folder) throw new Error(`Run ${rest[0]} names no project folder, so there is no project to open the app on.`);
       if (!existsSync(folder)) throw new Error(`The run's project folder ${folder} no longer exists, so there is no project to open the app on.`);
-      const flow = loadLibrary(flowLayers(home(), folder)).get(flowIdOf(detail.run.workflow));
-      const { brief, warnings } = briefFromRun(detail, {
+      const lib = loadLibrary(flowLayers(home(), folder));
+      const flowId = flowIdOf(detail.run.workflow);
+      const flow = lib.get(flowId);
+      // With no flow for this id the brief shows the run's raw ids; when a file for it did not load, say which and why.
+      const flowWarnings = flow
+        ? []
+        : lib.invalid.filter((f) => f.id === flowId).map((f) => `${f.file} did not load, so the brief shows the run's ids instead of its names: ${f.issues.map((i) => i.message).join("; ")}`);
+      const built = briefFromRun(detail, {
         flow,
         produced: producedIn(detail.steps, detail.run.startedAt, source === "t3" ? linked : undefined),
         repo: originOf(folder),
         runFolder: source === "runner" ? join(home().runsDir, rest[0]) : null,
       });
+      const { brief } = built;
+      const warnings = [...flowWarnings, ...built.warnings];
       const terminal = Boolean(process.stdin.isTTY) && !isCI();
       await handOff(
         { runId: rest[0], runsDir: home().runsDir, source, folder, brief, warnings, to, edit: values.edit, yes: values.yes },
