@@ -471,7 +471,10 @@ export function makeErrorPages() {
     const id = (req.url ?? "/").slice(1).split(/[?#]/)[0];
     const page = pages.get(id);
     // Moved to the back on each view, so the cap drops the page seen longest ago, not one a panel shows now.
-    if (page) pages.delete(id), pages.set(id, page);
+    if (page) {
+      pages.delete(id);
+      pages.set(id, page);
+    }
     res.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(page ?? errorPage({ code: "expired", message: "This error page has expired. Open the Agentflows canvas again." }));
   });

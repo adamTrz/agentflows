@@ -348,7 +348,9 @@ test("the error page escapes the message, and a bad config.json is named on it",
 
   // The cap drops the page viewed longest ago: one a panel keeps open outlives 20 newer failures.
   for (let i = 0; i < 20; i++) {
-    await fetch(shown);
+    const viewed = await fetch(shown);
+    assert.equal(viewed.status, 200);
+    await viewed.text();
     await errorPages.show({ code: "failed", message: `newer ${i}` });
   }
   assert.equal((await fetch(shown)).status, 200);

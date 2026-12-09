@@ -72,5 +72,6 @@ links from the canvas panel, or in a tab that already has the page open.
   one, reload extensions (ask the agent to, or `/clear`).
 - When serve can't be reached or started (no `config.json` and no `agentflows` on the app's PATH, a bad
   `config.json`, a taken port), the canvas opens an error page from the extension's own `127.0.0.1` port with the
-  error and what to fix, and `open`'s status says the same to the agent.
+  error and what to fix, and `open`'s status says the same to the agent. It keeps the 20 pages viewed most
+  recently; an older one answers "This error page has expired", so open the canvas again.
 - No zero-setup fallback is needed: without the extension, open the link `agentflows serve` printed (`http://127.0.0.1:4747/#token=…`) in the app's Browser canvas.
