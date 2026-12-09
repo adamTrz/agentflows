@@ -252,7 +252,7 @@ test("no save overwrites a broken personal file, whatever stands behind it, or l
 
   // A broken file under another name that loads after the target and holds the id: the saved file would load, then disappear behind it.
   const hidden = await call<{ error: string; file: string }>("PUT", "/api/flows/pr-review?to=personal", builtIn);
-  assert.deepEqual([hidden.status, hidden.data.error, hidden.data.file], [409, `${other} also has the id "pr-review" but doesn't load, so it would hide the flow saved at ${typo}. Fix or delete that file first.`, other]);
+  assert.deepEqual([hidden.status, hidden.data.error, hidden.data.file], [409, `${other} has the id "pr-review" but doesn't load, so the flow saved at ${typo} is dropped when it is read. Fix or delete ${other} first.`, other]);
   assert.equal(existsSync(typo), false);
   assert.equal((await call<FlowLibrary>("GET", "/api/flows")).data.sources["pr-review"], "built-in");
 
@@ -272,7 +272,7 @@ test("a project save is refused under a broken project file that would hide it (
   const other = join(flows, "zz.flow.json");
   writeFileSync(other, '{ "id": "ours" }');
   const hidden = await call<{ error: string; file: string }>("PUT", "/api/flows/ours?to=project", emptyFlow("ours"));
-  assert.deepEqual([hidden.status, hidden.data.error, hidden.data.file], [409, `${other} also has the id "ours" but doesn't load, so it would hide the flow saved at ${join(flows, "ours.flow.json")}. Fix or delete that file first.`, other]);
+  assert.deepEqual([hidden.status, hidden.data.error, hidden.data.file], [409, `${other} has the id "ours" but doesn't load, so the flow saved at ${join(flows, "ours.flow.json")} is dropped when it is read. Fix or delete ${other} first.`, other]);
   assert.equal(existsSync(join(flows, "ours.flow.json")), false);
 });
 

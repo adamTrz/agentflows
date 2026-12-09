@@ -335,7 +335,7 @@ export function startServer(opts: ServerOptions) {
     // (`loadLibrary` reads names in sorted order): refuse rather than save a flow that disappears. One read before it hides nothing.
     const hider = invalid.find((f) => f.id === flow.id && dirname(f.file) === dir && basename(f.file) > basename(file));
     if (hider)
-      throw Object.assign(new Error(`${hider.file} also has the id "${flow.id}" but doesn't load, so it would hide the flow saved at ${file}. Fix or delete that file first.`), { status: 409, file: hider.file });
+      throw Object.assign(new Error(`${hider.file} has the id "${flow.id}" but doesn't load, so the flow saved at ${file} is dropped when it is read. Fix or delete ${hider.file} first.`), { status: 409, file: hider.file });
     writeFileSync(file, JSON.stringify(flow, null, 2) + "\n");
     return file;
   };
