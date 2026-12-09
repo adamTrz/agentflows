@@ -9,6 +9,7 @@ import { visible } from "./model/trust.ts";
 import type { Produced, RunDetail } from "./model/run.ts";
 import { PRIVATE_DIR } from "./home.ts";
 import { PRODUCED_LINE } from "../web/src/outputs.ts";
+import { isT3RunId } from "./server/t3-runs.ts";
 import { which as onPath } from "./which.ts";
 
 export const HANDOFF_TARGETS = ["t3", "claude", "copilot"] as const;
@@ -209,10 +210,13 @@ export const launchDetached = (cmd: string, args: string[], opts: { cwd?: string
     });
   });
 
+/** `AGENTFLOWS_T3_CLI` as the command to run (e.g. ["node", "/path/bin.mjs"]), or null when it is unset or empty. */
+export const t3CliOf = (env: NodeJS.ProcessEnv = process.env) => (env.AGENTFLOWS_T3_CLI ? env.AGENTFLOWS_T3_CLI.split(" ") : null);
+
 /** The probes on this machine. The claude:// check asks LaunchServices through AppKit. */
 export const realProbes = (env: NodeJS.ProcessEnv = process.env): TargetProbes => ({
   platform: process.platform,
-  t3Cli: env.AGENTFLOWS_T3_CLI ? env.AGENTFLOWS_T3_CLI.split(" ") : null,
+  t3Cli: t3CliOf(env),
   schemeHandler: async (scheme) => {
     if (!/^[a-z][a-z0-9+.-]*$/.test(scheme)) return null;
     const script = `ObjC.import("AppKit"); var u = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("${scheme}://")); u.isNil() ? "" : ObjC.unwrap(u.path)`;
@@ -278,38 +282,57 @@ export function handoffDisclaimer(target: HandoffTarget) {
   return `${how} The agent works with ${app}'s own permissions and settings.`;
 }
 
-// Run folder names: no leading dot or dash, no path separators (the runner's ids and T3's both fit).
-const SAFE_RUN_ID = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
-
 /** One hand-off in `<data>/runs/<runId>/handoffs.json`. */
 export type HandoffRecord = { target: HandoffTarget; threadId: string | null; at: string; briefSha256: string };
 
-/** Whether a run id can name its folder under runs/ for handoffs.json; the CLI checks it before anything is shown or opened. */
-export const isRecordableRunId = (runId: string) => SAFE_RUN_ID.test(runId);
+/**
+ * Whether a run id can name its folder under runs/ for handoffs.json: the same test as the ids passed to the T3 CLI (no
+ * leading `-` or `.`, no path characters), which the runner's ids also pass. The CLI checks it before anything is shown or opened.
+ */
+export const isRecordableRunId = isT3RunId;
 
 const handoffsFile = (runsDir: string, runId: string) => {
   if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can keep a record for: ${JSON.stringify(runId)}`);
   return join(runsDir, runId, "handoffs.json");
 };
 
-/** The run's hand-offs, oldest first; none when it was never handed off. */
-export function readHandoffs(runsDir: string, runId: string): HandoffRecord[] {
+/**
+ * The run's hand-offs, oldest first. It throws only for an id `isRecordableRunId` refuses. A missing file is no hand-offs;
+ * a file that can't be read or isn't a JSON array gives no records and a `problem` saying so, for the reader to show.
+ */
+export function readHandoffs(runsDir: string, runId: string): { records: HandoffRecord[]; problem: string | null } {
   const file = handoffsFile(runsDir, runId);
-  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+  if (!existsSync(file)) return { records: [], problem: null };
+  try {
+    const records = JSON.parse(readFileSync(file, "utf8"));
+    if (Array.isArray(records)) return { records, problem: null };
+    return { records: [], problem: `${file} can't be read: it is not a list of hand-offs.` };
+  } catch (e) {
+    return { records: [], problem: `${file} can't be read: ${(e as Error).message.split("\n")[0]}` };
+  }
 }
 
 /**
  * Appends a hand-off to the run's handoffs.json, for runner and T3 runs alike: a T3 run gets a folder under runs/ for it.
  * Only the brief's SHA-256 is kept, not the brief. The file is private (0600), like the rest of a run's record.
+ * An existing file that can't be read is moved aside (handoffs.json.bad, or a dated name when that is taken), never
+ * dropped, and `warning` says so. It throws only for a refused id or a failed write; call it after a launch inside a try.
  */
-export function recordHandoff(runsDir: string, runId: string, h: { target: HandoffTarget; threadId: string | null; brief: string; at?: string }): HandoffRecord {
+export function recordHandoff(runsDir: string, runId: string, h: { target: HandoffTarget; threadId: string | null; brief: string; at?: string }): { record: HandoffRecord; warning: string | null } {
   const file = handoffsFile(runsDir, runId);
   mkdirSync(join(runsDir, runId), { recursive: true, mode: PRIVATE_DIR });
-  const entry: HandoffRecord = { target: h.target, threadId: h.threadId, at: h.at ?? new Date().toISOString(), briefSha256: createHash("sha256").update(h.brief).digest("hex") };
+  const record: HandoffRecord = { target: h.target, threadId: h.threadId, at: h.at ?? new Date().toISOString(), briefSha256: createHash("sha256").update(h.brief).digest("hex") };
+  const { records, problem } = readHandoffs(runsDir, runId);
+  let warning: string | null = null;
+  if (problem) {
+    const aside = existsSync(`${file}.bad`) ? `${file}.${Date.now()}.bad` : `${file}.bad`;
+    renameSync(file, aside);
+    warning = `${problem} Flows moved it to ${aside} and started a new handoffs.json.`;
+  }
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify([...readHandoffs(runsDir, runId), entry], null, 2) + "\n", { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify([...records, record], null, 2) + "\n", { mode: 0o600 });
   renameSync(tmp, file);
-  return entry;
+  return { record, warning };
 }
 
 /**

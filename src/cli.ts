@@ -20,8 +20,8 @@ import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
 import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, producedIn, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
-import { isT3RunId, t3Command, t3Runs } from "./server/t3-runs.ts";
-import { APP_NAMES, briefFromRun, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, launchHandoff, realProbes, recordHandoff, t3RunFacts, type HandoffTarget } from "./handoff.ts";
+import { t3Command, t3Runs } from "./server/t3-runs.ts";
+import { APP_NAMES, briefFromRun, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, launchHandoff, realProbes, recordHandoff, t3CliOf, t3RunFacts, type HandoffTarget } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
@@ -239,9 +239,8 @@ async function handoffRun(runId: string): Promise<{ detail: RunDetail; source: "
   if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can hand off: ${JSON.stringify(runId)}`);
   const local = existsSync(join(runsDir, runId, "run.json")) ? readRun(join(runsDir, runId)) : undefined;
   if (local) return { detail: local, source: "runner", linked: [] };
-  const t3Cli = process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null;
+  const t3Cli = t3CliOf();
   if (!t3Cli) throw new Error(`No run ${runId} in ${runsDir}, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read.`);
-  if (!isT3RunId(runId)) throw new Error(`No run ${runId} in ${runsDir}.`);
   const adapter = t3Runs({ cli: t3Command(t3Cli), connected: () => true, runInputs: () => new Map(), logDir: join(runsDir, "t3") });
   const shown = await adapter.detail(runId).catch((e) => {
     throw new Error(`No run ${runId} in ${runsDir}, and T3 can't show it: ${(e as Error).message.split("\n")[0]}`);
@@ -548,6 +547,8 @@ try {
       const targets = await handoffTargets(probes);
       const target: HandoffTarget | undefined = (values.to as HandoffTarget | undefined) ?? (source === "t3" ? "t3" : targets.find((t) => t.available)?.target);
       if (!target) throw new Error(`No app to continue in:\n${targets.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
+      const state = targets.find((t) => t.target === target)!;
+      if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
       const terminal = process.stdin.isTTY && !isCI();
       if (values.edit) {
         if (!terminal) throw new Error("--edit needs a terminal to open the editor in.");
@@ -557,15 +558,19 @@ try {
       console.log(brief);
       console.error(`\n${handoffDisclaimer(target)}`);
       if (!values.yes && !terminal) throw new Error("Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
-      const state = targets.find((t) => t.target === target)!;
-      if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
       if (!values.yes) {
         const asker = lineAsker(process.stdin, process.stderr);
         const answer = await asker.ask(`Continue in ${APP_NAMES[target]}? (y/N)`, "").finally(() => asker.close());
         if (!/^y(es)?$/i.test(answer)) throw new Error("Not handed off.");
       }
       const launched = await launchHandoff(target, brief, folder, { t3Cli: probes.t3Cli, run: execNoShell, detach: launchDetached });
-      recordHandoff(home().runsDir, rest[0], { target, threadId: launched.threadId, brief });
+      // The app is open by now, so a failed record is a warning, not a failed hand-off.
+      try {
+        const { warning } = recordHandoff(home().runsDir, rest[0], { target, threadId: launched.threadId, brief });
+        if (warning) console.error(`warning: ${warning}`);
+      } catch (e) {
+        console.error(`warning: the hand-off happened, but it could not be recorded in handoffs.json: ${(e as Error).message}`);
+      }
       console.error(
         launched.clipboard
           ? `Opened ${APP_NAMES[target]} on ${folder}. The brief is on the clipboard: paste it into a new conversation and send it.`

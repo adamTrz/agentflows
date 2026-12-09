@@ -176,5 +176,5 @@ test("the sweep keeps hand-off records: a T3 run's folder with only handoffs.jso
   recordHandoff(runs, "wr_t3run", { target: "t3", threadId: null, brief: "b" });
   assert.deepEqual([...openRunFolders(runs)], []);
   await sweepKeepingOpenRuns(runs, null, wts, { cleanDays: 0, dirtyDays: 0 });
-  assert.equal(readHandoffs(runs, "wr_t3run").length, 1);
+  assert.equal(readHandoffs(runs, "wr_t3run").records.length, 1);
 });

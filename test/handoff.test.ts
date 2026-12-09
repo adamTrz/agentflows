@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffRefusal, handoffTargets, isRecordableRunId, launchDetached, launchHandoff, readHandoffs, recordHandoff, type LaunchDeps } from "../src/handoff.ts";
+import { readFileSync, readdirSync } from "node:fs";
+import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, t3CliOf, handoffRefusal, handoffTargets, isRecordableRunId, launchDetached, launchHandoff, readHandoffs, recordHandoff, type LaunchDeps } from "../src/handoff.ts";
 import type { RunDetail } from "../src/model/run.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "flows-handoff-"));
@@ -233,7 +234,7 @@ test("each hand-off is appended to the run's handoffs.json with the target, thre
   recordHandoff(runsDir, "run-a", { target: "claude", threadId: null, brief: "first", at: "2026-12-09T11:00:00.000Z" });
   recordHandoff(runsDir, "run-a", { target: "t3", threadId: "thread-9", brief: "second", at: "2026-12-09T12:00:00.000Z" });
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-  assert.deepEqual(readHandoffs(runsDir, "run-a"), [
+  assert.deepEqual(readHandoffs(runsDir, "run-a").records, [
     { target: "claude", threadId: null, at: "2026-12-09T11:00:00.000Z", briefSha256: sha("first") },
     { target: "t3", threadId: "thread-9", at: "2026-12-09T12:00:00.000Z", briefSha256: sha("second") },
   ]);
@@ -243,9 +244,9 @@ test("each hand-off is appended to the run's handoffs.json with the target, thre
 test("a T3 run's hand-offs go in the same place, a folder made for it under runs/", () => {
   const runsDir = dir();
   recordHandoff(runsDir, "wr_01JX:a.b", { target: "t3", threadId: null, brief: "b", at: "2026-12-09T11:00:00.000Z" });
-  assert.equal(readHandoffs(runsDir, "wr_01JX:a.b").length, 1);
+  assert.equal(readHandoffs(runsDir, "wr_01JX:a.b").records.length, 1);
   assert.equal(statSync(join(runsDir, "wr_01JX:a.b")).mode & 0o777, 0o700);
-  assert.deepEqual(readHandoffs(runsDir, "never-handed-off"), []);
+  assert.deepEqual(readHandoffs(runsDir, "never-handed-off"), { records: [], problem: null });
 });
 
 test("a run id that could leave the runs folder is refused", () => {
@@ -260,4 +261,28 @@ test("a file an agent listed as Produced but that is gone still shows in the bri
   const { brief, warnings } = briefFromRun(finished({}, [agentStep("write-up", `Written.\n\nProduced: ${gone}`)]), { flow, produced: [], repo: null, link: null });
   assert.deepEqual(brief.split("\n").filter((l) => l.startsWith("- ")), [`- ${gone}`]);
   assert.deepEqual(warnings, [`${gone} no longer exists.`]);
+});
+
+test("a handoffs.json that doesn't parse is reported, not thrown, and is moved aside when the next hand-off is recorded", () => {
+  const runsDir = dir();
+  mkdirSync(join(runsDir, "run-a"));
+  writeFileSync(join(runsDir, "run-a", "handoffs.json"), "{ broken");
+  const read = readHandoffs(runsDir, "run-a");
+  assert.deepEqual(read.records, []);
+  assert.match(read.problem!, /handoffs\.json can't be read/);
+  const { record, warning } = recordHandoff(runsDir, "run-a", { target: "claude", threadId: null, brief: "b", at: "2026-12-09T11:00:00.000Z" });
+  assert.equal(record.target, "claude");
+  assert.match(warning!, /moved it to .*handoffs\.json\.bad/);
+  assert.equal(readFileSync(join(runsDir, "run-a", "handoffs.json.bad"), "utf8"), "{ broken");
+  assert.deepEqual(readHandoffs(runsDir, "run-a"), { records: [record], problem: null });
+  // A second bad file doesn't replace the first one moved aside.
+  writeFileSync(join(runsDir, "run-a", "handoffs.json"), "[1,");
+  recordHandoff(runsDir, "run-a", { target: "t3", threadId: null, brief: "b" });
+  assert.equal(readdirSync(join(runsDir, "run-a")).filter((f) => f.endsWith(".bad")).length, 2);
+});
+
+test("AGENTFLOWS_T3_CLI is read in one place: split on spaces, null when unset or empty", () => {
+  assert.deepEqual(t3CliOf({ AGENTFLOWS_T3_CLI: "node /x/bin.mjs" }), ["node", "/x/bin.mjs"]);
+  assert.equal(t3CliOf({ AGENTFLOWS_T3_CLI: "" }), null);
+  assert.equal(t3CliOf({}), null);
 });
