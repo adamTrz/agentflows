@@ -1,6 +1,6 @@
 // An agent step's transcript (runs/<runId>/steps/<step>.jsonl) as the inspector shows it, and how to resume its session.
 import { isRuntimeMode } from "../../src/model/flow.ts";
-import { BY_RUNNER } from "../../src/model/permission.ts";
+import { BY_PERSON, BY_RUNNER } from "../../src/model/permission.ts";
 import type { Usage } from "../../src/model/run.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 
@@ -69,16 +69,16 @@ export function transcriptEntries(lines: Transcript["lines"]): Entry[] {
       case "permission_answered": {
         const title = text(l.title) || "a tool call";
         const answer = l.allowed ? "Allowed" : "Denied";
-        // `by` is who answered: the runner for its own tool (#273), "person" for a question, or the step's runtime mode.
+        // `by` is who answered: the runner for its own tool (#273), a person for a question, or the step's runtime mode.
         const by = text(l.by);
         const said =
           by === BY_RUNNER
-            ? `${BY_RUNNER} allowed its own tool without asking: ${title}`
-            : by === "person"
+            ? `${BY_RUNNER} ${answer.toLowerCase()} its own tool without asking: ${title}`
+            : by === BY_PERSON
               ? `${answer} when asked: ${title}`
               : isRuntimeMode(by)
                 ? `${answer} by the ${by} mode: ${title}`
-                : `Permission ${answer.toLowerCase()}: ${title}`;
+                : `${answer}: ${title}`;
         add({ who: "note", text: said, at: l.at });
         break;
       }

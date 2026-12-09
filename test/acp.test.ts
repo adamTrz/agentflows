@@ -15,6 +15,7 @@ import { alive, answerQuestion, makeHost, newWorktree, readRun, runDefinition } 
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
 import { SUBMIT_TOOLS } from "../src/runner/submit-mcp.ts";
+import { BY_PERSON, BY_RUNNER } from "../src/model/permission.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
 import { simBackend } from "../src/sim/run.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
@@ -477,7 +478,7 @@ test("approval-required: a request for the runner's own submit_output is allowed
   assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }]);
   assert.deepEqual(detail.steps.map((s) => s.name), ["a"], "no permission question");
   const answered = transcript.find((l) => l.kind === "permission_answered");
-  assert.deepEqual([answered.title, answered.allowed, answered.by], ["agentflows: submit_output", true, "agentflows"]);
+  assert.deepEqual([answered.title, answered.allowed, answered.by], ["agentflows: submit_output", true, BY_RUNNER]);
 });
 
 test("approval-required: another server's submit_output, another agentflows tool, a lookalike, or an unannounced or contradicted call still asks the person", async () => {
@@ -523,8 +524,8 @@ test("approval-required: the runner's own submit_output offered with no allow op
   });
   assert.equal(step.status, "failed");
   assert.match(String(step.detail), /the agent asked to approve "mcp\.agentflows\.submit_output" but offered no option to allow it/);
-  assert.ok(!transcript.some((l) => l.kind === "permission_answered" && l.by === "agentflows"), "no allow journaled by the runner");
-  assert.equal(transcript.find((l) => l.kind === "permission_answered").by, "person");
+  assert.ok(!transcript.some((l) => l.kind === "permission_answered" && l.by === BY_RUNNER), "no allow journaled by the runner");
+  assert.equal(transcript.find((l) => l.kind === "permission_answered").by, BY_PERSON);
   assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "cancelled" });
 });
 
