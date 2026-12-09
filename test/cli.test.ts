@@ -126,6 +126,38 @@ test("check reports a flow with retries or a wired failed exit as ready, with no
   assert.doesNotMatch(out, /t3_no_/);
 });
 
+test("check skips T3's model lists when T3 isn't set up, and checks them once T3 has a cache (#190)", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  gitInit(root);
+  mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
+  const modelled = { ...soloFlow, nodes: soloFlow.nodes.map((n) => (n.kind === "agent" ? { ...n, model: { instanceId: "claudeAgent", model: "claude-opus-5-5" } } : n)) };
+  writeFileSync(join(root, ".agentflows", "flows", "solo.flow.json"), JSON.stringify(modelled));
+  const t3 = mkdtempSync(join(tmpdir(), "flows-t3home-"));
+  const { AGENTFLOWS_T3_CLI: _, ...env } = process.env;
+  const data = join(mkdtempSync(join(tmpdir(), "flows-home-")), "data");
+  // An agent that isn't installed: `check --runner` reports it missing, quickly, and never runs a real one.
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "agents.json"), JSON.stringify({ claude: { command: [join(root, "no-such-agent")] } }), { mode: 0o600 });
+  const check = (...args: string[]) =>
+    new Promise<string>((done) =>
+      execFile(process.execPath, [join(repo, "src", "cli.ts"), "check", ...args], { cwd: root, env: { ...env, AGENTFLOWS_HOME: data, T3CODE_HOME: t3, HOME: join(data, "home") } }, (_err, stdout, stderr) => done(stdout + stderr)),
+    );
+  const unset = await check();
+  assert.match(unset, /^ready     solo v1 \(project\)$/m);
+  assert.doesNotMatch(unset, /model_cache_missing|T3's model list/);
+  assert.equal(unset.match(/^note models_not_checked: \S+ has no model caches and AGENTFLOWS_T3_CLI is unset, so the flows' models were not checked against T3; run `check --runner` to check them against the agents here\.$/gm)?.length, 1);
+  // With --runner, the note comes first and points at the runner lines, without claiming they found the models.
+  const onRunner = await check("solo", "--runner", "--agents", "claude");
+  assert.match(onRunner, /^note models_not_checked: .*not checked against T3; the runner lines below check them against the agents here\.$/m);
+  assert.ok(onRunner.indexOf("note models_not_checked") < onRunner.indexOf("solo v1"), onRunner);
+  // Once T3 has written any provider cache, a provider with no cache is warned about again.
+  mkdirSync(join(t3, "caches"));
+  writeFileSync(join(t3, "caches", "codex.json"), JSON.stringify({ models: [] }));
+  const cached = await check();
+  assert.match(cached, /warning model_cache_missing at nodes\[0\]\.model: Could not read T3's model list for claudeAgent/);
+  assert.doesNotMatch(cached, /models_not_checked/);
+});
+
 test("check, compile and sim in a repo refuse a project flow or sim that takes a personal id, and say so (#129)", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
   gitInit(root);
