@@ -106,7 +106,11 @@ export function sweepWorktrees(root = worktreesRoot(), opts: { cleanDays?: numbe
 
 export const SWEEP_EVERY_MS = DAY;
 
-/** The worktrees runner runs that have not ended work in: their flow worktree and their agent steps' folders. */
+/**
+ * The worktrees runner runs that have not ended work in: their flow worktree and their agent steps' folders.
+ * A run folder's handoffs.json (src/handoff.ts) is kept on purpose: the sweep removes worktrees, never run folders, and a
+ * T3 run's folder that holds only handoffs.json has no run.json, so it is skipped here like any ended run.
+ */
 export function openRunFolders(runsDir: string) {
   const out = new Set<string>();
   if (!existsSync(runsDir)) return out;
