@@ -34,7 +34,8 @@
 #   review  (read token)   runs the reviewer. The model key sits in a proxy that runs as root, so the
 #                          reviewer's processes get only a placeholder; no write token, no OIDC. A root-owned
 #                          git shim refuses --output, the one way the allowlisted commands could write a file,
-#                          and a root-owned gh shim runs only `gh pr diff` for the PR under review.
+#                          and a root-owned gh shim runs only `gh pr diff` for the PR under review. Both log
+#                          their calls, and a git or gh command the reviewer ran that they didn't log fails the round.
 #   finish  (write token)  posts the reviewer's inline comments and summary and sets the label.
 name: Agent review
 
@@ -236,8 +237,10 @@ env:
   # abbreviations of --output as ambiguous; --ou* covers them anyway.
   # It only works while its directory comes first on PATH. Setting the action's allowed_non_write_users
   # makes the action put /usr/bin first, so the real git wins and --output writes again: keep it unset.
+  # Each call logs `git <subcommand>` to @LOG@, which the install step fills in, for the shim check (#251).
   GIT_SHIM: |
     #!/bin/bash
+    printf 'git %s\n' "${1-}" >> '@LOG@' 2>/dev/null || true
     for arg in "$@"; do
       case "$arg" in --ou*) echo "git: $arg is not allowed in the review job" >&2; exit 1 ;; esac
     done
@@ -245,13 +248,15 @@ env:
   # The reviewer's gh, next to its git. The allowlist's `gh pr diff:*` would take any PR number, URL or -R repo,
   # so an outsider's PR diff on any repo; this runs only `gh pr diff` for the PR under review, on this repo.
   # The install step writes the PR number and repo into the root-owned copy, so nothing the reviewer can set
-  # changes them, and --repo overrides GH_REPO. --name-only and --patch don't change which diff it reads.
+  # changes them, and --repo overrides GH_REPO. --name-only and --patch don't change which diff it reads;
+  # the refusal message and the Review prompt list the same two flags. Each call logs like the git shim's.
   GH_SHIM: |
     #!/bin/bash
+    printf 'gh %s\n' "${1-}" >> '@LOG@' 2>/dev/null || true
     pr='@PR@'
     repo='@REPO@'
     refuse() {
-      echo "gh: $1 is refused in the review job; only \`gh pr diff $pr\` (this PR's diff, with --name-only or --patch) runs" >&2
+      echo "gh: $1 is refused in the review job; only \`gh pr diff $pr\` (this PR's diff, optionally with --name-only or --patch) runs" >&2
       exit 1
     }
     if [ "$#" -lt 2 ] || [ "$1" != pr ] || [ "$2" != diff ]; then refuse "\`gh $*\`"; fi
@@ -267,6 +272,37 @@ env:
     done
     if [ "$named" != true ]; then refuse "\`gh pr diff\` without the PR number"; fi
     exec /usr/bin/gh pr diff "$pr" --repo "$repo" "${flags[@]}"
+  # shims_skipped TRANSCRIPT LOG: the PATH check runs in a plain step shell, but Claude Code's Bash tool
+  # builds its shell from a snapshot of the rc files, so an rc file that rebuilt PATH, or aliased git or
+  # gh, would skip both shims there (#251). This counts the reviewer's git and gh calls that exited 0 in
+  # the transcript, by subcommand, against the lines the shims logged. For the first subcommand the reviewer
+  # ran more often than its shim logged, or a transcript it can't read, it prints why and returns 0; it
+  # returns 1 when every call went through the shims. It reads the transcript as RECOVER_JQ does, an
+  # array of SDK messages; one with no assistant, user or result message in it counts as unreadable, so a
+  # changed format can't pass as a session that ran nothing. Other callers'
+  # git calls (the action's, Claude Code's own) log too, so a count can only come out high, never low.
+  # It catches a skipped shim after the fact; a reviewer that got past the shims could rewrite the log.
+  SHIMS_LIB: |
+    shims_skipped() {
+      local calls ran key logged
+      # shellcheck disable=SC2016 # $ok and $id are jq variables
+      calls=$(jq -r '
+        if type == "array" and any(.[]; type == "object" and (.type == "assistant" or .type == "user" or .type == "result"))
+        then . else error("no message this check knows") end
+        | [.[] | select(.type == "user") | .message.content | arrays | .[]
+          | select(.type == "tool_result" and .is_error != true) | .tool_use_id] as $ok
+        | [.[] | select(.type == "assistant") | .message.content | arrays | .[]
+          | select(.type == "tool_use" and .name == "Bash" and (.id as $id | any($ok[]; . == $id)))
+          | .input.command | strings | capture("^\\s*(?<tool>git|gh)\\s+(?<sub>\\S+)")
+          | "\(.tool) \(.sub | gsub("[^A-Za-z0-9_.-]"; "") | .[0:40])"]
+        | group_by(.) | .[] | "\(length) \(.[0])"' "$1") || { echo "left a transcript the shim check couldn't read"; return 0; }
+      while read -r ran key; do
+        [ -n "$key" ] || continue
+        logged=$(grep -cxF -- "$key" "$2" 2>/dev/null || true)
+        if [ "${logged:-0}" -lt "$ran" ]; then echo "ran \`$key\` without going through its shim"; return 0; fi
+      done <<<"$calls"
+      return 1
+    }
 
 jobs:
   gate:
@@ -396,6 +432,10 @@ jobs:
       result: ${{ steps.claude.outputs.structured_output || steps.recover.outputs.result }}
       recovered: ${{ steps.recover.outputs.from }}
       why: ${{ steps.recover.outputs.why }}
+      # Set when the reviewer ran git or gh that didn't go through the shims; the finish job then posts nothing.
+      shims: ${{ steps.shims.outputs.why }}
+      # "pass" only when the shim check got to its end; finish posts a review only then (fail closed).
+      shims_checked: ${{ steps.shims.outputs.checked }}
     steps:
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -508,9 +548,12 @@ jobs:
           printf '%s' "$KEY" | sudo -n "$(command -v node)" -e "$PROXY_JS" "$upstream" > "$RUNNER_TEMP/proxy.log" 2>&1 &
           bin=/opt/agent-review/bin
           sudo install -d -o root -g root -m 755 "$bin"
-          printf '%s' "$GIT_SHIM" | sudo tee "$bin/git" >/dev/null
-          [[ "$PR" =~ ^[0-9]+$ && "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::Unexpected PR or repo."; exit 1; }
+          [[ "$PR" =~ ^[0-9]+$ && "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$RUNNER_TEMP" =~ ^[A-Za-z0-9_./-]+$ ]] || { echo "::error::Unexpected PR, repo or RUNNER_TEMP."; exit 1; }
+          log=$RUNNER_TEMP/agent-review-shims.log
+          : > "$log"
+          printf '%s' "${GIT_SHIM//@LOG@/$log}" | sudo tee "$bin/git" >/dev/null
           gh_shim=${GH_SHIM//@PR@/$PR}
+          gh_shim=${gh_shim//@LOG@/$log}
           printf '%s' "${gh_shim//@REPO@/$REPO}" | sudo tee "$bin/gh" >/dev/null
           sudo chmod 755 "$bin/git" "$bin/gh"
           echo "$bin" >> "$GITHUB_PATH"
@@ -525,6 +568,7 @@ jobs:
       - name: Check the shims come first on PATH
         # GITHUB_PATH takes effect from this step on. A shim the reviewer could edit, or one a directory
         # earlier on PATH shadows, guards nothing, so the round stops here rather than run without it.
+        # This proves it for a plain step shell only; the shim check after the Review covers the reviewer's.
         run: |
           set -euo pipefail
           for tool in git gh; do
@@ -581,7 +625,7 @@ jobs:
 
             Budget: every response that calls tools costs a turn, and a turn takes 5 to 30 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is ${{ env.MAX_TURNS }} turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
             - Batch: when calls don't depend on each other (reading several files, a few greps), make them all in one response. They run together, which saves time and turns.
-            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr diff`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. gh runs only `gh pr diff ${{ github.event.pull_request.number }}` (this PR, optionally with `--name-only`), and refuses any other PR, URL, `-R` repo or gh command. `gh pr view` is blocked, whatever docs/agents/issue-tracker.md says: anyone can comment on a PR, and `.agent-review/pr.md`, `issues.md` and `threads.json` already hold the PR's title and body and the maintainer comments you need. Other issues than the saved ones are out of scope. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
+            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr diff`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. gh runs only `gh pr diff ${{ github.event.pull_request.number }}` (this PR, optionally with `--name-only` or `--patch`), and refuses any other PR, URL, `-R` repo or gh command. `gh pr view` is blocked, whatever docs/agents/issue-tracker.md says: anyone can comment on a PR, and `.agent-review/pr.md`, `issues.md` and `threads.json` already hold the PR's title and body and the maintainer comments you need. Other issues than the saved ones are out of scope. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
             - By turn 40, stop investigating and return what you have. Name any finding you couldn't confirm in the summary as unconfirmed.
 
@@ -625,6 +669,34 @@ jobs:
             echo "::error::No review to recover: $why."
           fi
 
+      - name: Check the reviewer's git and gh went through the shims
+        # SHIMS_LIB in env says what this proves. A review with no transcript to check it against isn't posted.
+        # The last line writes checked=pass. The finish job posts a review only with it, so a step that dies
+        # or times out before then fails the round rather than let the review through unchecked.
+        id: shims
+        if: always() && (steps.claude.outcome == 'success' || steps.claude.outcome == 'failure')
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          REVIEWED: ${{ steps.claude.outputs.structured_output || steps.recover.outputs.result }}
+        run: |
+          set -euo pipefail
+          eval "$SHIMS_LIB"
+          file=${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}
+          if [ ! -s "$file" ]; then
+            if [ -n "$REVIEWED" ]; then
+              echo "why=the reviewer left no transcript to check its git and gh calls against the shims" >> "$GITHUB_OUTPUT"
+              echo "::error::No transcript, so the shim check couldn't run."
+              exit 1
+            fi
+            exit 0
+          fi
+          if skipped=$(shims_skipped "$file" "$RUNNER_TEMP/agent-review-shims.log"); then
+            echo "why=the reviewer $skipped" >> "$GITHUB_OUTPUT"
+            echo "::error::The reviewer $skipped: its shell doesn't resolve git or gh to /opt/agent-review/bin."
+            exit 1
+          fi
+          echo "checked=pass" >> "$GITHUB_OUTPUT"
+
   finish:
     # Runs after a failed, timed-out or cancelled review too, so the PR never stays in agent-reviewing.
     needs: [gate, review]
@@ -646,6 +718,10 @@ jobs:
           # Set when the recover step took the review back from the transcript; WHY says what went wrong.
           RECOVERED: ${{ needs.review.outputs.recovered }}
           WHY: ${{ needs.review.outputs.why }}
+          # Set when the shim check found a git or gh call that skipped the shims.
+          SHIMS: ${{ needs.review.outputs.shims }}
+          # "pass" when the shim check finished clean; a review is posted only then.
+          SHIMS_CHECKED: ${{ needs.review.outputs.shims_checked }}
           ROUND: ${{ needs.gate.outputs.round }}
           LAST_AT: ${{ needs.gate.outputs.last_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -660,6 +736,13 @@ jobs:
             exit 0
           fi
 
+          # The shims didn't guard the reviewer's shell, so nothing it returned is posted.
+          if [ -n "$SHIMS" ]; then
+            gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: $SHIMS, so none of its review is posted. No round counted. Over to Adam; the author can ask the orchestrator for a local review. Log: $RUN_URL"
+            set_state ready-for-human
+            exit 1
+          fi
+
           findings=$(jq -r '.findings // empty' <<<"${RESULT:-null}" 2>/dev/null || true)
           # A review the recover step took back counts like one the action returned.
           if { [ "$OUTCOME" != "success" ] && [ -z "$RECOVERED" ]; } || ! [[ "$findings" =~ ^[0-9]+$ ]]; then
@@ -672,6 +755,14 @@ jobs:
               esac
             fi
             gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: $why. No round counted. Over to Adam; the author can ask the orchestrator for a re-request or a local review. Log: $RUN_URL"
+            set_state ready-for-human
+            exit 1
+          fi
+
+          # Fail closed: a review is posted only when the shim check ran to its end. It didn't when its step
+          # died, timed out or never ran.
+          if [ "$SHIMS_CHECKED" != pass ]; then
+            gh pr comment "$PR" -R "$REPO" --body "Agent review round ${ROUND:-?} failed: the shim check didn't pass (it didn't finish or didn't run), so none of the review is posted. No round counted. Over to Adam; the author can ask the orchestrator for a re-request or a local review. Log: $RUN_URL"
             set_state ready-for-human
             exit 1
           fi
