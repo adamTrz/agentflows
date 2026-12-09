@@ -1479,7 +1479,8 @@ sc_A3() {
 sc_A4() {
   if [[ $1 == info ]]; then
     say "Goal: the gh-based PR read works on GHE, with no GH_HOST set."
-    say "Expect: change runs gh pr view in the clone, which takes the GHE host from the remote."
+    say "Expect: change runs gh pr view in the clone. The number takes the GHE host from the remote,"
+    say "the link from the link itself."
     say "If gh goes to github.com, change fails, the run stops before any agent step, and gh's error is"
     say "in the output. A silent pass with an empty diff is a bug."
     say "Also try the canvas's Start dialog with the PR link: does it flag a repo mismatch?"; return
