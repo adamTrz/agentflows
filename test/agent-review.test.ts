@@ -659,13 +659,18 @@ test("recover flags an Apex outage, the errors the proxy retries on, and nothing
   // Only an errored result: a reviewer's prose that quotes the message is no outage.
   assert.equal(recover([init, { type: "result", subtype: "success", is_error: false, result: "no deployments available" }]).outage, false);
   assert.equal(recover([init]).outage, false);
+  // A review taken back is posted on its own merits, never skipped as an outage (#300 review).
+  const outageError = apiErrorResult({ result: "API Error: Request rejected (429) · No deployments available", api_error_status: 429 });
+  const recovered = recover([init, structuredCall("t1", review), toolResult("t1", false), outageError]);
+  assert.equal(recovered.from, "transcript");
+  assert.equal(recovered.outage, false);
 });
 
 test("an Apex outage with no review to take back skips the round and puts agent-needs-review back (#296)", () => {
   assert.match(workflow, /outage: \$\{\{ steps\.recover\.outputs\.outage \}\}/);
   assert.match(workflow, /OUTAGE: \$\{\{ needs\.review\.outputs\.outage \}\}/);
   const finish = workflow.slice(workflow.indexOf("  finish:"));
-  const skip = finish.indexOf('if [ "$OUTAGE" = true ]; then');
+  const skip = finish.indexOf('if [ "$OUTAGE" = true ] && [ -z "$RECOVERED" ]; then');
   assert.ok(skip > finish.indexOf('if [ -n "$SHIMS" ]; then'), "the shim check still comes first");
   assert.ok(skip < finish.indexOf('why="no review to recover, $WHY"'), "an outage skips before the round is failed");
   assert.match(finish.slice(skip, skip + 800), /Agent review skipped: round .* Apex outage[\s\S]*set_state agent-needs-review[\s\S]*exit 0/);

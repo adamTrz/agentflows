@@ -229,8 +229,8 @@ env:
   # matches the full --json-schema; otherwise null. from says which ("result", "transcript" or null). why is
   # one line for the PR comment, made only of fixed words and sanitised API error fields. detail is an
   # errored result's text (the API error message), cut short, for the job log only. outage is true when that
-  # error is an Apex outage, the same two messages the proxy retries on (#296): the finish job then skips the
-  # round rather than fail it, when there is no review to take back.
+  # error is an Apex outage, the same two messages the proxy retries on, and there is no review to take back
+  # (#296): the finish job then skips the round rather than fail it.
   RECOVER_JQ: |
     # The --json-schema the Review step passes, checked in full: the finish job reads every field.
     def count: type == "number" and . >= 0 and . == floor;
@@ -264,7 +264,7 @@ env:
                 ($r.api_error_code | select(. != null) | "code `\(word)`")] | if length > 0 then " (\(join(", ")))" else "" end)
           end),
         detail: (if $r.is_error == true then $r.result // "" | tostring | gsub("\\s+"; " ") | .[0:300] else "" end),
-        outage: ($r.is_error == true and ($r.result // "" | tostring | test("no deployments available|no upstreams available"; "i")))
+        outage: ($from == null and $r.is_error == true and ($r.result // "" | tostring | test("no deployments available|no upstreams available"; "i")))
       }
   # The reviewer's git (first on its PATH; the allowlist only matches a bare `git`). It refuses --output,
   # which makes git diff/log/show write a file, e.g. $GITHUB_ENV or a step's $GITHUB_OUTPUT. It checks
@@ -796,7 +796,8 @@ jobs:
           if { [ "$OUTCOME" != "success" ] && [ -z "$RECOVERED" ]; } || ! [[ "$findings" =~ ^[0-9]+$ ]]; then
             # An Apex outage that outlasted the proxy's retries isn't the PR's fault or the reviewer's: skip,
             # so the PR isn't left red and a re-request runs the round again (#296).
-            if [ "$OUTAGE" = true ]; then
+            # Only with no review taken back: a recovered review is posted, or fails, on its own merits.
+            if [ "$OUTAGE" = true ] && [ -z "$RECOVERED" ]; then
               gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: round ${ROUND:-?} hit an Apex outage (the model backend had no deployment available), which outlasted the retries. This isn't a review failure. No round counted, and \`agent-needs-review\` is back on: to run it again, remove and re-add the label. Log: $RUN_URL"
               set_state agent-needs-review # GITHUB_TOKEN label edits don't retrigger, so no loop
               echo "::warning::Review skipped: an Apex outage outlasted the retries; see the PR comment."
