@@ -10,7 +10,8 @@
 #         An incomplete review (the reviewer returned before both axes reported) counts no round
 #         and never sets agent-reviewed: it puts agent-needs-review back, or ready-for-human
 #         when it repeats before a round completes.
-#         A skipped run puts agent-needs-review back. The gate skips when this file differs from
+#         A skipped run puts agent-needs-review back. So does a round whose model calls kept failing on an
+#         Apex outage after the proxy's retries (#296): it posts "Agent review skipped" and counts no round. The gate skips when this file differs from
 #         main's copy, so a PR can't review itself with its own edited reviewer, and a PR that edits
 #         it can't be agent-reviewed.
 #
@@ -124,10 +125,18 @@ env:
   # forwards to UPSTREAM, putting the key in place of whichever auth header the client sent
   # (Authorization: Bearer, x-api-key); everything else passes through. It refuses a request that
   # resolves to any other host. test/agent-review.test.ts runs it.
+  # During an Apex outage the gateway rejects every request within milliseconds, with a 429 "No deployments
+  # available" or a 503 "no upstreams available" (#296). Claude Code's own retries give up after about
+  # 3 minutes, and the outages seen ran 3 to 8. So on those two errors the proxy waits OUTAGE_WAIT_MS and
+  # sends the request again, OUTAGE_TRIES times in all, before it passes the error on; Claude Code's next
+  # retry then gets the same. Everything else, errors included, passes through at once. sudo clears the
+  # environment, so the workflow always runs it with the defaults below; the tests set them lower.
   PROXY_JS: |
     const http = require("node:http"), https = require("node:https");
     const upstream = new URL(process.argv[1]);
     const client = upstream.protocol === "https:" ? https : http;
+    const WAIT = Number(process.env.OUTAGE_WAIT_MS || 5000), TRIES = Number(process.env.OUTAGE_TRIES || 6);
+    const OUTAGE = /no deployments available|no upstreams available/i;
     let key = "";
     process.stdin.on("data", (d) => (key += d)).on("end", () => {
       key = key.trim();
@@ -139,12 +148,35 @@ env:
         const url = new URL(upstream.pathname.replace(/\/$/, "") + req.url, upstream);
         // A path like //evil.example/ resolves to another host; the key goes to UPSTREAM only.
         if (url.origin !== upstream.origin) { res.writeHead(400).end("only the model's host"); return; }
-        const out = client.request(url, { method: req.method, headers }, (up) => {
-          res.writeHead(up.statusCode, up.headers);
-          up.pipe(res);
+        // The body is kept so an outage retry can send it again.
+        const chunks = [];
+        req.on("data", (d) => chunks.push(d)).on("end", () => {
+          const body = Buffer.concat(chunks);
+          const send = (attempt) => {
+            const out = client.request(url, { method: req.method, headers }, (up) => {
+              if (up.statusCode !== 429 && up.statusCode !== 503) {
+                res.writeHead(up.statusCode, up.headers);
+                up.pipe(res);
+                return;
+              }
+              // An error body is small and never streamed, so read it whole to tell an outage from a limit.
+              const parts = [];
+              up.on("data", (d) => parts.push(d)).on("end", () => {
+                const text = Buffer.concat(parts);
+                if (OUTAGE.test(text.toString("utf8")) && attempt < TRIES && !res.destroyed) {
+                  console.error(`model outage (${up.statusCode}), attempt ${attempt} of ${TRIES}: retrying in ${WAIT} ms`);
+                  setTimeout(() => send(attempt + 1), WAIT);
+                  return;
+                }
+                const { "content-length": _length, "transfer-encoding": _encoding, ...rest } = up.headers;
+                res.writeHead(up.statusCode, { ...rest, "content-length": text.length }).end(text);
+              });
+            });
+            out.on("error", (e) => { if (!res.headersSent) res.writeHead(502); res.end(e.message); });
+            out.end(body);
+          };
+          send(1);
         });
-        out.on("error", (e) => { if (!res.headersSent) res.writeHead(502); res.end(e.message); });
-        req.pipe(out);
       }).listen(Number(process.env.PROXY_PORT || 8787), "127.0.0.1");
     });
   # Shared by the save step and test/agent-review.test.ts. Anyone with a GitHub account can comment on a linked
@@ -189,14 +221,16 @@ env:
     def defuse: gsub("@(?<c>[A-Za-z0-9])"; "@\u200b\(.c)");
   # Shared by the recover step and test/agent-review.test.ts (jq "$RECOVER_JQ" FILE). It reads the action's
   # transcript (claude-execution-output.json, an array of SDK messages), given --arg max_turns, and prints
-  # {result, from, why, detail}. The action drops structured_output whenever the result says is_error, which
+  # {result, from, why, detail, outage}. The action drops structured_output whenever the result says is_error, which
   # Claude Code sets on a "success" result when the session's last model call came back as an API error (or a
   # refusal), even after the reviewer has sent its review (#152). It drops it too when num_turns passed
   # --max-turns, which the CLI doesn't enforce (PR #156). So result is the review the reviewer sent,
   # from the result message or else from its last StructuredOutput call the CLI accepted, and only when it
   # matches the full --json-schema; otherwise null. from says which ("result", "transcript" or null). why is
   # one line for the PR comment, made only of fixed words and sanitised API error fields. detail is an
-  # errored result's text (the API error message), cut short, for the job log only.
+  # errored result's text (the API error message), cut short, for the job log only. outage is true when that
+  # error is an Apex outage, the same two messages the proxy retries on (#296): the finish job then skips the
+  # round rather than fail it, when there is no review to take back.
   RECOVER_JQ: |
     # The --json-schema the Review step passes, checked in full: the finish job reads every field.
     def count: type == "number" and . >= 0 and . == floor;
@@ -229,7 +263,8 @@ env:
             + ([($r.api_error_status | select(. != null) | "status \(word)"), ($r.api_error_type | select(. != null) | "type `\(word)`"),
                 ($r.api_error_code | select(. != null) | "code `\(word)`")] | if length > 0 then " (\(join(", ")))" else "" end)
           end),
-        detail: (if $r.is_error == true then $r.result // "" | tostring | gsub("\\s+"; " ") | .[0:300] else "" end)
+        detail: (if $r.is_error == true then $r.result // "" | tostring | gsub("\\s+"; " ") | .[0:300] else "" end),
+        outage: ($r.is_error == true and ($r.result // "" | tostring | test("no deployments available|no upstreams available"; "i")))
       }
   # The reviewer's git (first on its PATH; the allowlist only matches a bare `git`). It refuses --output,
   # which makes git diff/log/show write a file, e.g. $GITHUB_ENV or a step's $GITHUB_OUTPUT. It checks
@@ -432,6 +467,8 @@ jobs:
       result: ${{ steps.claude.outputs.structured_output || steps.recover.outputs.result }}
       recovered: ${{ steps.recover.outputs.from }}
       why: ${{ steps.recover.outputs.why }}
+      # "true" when the last model call failed on an Apex outage (#296); the finish job then skips the round.
+      outage: ${{ steps.recover.outputs.outage }}
       # Set when the reviewer ran git or gh that didn't go through the shims; the finish job then posts nothing.
       shims: ${{ steps.shims.outputs.why }}
       # "pass" only when the shim check got to its end; finish posts a review only then (fail closed).
@@ -583,7 +620,11 @@ jobs:
         # The time limit is the real cap. --max-turns is set well above what a round needs, because the
         # action throws away a finished review whose num_turns passed it, and that, not a hang, was what
         # failed most #122 rounds (61 to 95 turns, at 5 to 30 seconds a turn on Apex).
+        # continue-on-error leaves steps.claude.outcome as it was, so a failure still reaches the recover step,
+        # which fails the job itself unless it took a review back or the failure was an Apex outage. So an outage
+        # skip leaves no red job on the PR (#296).
         timeout-minutes: 30
+        continue-on-error: true
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Claude Code talks to the proxy with placeholder credentials; the proxy swaps in the key. On the
         # apex path it sends ANTHROPIC_AUTH_TOKEN as Authorization: Bearer and ANTHROPIC_API_KEY as
@@ -653,7 +694,8 @@ jobs:
           file=${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}
           if [ ! -s "$file" ] || ! out=$(jq -c --arg max_turns "$MAX_TURNS" "$RECOVER_JQ" "$file"); then
             echo "why=the reviewer left no readable transcript (it may have timed out)" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::No review to recover: the reviewer left no readable transcript."
+            exit 1
           fi
           why=$(jq -r '.why' <<<"$out")
           from=$(jq -r '.from // empty' <<<"$out")
@@ -661,12 +703,16 @@ jobs:
           {
             echo "why=$why"
             echo "from=$from"
+            echo "outage=$(jq -r '.outage == true' <<<"$out")"
             if [ -n "$from" ]; then echo "result=$(jq -c '.result' <<<"$out")"; fi
           } >> "$GITHUB_OUTPUT"
           if [ -n "$from" ]; then
             echo "::warning::The action dropped the review ($why); recovered it from the $from."
+          elif jq -e '.outage == true' <<<"$out" >/dev/null; then
+            echo "::warning::No review to recover: $why, an Apex outage that outlasted the proxy's retries. The round is skipped."
           else
             echo "::error::No review to recover: $why."
+            exit 1
           fi
 
       - name: Check the reviewer's git and gh went through the shims
@@ -718,6 +764,8 @@ jobs:
           # Set when the recover step took the review back from the transcript; WHY says what went wrong.
           RECOVERED: ${{ needs.review.outputs.recovered }}
           WHY: ${{ needs.review.outputs.why }}
+          # "true" when the last model call failed on an Apex outage even after the proxy's retries.
+          OUTAGE: ${{ needs.review.outputs.outage }}
           # Set when the shim check found a git or gh call that skipped the shims.
           SHIMS: ${{ needs.review.outputs.shims }}
           # "pass" when the shim check finished clean; a review is posted only then.
@@ -746,6 +794,14 @@ jobs:
           findings=$(jq -r '.findings // empty' <<<"${RESULT:-null}" 2>/dev/null || true)
           # A review the recover step took back counts like one the action returned.
           if { [ "$OUTCOME" != "success" ] && [ -z "$RECOVERED" ]; } || ! [[ "$findings" =~ ^[0-9]+$ ]]; then
+            # An Apex outage that outlasted the proxy's retries isn't the PR's fault or the reviewer's: skip,
+            # so the PR isn't left red and a re-request runs the round again (#296).
+            if [ "$OUTAGE" = true ]; then
+              gh pr comment "$PR" -R "$REPO" --body "Agent review skipped: round ${ROUND:-?} hit an Apex outage (the model backend had no deployment available), which outlasted the retries. This isn't a review failure. No round counted, and \`agent-needs-review\` is back on: to run it again, remove and re-add the label. Log: $RUN_URL"
+              set_state agent-needs-review # GITHUB_TOKEN label edits don't retrigger, so no loop
+              echo "::warning::Review skipped: an Apex outage outlasted the retries; see the PR comment."
+              exit 0
+            fi
             if [ -n "$WHY" ]; then why="no review to recover, $WHY"
             else
               case "$OUTCOME" in
