@@ -262,10 +262,12 @@ export async function launchHandoff(target: HandoffTarget, brief: string, projec
   const cli = deps.t3Cli;
   if (!cli) throw new Error("AGENTFLOWS_T3_CLI is not set, so Flows can't reach T3 Code.");
   const t3 = (...args: string[]) => deps.run(cli[0], [...cli.slice(1), ...args]);
-  // `thread list` resolves the project the way `thread start` and `app` do; T3 has no `project list`.
-  await t3("thread", "list", project).catch((e: NodeJS.ErrnoException) => {
+  // `thread list --project` resolves the project the way `app` does; T3 has no `project list`. Only T3's own "No T3 Code
+  // project matches" (verified on t3 v0.1.14-nightly.20261201.5550) means the project is unknown; other failures are passed on.
+  await t3("thread", "list", "--project", project, "--json").catch((e: NodeJS.ErrnoException) => {
     if (e.code === "ENOENT") throw new Error(`AGENTFLOWS_T3_CLI (${cli[0]}) could not be started: ${e.message}`);
-    throw new Error(`${project} is not a T3 Code project. Add it with  t3 project add ${project}  and try again. (T3 said: ${e.message.split("\n")[0]})`);
+    if (/No T3 Code project matches/i.test(e.message)) throw new Error(`${project} is not a T3 Code project. Add it with  t3 project add ${project}  and try again.`);
+    throw new Error(`T3 Code couldn't check ${project}: ${e.message.split("\n")[0]}`);
   });
   await clipboard();
   await deps.detach(cli[0], [...cli.slice(1), "app", project]);

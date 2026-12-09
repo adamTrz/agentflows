@@ -190,16 +190,27 @@ test("T3 opens the project paused, with the brief on the clipboard, after checki
   const out = await launchHandoff("t3", "the brief", "/repo/app", deps);
   assert.deepEqual(out, { threadId: null, clipboard: true });
   assert.deepEqual(calls, [
-    { cmd: "node", args: ["t3.mjs", "thread", "list", "/repo/app"] },
+    { cmd: "node", args: ["t3.mjs", "thread", "list", "--project", "/repo/app", "--json"] },
     { cmd: "pbcopy", args: [], input: "the brief" },
     { cmd: "node", args: ["t3.mjs", "app", "/repo/app"], detached: true },
   ]);
 });
 
 test("T3 refuses a project T3 does not know, with the command that adds it, and runs nothing else", async () => {
-  const { calls, deps } = recorder((_, args) => args.includes("list") && new Error("node thread: no project matches /repo/app\nmore"));
+  // T3's own words, on t3 v0.1.14-nightly.20261201.5550.
+  const unknown = "node thread: No T3 Code project matches '/repo/app'. Pass a project id or a path inside a project.";
+  const { calls, deps } = recorder((_, args) => args.includes("list") && new Error(unknown));
   await assert.rejects(launchHandoff("t3", "the brief", "/repo/app", deps), (e: Error) => {
-    assert.equal(e.message, "/repo/app is not a T3 Code project. Add it with  t3 project add /repo/app  and try again. (T3 said: node thread: no project matches /repo/app)");
+    assert.equal(e.message, "/repo/app is not a T3 Code project. Add it with  t3 project add /repo/app  and try again.");
+    return true;
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("any other failure of the T3 project check is reported as T3's error, not as an unknown project", async () => {
+  const { calls, deps } = recorder((_, args) => args.includes("list") && new Error("node thread: connect ECONNREFUSED 127.0.0.1:3773\nstack"));
+  await assert.rejects(launchHandoff("t3", "b", "/repo/app", deps), (e: Error) => {
+    assert.equal(e.message, "T3 Code couldn't check /repo/app: node thread: connect ECONNREFUSED 127.0.0.1:3773");
     return true;
   });
   assert.equal(calls.length, 1);
