@@ -63,7 +63,7 @@ function dataWithRun() {
  * OS. It does not go through `agentflows handoff`: the brief here is built in the test, without the run's flow, so the
  * CLI's own run loading, flow lookup and warnings are covered only by the CLI tests further down (refusals) and by hand.
  */
-async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: string; edit?: boolean } = {}) {
+async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: string; edit?: boolean; warnings?: string[] } = {}) {
   const home = dataWithRun();
   const runsDir = join(home, "runs");
   const detail = readRun(join(runsDir, "run-done"))!;
@@ -74,6 +74,7 @@ async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: s
   const ran: string[][] = [];
   const asked: string[] = [];
   const edited: string[] = [];
+  const order: string[] = [];
   const io: HandoffIo = {
     probes: { platform: "darwin", t3Cli: ["t3"], schemeHandler: async () => "/Applications/Claude.app", which: () => "/usr/local/bin/copilot" },
     launch: {
@@ -82,15 +83,15 @@ async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: s
     },
     terminal: o.terminal ?? false,
     ask: async (q) => (asked.push(q), o.answer ?? ""),
-    edit: (b) => (edited.push(b), b),
+    edit: (b) => (edited.push(b), order.push("edit"), b),
     show: (t) => void shown.push(t),
-    note: (t) => void notes.push(t),
+    note: (t) => void (notes.push(t), order.push(t)),
   };
-  const error = await handOff({ runId: "run-done", runsDir, source: "runner", folder, brief, warnings, to: "t3", yes: o.yes, edit: o.edit }, io).then(
+  const error = await handOff({ runId: "run-done", runsDir, source: "runner", folder, brief, warnings: o.warnings ?? warnings, to: "t3", yes: o.yes, edit: o.edit }, io).then(
     () => null,
     (e: Error) => e.message,
   );
-  return { home, folder, edited, error, out: shown.join("\n"), notes: notes.join("\n"), ran, asked };
+  return { home, folder, edited, order, error, out: shown.join("\n"), notes: notes.join("\n"), ran, asked };
 }
 
 test("handOff prints the brief and, with no terminal to ask on, stops without --yes and records nothing", async () => {
@@ -112,6 +113,12 @@ test("handOff asks y/N on a terminal and stops on anything but yes", async () =>
   assert.deepEqual(r.asked, ["Continue in T3 Code? (y/N)"]);
   assert.deepEqual(r.ran, []);
   assert.equal(existsSync(join(r.home, "runs", "run-done", "handoffs.json")), false);
+});
+
+test("--edit shows the brief's warnings before it opens the editor", async () => {
+  const r = await handOffRunDone({ edit: true, yes: true, terminal: true, warnings: ["a listed file no longer exists."] });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.order.slice(0, 2), ["warning: a listed file no longer exists.", "edit"]);
 });
 
 test("--edit needs a terminal even with --yes: nothing is edited, shown or launched without one", async () => {

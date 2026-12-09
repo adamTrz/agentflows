@@ -320,8 +320,9 @@ export async function handOff(
   const state = targets.find((t) => t.target === target)!;
   if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
   let brief = o.brief;
-  if (o.edit) brief = io.edit(brief);
+  // Warnings first, so the person sees what the brief left out before they edit it.
   for (const w of o.warnings) io.note(`warning: ${w}`);
+  if (o.edit) brief = io.edit(brief);
   io.show(brief);
   io.note(`\n${handoffDisclaimer(target)}`);
   if (!o.yes && !io.terminal) throw new Error("Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
