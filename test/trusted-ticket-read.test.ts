@@ -1,4 +1,4 @@
-// #219: the trusted read of a GitHub issue, as the shipped ticket steps' prompts give it, run against a fake `gh`.
+// #219, #229: the trusted read of a GitHub issue, as the shipped ticket steps' prompts give it, run against a fake `gh`.
 // The fake answers `gh api graphql` with a fixed response and applies the command's `--jq` filter with jq, as gh does with gojq.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -13,6 +13,8 @@ const steps = [
   ["verify-ticket", "verify"],
   ["ticket-to-fix", "triage"],
   ["two-axis-review", "spec"],
+  ["implement-chain", "plan"],
+  ["investigate-and-decide", "investigate"],
 ] as const;
 // The fake gh needs jq to apply the filter. Without it the tests below are skipped, and this one fails, so the file can't pass untested.
 const noJq = spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed";
@@ -84,7 +86,7 @@ exec jq -r "$filter" "${dir}/response.json"
   return { out: result.stdout, call: readFileSync(join(dir, "call"), "utf8").trim() };
 };
 
-test("the three ticket steps give the same trusted read command, and nothing else fills in but the issue", () => {
+test("the five ticket steps give the same trusted read command, and nothing else fills in but the issue", () => {
   const [first, ...rest] = steps.map(([f, s]) => commandOf(f, s));
   for (const c of rest) assert.equal(c, first);
   assert.deepEqual([...new Set(first.match(/<[a-z]+>/g))].sort(), ["<host>", "<n>", "<owner>", "<repo>"]);
