@@ -12,6 +12,8 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 On a PR, `ready-for-human` also means the agent review stopped and needs Adam, or the PR opens a one-way door that Adam merges. See [workflow.md](workflow.md#agent-review) and [One-way doors](workflow.md#one-way-doors).
 
+The [issue-triage bot](workflow.md#issue-triage) adds `needs-triage` to an outsider's issue, plus `needs-info`, `duplicate` and one of `bug`, `enhancement`, `question` or `documentation` when they fit. Its comment is a draft for Adam. Only Adam applies `ready-for-agent`, `ready-for-human` and `wontfix`. No bot or agent applies them to an issue.
+
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
 Edit the right-hand column to match whatever vocabulary you actually use.
