@@ -62,6 +62,18 @@ On the Flows runner, select an agent step and click **Transcript (Flows)**. It s
 - **Run again** starts a new run of the same flow with the same inputs. **Edit flow** opens the flow in the editor.
 - `agentflows wait <run>` blocks until the run ends, pauses or needs you, then prints its summary.
 
+## When Codex runs out of its ChatGPT plan's usage
+
+A Codex step signed in with a ChatGPT plan can run out of the plan's usage in the middle of a turn. Nothing hangs. Here is what happens:
+
+- **The step fails with "Internal error".** Codex ends the turn, and its own reason, such as when the limit resets, shows in the step's transcript as the agent's last message. Read the transcript to tell this failure from others: the step's error itself says only "Internal error".
+- **The run pauses**, as after any failed step, unless the step's `failed` exit is wired, in which case the run takes it. Once the limit resets, `agentflows run <run>` resumes it, and the step starts again.
+- **Retries don't help.** A step with `retries` tries again after `retryDelay` and fails the same way until the limit resets.
+- **In parallel branches**, the first Codex step that fails stops the others. Their running steps fail with "cancelled", and the run pauses.
+- **A short rate limit is different.** When Codex says it will retry by itself, the turn goes on, and the step doesn't fail.
+
+This comes from reading codex-acp 2.13.0's source; the limit wasn't hit for real. [testing.md §6](https://github.com/adamTrz/agentflows/blob/main/docs/v2/agent-agnostic/testing.md#the-chatgpt-plan-usage-limit) has the details.
+
 ## Your first real run
 
 Here is `fix-and-test` from [Create a new flow](new-flow.md) on real Claude, on a small repo whose `slugify` left a dash at each end:
