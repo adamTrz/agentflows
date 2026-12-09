@@ -117,3 +117,19 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
 - Cost: a project whose install or build step needs `.env` in the worktree fails that step until it sets `"copyEnv": true`.
 - Turned down: symlinking the files instead of copying them; sweeping the `.env` files of live or recently used worktrees too.
 - Agreed by Adam on 2026-12-08: "yes, agree" (Chief of staff chat, to the suggested answers (1) copyEnv is off by default, (2) cleanup removes only idle worktrees, (3) only .env and .env.local are copied; relayed on [PR #202](https://github.com/adamTrz/agentflows/pull/202#issuecomment-7521950843)).
+
+## D20. Project flows ask for trust before they run (#165)
+- Decision: the nine "Choices for Adam" in PR #279's body. Choices 1 to 7 stay as built:
+  1. Whole-project trust: one trust covers every flow and sim file in `.agentflows/`, and any new or changed file asks again, even when the flow being run didn't change.
+  2. Only a start, install or `compile --out` that uses a project flow (the flow itself, or a subflow it reaches) asks; built-in and personal flows never ask, and a project sim script only drives a project flow, so the check covers sims too.
+  3. The CLI prints the list to stderr and asks `y/N`; `--trust` answers yes; with no terminal, or with `CI` set, it stops with exit 1; there is no separate `agentflows trust` command.
+  4. `install` and `compile --out` ask too, because T3 can start an installed file at any time.
+  5. The server refuses with a 409 that carries the list; the Start dialog shows it and its button becomes **Trust and start**, and the editor's Install button shows the refusal in a toast.
+  6. The hashes go in `config.json` under `trustedProjects: { "<project root>": { "<path under .agentflows/>": "<sha256>" } }`, files that don't load included.
+  7. `POST /api/trust` records only the hashes the page showed, and refuses with a 409 and a fresh list when a file changed since.
+- Choice 8 changes: the trust list will also show agent steps whose `runtimeMode` is `full-access`, in the CLI list and the Start dialog, besides the command steps it shows now. This isn't built yet; #288 tracks it. Until then, changing such a step still asks again, because the hash covers the whole file, but the list doesn't say why.
+- Choice 9 is this entry.
+- Reason: a cloned repo's `.agentflows/flows` can carry command steps that run as the user as soon as a flow starts, so a project's flows run only once the user has seen what they run and trusted the files as they are now. The `trustedProjects` key and the `--trust` flag are one-way, which is why the choices are recorded.
+- Adam chose the recommended option for all 9 choices on 2026-12-09, in chat with the chief of staff.
+- Sources: #165; PR #279 (merged as 4d178b0), its body's "Choices for Adam"; #288.
+- Unconfirmed.
