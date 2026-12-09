@@ -64,6 +64,19 @@ export function transcriptEntries(lines: Transcript["lines"]): Entry[] {
       case "permission_requested":
         add({ who: "note", text: `Asked for permission: ${text((l.toolCall as { title?: string } | null)?.title) || "a tool call"}`, at: l.at });
         break;
+      case "permission_answered": {
+        const title = text(l.title) || "a tool call";
+        // `by` is who answered: agentflows for its own tool (#273), "person" for a question, or the step's runtime mode.
+        const by = text(l.by);
+        const said =
+          by === "agentflows"
+            ? `agentflows allowed its own tool without asking: ${title}`
+            : by === "person"
+              ? `${l.allowed ? "Allowed" : "Denied"} when asked: ${title}`
+              : `${l.allowed ? "Allowed" : "Denied"}${by ? ` by the ${by} mode` : ""}: ${title}`;
+        add({ who: "note", text: said, at: l.at });
+        break;
+      }
       case "resume_failed":
         add({ who: "note", text: `Could not resume session ${text(l.sessionId)}: ${text(l.error)}`, at: l.at });
         break;

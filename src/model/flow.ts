@@ -147,7 +147,7 @@ export function joinSources(flow: Flow, joinId: string): string[] {
 /** How an agent step answers its agent's permission requests (decision 5). */
 export const RUNTIME_MODES = ["full-access", "auto", "auto-accept-edits", "approval-required"] as const;
 export type RuntimeMode = (typeof RUNTIME_MODES)[number];
-/** The modes that approve every permission request; anything else asks a person. */
+/** The modes that approve every permission request; anything else asks a person, except for the runner's own submit_output, which it allows itself (#273). */
 export const APPROVING_MODES: readonly RuntimeMode[] = ["full-access", "auto", "auto-accept-edits"];
 export const isRuntimeMode = (v: unknown): v is RuntimeMode => RUNTIME_MODES.includes(v as RuntimeMode);
 /**

@@ -117,7 +117,7 @@ const describe = (toolCall: any) => {
  * identity is read from that announcement alone: an MCP call to the server this session started, for a tool it offers. The
  * request must be codex-acp's MCP tool approval for that same id, and any field it repeats must agree with the announcement.
  */
-export function ownTool(params: any, announced: any, ownServer: string | undefined): string | undefined {
+function ownTool(params: any, announced: any, ownServer: string | undefined): string | undefined {
   const call = params?.toolCall;
   if (!ownServer || !announced || params?._meta?.is_mcp_tool_approval !== true || typeof call?.toolCallId !== "string" || call.toolCallId !== announced.toolCallId) return undefined;
   const input = announced.rawInput;

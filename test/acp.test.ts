@@ -14,6 +14,7 @@ import { openHome, runtimeModeOf } from "../src/home.ts";
 import { alive, answerQuestion, makeHost, newWorktree, readRun, runDefinition } from "../src/runner/host.ts";
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
+import { SUBMIT_TOOLS } from "../src/runner/submit-mcp.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
 import { simBackend } from "../src/sim/run.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
@@ -106,6 +107,8 @@ test("submit_output's input schema is the step's result schema, so the exits are
     assert.equal(init.protocolVersion, "2025-06-18");
     const { tools } = await mcp.request("tools/list");
     assert.deepEqual(tools.map((t: { name: string }) => t.name), ["submit_output"]);
+    // The runner allows its own tools without asking (#273): that list is the server's own tools/list, not a copy.
+    assert.deepEqual(tools.map((t: { name: string }) => t.name), [...SUBMIT_TOOLS]);
     assert.deepEqual(tools[0].inputSchema.properties.exit.enum, ["done"]);
     const bad = await mcp.request("tools/call", { name: "submit_output", arguments: { exit: "finished", message: "x" } });
     assert.equal(bad.isError, true);
