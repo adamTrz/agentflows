@@ -42,7 +42,7 @@ Commit the file like any other code. A project flow can also have a `<flow>.sim.
 
 ## Trusting a project's flows
 
-A project flow's command steps run on your machine, even in a simulated run, so Flows asks before a repo's flows run. The first time you start, install or compile (`--out`) a flow that uses a project flow, the Start dialog, or the command in your terminal, lists every file in the repo's `.agentflows/flows` and `.agentflows/sims` with its command steps. Read them, then pick **Trust and start**, or answer `y`. Flows records each file's hash in `config.json` in your data folder (`trustedProjects`). When any of those files changes, or a new one appears, it asks again and marks what changed.
+A project flow's command steps run on your machine, even in a simulated run, so Flows asks before a repo's flows run. The first time you start, install or compile (`--out`) a flow that uses a project flow, the Start dialog, or the command in your terminal, lists every file in the repo's `.agentflows/flows` and `.agentflows/sims` with its command steps and its agent steps set to `full-access`, `auto` or `auto-accept-edits`, which approve their own requests without asking. Read them, then pick **Trust and start**, or answer `y`. Flows records each file's hash in `config.json` in your data folder (`trustedProjects`). When any of those files changes, or a new one appears, it asks again and marks what changed.
 
 In a script or in CI there is no one to ask, so the command stops instead. Pass `--trust` to trust the files it lists and go on. Built-in and personal flows never ask, unless they run a project flow as a subflow.
 

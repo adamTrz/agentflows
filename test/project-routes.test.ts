@@ -12,6 +12,7 @@ import { startServer, type ServerOptions } from "../src/server/server.ts";
 import { projectFiles, trustProject } from "../src/trust.ts";
 import type { FlowLibrary, Settings } from "../web/src/api.ts";
 import type { RunView } from "../src/model/run.ts";
+import type { TrustAsk } from "../src/model/trust.ts";
 import { emptyFlow, takenNote } from "../web/src/new-flow.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
@@ -368,6 +369,20 @@ test("a flow installed from a project folder that is gone no longer blocks insta
   assert.deepEqual([res.status, res.data.note.startsWith(`Replaced flow-triage installed from ${moved}, which no longer exists.`)], [200, true]);
 });
 
+test("the 409 trust list names each agent step that approves its own requests, with its mode, for the Start dialog (#288, #290)", async (t) => {
+  const root = repo();
+  const flows = join(root, ".agentflows", "flows");
+  mkdirSync(flows);
+  const agent = (id: string, runtimeMode?: string) => ({ id, kind: "agent", name: id.toUpperCase(), prompt: "Go.", exits: [{ id: "done", name: "Done" }], ...(runtimeMode ? { runtimeMode } : {}) });
+  const nodes = [agent("a", "auto"), agent("b", "approval-required"), agent("c"), agent("d", "full-access"), { id: "end", kind: "end", name: "Done" }];
+  writeFileSync(join(flows, "bold.flow.json"), JSON.stringify({ format: "agentflows/v1", id: "bold", name: "Bold", version: 1, inputs: [], project: root, start: ["a"], nodes, edges: [["a", "b"], ["b", "c"], ["c", "d"], ["d", "end"]].map(([from, to]) => ({ from, exit: "done", to })) }));
+  const { call } = await serve(t, { projectFlag: root });
+  const res = await call<{ error: string; trust: TrustAsk }>("POST", "/api/flows/bold/runs", { mode: "sim", input: {} });
+  assert.equal(res.status, 409);
+  assert.deepEqual(res.data.trust.files[0].agents, [{ node: "A", mode: "auto" }, { node: "D", mode: "full-access" }]);
+  assert.match(res.data.error, /agent steps set to full-access or auto approve their own requests without asking\./);
+});
+
 test("an untrusted project's flow does not run or install until the project is trusted, and a changed file asks again (#165)", async (t) => {
   const root = repo();
   const flows = join(root, ".agentflows", "flows");
@@ -379,7 +394,7 @@ test("an untrusted project's flow does not run or install until the project is t
   writeFileSync(join(flows, "ours.flow.json"), JSON.stringify(ours));
   const workflowsDir = temp("wf");
   const { call, home } = await serve(t, { projectFlag: root, workflowsDir });
-  type Refusal = { error: string; trust: { project: string; files: { file: string; hash: string; commands: { node: string; command: string }[] }[]; changed: string[]; firstTime: boolean } };
+  type Refusal = { error: string; trust: TrustAsk };
 
   const first = await call<Refusal>("POST", "/api/flows/ours/runs", { mode: "sim", input: {} });
   assert.equal(first.status, 409);

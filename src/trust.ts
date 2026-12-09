@@ -6,21 +6,30 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Library } from "./compiler/compile.ts";
 import { projectFolder, projectRoot, readConfig, writeConfig, type Home } from "./home.ts";
+import { APPROVING_MODES, type RuntimeMode } from "./model/flow.ts";
 import { trustHeadline, type TrustAsk, type TrustFile } from "./model/trust.ts";
 
 export { hashesOf, trustText, type TrustAsk } from "./model/trust.ts";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-const commandsOf = (text: string) => {
+const nodesOf = (text: string): any[] => {
   try {
     const flow = JSON.parse(text);
-    return (Array.isArray(flow?.nodes) ? flow.nodes : [])
-      .filter((n: any) => n?.kind === "command")
-      .map((n: any) => ({ node: String(n.name ?? n.id ?? "?"), command: String(n.command ?? "") }));
+    return Array.isArray(flow?.nodes) ? flow.nodes : [];
   } catch {
     return [];
   }
+};
+const stepName = (n: any) => String(n.name ?? n.id ?? "?");
+
+/** A flow file's command steps, and its agent steps whose mode approves their own requests (#288, #290): neither asks a person first. */
+const stepsOf = (text: string): Pick<TrustFile, "commands" | "agents"> => {
+  const nodes = nodesOf(text);
+  return {
+    commands: nodes.filter((n) => n?.kind === "command").map((n) => ({ node: stepName(n), command: String(n.command ?? "") })),
+    agents: nodes.filter((n) => n?.kind === "agent" && APPROVING_MODES.includes(n.runtimeMode)).map((n) => ({ node: stepName(n), mode: n.runtimeMode as RuntimeMode })),
+  };
 };
 
 /** Every `*.flow.json` in the project's `.agentflows/flows` and `*.sim.json` in its `sims`, loaded or not. */
@@ -32,7 +41,7 @@ export function projectFiles(project: string): TrustFile[] {
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir).filter((f) => f.endsWith(ext)).sort()) {
       const text = readFileSync(join(dir, name), "utf8");
-      files.push({ file: `${sub}/${name}`, hash: sha256(text), commands: sub === "flows" ? commandsOf(text) : [] });
+      files.push({ file: `${sub}/${name}`, hash: sha256(text), ...(sub === "flows" ? stepsOf(text) : { commands: [], agents: [] }) });
     }
   }
   return files;

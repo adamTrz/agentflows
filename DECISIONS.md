@@ -134,7 +134,7 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
   5. The server refuses with a 409 that carries the list; the Start dialog shows it and its button becomes **Trust and start**, and the editor's Install button shows the refusal in a toast.
   6. The hashes go in `config.json` under `trustedProjects: { "<project root>": { "<path under .agentflows/>": "<sha256>" } }`, files that don't load included.
   7. `POST /api/trust` records only the hashes the page showed, and refuses with a 409 and a fresh list when a file changed since.
-- Choice 8 changes: the trust list will also show agent steps whose `runtimeMode` is `full-access`, in the CLI list and the Start dialog, besides the command steps it shows now. This isn't built yet; #288 tracks it. Until then, changing such a step still asks again, because the hash covers the whole file, but the list doesn't say why.
+- Choice 8 changes: the trust list also shows agent steps whose mode approves requests by itself (`full-access`, `auto`, `auto-accept-edits`), by step name and mode, in the CLI list and the Start dialog, besides the command steps. Built by #288 (PR #290). On 2026-12-09, in chat with the chief of staff, Adam agreed to also list `auto` and `auto-accept-edits` steps (#290, choice 1).
 - Choice 9 is this entry.
 - Reason: a cloned repo's `.agentflows/flows` can carry command steps that run as the user as soon as a flow starts, so a project's flows run only once the user has seen what they run and trusted the files as they are now. The `trustedProjects` key and the `--trust` flag are one-way, which is why the choices are recorded.
 - Adam chose the recommended option for all 9 choices on 2026-12-09, in chat with the chief of staff.

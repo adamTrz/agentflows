@@ -3,7 +3,7 @@ import test from "node:test";
 import { RequestError } from "../web/src/request-error.ts";
 import { trustRefused } from "../web/src/trust-refused.ts";
 
-const ask = { project: "/repo", files: [{ file: "flows/x.flow.json", hash: "h2", commands: [] }], changed: ["flows/x.flow.json"], firstTime: true };
+const ask = { project: "/repo", files: [{ file: "flows/x.flow.json", hash: "h2", commands: [], agents: [] }], changed: ["flows/x.flow.json"], firstTime: true };
 
 test("a Trust and start refused for changed files shows the fresh list and says why nothing started (#165)", () => {
   const refused = trustRefused(Object.assign(new RequestError("changed since you read them"), { trust: ask }));

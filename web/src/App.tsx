@@ -1188,7 +1188,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   );
 }
 
-/** The project's flows and sims, with their command steps, for the user to read before trusting them (#165). */
+/** The project's flows and sims, with their command steps and the agent steps that approve their own requests (#288), for the user to read before trusting them (#165). */
 function TrustQuestion({ ask }: { ask: TrustAsk }) {
   return (
     <div className="start-warning small" role="group" aria-label="Trust this project">
@@ -1198,11 +1198,16 @@ function TrustQuestion({ ask }: { ask: TrustAsk }) {
           <li key={f.file}>
             <code>.agentflows/{visible(f.file)}</code>
             {!ask.firstTime && ask.changed.includes(f.file) && <strong> (new or changed)</strong>}
-            {f.commands.length > 0 && (
+            {(f.commands.length > 0 || f.agents.length > 0) && (
               <ul>
                 {f.commands.map((c, i) => (
-                  <li key={i}>
-                    {visible(c.node)}: <code>{visible(c.command)}</code>
+                  <li key={`c${i}`}>
+                    Command step {visible(c.node)}: <code>{visible(c.command)}</code>
+                  </li>
+                ))}
+                {f.agents.map((a, i) => (
+                  <li key={`a${i}`}>
+                    Agent step {visible(a.node)}: <code>{visible(a.mode)}</code>, so it approves its own requests without asking
                   </li>
                 ))}
               </ul>
