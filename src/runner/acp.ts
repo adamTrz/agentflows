@@ -15,6 +15,7 @@ import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
 import { SUBMIT_SERVER, SUBMIT_TOOLS } from "./submit-mcp.ts";
+import { BY_RUNNER } from "../model/permission.ts";
 
 // By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no submit-mcp.ts (#174).
 export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
@@ -324,7 +325,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           if (own) {
             // The runner's own tool (submit_output) is how the step hands back its result, so asking a person about it would only stall the step (#273).
             allowed = true;
-            o.onUpdate({ kind: "permission_answered", title: `${ownServer}: ${own}`, text: "", allowed, by: "agentflows" });
+            o.onUpdate({ kind: "permission_answered", title: `${ownServer}: ${own}`, text: "", allowed, by: BY_RUNNER });
           } else {
             try {
               // The person sees the announced call's title and input (an MCP call's server and tool), with the request's own fields over them.
