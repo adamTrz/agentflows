@@ -60,10 +60,9 @@ Do these once, and tick each one off.
   ```sh
   gh auth login --hostname <ghe-host>        # e.g. github.example.com
   gh auth status                              # lists github.com and <ghe-host>
-  export GH_HOST=<ghe-host>                   # only in the terminal you run A scenarios from
-  gh repo view <owner>/<ghe-test-repo>        # works without --repo host prefix
+  gh repo view <ghe-host>/<owner>/<ghe-test-repo>
   ```
-  `GH_HOST` matters only when `gh` runs outside a clone. Inside a clone, `gh` takes the host from the git remote. Agents get only an allowlist of the server's environment (`PATH`, `HOME`, `LANG`, `TERM`, `LC_*` and the few run and sign-in variables listed in `src/runner/agent-env.ts`) plus their `agents.json` `env` (#128). So a `GH_HOST` exported before `agentflows serve` or `start` reaches `command` steps, which get the whole environment, but not agent steps; keys such as `GH_TOKEN` or `*_API_KEY` reach an agent only when its `agents.json` `env` names them. Note that `GH_HOST` set in the B terminal sends `gh` to GHE. Unset it there: `unset GH_HOST`.
+  Don't export `GH_HOST`, in any terminal. Inside the GHE clone, `gh` takes the host from the git remote, and the flows name the host themselves: the trusted read runs `gh api graphql --hostname <host>`, other reads pass `--repo https://<host>/<owner>/<repo>`, with the host taken from `tickets.url`, the remote or the link, and `agentflows checks` uses the remote's host (#209). Agents get only an allowlist of the server's environment (`PATH`, `HOME`, `LANG`, `TERM`, `LC_*` and the few run and sign-in variables listed in `src/runner/agent-env.ts`) plus their `agents.json` `env` (#128). So a `GH_HOST` exported before `agentflows serve` or `start` reaches `command` steps, which get the whole environment, but not agent steps; keys such as `GH_TOKEN` or `*_API_KEY` reach an agent only when its `agents.json` `env` names them. A leftover `GH_HOST` sends the B and C scenarios' `gh` to GHE, so `unset GH_HOST` if it's set.
 - [ ] **Bitbucket (C):** a throwaway repo in a workspace you own, cloned over https or ssh. Optional but useful for C4 and C5: the Atlassian Rovo MCP server added to Claude Code (`claude mcp add ...`, as in Atlassian's docs) with the workspace linked to an Atlassian org, or the `twg` CLI with `twg setup bitbucket`.
 - [ ] **Test repos.** Clone each, and in each one leave a small uncommitted change to review (edit one function, add one test):
   ```sh
@@ -335,7 +334,7 @@ Use the playground clone, and `unset GH_HOST` in this terminal. Run every agent 
 
 ### A. GitHub Enterprise with Copilot
 
-Use the GHE clone, with `GH_HOST=<ghe-host>` exported before `serve` and `start`. Run every agent step on Copilot: `--agent copilot`.
+Use the GHE clone, with `GH_HOST` unset: `gh` takes the host from the clone's remote. Run every agent step on Copilot: `--agent copilot`.
 
 #### A1. Copilot agent on a GHE account
 
@@ -350,15 +349,14 @@ Use the GHE clone, with `GH_HOST=<ghe-host>` exported before `serve` and `start`
 
 #### A2. `init` on a GHE repo
 
-- **Goal:** see how `init` handles a host it doesn't know.
+- **Goal:** `init` infers GitHub Issues for a GHE remote (#209).
 - **Steps:**
   ```sh
   cd ~/qa/ghe && agentflows init
-  # answer: github, then https://<ghe-host>/<owner>/<ghe-test-repo>
   cat .agentflows/project.json
   agentflows init --yes                        # on a fresh copy: what does it pick by itself?
   ```
-- **Expected (not built):** `code` comes from the remote. The tracker isn't inferred, because only github.com implies one, so `init` asks. `github` with the GHE link is accepted. `--yes` leaves the tracker `none`.
+- **Expected:** `gh` is logged in to `<ghe-host>`, so `init` asks nothing: it writes `github` with `https://<ghe-host>/<owner>/<ghe-test-repo>` as the tracker, and `code` from the remote. `--yes` picks the same. If `gh` isn't logged in to the host, `init` says so, names `gh auth login --hostname <ghe-host>`, and asks.
 - **Record:** the questions, the file, and whether the editor's Defaults dialog shows the GHE link right.
 
 #### A3. Local diff review on Copilot
@@ -374,15 +372,15 @@ Use the GHE clone, with `GH_HOST=<ghe-host>` exported before `serve` and `start`
 
 #### A4. GHE PR review through `gh`
 
-- **Goal:** find out whether the `gh`-based PR read works on GHE without GHE support.
+- **Goal:** the `gh`-based PR read works on GHE, with `GH_HOST` unset.
 - **Steps:**
   ```sh
   agentflows start pr-review --input project=$PWD --input pr=<n> --agent copilot
   agentflows start pr-review --input project=$PWD --input pr=https://<ghe-host>/<owner>/<ghe-test-repo>/pull/<n> --agent copilot
   ```
   Also start it from the canvas's Start dialog with the link.
-- **Expected (not built, best guess):** the `change` step runs `gh pr view` in the clone, so `gh` should pick the GHE host from the remote, and both forms may work. If `gh` uses github.com instead, `change` exits non-zero and takes its `fail` exit, which has no wire, so the run stops before any agent step. `gh`'s error is in the command output. A silent pass with an empty diff would be a bug.
-- **Record:** pass or fail for each form, and the `change` output. Record whether it still works with `unset GH_HOST`. Record whether the Start dialog flags a repo mismatch for a GHE link.
+- **Expected:** the `change` step runs `gh pr view` in the clone, so `gh` picks the GHE host from the remote, and both forms work. If `gh` uses github.com instead, `change` exits non-zero and takes its `fail` exit, which has no wire, so the run stops before any agent step. `gh`'s error is in the command output. A silent pass with an empty diff would be a bug.
+- **Record:** pass or fail for each form, and the `change` output. Record whether the Start dialog flags a repo mismatch for a GHE link.
 
 #### A5. GHE issue as the ticket
 
@@ -529,7 +527,7 @@ Known before the run: these are expected, and the scenarios confirm them and add
 | Gap | Seen in | Known before? | Notes |
 | --- | --- | --- | --- |
 | On 0.4.0 and older from npm, every agent step with a result fails: the `submit_output` server path points at an unshipped `.ts` file | B1, B2 (first run) | yes | #174, fix planned for 0.4.1 |
-| GHE isn't a known host: `init` doesn't infer a tracker, and nothing sets `GH_HOST` per project | A2, A4, A5 | yes (ticket being filed) | `src/init.ts` `trackerOf` |
+| GHE hosts: `init` infers the tracker only when `gh` is logged in to the host, and the flows take the host from the remote, `tickets.url` or the link, not `GH_HOST` | A2, A4, A5 | yes, fixed in #209 | `src/init.ts` `detect`; check it on a real GHE host |
 | `gh api graphql --hostname <host>` (the trusted read, #219) on a GHE host | A5 | likely | depends on what A5 shows |
 | Bitbucket PR links are refused by `change`, and the message doesn't say that Bitbucket is unsupported | C3 | yes | `flows/two-axis-review.flow.json` `change` step |
 | A bare PR number on a non-GitHub repo reaches `gh` and fails with `gh`'s message | C3 | yes | check the input against the host first |
