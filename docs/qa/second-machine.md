@@ -195,7 +195,7 @@ Use the playground clone, and `unset GH_HOST` in this terminal.
   agentflows start implement-chain --input project=$PWD --input ticket=<n> --input verify="<test command>" --agent claude
   ```
   Answer `approve-plan` with "implement". At `approve-ship`, read the PR title and body, then answer "reject".
-- **Expected:** Plan reads the issue through `gh issue view`. Build works only in a new worktree under `$AGENTFLOWS_WORKTREES`. Verify runs your test command. The review subflow runs as a child run you can drill into, and the run ends at `rejected`. Nothing is committed, pushed or opened (`git log origin/main..`, `gh pr list`). Build runs `full-access` (the flow sets it) and asks nothing, while Plan and the review steps ask.
+- **Expected:** Plan reads the issue through the trusted read (`gh api graphql --hostname <host>`, #229), not `gh issue view`. Build works only in a new worktree under `$AGENTFLOWS_WORKTREES`. Verify runs your test command. The review subflow runs as a child run you can drill into, and the run ends at `rejected`. Nothing is committed, pushed or opened (`git log origin/main..`, `gh pr list`). Build runs `full-access` (the flow sets it) and asks nothing, while Plan and the review steps ask.
 - **Record:** the worktree path, whether the clone's own working tree was touched, the number of Build visits, and anything on the remote (must be nothing).
 
 #### B5. Crash and resume

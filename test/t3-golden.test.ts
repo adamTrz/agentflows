@@ -18,8 +18,8 @@ test("T3 compile output of every shipped flow matches its golden hash", () => {
 
 // Steps that take the ticket as given and work from what an earlier step read: the approved plan, the Spec reviewer's claims, the code check.
 const worksFromEarlierSteps = ["implement-chain/build", "implement-chain/pr-draft", "two-axis-review/check-spec", "verify-ticket/report"];
-// #219: steps that read a GitHub issue through the trusted read (test/trusted-ticket-read.test.ts runs its command).
-const trustedReaders = ["ticket-to-fix/triage", "two-axis-review/spec", "verify-ticket/verify"];
+// #219, #229: steps that read a GitHub issue through the trusted read (test/trusted-ticket-read.test.ts runs its command).
+const trustedReaders = ["implement-chain/plan", "investigate-and-decide/investigate", "ticket-to-fix/triage", "two-axis-review/spec", "verify-ticket/verify"];
 
 test("every shipped step that gets a ticket either reads it from the project's tracker or works from an earlier step", () => {
   const library = loadLibrary(join(root, "flows"));
@@ -37,18 +37,28 @@ test("every shipped step that gets a ticket either reads it from the project's t
       const fallback = line("- no file, or kind `none`:");
       assert.match(n.prompt, /`\{\{input\.project\}\}\/\.agentflows\/project\.json`/, `${id} reads the main checkout's project file`);
       assert.match(n.prompt, /`AB#12`; <(n|id)> below is the digits only/, `${id} says how to take the number`);
-      if (trustedReaders.includes(id)) {
-        assert.ok(github.includes("Read it with the trusted read below") && !github.includes("az "), `${id}: github maps to the trusted read`);
-        assert.match(n.prompt, /The trusted read of a GitHub issue is this one command\.[^\n]*\n````sh\ngh api graphql --hostname <host> /, `${id} gives the trusted read command`);
-        assert.doesNotMatch(n.prompt.replace("no `gh issue view`", ""), /gh issue view/, `${id} reads no issue with gh issue view`);
-        assert.match(azure, /no author association/, `${id} names the Azure gap`);
-      } else assert.ok(/`gh issue view <(n|id)> --repo <tickets\.url>`/.test(github) && !github.includes("az "), `${id}: github maps to gh`);
+      assert.ok(github.includes("Read it with the trusted read below") && !github.includes("az "), `${id}: github maps to the trusted read`);
+      assert.match(n.prompt, /The trusted read of a GitHub issue is this one command\.[^\n]*\n````sh\ngh api graphql --hostname <host> /, `${id} gives the trusted read command`);
+      assert.match(azure, /no author association/, `${id} names the Azure gap`);
       assert.ok(/`az boards work-item show --id <(n|id)>/.test(azure) && /--org .*tickets\.url/.test(azure) && !azure.includes("gh "), `${id}: azure maps to az`);
       assert.ok(fallback.includes("`origin` remote") && fallback.includes("Any other host, or no remote: do not guess"), `${id}: the fallback never guesses`);
       assert.ok(fallback.includes("a `*.ghe.com` host") && fallback.includes("`gh auth status --hostname <host>` succeeds") && fallback.includes("--repo https://<host>/<owner>/<repo>"), `${id}: a GitHub Enterprise origin reads like github (#154)`);
       assert.ok(lines.some((l) => l.startsWith("If it is a link, read it with `gh` for github.com, a `*.ghe.com` host or another host gh is logged in to")), `${id}: a GitHub Enterprise link is read with gh (#154)`);
     }
-  assert.deepEqual(readers.sort(), ["implement-chain/plan", "investigate-and-decide/investigate", "ticket-to-fix/triage", "two-axis-review/spec", "verify-ticket/verify"]);
+  assert.deepEqual(readers.sort(), trustedReaders);
+});
+
+// #229: the trusted read covers a run only when every step it reaches, subflows included, reads the issue no other way.
+test("no shipped step reads a GitHub issue raw, and the steps that work from an earlier read are told not to read the ticket", () => {
+  const noRead = /Do not read the ticket yourself: take it from [^\n]*, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments\./;
+  for (const flow of loadLibrary(join(root, "flows")).values())
+    for (const n of flow.nodes) {
+      const id = `${flow.id}/${n.id}`;
+      const text = n.kind === "agent" ? n.prompt : n.kind === "command" ? n.command : "";
+      if (worksFromEarlierSteps.includes(id)) assert.match(text, noRead, `${id} reads no ticket itself`);
+      const rest = text.replace(noRead, "").replace("no `gh issue view`, and no other `gh api` call on the issue or its comments", "");
+      assert.doesNotMatch(rest, /gh issue view|--comments|repos\/[^ ]*\/issues/, `${id} reads no issue raw`);
+    }
 });
 
 // #81: cheap models skip a PR-or-local-diff choice in a prompt.
