@@ -263,15 +263,18 @@ A one-way door is a change that users, their flow files or open runs build on, s
 | The run-folder layout that resume reads (`start.json`, `log.jsonl`, `run.json`) | `src/model/run.ts`, `src/runner/runner.ts`, `src/runner/host.ts`, `src/runner/agents.ts` (the `start.json` agent fields), `src/server/runner-folders.ts` |
 | `.agentflows/project.json` | `src/home.ts` |
 | The CI workflows | `.github/workflows/` |
+| How Sentinel reviews this repo | `sentinel.config.yaml` |
 | The npm package name and bin, and CLI flags | none listed: `package.json` and `src/cli.ts` change for other reasons too, so the author names these in Merge Danger |
 
-The listed files write the run folder or define its types. Readers such as `src/server/server.ts`, `agent-runs.ts` and `cleanup.ts` aren't listed: a layout change has to change a writer or a type first. The paths are whole files, so a PR that touches one goes to Adam even when it leaves the format alone; Adam narrows the list if that costs too much. A change elsewhere can still open a door. The author says so in the PR body's Merge Danger section, with `**Door:** one-way` and which door. Keep the Door line to the verdict alone: `**Door:** two-way`, or `**Door:** one-way: <the door>`. Put the reasoning on the lines below it. The check reads only the first word after `**Door:**`.
+Sentinel reads `sentinel.config.yaml` only from `main`, so a PR can't change its own review; the door guards the merged file, which sets how Sentinel reviews every later PR. CODEOWNERS alone doesn't guard it, since the orchestrator may merge code-owner PRs with `--admin`. Agreed by Adam on 2026-12-09: "yes" (to "PRs touching the Sentinel config come to Adam to merge", in chat with the chief of staff, recorded in #285).
+
+The listed run-folder files write the run folder or define its types. Readers such as `src/server/server.ts`, `agent-runs.ts` and `cleanup.ts` aren't listed: a layout change has to change a writer or a type first. The paths are whole files, so a PR that touches one goes to Adam even when it leaves the format alone; Adam narrows the list if that costs too much. A change elsewhere can still open a door. The author says so in the PR body's Merge Danger section, with `**Door:** one-way` and which door. Keep the Door line to the verdict alone: `**Door:** two-way`, or `**Door:** one-way: <the door>`. Put the reasoning on the lines below it. The check reads only the first word after `**Door:**`.
 
 The routing check reads the diff and the Door line in Merge Danger. Define it once per shell, then call `route <n>`:
 
 ```sh
 route() {
-  doors='^(src/model/(flow|validate|run)\.ts|src/runtime/interpreter\.ts|src/runner/(runner|host|agents)\.ts|src/server/runner-folders\.ts|src/home\.ts|\.github/workflows/)'
+  doors='^(src/model/(flow|validate|run)\.ts|src/runtime/interpreter\.ts|src/runner/(runner|host|agents)\.ts|src/server/runner-folders\.ts|src/home\.ts|\.github/workflows/|sentinel\.config\.yaml$)'
   files=$(gh pr diff "$1" --name-only) || files='(diff unreadable)'
   paths=$(printf '%s\n' "$files" | grep -E "$doors|^\(diff unreadable\)$" | paste -sd, - | sed 's/,/, /g')
   door=$(gh pr view "$1" --json body --jq .body | awk '/^## /{m = ($0 ~ /^## Merge Danger/)} m' | grep -m1 '\*\*Door:\*\*' | sed -E 's/^\*\*Door:\*\* *//; s/`//g')
