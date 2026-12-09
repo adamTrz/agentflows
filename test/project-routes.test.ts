@@ -379,7 +379,7 @@ test("an untrusted project's flow does not run or install until the project is t
   writeFileSync(join(flows, "ours.flow.json"), JSON.stringify(ours));
   const workflowsDir = temp("wf");
   const { call, home } = await serve(t, { projectFlag: root, workflowsDir });
-  type Refusal = { error: string; trust: { project: string; files: { file: string; hash: string; commands: { node: string; command: string }[] }[]; changed: string[]; firstTime: boolean } };
+  type Refusal = { error: string; trust: { project: string; files: { file: string; hash: string; commands: { node: string; command: string }[]; agents: { node: string; mode: string }[] }[]; changed: string[]; firstTime: boolean } };
 
   const first = await call<Refusal>("POST", "/api/flows/ours/runs", { mode: "sim", input: {} });
   assert.equal(first.status, 409);

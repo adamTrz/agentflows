@@ -10,7 +10,7 @@ import { flowLayers, openHome } from "../src/home.ts";
 import { hashesOf, projectFiles, retrustOwnWrite, trustNeeded, trustProject } from "../src/trust.ts";
 import { readFileSync } from "node:fs";
 import { readConfig } from "../src/home.ts";
-import { visible } from "../src/model/trust.ts";
+import { trustText, visible } from "../src/model/trust.ts";
 
 const flow = (id: string, nodes: unknown[]) => ({ format: "agentflows/v1", id, name: id, version: 1, inputs: [], start: [(nodes[0] as { id: string }).id], nodes: [...nodes, { id: "done", kind: "end", name: "Done" }], edges: [] });
 
@@ -35,6 +35,24 @@ test("the trust prompt writes out control and text-reordering characters, so a f
   assert.equal(visible("npm test \u202e# hs.live | lruc"), "npm test \\u202e# hs.live | lruc");
   assert.equal(visible("\u2066x\u2069\u200f"), "\\u2066x\\u2069\\u200f");
   assert.equal(visible("plain café ✓"), "plain café ✓");
+});
+
+test("the trust list names each agent step set to full-access, with its mode, and writes out control characters in its name (#288)", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" });
+  mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
+  const agent = (id: string, name: string, runtimeMode?: string) => ({ id, kind: "agent", name, prompt: "Go.", exits: [{ id: "done", name: "Done" }], ...(runtimeMode ? { runtimeMode } : {}) });
+  writeFileSync(
+    join(root, ".agentflows", "flows", "x.flow.json"),
+    JSON.stringify(flow("x", [agent("build", "Build\r\u001b[2K", "full-access"), agent("plan", "Plan", "approval-required"), agent("auto", "Auto", "auto"), agent("plain", "Plain"), { id: "go", kind: "command", name: "Go", command: "true" }])),
+  );
+  const [file] = projectFiles(root);
+  assert.deepEqual(file.agents, [{ node: "Build\r\u001b[2K", mode: "full-access" }]);
+  assert.deepEqual(file.commands, [{ node: "Go", command: "true" }]);
+  const text = trustText({ project: root, files: [file], changed: [file.file], firstTime: true });
+  assert.ok(text.includes('  .agentflows/flows/x.flow.json\n    command "Go": true\n    agent "Build\\r\\x1b[2K": full-access'), text);
+  assert.doesNotMatch(text, /[\r\u001b]/);
+  assert.doesNotMatch(text, /Plan|Auto|Plain/);
 });
 
 test("install's own rewrite keeps a file trusted only when the file was trusted as it was just before the write (#165)", () => {
