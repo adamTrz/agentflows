@@ -15,6 +15,7 @@ import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitut
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
+import { trustNeeded, trustProject, untrusted } from "../trust.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
@@ -680,7 +681,22 @@ export function startServer(opts: ServerOptions) {
         if (liveT3Home(opts.workflowsDir) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1")
           throw Object.assign(new Error("Refusing to write into ~/.t3. Set AGENTFLOWS_ALLOW_LIVE_T3=1 to install into the live T3 home."), { status: 403 });
         const project = "project" in body ? (body.project === null ? null : checkProject(String(body.project), opts.home)) : active;
+        // An installed flow runs on T3 whenever T3 starts it, so it is trusted before it is installed (#165).
+        const ask = trustNeeded(opts.home, project, libraryFor(project), m[1]);
+        if (ask) throw untrusted(ask);
         return install(m[1], body.force === true, project);
+      },
+    ],
+    [
+      // Trusts the project's flows and sims as the page showed them (#165): `files` maps each file to the hash it read.
+      "POST",
+      /^\/api\/trust$/,
+      (_m, body) => {
+        const project = typeof body.project === "string" ? checkProject(body.project, opts.home) : active;
+        if (!project) throw Object.assign(new Error("Choose a project first; there is nothing to trust."), { status: 400 });
+        const files = body.files && typeof body.files === "object" ? (body.files as Record<string, string>) : {};
+        trustProject(opts.home, project, files);
+        return { ok: true };
       },
     ],
     [
@@ -692,6 +708,8 @@ export function startServer(opts: ServerOptions) {
         if (!flow) throw Object.assign(new Error("No such flow."), { status: 404 });
         const issues = checkReadiness(flow, lib);
         if (issues.length) throw Object.assign(new Error("The flow is not ready to run."), { status: 409, issues });
+        const ask = trustNeeded(opts.home, active, lib, flow.id);
+        if (ask) throw untrusted(ask);
         const input = Object.fromEntries(Object.entries(body.input ?? {}).filter(([, v]) => v !== "")) as Record<string, string>;
         const noteRetry = (runId: string) => {
           if (typeof body.retryOf === "string") writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: body.retryOf }, null, 2));
@@ -986,7 +1004,7 @@ export function startServer(opts: ServerOptions) {
           setTimeout(() => socket.destroy(), 5000).unref();
         });
       }
-      send(status, { error: e.message, issues: e.issues, question: e.question, file: e.file });
+      send(status, { error: e.message, issues: e.issues, question: e.question, file: e.file, trust: e.trust });
     }
   });
 

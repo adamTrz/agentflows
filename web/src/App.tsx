@@ -24,6 +24,7 @@ import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
+import { trustHeadline, type TrustAsk } from "../../src/model/trust.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
@@ -1068,6 +1069,8 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   const [starting, setStarting] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
   const [picks, setPicks] = useState<Picks>({});
+  // The project's flows and sims to trust before this one runs (#165), from the server's refusal.
+  const [trust, setTrust] = useState<TrustAsk | null>(null);
   const asking = mode === "runner" && !agent && question;
   const unanswered = !!asking && !Object.keys(substitutionsBody(question, picks)).length;
   // A failed start may have changed what the store maps, so the skill note is read again after each.
@@ -1133,6 +1136,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
           ))}
         </div>
         {mode !== "sim" && <StepModes flow={flow} library={library} settings={settings} />}
+        {trust && <TrustQuestion ask={trust} />}
         {error && <ErrorNote error={error} />}
         <div className="dialog-buttons">
           <button className="ghost" onClick={onClose}>
@@ -1145,26 +1149,56 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
               setStarting(true);
               try {
                 if (dirty) await save();
+                if (trust) await api.trust(trust);
+                setTrust(null);
                 const answers = asking ? { substitutions: substitutionsBody(question, picks) } : {};
                 const { runId } = await api.start(flow.id, { mode, input: shared ? { ...input, project: shared } : input, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}), ...answers });
                 onStarted(runId);
               } catch (e) {
                 const asked = (e as { question?: Question }).question;
+                const toTrust = (e as { trust?: TrustAsk }).trust ?? null;
+                setTrust(toTrust);
                 // A new question keeps the picks it still asks for.
                 if (asked) {
                   setQuestion(asked);
                   setPicks({ ...firstPicks(asked), ...Object.fromEntries(Object.entries(picks).filter(([k]) => asked.asks.some((a) => a.key === k))) });
                 }
-                setError(asked ? null : shown(e));
+                setError(asked || toTrust ? null : shown(e));
                 setTries((n) => n + 1);
                 setStarting(false);
               }
             }}
           >
-            {starting ? "Starting…" : asking ? "Save and start" : "Start"}
+            {starting ? "Starting…" : trust ? "Trust and start" : asking ? "Save and start" : "Start"}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The project's flows and sims, with their command steps, for the user to read before trusting them (#165). */
+function TrustQuestion({ ask }: { ask: TrustAsk }) {
+  return (
+    <div className="start-warning small" role="group" aria-label="Trust this project">
+      <p>{trustHeadline(ask)} Read them, then trust the project to start. A change to any of these files asks again.</p>
+      <ul>
+        {ask.files.map((f) => (
+          <li key={f.file}>
+            <code>.agentflows/{f.file}</code>
+            {!ask.firstTime && ask.changed.includes(f.file) && <strong> (new or changed)</strong>}
+            {f.commands.length > 0 && (
+              <ul>
+                {f.commands.map((c, i) => (
+                  <li key={i}>
+                    {c.node}: <code>{c.command}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
