@@ -13,6 +13,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { hostLabel } from "../../src/model/host.ts";
+import { overrideParts, type WarningPart } from "../../src/model/override.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
@@ -27,7 +28,7 @@ import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
-import { noFlowView, noLoad, settleLoad, startLoad, type LatestLoad } from "./missingFlow.ts";
+import { brokenOverrides, noFlowView, noLoad, settleLoad, startLoad, type BrokenOverride, type LatestLoad } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
@@ -123,6 +124,7 @@ export function App() {
           key={route.id}
           initial={library.get(route.id)!}
           source={lib.sources[route.id]}
+          overrides={brokenOverrides(route.id, lib.invalid)}
           library={library}
           settings={settings}
           onSettings={setSettings}
@@ -133,6 +135,11 @@ export function App() {
       {route.view === "run" && <RunView key={route.id} runId={route.id} library={library} sources={lib.sources} settings={settings} go={go} />}
     </ReactFlowProvider>
   );
+}
+
+/** A shared warning, with its file paths in the monospace font (CODING_STANDARDS.md, Shared styles). */
+function WarningText({ parts }: { parts: WarningPart[] }) {
+  return <>{parts.map((p, k) => ("path" in p ? <code key={k}>{p.path}</code> : <span key={k}>{p.text}</span>))}</>;
 }
 
 /** The editor link for a flow the library doesn't have: say which file did not load and why (#257). */
@@ -517,6 +524,12 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               {invalid.map((f) => (
                 <li key={f.file}>
                   <code>{f.file}</code>: {f.issues.map((i) => i.message).join(" ")}
+                  {f.inEffect && (
+                    <>
+                      {" "}
+                      <WarningText parts={overrideParts(f, f.inEffect)} />
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -721,7 +734,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   );
 }
 
-function Editor({ initial, source, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
+function Editor({ initial, source, overrides, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; overrides: BrokenOverride[]; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
   const [hist, setHist] = useState(() => undoHistory.start(initial));
   const flow = hist.present;
   // Server answers (save, install) swap the flow in place, without an undo step.
@@ -945,6 +958,21 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           Run…
         </button>
       </header>
+      {overrides.map((o) => (
+        <div key={o.file} className="save-note small warning" role="alert">
+          <WarningText parts={o.warning} /> Then reload this page.
+          <details>
+            <summary>What's wrong</summary>
+            <ul>
+              {o.problems.map((p, k) => (
+                <li key={k}>
+                  {p.message} <code>{p.detail}</code>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      ))}
       {note && dirty && <div className={`save-note small${note.warning ? " warning" : ""}`} role="note">{note.text}</div>}
       {showIssues && issues.length > 0 && (
         <ul className="issues floating">

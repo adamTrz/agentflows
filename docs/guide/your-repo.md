@@ -50,7 +50,7 @@ Flows come from three layers:
 
 When your personal flows and the built-ins share an id, yours wins. A project flow can't take a built-in or personal id, so a cloned repo can't swap a flow you know for its own: `check`, the library and `sim` list such a file with both paths, and the flow you know stays. The same goes for a project sim script for a flow the project doesn't own. The editor shows each flow's layer. Saving keeps a flow in its layer, a new flow saves to the project by default, and an edited built-in flow saves as your own copy.
 
-If a flow file doesn't load, its card shows the file's path, and it hides that id in the lower layers, so nothing else runs in its place. `check` exits non-zero for it even when a higher layer overrides it.
+If a flow file doesn't load, the library lists the file's path and why. When a lower layer has a working flow with the same id, such as the built-in under a broken personal copy, that flow stays in use: `check`, `compile`, `sim`, `start`, the library and the editor warn and name both files. With no flow behind it, the id is missing until you fix the file. `check` exits non-zero for a broken file either way.
 
 ## Which repo the commands use
 

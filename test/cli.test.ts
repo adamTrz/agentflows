@@ -63,7 +63,9 @@ test("check, run in a repo with .agentflows/flows, lists each flow with its sour
   assert.match(out, /^ready     mine v1 \(personal\)$/m);
   assert.match(out, /^ready     implement-chain v\d+ \(built-in\)$/m);
   assert.match(out, new RegExp(`^INVALID   ${join(data, "flows", "pr-review.flow.json")} \\(personal\\)$`, "m"));
-  assert.doesNotMatch(out, /pr-review v\d/);
+  // The broken personal file no longer hides the built-in; check says which file is used (#260).
+  assert.match(out, /^ready     pr-review v\d+ \(built-in\)$/m);
+  assert.match(out, new RegExp(`^  warning: ${join(data, "flows", "pr-review.flow.json")} \\(personal\\) doesn't load, so the built-in flow "pr-review" from \\S+pr-review\\.flow\\.json is used instead\\.`, "m"));
   assert.equal((await inRepo(["check"], root, data)).code, 1);
 
   const fresh = join(mkdtempSync(join(tmpdir(), "flows-home-")), "data");
