@@ -72,7 +72,7 @@ A Codex step signed in with a ChatGPT plan can run out of the plan's usage in th
 - **In parallel branches**, the first Codex step that fails stops the others. Their running steps fail with "cancelled", and the run pauses.
 - **A short rate limit is different.** When Codex says it will retry by itself, the turn goes on, and the step doesn't fail.
 
-This comes from reading codex-acp 2.13.0's source; the limit wasn't hit for real. [testing.md §6](https://github.com/adamTrz/agentflows/blob/main/docs/v2/agent-agnostic/testing.md#the-chatgpt-plan-usage-limit) has the details.
+This comes from reading codex-acp 2.13.0's source; the limit wasn't hit for real.
 
 ## Your first real run
 

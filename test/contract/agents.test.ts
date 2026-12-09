@@ -115,9 +115,12 @@ function killGroups(groups: Iterable<number>) {
 }
 
 /**
- * One agent step on the agent, in this process, against the fixture repo. `signal` is the test's: when the test times out, it
- * interrupts the run, so a step left waiting (on a question nobody answers, say) does not keep its run and agent alive and hold
- * the test file open; any agent group still alive after that is killed.
+ * One agent step on the agent, in this process, against the fixture repo. `signal` is the test's, which node:test aborts when
+ * the test times out. The abort interrupts the run and ends the `during` loops, so a step left waiting (on a permission
+ * question nobody answers, say) doesn't hold the test file open. The step's rejection can be the interrupt or, when the step
+ * was waiting on a permission question, that question's own "was not answered" error; either way, before the runs folder
+ * is removed, the run has settled, its agent groups get 3 seconds to end, and any still alive are killed. On that path the
+ * test has already failed on its timeout, so the leftover-process assert below doesn't run; the kill stands in for it.
  */
 async function runStep(
   id: string,
@@ -136,14 +139,20 @@ async function runStep(
     body: () => host.agent("a", { project: fixtureRepo(), brief, model: sel, timeout: "5 minutes", ...(more.returns === false ? {} : { returns: RETURNS }) }) as Effect.Effect<unknown, unknown>,
   };
   const runDir = join(runsDir, "r");
+  const groupsLeft = () => (existsSync(join(runDir, "log.jsonl")) ? liveGroups(runDir) : []);
+  const run = runDefinition(def, {}, { runId: "r", runsDir, backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) });
+  const running = Effect.runPromise(run, { signal });
+  const during = more.during?.(runDir, signal);
   try {
-    const run = runDefinition(def, {}, { runId: "r", runsDir, backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) });
-    const [detail] = await Promise.all([Effect.runPromise(run, { signal }), more.during?.(runDir, signal)]);
-    for (let i = 0; i < 30 && liveGroups(runDir).length; i++) await wait(100);
-    assert.deepEqual(liveGroups(runDir), [], "agent processes left after the step");
+    const [detail] = await Promise.all([running, during]);
+    for (let i = 0; i < 30 && groupsLeft().length; i++) await wait(100);
+    assert.deepEqual(groupsLeft(), [], "agent processes left after the step");
     return { detail, step: stepNamed(detail.steps, "a")!, transcript: readLines(join(runDir, "steps", "a.jsonl")) };
   } finally {
-    if (existsSync(join(runDir, "log.jsonl"))) killGroups(liveGroups(runDir));
+    // Promise.all rejects on the first rejection; wait for both, so the run has journaled its end before the checks below.
+    await Promise.allSettled([running, during]);
+    for (let i = 0; i < 30 && groupsLeft().length; i++) await wait(100);
+    killGroups(groupsLeft());
     rmSync(runsDir, { recursive: true, force: true });
   }
 }
