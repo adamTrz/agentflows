@@ -38,7 +38,7 @@ test("startModes with T3 configured keeps Run in T3, disabled while it does not 
 });
 
 test("without T3 no hint, thread word or usage note names T3; with it they keep their T3 wording", () => {
-  const without = [...KINDS.map((k) => kindHint(k, false)), idHint(false), timeoutHint(false), retriesHint(false, 10), threadWord(false), ...Object.values(usageNotes(false))];
+  const without = [...KINDS.map((k) => kindHint(k, false)), idHint(false), timeoutHint(false), retriesHint(10), threadWord(false), ...Object.values(usageNotes(false))];
   for (const text of without) assert.doesNotMatch(text, /T3/);
   assert.equal(kindHint("agent", true), "An agent works in a T3 thread and picks an exit");
   assert.equal(threadWord(true), "thread");
