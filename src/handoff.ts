@@ -1,6 +1,6 @@
 // "Continue in <App>" (#303): hands a finished run off to a new conversation in T3 Code, Claude or GitHub Copilot.
 // The CLI (`agentflows handoff`) calls this in its own process; the serve route calls the same functions.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,13 +58,16 @@ const stepText = (r: unknown): string => {
   return typeof m === "string" ? m : "";
 };
 
+// PRODUCED_LINE without the global flag, so `test` keeps no state between lines.
+const PRODUCED_ONE = new RegExp(PRODUCED_LINE.source, "i");
+
 /** The final message's first paragraph, without its `Produced:` lines, cut at `SUMMARY_LIMIT`. */
 function summaryOf(steps: RunDetail["steps"]) {
   const last = steps.filter((s) => s.kind === "agent" && s.status === "completed" && stepText(s.result)).sort((a, b) => String(a.endedAt).localeCompare(String(b.endedAt))).at(-1);
   if (!last) return "";
   const text = stepText(last.result)
     .split("\n")
-    .filter((l) => !/^[\s>*-]*Produced:/i.test(l))
+    .filter((l) => !PRODUCED_ONE.test(l))
     .join("\n")
     .trim();
   const first = text.split(/\n\s*\n/)[0].trim();
@@ -176,9 +179,34 @@ export async function handoffTargets(p: TargetProbes): Promise<TargetState[]> {
 export const execNoShell = (cmd: string, args: string[], opts: { cwd?: string; input?: string } = {}) =>
   new Promise<string>((resolve, reject) => {
     const child = execFile(cmd, args, { cwd: opts.cwd, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) =>
-      err ? reject(new Error(`${cmd} ${args[0] ?? ""}: ${stderr || err.message}`.trim().slice(0, 2000))) : resolve(stdout),
+      err ? reject(Object.assign(new Error(`${cmd} ${args[0] ?? ""}: ${stderr || err.message}`.trim().slice(0, 2000)), { code: (err as NodeJS.ErrnoException).code })) : resolve(stdout),
     );
+    // A command that exits before reading its input (EPIPE) fails through the callback above, by its exit.
+    child.stdin?.on("error", () => {});
     child.stdin?.end(opts.input ?? "");
+  });
+
+/**
+ * Starts an app's launcher (`t3 app`, `copilot app`) detached, since it may run for the app's whole life. It fails when it
+ * can't start or exits non-zero within `windowMs`; still running then, or exited cleanly, it counts as launched.
+ */
+export const launchDetached = (cmd: string, args: string[], opts: { cwd?: string; windowMs?: number } = {}) =>
+  new Promise<void>((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd: opts.cwd, detached: true, stdio: "ignore" });
+    const timer = setTimeout(() => {
+      child.removeAllListeners();
+      child.unref();
+      resolve();
+    }, opts.windowMs ?? 3000);
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(`${cmd} ${args[0] ?? ""}: ${e.message}`.trim()));
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`${cmd} ${args[0] ?? ""} exited with ${signal ? `signal ${signal}` : `code ${code}`}.`));
+    });
   });
 
 /** The probes on this machine. The claude:// check asks LaunchServices through AppKit. */
@@ -196,6 +224,8 @@ export const realProbes = (env: NodeJS.ProcessEnv = process.env): TargetProbes =
 export type LaunchDeps = {
   t3Cli: string[] | null;
   run: (cmd: string, args: string[], opts?: { cwd?: string; input?: string }) => Promise<string>;
+  /** Starts a launcher that may keep running for the app's life, as `launchDetached` does. */
+  detach: (cmd: string, args: string[], opts?: { cwd?: string }) => Promise<void>;
 };
 
 /** What a launch did: the new thread or session when the app reports one, and whether the brief went to the clipboard. */
@@ -222,18 +252,19 @@ export async function launchHandoff(target: HandoffTarget, brief: string, projec
   }
   if (target === "copilot") {
     await clipboard();
-    await deps.run("copilot", ["app"], { cwd: project });
+    await deps.detach("copilot", ["app"], { cwd: project });
     return { threadId: null, clipboard: true };
   }
   const cli = deps.t3Cli;
   if (!cli) throw new Error("AGENTFLOWS_T3_CLI is not set, so Flows can't reach T3 Code.");
   const t3 = (...args: string[]) => deps.run(cli[0], [...cli.slice(1), ...args]);
   // `thread list` resolves the project the way `thread start` and `app` do; T3 has no `project list`.
-  await t3("thread", "list", project).catch(() => {
-    throw new Error(`${project} is not a T3 Code project. Add it with  t3 project add ${project}  and try again.`);
+  await t3("thread", "list", project).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") throw new Error(`AGENTFLOWS_T3_CLI (${cli[0]}) could not be started: ${e.message}`);
+    throw new Error(`${project} is not a T3 Code project. Add it with  t3 project add ${project}  and try again. (T3 said: ${e.message.split("\n")[0]})`);
   });
   await clipboard();
-  await t3("app", project);
+  await deps.detach(cli[0], [...cli.slice(1), "app", project]);
   return { threadId: null, clipboard: true };
 }
 
@@ -253,8 +284,11 @@ const SAFE_RUN_ID = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
 /** One hand-off in `<data>/runs/<runId>/handoffs.json`. */
 export type HandoffRecord = { target: HandoffTarget; threadId: string | null; at: string; briefSha256: string };
 
+/** Whether a run id can name its folder under runs/ for handoffs.json; the CLI checks it before anything is shown or opened. */
+export const isRecordableRunId = (runId: string) => SAFE_RUN_ID.test(runId);
+
 const handoffsFile = (runsDir: string, runId: string) => {
-  if (!SAFE_RUN_ID.test(runId)) throw new Error(`Not a run id Flows can keep a record for: ${JSON.stringify(runId)}`);
+  if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can keep a record for: ${JSON.stringify(runId)}`);
   return join(runsDir, runId, "handoffs.json");
 };
 

@@ -88,6 +88,9 @@ test("handoff refuses a child run, an unknown target, a T3 run that has not ende
   const moved = await cli(home, ["handoff", "run-moved", "--to", "claude", "--yes"]);
   assert.equal(moved.code, 1);
   assert.match(moved.out, /^The run's project folder .*moved-away no longer exists, so there is no project to open the app on\.$/m);
+  const odd = await cli(home, ["handoff", "my run", "--to", "claude"]);
+  assert.equal(odd.code, 1);
+  assert.match(odd.out, /^Not a run id Flows can hand off: "my run"$/m);
   const missing = await cli(home, ["handoff", "no-such-run"], { AGENTFLOWS_T3_CLI: "" });
   assert.equal(missing.code, 1);
   assert.match(missing.out, /^No run no-such-run in .*runs, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read\.$/m);

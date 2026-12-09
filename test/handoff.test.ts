@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, handoffRefusal, handoffTargets, launchHandoff, readHandoffs, recordHandoff, type LaunchDeps } from "../src/handoff.ts";
+import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffRefusal, handoffTargets, isRecordableRunId, launchDetached, launchHandoff, readHandoffs, recordHandoff, type LaunchDeps } from "../src/handoff.ts";
 import type { RunDetail } from "../src/model/run.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "flows-handoff-"));
@@ -151,15 +151,17 @@ test("each target is available only when it can work, and says why when it can't
 });
 
 /** Records the commands a launch would run, instead of running them. */
-const recorder = (fail: (cmd: string, args: string[]) => boolean = () => false) => {
-  const calls: { cmd: string; args: string[]; cwd?: string; input?: string }[] = [];
+const recorder = (fail: (cmd: string, args: string[]) => Error | false = () => false) => {
+  const calls: { cmd: string; args: string[]; cwd?: string; input?: string; detached?: true }[] = [];
   const deps: LaunchDeps = {
     t3Cli: ["node", "t3.mjs"],
     run: async (cmd, args, opts = {}) => {
       calls.push({ cmd, args, ...opts });
-      if (fail(cmd, args)) throw new Error("no such project");
+      const e = fail(cmd, args);
+      if (e) throw e;
       return "";
     },
+    detach: async (cmd, args, opts = {}) => void calls.push({ cmd, args, ...opts, detached: true }),
   };
   return { calls, deps };
 };
@@ -178,7 +180,7 @@ test("Copilot gets the brief on the clipboard and opens in the project folder", 
   assert.deepEqual(out, { threadId: null, clipboard: true });
   assert.deepEqual(calls, [
     { cmd: "pbcopy", args: [], input: "the brief" },
-    { cmd: "copilot", args: ["app"], cwd: "/repo/app" },
+    { cmd: "copilot", args: ["app"], cwd: "/repo/app", detached: true },
   ]);
 });
 
@@ -189,17 +191,34 @@ test("T3 opens the project paused, with the brief on the clipboard, after checki
   assert.deepEqual(calls, [
     { cmd: "node", args: ["t3.mjs", "thread", "list", "/repo/app"] },
     { cmd: "pbcopy", args: [], input: "the brief" },
-    { cmd: "node", args: ["t3.mjs", "app", "/repo/app"] },
+    { cmd: "node", args: ["t3.mjs", "app", "/repo/app"], detached: true },
   ]);
 });
 
 test("T3 refuses a project T3 does not know, with the command that adds it, and runs nothing else", async () => {
-  const { calls, deps } = recorder((_, args) => args.includes("list"));
+  const { calls, deps } = recorder((_, args) => args.includes("list") && new Error("node thread: no project matches /repo/app\nmore"));
   await assert.rejects(launchHandoff("t3", "the brief", "/repo/app", deps), (e: Error) => {
-    assert.equal(e.message, "/repo/app is not a T3 Code project. Add it with  t3 project add /repo/app  and try again.");
+    assert.equal(e.message, "/repo/app is not a T3 Code project. Add it with  t3 project add /repo/app  and try again. (T3 said: node thread: no project matches /repo/app)");
     return true;
   });
   assert.equal(calls.length, 1);
+});
+
+test("a T3 CLI that can't start is reported as that, not as an unknown project", async () => {
+  const { deps } = recorder(() => Object.assign(new Error("spawn node ENOENT"), { code: "ENOENT" }));
+  await assert.rejects(launchHandoff("t3", "b", "/repo/app", deps), /^Error: AGENTFLOWS_T3_CLI \(node\) could not be started: spawn node ENOENT$/);
+});
+
+test("an app launch that keeps running is launched; one that fails to start or exits non-zero at once is an error", async () => {
+  const node = process.execPath;
+  await launchDetached(node, ["-e", "setTimeout(() => {}, 1500)"], { windowMs: 200 });
+  await assert.rejects(launchDetached(node, ["-e", "process.exit(3)"], { windowMs: 2000 }), /exited with code 3/);
+  await assert.rejects(launchDetached(join(dir(), "no-such-app"), [], { windowMs: 2000 }), /ENOENT/);
+  await launchDetached(node, ["-e", ""], { windowMs: 2000 });
+});
+
+test("a command that exits without reading its input is an error, not a crash", async () => {
+  await assert.rejects(execNoShell(process.execPath, ["-e", "process.exit(1)"], { input: "x".repeat(4 * 1024 * 1024) }), /node/);
 });
 
 test("a project that is not an absolute path is refused before anything runs", async () => {
@@ -231,6 +250,8 @@ test("a T3 run's hand-offs go in the same place, a folder made for it under runs
 
 test("a run id that could leave the runs folder is refused", () => {
   const runsDir = dir();
+  assert.equal(isRecordableRunId("run-a.b:c_1"), true);
+  for (const id of ["../x", "a/b", "-rf", ".hidden", "", "my run"]) assert.equal(isRecordableRunId(id), false);
   for (const id of ["../x", "a/b", "-rf", ".hidden", ""]) assert.throws(() => recordHandoff(runsDir, id, { target: "t3", threadId: null, brief: "b" }), /run id/);
 });
 

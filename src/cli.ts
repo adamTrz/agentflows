@@ -21,7 +21,7 @@ import { simOf, simulate } from "./sim/run.ts";
 import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, producedIn, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { isT3RunId, t3Command, t3Runs } from "./server/t3-runs.ts";
-import { APP_NAMES, briefFromRun, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchHandoff, realProbes, recordHandoff, t3RunFacts, type HandoffTarget } from "./handoff.ts";
+import { APP_NAMES, briefFromRun, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, launchHandoff, realProbes, recordHandoff, t3RunFacts, type HandoffTarget } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
@@ -235,7 +235,9 @@ async function gateTrust(lib: Library, flowId: string) {
 /** A run to hand off: a runner run from the runs folder, else a T3 run through the T3 CLI, with what T3's database adds. */
 async function handoffRun(runId: string): Promise<{ detail: RunDetail; source: "runner" | "t3"; linked: { step: string; url: string }[] }> {
   const { runsDir } = home();
-  const local = /^[^./\\-][^/\\]*$/.test(runId) && existsSync(join(runsDir, runId, "run.json")) ? readRun(join(runsDir, runId)) : undefined;
+  // The id names the folder handoffs.json goes in, so one that can't is refused before anything is shown or opened.
+  if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can hand off: ${JSON.stringify(runId)}`);
+  const local = existsSync(join(runsDir, runId, "run.json")) ? readRun(join(runsDir, runId)) : undefined;
   if (local) return { detail: local, source: "runner", linked: [] };
   const t3Cli = process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null;
   if (!t3Cli) throw new Error(`No run ${runId} in ${runsDir}, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read.`);
@@ -543,9 +545,9 @@ try {
         link: `${server}/#/run/${encodeURIComponent(rest[0])}`,
       });
       const probes = realProbes();
-      const targets = values.to || source === "t3" ? null : await handoffTargets(probes);
-      const target: HandoffTarget | undefined = (values.to as HandoffTarget | undefined) ?? (source === "t3" ? "t3" : targets!.find((t) => t.available)?.target);
-      if (!target) throw new Error(`No app to continue in:\n${targets!.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
+      const targets = await handoffTargets(probes);
+      const target: HandoffTarget | undefined = (values.to as HandoffTarget | undefined) ?? (source === "t3" ? "t3" : targets.find((t) => t.available)?.target);
+      if (!target) throw new Error(`No app to continue in:\n${targets.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
       const terminal = process.stdin.isTTY && !isCI();
       if (values.edit) {
         if (!terminal) throw new Error("--edit needs a terminal to open the editor in.");
@@ -555,14 +557,14 @@ try {
       console.log(brief);
       console.error(`\n${handoffDisclaimer(target)}`);
       if (!values.yes && !terminal) throw new Error("Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
-      const state = (await handoffTargets(probes)).find((t) => t.target === target)!;
+      const state = targets.find((t) => t.target === target)!;
       if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
       if (!values.yes) {
         const asker = lineAsker(process.stdin, process.stderr);
         const answer = await asker.ask(`Continue in ${APP_NAMES[target]}? (y/N)`, "").finally(() => asker.close());
         if (!/^y(es)?$/i.test(answer)) throw new Error("Not handed off.");
       }
-      const launched = await launchHandoff(target, brief, folder, { t3Cli: probes.t3Cli, run: execNoShell });
+      const launched = await launchHandoff(target, brief, folder, { t3Cli: probes.t3Cli, run: execNoShell, detach: launchDetached });
       recordHandoff(home().runsDir, rest[0], { target, threadId: launched.threadId, brief });
       console.error(
         launched.clipboard
