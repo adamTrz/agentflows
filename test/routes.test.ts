@@ -185,6 +185,12 @@ test("starting a T3 run installs the flow first, so it fails the same way while 
   assert.match(start.data.error, /^Investigate and decide has an open run on T3 \("Fix the login button"\)/);
 });
 
+test("starting a run that lacks a required input is refused, naming it, before any run starts (#192)", async (t) => {
+  const { call } = await serve(t, [memoryRuns("sim", []).adapter]);
+  const start = await call<{ error: string }>("POST", "/api/flows/investigate-and-decide/runs", { mode: "sim", input: { ticket: "Fix it" } });
+  assert.deepEqual(start, { status: 400, data: { error: 'Investigate and decide needs the input "project".' } });
+});
+
 test("installing a changed flow while the T3 CLI does not answer fails, since its open runs cannot be checked", async (t) => {
   const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
   const { call, root } = await serve(t, [memoryRuns("t3", []).adapter], { workflowsDir, t3Cli: ["false"] });
