@@ -688,12 +688,15 @@ export function startServer(opts: ServerOptions) {
       },
     ],
     [
-      // Trusts the project's flows and sims as the page showed them (#165): `files` maps each file to the hash it read.
+      // Trusts the active project's flows and sims as the page showed them (#165): `files` maps each file to the hash it
+      // read. Only the active project, the one whose flows the page lists: a `project` naming another is refused.
       "POST",
       /^\/api\/trust$/,
       (_m, body) => {
-        const project = typeof body.project === "string" ? checkProject(body.project, opts.home) : active;
+        const project = active;
         if (!project) throw Object.assign(new Error("Choose a project first; there is nothing to trust."), { status: 400 });
+        if (body.project !== undefined && (typeof body.project !== "string" || projectRoot(body.project) !== projectRoot(project)))
+          throw Object.assign(new Error(`Only the active project, ${projectRoot(project)}, can be trusted here. Switch to the other project first.`), { status: 409 });
         const files = body.files && typeof body.files === "object" ? (body.files as Record<string, string>) : {};
         trustProject(opts.home, project, files);
         return { ok: true };

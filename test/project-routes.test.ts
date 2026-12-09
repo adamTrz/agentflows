@@ -396,6 +396,15 @@ test("an untrusted project's flow does not run or install until the project is t
   writeFileSync(join(home.flowsDir, "mine.flow.json"), JSON.stringify({ ...ours, id: "mine", name: "Mine", nodes: [{ ...ours.nodes[0], command: "true" }, ours.nodes[1]] }));
   assert.equal((await call("POST", "/api/flows/mine/runs", { mode: "sim", input: {} })).status, 200);
 
+  // A trust for a project other than the active one is refused, and records nothing.
+  const other = repo();
+  mkdirSync(join(other, ".agentflows", "flows"));
+  writeFileSync(join(other, ".agentflows", "flows", "theirs.flow.json"), JSON.stringify({ ...ours, id: "theirs", name: "Theirs" }));
+  const elsewhere = await call<{ error: string }>("POST", "/api/trust", { project: other, files: Object.fromEntries(projectFiles(other).map((f) => [f.file, f.hash])) });
+  assert.equal(elsewhere.status, 409);
+  assert.match(elsewhere.data.error, /Only the active project/);
+  assert.equal(readConfig(home).trustedProjects, undefined);
+
   // A trust for hashes other than the files' own is refused, and records nothing.
   const stale = await call<Refusal>("POST", "/api/trust", { project: root, files: { "flows/ours.flow.json": "0".repeat(64), "sims/ours.sim.json": first.data.trust.files[1].hash } });
   assert.equal(stale.status, 409);
