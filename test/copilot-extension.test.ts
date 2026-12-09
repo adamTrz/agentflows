@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fr
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test, { after } from "node:test";
 import { EventEmitter } from "node:events";
 import { ActionError, canvasUrl, connectFrom, ensureServe, httpClient, makeActions, makeConnector, makeErrorPages, makeOpener, readConfig, type Config } from "../extensions/copilot/lib.mjs";
@@ -355,4 +355,37 @@ test("the error page escapes the message, and a bad config.json is named on it",
   }
   assert.equal((await fetch(shown)).status, 200);
   assert.equal((await fetch(odd)).status, 404);
+});
+
+/** A spawn that keeps what it was given, then fails as notOnPath does, so nothing is started. */
+function recordingSpawn() {
+  const calls: { bin: string; args: string[]; opts: any }[] = [];
+  const spawn = ((bin: string, args: string[], opts: any) => {
+    calls.push({ bin, args, opts });
+    return notOnPath();
+  }) as any;
+  return { calls, spawn };
+}
+
+test("serve starts with the directory of an absolute `node` cli[0] first on its PATH, so the adapters' `node` is the same one (#270)", async () => {
+  const { calls, spawn } = recordingSpawn();
+  const before = process.env.PATH;
+  const node26 = join(tmpdir(), "node26", "bin", "node");
+  process.env.PATH = ["/old/node22/bin", "/usr/bin"].join(delimiter);
+  try {
+    await assert.rejects(ensureServe({ port: await freePort(), cli: [node26, "/repo/src/cli.ts"], root: null, project: null }, { spawn, waitMs: 0 }));
+  } finally {
+    process.env.PATH = before;
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].bin, node26);
+  assert.equal(calls[0].opts.env.PATH, [join(tmpdir(), "node26", "bin"), "/old/node22/bin", "/usr/bin"].join(delimiter));
+});
+
+test("a cli[0] that is not an absolute node, such as a bare, relative or wrapper command, leaves the child's PATH as it is (#270)", async () => {
+  for (const bin of ["agentflows", "bin/node", "node", join(tmpdir(), "wrapper", "bin", "agentflows")]) {
+    const { calls, spawn } = recordingSpawn();
+    await assert.rejects(ensureServe({ port: await freePort(), cli: [bin], root: null, project: null }, { spawn, waitMs: 0 }));
+    assert.equal(calls[0].opts.env.PATH, process.env.PATH, bin);
+  }
 });
