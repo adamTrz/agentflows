@@ -145,7 +145,7 @@ async function callServer(path: string, init: RequestInit = {}) {
   }
   const out = await res.json();
   if (res.status === 401) throw new Error(`The server on ${server} refused the token in ${tokenFile(dir)}. Either it serves another data folder, so pass the --root and --port it uses, or another serve on that folder wrote a newer token; stop the extra serves and try again.`);
-  if (!res.ok) throw new Error(out.error);
+  if (!res.ok) throw Object.assign(new Error(out.error), { trust: out.trust });
   return out;
 }
 /** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
@@ -473,7 +473,12 @@ try {
       if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
       // Asked here, where there is a terminal; the server reads the same config.json when it shares this --root.
       await gateTrust(library(), rest[0]);
-      const out = await callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) });
+      const out = await callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) }).catch((e) => {
+        // Trusted above, so a server that still refuses keeps its trust in another data folder than this command's.
+        if (e.trust)
+          throw new Error(`The server on ${server} still refuses: it reads trusted hashes from its own data folder, not ${home().configFile}, where this command recorded them. Run install again with the --root that serve uses, or trust the project from the Start dialog.`);
+        throw e;
+      });
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
       break;
     }

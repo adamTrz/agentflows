@@ -25,6 +25,7 @@ import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { trustHeadline, type TrustAsk } from "../../src/model/trust.ts";
+import { trustRefused } from "./trust-refused.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
@@ -1149,8 +1150,18 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
               setStarting(true);
               try {
                 if (dirty) await save();
-                if (trust) await api.trust(trust);
-                setTrust(null);
+                if (trust) {
+                  try {
+                    await api.trust(trust);
+                  } catch (e) {
+                    const refused = trustRefused(e);
+                    setTrust(refused.trust);
+                    setError(refused.error);
+                    setStarting(false);
+                    return;
+                  }
+                  setTrust(null);
+                }
                 const answers = asking ? { substitutions: substitutionsBody(question, picks) } : {};
                 const { runId } = await api.start(flow.id, { mode, input: shared ? { ...input, project: shared } : input, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}), ...answers });
                 onStarted(runId);
