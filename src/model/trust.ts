@@ -1,10 +1,11 @@
 // The trust prompt's shape and text (#165), shared by the CLI, the server and the page; no Node imports, so the page can load it.
+import type { RuntimeMode } from "./flow.ts";
 
 /**
  * One project file as the trust prompt lists it: where it is (under `.agentflows/`), its hash, the commands it runs, and
  * its agent steps set to `full-access` (#288), which may run anything without asking.
  */
-export type TrustFile = { file: string; hash: string; commands: { node: string; command: string }[]; agents: { node: string; mode: string }[] };
+export type TrustFile = { file: string; hash: string; commands: { node: string; command: string }[]; agents: { node: string; mode: RuntimeMode }[] };
 
 /** What the user is asked to trust: every flow and sim file of the project, and which of them are new or changed since the last trust. */
 export type TrustAsk = { project: string; files: TrustFile[]; changed: string[]; firstTime: boolean };
@@ -20,8 +21,8 @@ export const visible = (text: string) =>
 
 export const trustHeadline = (ask: TrustAsk) =>
   ask.firstTime
-    ? `${ask.project} has flows or sims in .agentflows/ that you have not trusted yet. Their command steps run on your machine, even in a simulated run.`
-    : `Flows or sims in ${ask.project}/.agentflows changed since you trusted them (${ask.changed.map(visible).join(", ")}). Their command steps run on your machine, even in a simulated run.`;
+    ? `${ask.project} has flows or sims in .agentflows/ that you have not trusted yet. Their command steps run on your machine, even in a simulated run, and agent steps set to full-access may run anything without asking.`
+    : `Flows or sims in ${ask.project}/.agentflows changed since you trusted them (${ask.changed.map(visible).join(", ")}). Their command steps run on your machine, even in a simulated run, and agent steps set to full-access may run anything without asking.`;
 
 /** The ask as the CLI prints it: each file, marked when new or changed, with its command steps and full-access agent steps. */
 export function trustText(ask: TrustAsk) {

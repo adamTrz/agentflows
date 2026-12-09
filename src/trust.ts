@@ -27,7 +27,7 @@ const stepsOf = (text: string): Pick<TrustFile, "commands" | "agents"> => {
   const nodes = nodesOf(text);
   return {
     commands: nodes.filter((n) => n?.kind === "command").map((n) => ({ node: stepName(n), command: String(n.command ?? "") })),
-    agents: nodes.filter((n) => n?.kind === "agent" && n.runtimeMode === "full-access").map((n) => ({ node: stepName(n), mode: "full-access" })),
+    agents: nodes.filter((n) => n?.kind === "agent" && n.runtimeMode === "full-access").map((n) => ({ node: stepName(n), mode: "full-access" as const })),
   };
 };
 

@@ -1207,7 +1207,7 @@ function TrustQuestion({ ask }: { ask: TrustAsk }) {
                 ))}
                 {f.agents.map((a, i) => (
                   <li key={`a${i}`}>
-                    {visible(a.node)}: agent step, <code>{visible(a.mode)}</code>
+                    {visible(a.node)}: agent step in <code>{visible(a.mode)}</code>, which may run anything without asking
                   </li>
                 ))}
               </ul>
