@@ -284,3 +284,27 @@ test("babysit-ci stops on pass, timeout, a no, after 3 pushed rounds, or when th
   // ci-gate takes `timeout` from the parent's inputs by id.
   assert.deepEqual(flow.inputs.map((i) => i.id), ["project", "pr", "timeout"]);
 });
+
+// #163 review: a step with full access must not get text the PR's author or CI logs control as its incoming message.
+// Each shipped full-access step is fed only by command steps whose success output is fixed text: no template value, and
+// no `$` in any line that prints on the way to exit 0 (a failure line, `... || { echo ...; exit 1; }`, goes to an ending).
+// The implement chain's Build is the documented exception: it gets the approved plan and review findings by design (D14).
+test("every step that feeds a full-access step prints fixed text, so nothing from the PR or the logs reaches it", () => {
+  const library = loadLibrary(join(root, "flows"));
+  const fed: string[] = [];
+  for (const flow of library.values())
+    for (const n of flow.nodes) {
+      if (n.kind !== "agent" || !n.runtimeMode || n.runtimeMode === "approval-required") continue;
+      const id = `${flow.id}/${n.id}`;
+      if (id === "implement-chain/build") continue;
+      assert.doesNotMatch(n.prompt, /\{\{/, `${id} renders no value into its prompt`);
+      for (const e of flow.edges.filter((x) => x.to === n.id)) {
+        const from = flow.nodes.find((x) => x.id === e.from)!;
+        assert.ok(from.kind === "command" && e.exit === "pass", `${id} is fed only by a command step's pass exit, not ${e.from}/${e.exit}`);
+        assert.doesNotMatch(from.command, /\{\{/, `${flow.id}/${from.id} renders no value`);
+        for (const line of from.command.split("\n").filter((l) => /^\s*(echo|printf)\b/.test(l))) assert.doesNotMatch(line, /\$/, `${flow.id}/${from.id} prints only fixed text: ${line}`);
+        fed.push(`${flow.id}/${from.id} -> ${n.id}`);
+      }
+    }
+  assert.deepEqual(fed, ["babysit-ci/recheck -> push"]);
+});

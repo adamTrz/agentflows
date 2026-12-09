@@ -129,8 +129,8 @@
       "id": "recheck",
       "kind": "command",
       "name": "Still approved?",
-      "notes": "Checks that the staged change is still the one approved and nothing else is waiting to be committed. Its short output is all Push gets as its incoming message, so the diff and the logs never reach the step that runs with full access.",
-      "command": "d=\"$(git rev-parse --git-dir)/agentflows-babysit\"\n[ \"$(git rev-parse HEAD)\" = \"$(cat \"$d/head\")\" ] || { echo \"HEAD moved after the approval: it is not $(cat \"$d/head\") any more. Nothing was pushed.\"; exit 1; }\n[ \"$(git write-tree)\" = \"$(cat \"$d/tree\")\" ] || { echo \"The staged change differs from the one you approved. Nothing was pushed.\"; exit 1; }\ngit diff --quiet || { echo \"There are unstaged changes beside the approved one. Nothing was pushed.\"; exit 1; }\necho \"The staged change is the approved one. Commit it on top of $(cat \"$d/head\") and push it to $(cat \"$d/branch\").\"",
+      "notes": "Checks that the staged change is still the one approved and nothing else is waiting to be committed. On a pass it prints one fixed sentence, and that is all Push gets as its incoming message: no diff, no log text, and nothing from the PR (its branch name, head commit or title), since the PR's author picks those. Push's own commands read the branch from agentflows-babysit/branch. Its failure messages go to Push failed, never to Push.",
+      "command": "d=\"$(git rev-parse --git-dir)/agentflows-babysit\"\n[ \"$(git rev-parse HEAD)\" = \"$(cat \"$d/head\")\" ] || { echo \"HEAD moved after the approval: it is not $(cat \"$d/head\") any more. Nothing was pushed.\"; exit 1; }\n[ \"$(git write-tree)\" = \"$(cat \"$d/tree\")\" ] || { echo \"The staged change differs from the one you approved. Nothing was pushed.\"; exit 1; }\ngit diff --quiet || { echo \"There are unstaged changes beside the approved one. Nothing was pushed.\"; exit 1; }\necho \"The staged change is the approved one. Commit it and push it.\"",
       "position": {
         "x": 2202,
         "y": 300
