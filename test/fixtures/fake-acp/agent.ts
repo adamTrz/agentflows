@@ -30,14 +30,15 @@ export type Turn = {
    * Ask the client for permission, one request after the other, after `say`; each outcome is logged as { permission }.
    * `mcp` asks as codex-acp 2.13.0 does for an MCP tool: it announces a `tool_call` naming the server and tool, then sends a
    * request whose tool call carries only that call's id. `announce: false` skips the announcement and puts the call's identity
-   * in the request instead; `forge` names another server and tool in the request's own `rawInput`; `toolCallId` sets the id.
+   * in the request instead, and `announce: "update"` sends it as a `tool_call_update` for an id never announced; `forge` names
+   * another server and tool in the request's own `rawInput`; `toolCallId` sets the id.
    */
   permission?: {
     title: string;
     kind?: string;
     rawInput?: unknown;
     mcp?: { server: string; tool: string };
-    announce?: false;
+    announce?: false | "update";
     forge?: { server: string; tool: string };
     toolCallId?: string;
     options?: { optionId: string; name: string; kind: string }[];
@@ -217,7 +218,7 @@ if (import.meta.main) {
       const toolCallId = p.toolCallId ?? `perm-${s.turns}-${i}`;
       const kind = p.kind ?? "execute";
       const mcpCall = p.mcp && { _meta: { is_mcp_tool_call: true }, toolCallId, title: p.title, kind, rawInput: { server: p.mcp.server, tool: p.mcp.tool, arguments: p.rawInput } };
-      if (mcpCall && p.announce !== false) update(s.id, { sessionUpdate: "tool_call", ...mcpCall, status: "in_progress" });
+      if (mcpCall && p.announce !== false) update(s.id, { sessionUpdate: p.announce === "update" ? "tool_call_update" : "tool_call", ...mcpCall, status: "in_progress" });
       const toolCall = !mcpCall
         ? { toolCallId, title: p.title, kind, status: "pending", rawInput: p.rawInput }
         : p.announce === false

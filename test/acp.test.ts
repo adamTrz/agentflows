@@ -485,6 +485,8 @@ test("approval-required: another server's submit_output, another agentflows tool
     { title: "agentflows: submit_output", rawInput: { server: "agentflows", tool: "submit_output" } },
     // The request alone claims to be our submit_output; no tool_call announced it.
     { ...OWN_SUBMIT, announce: false as const },
+    // Only a tool_call_update names our submit_output, for an id no tool_call announced.
+    { ...OWN_SUBMIT, announce: "update" as const },
     // Announced as another server's tool; the request's own fields name ours.
     { ...OWN_SUBMIT, title: "mcp.docs.write", mcp: { server: "docs", tool: "write" }, forge: { server: "agentflows", tool: "submit_output" } },
     // Announced as ours; the request's own fields name another server's tool.
@@ -503,9 +505,23 @@ test("approval-required: another server's submit_output, another agentflows tool
     assert.equal(step.status, "completed", String(step.detail));
     assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "selected", optionId: "reject" }, JSON.stringify(ask));
     assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, (s.result as { choice: string }).choice]), [["a/permission-1", "deny"]]);
-    // The question names the announced call, so an MCP call shows its server and tool rather than "a tool call".
-    assert.equal(question?.title, `a asks permission: ${ask.title}`, JSON.stringify(ask));
+    // The question names the announced call, so an MCP call shows its server and tool rather than "a tool call"; an update announces nothing.
+    assert.equal(question?.title, `a asks permission: ${"announce" in ask && ask.announce === "update" ? "a tool call" : ask.title}`, JSON.stringify(ask));
   }
+});
+
+test("approval-required: the runner's own submit_output offered with no allow option asks the person instead of journaling an allow", async () => {
+  const rejectOnly = [{ optionId: "cancel", name: "Cancel", kind: "reject_once" }];
+  // A compliant agent ends its turn as cancelled once a permission answer is cancelled.
+  const { step, log, transcript } = await runOneStep({ name: "noallow", turns: [{ permission: [{ ...OWN_SUBMIT, options: rejectOnly }], stopReason: "cancelled" }] }, {}, {
+    runtimeMode: "approval-required",
+    during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "approve"),
+  });
+  assert.equal(step.status, "failed");
+  assert.match(String(step.detail), /the agent asked to approve "mcp\.agentflows\.submit_output" but offered no option to allow it/);
+  assert.ok(!transcript.some((l) => l.kind === "permission_answered" && l.by === "agentflows"), "no allow journaled by the runner");
+  assert.equal(transcript.find((l) => l.kind === "permission_answered").by, "person");
+  assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "cancelled" });
 });
 
 test("approval-required: an announced call is forgotten when its turn ends, so a later request with the same id asks the person", async () => {

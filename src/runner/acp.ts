@@ -296,10 +296,12 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           // A tool call's own `kind` is kept as toolKind, since `kind` names the update in the transcript.
           const { sessionUpdate, kind: toolKind, ...rest } = params?.update ?? {};
           o.onUpdate({ kind: String(sessionUpdate), ...rest, ...(toolKind !== undefined ? { toolKind } : {}) });
-          // Only the announcement sets a call's identity; an update can only finish it. A replayed history comes outside a turn and is not kept.
-          if (turn && (sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update") && typeof rest.toolCallId === "string") {
-            if (rest.status === "completed" || rest.status === "failed") calls.delete(rest.toolCallId);
-            else if (sessionUpdate === "tool_call") calls.set(rest.toolCallId, { ...params.update });
+          // Only a `tool_call` announcement sets a call's identity. A `tool_call_update` can only finish a call it names, so one for an
+          // id never announced creates nothing. A replayed history comes outside a turn and is not kept.
+          if (turn && typeof rest.toolCallId === "string") {
+            const finished = rest.status === "completed" || rest.status === "failed";
+            if (sessionUpdate === "tool_call" && !finished) calls.set(rest.toolCallId, { ...params.update });
+            else if ((sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update") && finished) calls.delete(rest.toolCallId);
           }
           if (sessionUpdate === "agent_message_chunk" && rest.content?.type === "text" && turn) turn.reply += rest.content.text;
           if (sessionUpdate === "usage_update" && typeof rest.cost?.amount === "number") lastCost = { amount: rest.cost.amount, currency: String(rest.cost.currency ?? "USD") };
@@ -316,7 +318,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           if (!turn || turn.signal.aborted) return { outcome: { outcome: "cancelled" } };
           const id = params?.toolCall?.toolCallId;
           const announced = typeof id === "string" ? calls.get(id) : undefined;
-          const own = ownTool(params, announced, ownServer);
+          // Fails closed: a request that offers no option to allow it goes the usual way, so the runner never journals an allow it can't give.
+          const own = options.some((op) => op.kind === "allow_once" || op.kind === "allow_always") ? ownTool(params, announced, ownServer) : undefined;
           let allowed: boolean;
           if (own) {
             // The runner's own tool (submit_output) is how the step hands back its result, so asking a person about it would only stall the step (#273).
