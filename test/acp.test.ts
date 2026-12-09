@@ -2,7 +2,7 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -866,6 +866,44 @@ test("two worktrees of one step made in the same second get their own folder and
     assert.equal(new Set(made.map((d) => git("-C", d, "branch", "--show-current"))).size, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("run worktrees get the project's .env files only when project.json sets copyEnv, in the walker's flow worktree and an agent step's", async (t) => {
+  tempWorktrees(t);
+  // The T3 walker runs the same worktree command as the runner one, so the runs below cover both engines.
+  const worktreeLine = (engine: "t3" | "runner") => compileFlow("loop", new Map([["loop", buildLoop(root, { worktree: true })]]), engine).source.split("\n").find((l) => l.includes("git worktree add"));
+  assert.ok(worktreeLine("t3"));
+  assert.equal(worktreeLine("runner"), worktreeLine("t3"));
+  // Each case is the same test as copiesEnv: only a top-level `"copyEnv": true` in a readable, valid file opts in.
+  const cases: { name: string; body?: string; unreadable?: boolean; optIn: boolean }[] = [
+    { name: "no project.json", optIn: false },
+    { name: "copyEnv: true", body: JSON.stringify({ copyEnv: true }), optIn: true },
+    { name: 'copyEnv: "true"', body: JSON.stringify({ copyEnv: "true" }), optIn: false },
+    { name: "nested copyEnv: true", body: JSON.stringify({ other: { copyEnv: true } }), optIn: false },
+    { name: "invalid JSON holding copyEnv: true", body: '{ "copyEnv": true,', optIn: false },
+    ...(process.getuid?.() === 0 ? [] : [{ name: "unreadable file holding copyEnv: true", body: JSON.stringify({ copyEnv: true }), unreadable: true, optIn: false }]),
+  ];
+  for (const c of cases) {
+    const { dir, repo } = gitRepo();
+    const file = join(repo, ".agentflows", "project.json");
+    try {
+      for (const f of [".env", ".env.local"]) writeFileSync(join(repo, f), "TOKEN=secret\n");
+      if (c.body !== undefined) {
+        mkdirSync(join(repo, ".agentflows"));
+        writeFileSync(file, c.body, { mode: c.unreadable ? 0o000 : 0o644 });
+      }
+      const { detail } = await runLoop(buildLoop(repo, { worktree: true }), repo, { continues: "resume" });
+      assert.equal(detail.run.status, "completed", `${c.name}: ${detail.run.detail}`);
+      const flowWorktree = detail.steps.find((s) => s.kind === "agent")!.session!.cwd!;
+      assert.ok(existsSync(join(flowWorktree, ".git")), `${c.name}: the agent works in a worktree, ${flowWorktree}`);
+      const stepWorktree = await newWorktree(repo, "plan", "main", false);
+      for (const wt of [flowWorktree, stepWorktree])
+        for (const f of [".env", ".env.local"]) assert.equal(existsSync(join(wt, f)), c.optIn, `${c.name}: ${wt}/${f}`);
+    } finally {
+      if (existsSync(file)) chmodSync(file, 0o644);
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 

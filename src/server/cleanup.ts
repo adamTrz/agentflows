@@ -48,9 +48,17 @@ function touchedSince(dir: string, cutoff: number): boolean {
 }
 const touchedWithin = (dir: string, days: number) => touchedSince(dir, Date.now() - days * DAY);
 
+// The `.env` and `.env.*` files at a worktree's top that git does not track: copies of the project's secrets (#133).
+// A tracked one, such as `.env.example`, stays, and so does anything else (`.envrc`, a folder).
+function removeEnvFiles(dir: string) {
+  for (const entry of readdirSync(dir, { withFileTypes: true }))
+    if (entry.isFile() && /^\.env(\..+)?$/.test(entry.name) && !git(dir, "ls-files", "--", entry.name)) rmSync(join(dir, entry.name), { force: true });
+}
+
 /**
  * Frees disk from flow worktrees. Idle 7 days and clean: worktree removed, its branch too when it holds no commit
- * found on any other branch or remote. Idle 14 days with uncommitted work: only node_modules goes.
+ * found on any other branch or remote. Idle 14 days with uncommitted work: only node_modules goes. An idle worktree loses its
+ * untracked `.env` and `.env.*` files first, whether it is kept or removed; one an open run works in, or used within its days, keeps them.
  */
 export function sweepWorktrees(root = worktreesRoot(), opts: { cleanDays?: number; dirtyDays?: number; keep?: Set<string> } = {}) {
   const { cleanDays = 7, dirtyDays = 14, keep = new Set() } = opts;
@@ -64,12 +72,16 @@ export function sweepWorktrees(root = worktreesRoot(), opts: { cleanDays?: numbe
       continue;
     }
     try {
-      const dirty = git(dir, "status", "--porcelain") !== "";
+      const isDirty = () => git(dir, "status", "--porcelain") !== "";
+      let dirty = isDirty();
       const days = dirty ? dirtyDays : cleanDays;
       if (touchedWithin(dir, days)) {
         report.push({ path: dir, action: "kept", reason: `used in the last ${days} days` });
         continue;
       }
+      removeEnvFiles(dir);
+      // A copied `.env` the repo does not ignore counted as uncommitted work; with it gone, the worktree may be clean.
+      dirty &&= isDirty();
       if (dirty) {
         if (existsSync(join(dir, "node_modules"))) {
           rmSync(join(dir, "node_modules"), { recursive: true, force: true });
