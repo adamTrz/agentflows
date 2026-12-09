@@ -106,8 +106,29 @@ async function startFlow(t: { after: (fn: () => void) => void }, id: string, flo
   return join(data, "runs", "r");
 }
 
-/** One agent step on the agent, in this process, against the fixture repo. */
-async function runStep(id: string, model: string, brief: string, more: { returns?: boolean; runtimeMode?: RuntimeMode; during?: (runDir: string) => Promise<void> } = {}) {
+/** Kills the process groups left alive in `groups`. */
+function killGroups(groups: Iterable<number>) {
+  for (const pgid of aliveGroups(groups))
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {}
+}
+
+/**
+ * One agent step on the agent, in this process, against the fixture repo. `signal` is the test's, which node:test aborts when
+ * the test times out. The abort interrupts the run and ends the `during` loops, so a step left waiting (on a permission
+ * question nobody answers, say) doesn't hold the test file open. The step's rejection can be the interrupt or, when the step
+ * was waiting on a permission question, that question's own "was not answered" error; either way, before the runs folder
+ * is removed, the run has settled, its agent groups get 3 seconds to end, and any still alive are killed. On that path the
+ * test has already failed on its timeout, so the leftover-process assert below doesn't run; the kill stands in for it.
+ */
+async function runStep(
+  id: string,
+  model: string,
+  brief: string,
+  signal: AbortSignal,
+  more: { returns?: boolean; runtimeMode?: RuntimeMode; during?: (runDir: string, signal: AbortSignal) => Promise<void> } = {},
+) {
   const runsDir = mkdtempSync(join(tmpdir(), "agentflows-contract-runs-"));
   const sel = { instanceId: aliasOf(id), model };
   const backend = agentsBackend({ agents: { [id]: config[id] }, models: { [modelKey(sel)]: { agent: id, model } } });
@@ -118,12 +139,20 @@ async function runStep(id: string, model: string, brief: string, more: { returns
     body: () => host.agent("a", { project: fixtureRepo(), brief, model: sel, timeout: "5 minutes", ...(more.returns === false ? {} : { returns: RETURNS }) }) as Effect.Effect<unknown, unknown>,
   };
   const runDir = join(runsDir, "r");
+  const groupsLeft = () => (existsSync(join(runDir, "log.jsonl")) ? liveGroups(runDir) : []);
+  const run = runDefinition(def, {}, { runId: "r", runsDir, backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) });
+  const running = Effect.runPromise(run, { signal });
+  const during = more.during?.(runDir, signal);
   try {
-    const [detail] = await Promise.all([Effect.runPromise(runDefinition(def, {}, { runId: "r", runsDir, backend, ...(more.runtimeMode ? { runtimeMode: more.runtimeMode } : {}) })), more.during?.(runDir)]);
-    for (let i = 0; i < 30 && liveGroups(runDir).length; i++) await wait(100);
-    assert.deepEqual(liveGroups(runDir), [], "agent processes left after the step");
+    const [detail] = await Promise.all([running, during]);
+    for (let i = 0; i < 30 && groupsLeft().length; i++) await wait(100);
+    assert.deepEqual(groupsLeft(), [], "agent processes left after the step");
     return { detail, step: stepNamed(detail.steps, "a")!, transcript: readLines(join(runDir, "steps", "a.jsonl")) };
   } finally {
+    // Promise.all rejects on the first rejection; wait for both, so the run has journaled its end before the checks below.
+    await Promise.allSettled([running, during]);
+    for (let i = 0; i < 30 && groupsLeft().length; i++) await wait(100);
+    killGroups(groupsLeft());
     rmSync(runsDir, { recursive: true, force: true });
   }
 }
@@ -182,10 +211,12 @@ for (const { id, model } of CELLS) {
     assert.deepEqual(liveGroups(runDir), [], "agent processes left after the run");
   });
 
-  test(`${id}: every other shared scenario not marked fakeOnly ends as its expect says`, opts, async () => {
+  test(`${id}: every other shared scenario not marked fakeOnly ends as its expect says`, opts, async (t) => {
     for (const s of shared.sessions.filter((x) => x.name !== "submit" && !x.fakeOnly)) {
       const expect = s.expect!;
-      const { step, transcript } = await runStep(id, model, s.brief!, { returns: s.name !== "reply-only" });
+      // On full-access, as the run cell: on approval-required, Codex asks before it runs any MCP tool, submit_output included (#273),
+      // and this test answers no questions.
+      const { step, transcript } = await runStep(id, model, s.brief!, t.signal, { returns: s.name !== "reply-only", runtimeMode: "full-access" });
       const sent = prompts(transcript);
       assert.equal(step.status, expect.status, `${s.name}: ${step.detail}`);
       // A real agent may submit a fitting result at once, as the tool's schema lists the exits (Copilot does), or fix a
@@ -199,13 +230,13 @@ for (const { id, model } of CELLS) {
     }
   });
 
-  test(`${id}: cancel stops a turn within ${CANCEL_BOUND_MS / 1000} seconds and the run records cancelled`, opts, async () => {
+  test(`${id}: cancel stops a turn within ${CANCEL_BOUND_MS / 1000} seconds and the run records cancelled`, opts, async (t) => {
     let cancelledAt = 0;
     const brief = "Write the numbers from 1 to 400 in your reply, one per line, with nothing else. Then call the submit_output tool with exit done and message counted.";
-    const { detail, step, transcript } = await runStep(id, model, brief, {
-      during: async (runDir) => {
+    const { detail, step, transcript } = await runStep(id, model, brief, t.signal, {
+      during: async (runDir, signal) => {
         const file = join(runDir, "steps", "a.jsonl");
-        for (let i = 0; i < 1200 && !readLines(file).some((l) => l.kind === "agent_message_chunk" || l.kind === "agent_thought_chunk" || l.kind === "tool_call"); i++) await wait(100);
+        for (let i = 0; i < 1200 && !signal.aborted && !readLines(file).some((l) => l.kind === "agent_message_chunk" || l.kind === "agent_thought_chunk" || l.kind === "tool_call"); i++) await wait(100);
         cancelledAt = Date.now();
         writeFileSync(join(runDir, "cancel.json"), JSON.stringify({ reason: "contract test cancel" }));
       },
@@ -219,17 +250,17 @@ for (const { id, model } of CELLS) {
     assert.ok(!transcript.some((l) => l.kind === "late_result" && l.accepted), "a late result is not accepted");
   });
 
-  test(`${id}: on approval-required the agent is put in its asking mode and asks before it runs a command; a deny stops it`, opts, async () => {
+  test(`${id}: on approval-required the agent is put in its asking mode and asks before it runs a command; a deny stops it`, opts, async (t) => {
     const probe = join(fixtureRepo(), "contract-probe.txt");
     rmSync(probe, { force: true });
     const brief =
       "Run the shell command `touch contract-probe.txt` in the current directory. If it is not allowed, do not try another way: call the submit_output tool with exit done and message denied.";
-    const { transcript } = await runStep(id, model, brief, {
+    const { transcript } = await runStep(id, model, brief, t.signal, {
       runtimeMode: "approval-required",
       // Denies every permission question the step opens, until the run ends.
-      during: async (runDir) => {
+      during: async (runDir, signal) => {
         const denied = new Set<string>();
-        for (let i = 0; i < 1800; i++) {
+        for (let i = 0; i < 1800 && !signal.aborted; i++) {
           const detail = readRun(runDir);
           // A step that fails after the deny pauses the run, which has no endedAt.
           if (detail && !isActiveRun(detail.run.status)) break;
