@@ -213,8 +213,12 @@ try {
       const lib = library();
       const caches = join(t3Home(), "caches");
       // With no T3 CLI and no T3 caches, T3's model lists are skipped, and one line says so instead of a warning per model (#190).
-      const t3 = t3SetUp(caches);
+      const t3SetUpHere = t3SetUp(caches);
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
+      if (!t3SetUpHere && flows.length)
+        console.log(
+          `note models_not_checked: ${caches} has no model caches and AGENTFLOWS_T3_CLI is unset, so the flows' models were not checked against T3${values.runner ? "; the runner lines below check them against the agents here." : "; run `check --runner` to check them against the agents here."}`,
+        );
       const agentsPath = agentsFile(home().dir);
       const permissions = readableMode(agentsPath);
       // agents.json can hold env keys (F7, #134).
@@ -235,13 +239,9 @@ try {
           return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkSkills(flow.id, lib, config, skills, pick, subs.map)]) };
         };
       }
-      if (!t3 && flows.length)
-        console.log(
-          `note models_not_checked: T3 has no model caches here, so the flows' models were not checked against T3${values.runner ? "; they were checked against the agents here." : "; run `check --runner` to check them against the agents here."}`,
-        );
       let bad = 0;
       for (const flow of flows) {
-        const models = t3 ? checkModels(flow, caches) : { errors: [], warnings: [] };
+        const models = t3SetUpHere ? checkModels(flow, caches) : { errors: [], warnings: [] };
         const onRunner = runner?.(flow);
         const issues = [...checkReadiness(flow, lib), ...models.errors, ...(onRunner?.errors ?? [])];
         bad += issues.length ? 1 : 0;

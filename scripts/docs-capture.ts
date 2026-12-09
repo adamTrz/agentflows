@@ -158,7 +158,8 @@ function setUp() {
   const fake = (who: string) => ({
     command: [process.execPath, FAKE, join(HOME, `${who}.scenario.json`)],
   });
-  writeFileSync(join(HOME, "agents.json"), JSON.stringify({ claude: fake("claude"), copilot: fake("copilot") }, null, 2));
+  // 0600, as agents.json should be, so check prints no agents_file_readable warning (#134).
+  writeFileSync(join(HOME, "agents.json"), JSON.stringify({ claude: fake("claude"), copilot: fake("copilot") }, null, 2), { mode: 0o600 });
 }
 
 const runJson = (runId: string) => {
