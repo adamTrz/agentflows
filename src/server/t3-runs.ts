@@ -1,8 +1,9 @@
 // Run-source adapter for runs on T3's Workflows engine, read and driven through the `t3` CLI.
 import { execFile } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
-import type { RunDetail } from "../model/run.ts";
+import { join, resolve } from "node:path";
+import { isOpenRun, type RunDetail } from "../model/run.ts";
+import { runWorktree } from "./cleanup.ts";
 import type { RunAdapter } from "./run-source.ts";
 
 export type T3Deps = {
@@ -30,13 +31,38 @@ export const t3Command =
 /** The run ids passed to the `t3` CLI: no leading `-`, so an id can't read as an option, and no path characters. */
 export const isT3RunId = (runId: string) => /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(runId);
 
+// `t3 workflow list --json` gives an array, or `{ runs }`; T3 may call a run's id `id`.
+const listT3Runs = async (cli: T3Deps["cli"]): Promise<any[]> => {
+  const listed = JSON.parse(await cli(["workflow", "list", "--json"]));
+  return (Array.isArray(listed) ? listed : (listed.runs ?? [])).map((r: any) => ({ ...r, runId: r.runId ?? r.id }));
+};
+
+/**
+ * The worktrees open T3 flow runs work in, subflow runs included: each one's "worktree" step result and the worktree
+ * its input names. Rejects when T3 can't list its runs, or show an open one or give its input, so the sweep can keep every worktree.
+ */
+export async function openT3RunFolders(t3: Pick<T3Deps, "cli" | "runInputs">): Promise<Set<string>> {
+  const out = new Set<string>();
+  // Open unless T3 says it ended: a run with no status or no end time counts as open.
+  const open = (await listT3Runs(t3.cli)).filter((r) => String(r.workflow).startsWith("flow-") && (!r.endedAt || typeof r.status !== "string" || isOpenRun(r.status)));
+  if (!open.length) return out;
+  const inputs = t3.runInputs();
+  for (const r of open) {
+    if (!isT3RunId(r.runId)) throw new Error(`T3 listed a run id the CLI can't be asked about: ${JSON.stringify(r.runId)}`);
+    const raw = JSON.parse(await t3.cli(["workflow", "show", "--json", "--", r.runId]));
+    const own = runWorktree(raw.steps ?? []);
+    if (own) out.add(own);
+    // `show` may leave out the input; a retry's worktree is only there, so a run whose input can't be read fails the read.
+    const input = (raw.run ?? raw).input ?? inputs.get(r.runId);
+    if (!input) throw new Error(`the input of open T3 run ${r.runId} could not be read`);
+    if (typeof input.worktree === "string" && input.worktree) out.add(resolve(input.worktree));
+  }
+  return out;
+}
+
 export function t3Runs(t3: T3Deps): RunAdapter {
   const json = async (args: string[]) => JSON.parse(await t3.cli(args));
-  // `t3 workflow list --json` gives an array, or `{ runs }`; T3 may call a run's id `id`.
-  const listRuns = async (): Promise<any[]> => {
-    const listed = await json(["workflow", "list", "--json"]);
-    return (Array.isArray(listed) ? listed : (listed.runs ?? [])).map((r: any) => ({ ...r, runId: r.runId ?? r.id }));
-  };
+  const listRuns = () => listT3Runs(t3.cli);
   const lastSeen = new Map<string, string>();
   return {
     source: "t3",
