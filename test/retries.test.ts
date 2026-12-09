@@ -213,13 +213,19 @@ test("check validates retries and retryDelay; agent nodes get a failed exit unle
 // T3's `agent` pauses the run on a failure even when the walker catches it; `agent.try` returns the failure and the run
 // goes on (#210, seen live on T3). This loads the T3 compile output with a stand-in T3 whose bare `agent` dies, so an attempt
 // that may fail must go through `agent.try`, and checks the step names match the runner's.
-async function onFakeT3(flow: Flow, outcomes: ({ outcome: "done"; value: { exit: string; message: string } } | { outcome: "failed"; reason: string })[]) {
+type TryOutcome = { outcome: "done"; value: { exit: string; message: string } } | { outcome: "failed"; reason: string } | { outcome: string };
+async function onFakeT3(flow: Flow, outcomes: (TryOutcome | Effect.Effect<never>)[]) {
   const steps: string[] = [];
   const bodies: ((payload: object) => Effect.Effect<unknown, unknown>)[] = [];
   const T3 = {
     workflow: (_name: string, _opts: unknown, body: (payload: object) => Effect.Effect<unknown, unknown>) => (bodies.push(body), body),
     agent: Object.assign((name: string) => Effect.die(new Error(`bare agent("${name}") would pause the run on T3`)), {
-      try: (name: string) => Effect.sync(() => (steps.push(`agent ${name}`), { ...outcomes.shift()!, thread: { threadId: name } })),
+      try: (name: string) =>
+        Effect.suspend(() => {
+          steps.push(`agent ${name}`);
+          const next = outcomes.shift()!;
+          return Effect.isEffect(next) ? next : Effect.succeed({ ...next, thread: { threadId: name } });
+        }),
     }),
     step: (name: string, _opts: unknown, effect: Effect.Effect<unknown>) => Effect.tap(effect, () => Effect.sync(() => steps.push(name))),
     title: () => Effect.void,
@@ -231,8 +237,8 @@ async function onFakeT3(flow: Flow, outcomes: ({ outcome: "done"; value: { exit:
   writeFileSync(file, compileFlow(flow.id, new Map([[flow.id, flow]]), "t3").source);
   Object.assign(globalThis, { T3, Effect, Schema, Option });
   await import(pathToFileURL(file).href);
-  const result = await Effect.runPromise(bodies.at(-1)!({}) as Effect.Effect<unknown>);
-  return { result, steps };
+  const exit = await Effect.runPromiseExit(bodies.at(-1)!({}) as Effect.Effect<unknown>);
+  return { result: exit._tag === "Success" ? exit.value : undefined, exit, steps };
 }
 
 test("on T3 an attempt that may fail runs as agent.try, so retries and a wired failed exit go on without pausing the run", async () => {
@@ -245,6 +251,17 @@ test("on T3 an attempt that may fail runs as agent.try, so retries and a wired f
   const retried = await onFakeT3(flowOf(agentNode({ retries: 1 }), [toOk, toGaveUp]), [failed("timed out"), { outcome: "done", value: { exit: "done", message: "worked" } }]);
   assert.deepEqual(retried.result, { ending: "ok", message: "worked" });
   assert.deepEqual(retried.steps, ["agent try", "try/outcome", "agent try/attempt-2", "try/attempt-2/outcome", "ok"]);
+
+  // As on the runner, a cancel is not a failed attempt: it spends no retry and journals no outcome.
+  const cancelled = await onFakeT3(flowOf(agentNode({ retries: 1 }), [toOk, toGaveUp]), [Effect.interrupt]);
+  assert.equal(cancelled.exit._tag, "Failure");
+  assert.ok(cancelled.exit._tag === "Failure" && cancelled.exit.cause.reasons.some((r) => r._tag === "Interrupt"), "the run is interrupted");
+  assert.deepEqual(cancelled.steps, ["agent try"]);
+
+  // An outcome that is neither done nor failed stops the walker instead of counting as a failed attempt.
+  const odd = await onFakeT3(flowOf(agentNode({ retries: 1 }), [toOk, toGaveUp]), [{ outcome: "stopped" }]);
+  assert.equal(odd.exit._tag, "Failure");
+  assert.deepEqual(odd.steps, ["agent try"]);
 });
 
 test("a T3 compile accepts retries and a wired failed exit, like the runner's", () => {
