@@ -83,6 +83,19 @@ test("the brief frames the run as data, gives a short summary and links, and end
   );
 });
 
+test("a summary cut next to an emoji keeps it whole, so the brief still URL-encodes for Claude", () => {
+  // 496 letters put the emoji across the cut at 497 code units, where a plain slice would leave a lone surrogate.
+  const { brief } = briefFromRun(finished({}, [agentStep("write-up", `${"a".repeat(496)}\u{1F600}${" more".repeat(20)}`)]), { flow, produced: [], repo: null, runFolder: null });
+  assert.doesNotThrow(() => encodeURIComponent(brief));
+  assert.match(brief, /a\u{1F600}\.\.\.$/mu);
+});
+
+test("escapeBrief writes out a lone surrogate, and keeps a whole emoji", () => {
+  assert.equal(escapeBrief("cut \uD83D"), "cut \\ud83d");
+  assert.equal(escapeBrief("\uDE00 tail"), "\\ude00 tail");
+  assert.equal(escapeBrief("ok \u{1F600}"), "ok \u{1F600}");
+});
+
 test("the brief escapes what the run's agents wrote, and cuts a long summary short", () => {
   const { brief } = briefFromRun(finished({}, [agentStep("write-up", `Done \x1b[31mred\u202e.${" word".repeat(200)}`)]), { flow, produced: [], repo: null, runFolder: null });
   const summary = brief.split("\n").find((l) => l.startsWith("Summary: "))!;

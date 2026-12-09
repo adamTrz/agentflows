@@ -26,6 +26,8 @@ export const CLAUDE_PROMPT_LIMIT = 14336;
 /** The summary's length in the brief: the run's own files carry the detail. */
 const SUMMARY_LIMIT = 500;
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 /**
  * The brief as it is shown and sent: control and text-reordering characters written out as the trust prompt does (#288),
  * except newlines and tabs. A `\r\n` from an editor becomes `\n`. Applied when the brief is built and again to edited text on send.
@@ -33,6 +35,8 @@ const SUMMARY_LIMIT = 500;
 export const escapeBrief = (text: string) =>
   text
     .replace(/\r\n/g, "\n")
+    // A lone surrogate (from a cut or a paste) can't be URL-encoded for Claude, so it is written out like other hidden characters.
+    .replace(LONE_SURROGATE, (c) => `\\u${c.charCodeAt(0).toString(16)}`)
     .split(/([\n\t])/)
     .map((part) => (part === "\n" || part === "\t" ? part : visible(part)))
     .join("");
@@ -72,7 +76,9 @@ function summaryOf(steps: RunDetail["steps"]) {
     .join("\n")
     .trim();
   const first = text.split(/\n\s*\n/)[0].trim();
-  return first.length > SUMMARY_LIMIT ? `${first.slice(0, SUMMARY_LIMIT - 3).trimEnd()}...` : first;
+  // Cut by code points, so an emoji or other astral character is never split into a lone surrogate.
+  const chars = [...first];
+  return chars.length > SUMMARY_LIMIT ? `${chars.slice(0, SUMMARY_LIMIT - 3).join("").trimEnd()}...` : first;
 }
 
 /**
