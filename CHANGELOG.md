@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.7.0](https://github.com/adamTrz/agentflows/compare/v0.6.0...v0.7.0) (2026-12-09)
+
+
+### Features
+
+* **agents:** trusted ticket read, and an author and head-repo check in the merge gate ([#226](https://github.com/adamTrz/agentflows/issues/226)) ([398598a](https://github.com/adamTrz/agentflows/commit/398598a1db53a50ab8961d7dca9b759951bf0e11))
+* **ci:** lock the reviewer's gh to the reviewed PR's diff with a root-owned shim ([#249](https://github.com/adamTrz/agentflows/issues/249)) ([2ac9e83](https://github.com/adamTrz/agentflows/commit/2ac9e83dd0122ede9ea086d42737167560df699f))
+* **ci:** triage outsiders' issues with labels and one defused comment ([#235](https://github.com/adamTrz/agentflows/issues/235)) ([f37b33d](https://github.com/adamTrz/agentflows/commit/f37b33d070e9103a9476296f1a4fb6509906184d))
+* **doctor:** warn when the data folder, runs root or worktrees root lets others in ([#242](https://github.com/adamTrz/agentflows/issues/242)) ([19483a8](https://github.com/adamTrz/agentflows/commit/19483a809ad56cba6e02b9f7bd32a43feefab348))
+* **flows:** implement-chain and investigate-and-decide read tickets through the trusted read ([#248](https://github.com/adamTrz/agentflows/issues/248)) ([d0ed5e9](https://github.com/adamTrz/agentflows/commit/d0ed5e99327071b22cc5e9044febf3f851130fef))
+* **flows:** read GitHub tickets through a trusted read that drops outsider comments ([#230](https://github.com/adamTrz/agentflows/issues/230)) ([f047922](https://github.com/adamTrz/agentflows/commit/f047922a33725c8f96c9017847ec09b803c60869))
+* **init:** support GitHub Enterprise hosts without github.com assumptions ([#209](https://github.com/adamTrz/agentflows/issues/209)) ([edbd647](https://github.com/adamTrz/agentflows/commit/edbd647c2b220ff4f8799ac9cb57f92ad1eff25c))
+* **repo:** setup wizard for the outsider-intake repo settings, plus CODEOWNERS, SECURITY.md and CONTRIBUTING.md ([#233](https://github.com/adamTrz/agentflows/issues/233)) ([74c64ba](https://github.com/adamTrz/agentflows/commit/74c64baa8842a363be59e7cf5a5e46b59a851f98))
+* **sim:** save failed attempts as fail answers ([#228](https://github.com/adamTrz/agentflows/issues/228)) ([47ee089](https://github.com/adamTrz/agentflows/commit/47ee089e0aedf639d3c4b183f8d30dd0a0aa5464))
+* **t3:** run agent retries and the failed exit on T3 ([#263](https://github.com/adamTrz/agentflows/issues/263)) ([cfc7e95](https://github.com/adamTrz/agentflows/commit/cfc7e952b1701e46d27b0ffe1b75c11d60481e5c))
+* **web:** autocomplete {{input.*}} and upstream {{nodes.*}} placeholders ([#225](https://github.com/adamTrz/agentflows/issues/225)) ([96f2f86](https://github.com/adamTrz/agentflows/commit/96f2f866e7408a9edde63fdb0dcb0f0139d65112))
+* **web:** edit retries and retry delay on agent nodes in the Inspector ([#239](https://github.com/adamTrz/agentflows/issues/239)) ([464f316](https://github.com/adamTrz/agentflows/commit/464f316f90e15e99a0cb906d80f856c2a8db3a00))
+
+
+### Bug Fixes
+
+* **agent-review:** fail a round whose reviewer git or gh skipped the shims, and list --patch in the prompt ([#269](https://github.com/adamTrz/agentflows/issues/269)) ([44475b4](https://github.com/adamTrz/agentflows/commit/44475b4add90531bbd5ba6d63bafbc5bb7064a10))
+* **agents:** the sign-in check reads DEFAULT_AUTH_REQUEST from the agent's env ([#246](https://github.com/adamTrz/agentflows/issues/246)) ([3951072](https://github.com/adamTrz/agentflows/commit/39510726ddb0a99518373e59135fc236bb9616b5))
+* **ci:** the agent reviewer reads only maintainer comments on linked issues and threads ([#231](https://github.com/adamTrz/agentflows/issues/231)) ([a436d08](https://github.com/adamTrz/agentflows/commit/a436d086155a1a77da51727e11b6104c146146c1))
+* **cleanup:** keep the worktrees of open T3 runs in the sweep ([#268](https://github.com/adamTrz/agentflows/issues/268)) ([2ba90d8](https://github.com/adamTrz/agentflows/commit/2ba90d823c5c3fb04e6d6b426c56f3eb53311d33)), closes [#262](https://github.com/adamTrz/agentflows/issues/262)
+* **cli:** --help names every command that uses --root ([#255](https://github.com/adamTrz/agentflows/issues/255)) ([733d493](https://github.com/adamTrz/agentflows/commit/733d493c4c9660858526d5a06ef3a91f7afc9d45)), closes [#109](https://github.com/adamTrz/agentflows/issues/109)
+* **cli:** refuse a run that lacks a required input, and name it ([#271](https://github.com/adamTrz/agentflows/issues/271)) ([8b2734d](https://github.com/adamTrz/agentflows/commit/8b2734da0b056310560121639b3cb6bc3dbe4d14))
+* **cli:** skip T3's model lists in check when T3 isn't set up ([#274](https://github.com/adamTrz/agentflows/issues/274)) ([675098d](https://github.com/adamTrz/agentflows/commit/675098d8460a3edbefddf06aceff5b58b4b6add5))
+* **copilot:** move the extension out of .github/extensions, and show an error page when serve can't start ([#264](https://github.com/adamTrz/agentflows/issues/264)) ([3b7c91a](https://github.com/adamTrz/agentflows/commit/3b7c91a60110eac36620f12dc2f12a47c8d09ff0))
+* **copilot:** start serve with cli[0]'s directory first on PATH ([#272](https://github.com/adamTrz/agentflows/issues/272)) ([c90928d](https://github.com/adamTrz/agentflows/commit/c90928d063ae56c2cdef7249be5f2a96a9819ce3))
+* **docs:** render the changelog's {{ }} text literally ([#284](https://github.com/adamTrz/agentflows/issues/284)) ([03b3f81](https://github.com/adamTrz/agentflows/commit/03b3f81dca0b2ba5f2b6ed48f57c8ed048272b2b))
+* **editor:** refuse a new flow over a taken id, show create errors and the cleaned-up id ([#213](https://github.com/adamTrz/agentflows/issues/213)) ([8348d67](https://github.com/adamTrz/agentflows/commit/8348d675f7f690fd0b037cfe6515add8cccad6af))
+* **editor:** say why a flow didn't load instead of a blank page ([#258](https://github.com/adamTrz/agentflows/issues/258)) ([6ab6e5f](https://github.com/adamTrz/agentflows/commit/6ab6e5f7c42e8e0f199b8a98420bc69bda6867f5))
+* **flows:** tidy the PR read step after the [#84](https://github.com/adamTrz/agentflows/issues/84) post-merge review ([#256](https://github.com/adamTrz/agentflows/issues/256)) ([1b46ba5](https://github.com/adamTrz/agentflows/commit/1b46ba52903f5dd2d2e32db452bec9c670dd2f58)), closes [#95](https://github.com/adamTrz/agentflows/issues/95)
+* **library:** a broken personal file no longer hides the built-in with the same id ([#265](https://github.com/adamTrz/agentflows/issues/265)) ([697cc46](https://github.com/adamTrz/agentflows/commit/697cc461510e4cd06b76fc832529165efb9bd4f1))
+* **qa:** open the tokened canvas link from both prompts, and run section A without GH_HOST ([#275](https://github.com/adamTrz/agentflows/issues/275)) ([345ad94](https://github.com/adamTrz/agentflows/commit/345ad948236ae82a2f715184bdec8b23a2478c0e))
+* **security:** agents get an env allowlist, not the server's whole environment ([#188](https://github.com/adamTrz/agentflows/issues/188)) ([1276d30](https://github.com/adamTrz/agentflows/commit/1276d30d4b13da7f4a23abd31e3351860b02ae9a))
+* **security:** allow-list oven-sh/setup-bun in the repo settings wizard ([#254](https://github.com/adamTrz/agentflows/issues/254)) ([2119160](https://github.com/adamTrz/agentflows/commit/2119160f95c94a20c0745f941ff39b93d4e1ef82))
+* **security:** copy .env into run worktrees only when project.json opts in ([#202](https://github.com/adamTrz/agentflows/issues/202)) ([a60f6ae](https://github.com/adamTrz/agentflows/commit/a60f6ae277473b4946dd6a57b2da2007ac96275d))
+* **security:** create the data folder, runs and worktrees root at 0700 ([#201](https://github.com/adamTrz/agentflows/issues/201)) ([3109f1f](https://github.com/adamTrz/agentflows/commit/3109f1f40ff794a42dd2a47cb5937b10760229cb))
+* **server:** refuse a save over any broken flow file, or under one that would hide it ([#267](https://github.com/adamTrz/agentflows/issues/267)) ([ae2b1b4](https://github.com/adamTrz/agentflows/commit/ae2b1b4955fb4d2fd464d752f3045ea78a5a2fcd))
+* **server:** refuse unsafe T3 run ids before calling the t3 CLI ([#199](https://github.com/adamTrz/agentflows/issues/199)) ([f21106b](https://github.com/adamTrz/agentflows/commit/f21106bd17caa5e83d99d62a1ed3c894db0c1f8f))
+* **web:** place new blocks clear of other nodes, and size the start node in Auto-arrange as it renders ([#238](https://github.com/adamTrz/agentflows/issues/238)) ([3bcdaa6](https://github.com/adamTrz/agentflows/commit/3bcdaa601da3630f677bfd75df56dced221472a0)), closes [#208](https://github.com/adamTrz/agentflows/issues/208)
+* **web:** show → failed in the Inspector for a step that took the failed exit ([#243](https://github.com/adamTrz/agentflows/issues/243)) ([54a6bc9](https://github.com/adamTrz/agentflows/commit/54a6bc981de476e85f3911d8909eba5a6de75b53))
+* **web:** show load and request errors in plain words, raw text behind Details ([#261](https://github.com/adamTrz/agentflows/issues/261)) ([80b23ad](https://github.com/adamTrz/agentflows/commit/80b23ad8a7d66e1dcbebefb42a0b2b7088f173a0))
+* **web:** size nodes in Auto-arrange as they render ([#245](https://github.com/adamTrz/agentflows/issues/245)) ([4ee6de9](https://github.com/adamTrz/agentflows/commit/4ee6de9ec58502b16c321f4f5babcee9cde227ff))
+* **web:** stop the canvas re-measuring every node on each edit ([#250](https://github.com/adamTrz/agentflows/issues/250)) ([5fc9dd4](https://github.com/adamTrz/agentflows/commit/5fc9dd48c7720de8bdfceb21102b301fa0bfa4b6))
+
 ## [0.6.0](https://github.com/adamTrz/agentflows/compare/v0.5.0...v0.6.0) (2026-12-08)
 
 
