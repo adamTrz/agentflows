@@ -424,6 +424,24 @@ test("an untrusted project's flow does not run or install until the project is t
   assert.match(again.data.error, /changed since you trusted them \(flows\/ours\.flow\.json\)/);
 });
 
+test("install raising a trusted project flow's version keeps it trusted, so the next run does not ask again (#165)", async (t) => {
+  const root = repo();
+  const flows = join(root, ".agentflows", "flows");
+  mkdirSync(flows);
+  const file = join(flows, "ours.flow.json");
+  const ours = { format: "agentflows/v1", id: "ours", name: "Ours", version: 1, inputs: [], start: ["go"], nodes: [{ id: "go", kind: "command", name: "Go", command: "true" }, { id: "done", kind: "end", name: "Done" }], edges: [{ from: "go", exit: "pass", to: "done" }, { from: "go", exit: "fail", to: "done" }] };
+  writeFileSync(file, JSON.stringify(ours));
+  const { call, home } = await serve(t, { projectFlag: root, workflowsDir: temp("wf") });
+  trustAll(home, root);
+  assert.equal((await call("POST", "/api/flows/ours/install", {})).status, 200);
+  writeFileSync(file, JSON.stringify({ ...ours, nodes: [{ ...ours.nodes[0], command: "true # changed" }, ours.nodes[1]] }));
+  trustAll(home, root);
+  const bumped = await call<{ version: number }>("POST", "/api/flows/ours/install", {});
+  assert.deepEqual([bumped.status, bumped.data.version, JSON.parse(readFileSync(file, "utf8")).version], [200, 2, 2]);
+  assert.equal((await call("POST", "/api/flows/ours/runs", { mode: "sim", input: {} })).status, 200);
+  assert.equal((await call("POST", "/api/flows/ours/install", {})).status, 200);
+});
+
 test("a credential in the git remote never reaches project.json: the prefill drops it and a link carrying one is refused", async (t) => {
   const root = repo({ project: false, origin: "https://user:ghp_SECRET123@github.com/o/r.git" });
   const { call } = await serve(t, { projectFlag: root });

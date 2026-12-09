@@ -3,7 +3,7 @@
 // trusted them; the trusted file hashes go in config.json, and any change to them asks again.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Library } from "./compiler/compile.ts";
 import { projectFolder, projectRoot, readConfig, writeConfig, type Home } from "./home.ts";
 import { trustHeadline, type TrustAsk, type TrustFile } from "./model/trust.ts";
@@ -72,6 +72,19 @@ export function trustProject(home: Home, project: string, read: Record<string, s
   const same = Object.keys(now).length === Object.keys(read).length && Object.entries(now).every(([f, h]) => read[f] === h);
   if (!same) throw Object.assign(new Error(`The flows or sims in ${projectFolder(projectRoot(project))} changed since you read them, so they are not trusted. Read them again.`), { status: 409, trust: trustAsk(home, project) });
   writeConfig(home, { trustedProjects: { ...readConfig(home).trustedProjects, [projectRoot(project)]: now } });
+}
+
+/**
+ * Re-records the hash of one project file that Flows itself just rewrote (install's version bump), so its own write does
+ * not ask again. Only a file the project's trust already covers: anything else stays untrusted.
+ */
+export function retrustOwnWrite(home: Home, project: string, file: string) {
+  const root = projectRoot(project);
+  const own = projectFolder(root);
+  const record = readConfig(home).trustedProjects?.[root];
+  const key = relative(own, file);
+  if (!record || !(key in record)) return;
+  writeConfig(home, { trustedProjects: { ...readConfig(home).trustedProjects, [root]: { ...record, [key]: sha256(readFileSync(file, "utf8")) } } });
 }
 
 /** The refusal a run of an untrusted project flow gets: a 409 that carries the ask, for the page to show. */

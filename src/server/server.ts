@@ -16,7 +16,7 @@ import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitut
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
-import { trustNeeded, trustProject, untrusted } from "../trust.ts";
+import { retrustOwnWrite, trustNeeded, trustProject, untrusted } from "../trust.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
@@ -944,6 +944,8 @@ export function startServer(opts: ServerOptions) {
       const builtIn = lib.sourceOf(flowId) === "built-in";
       flow.version += 1;
       const file = writeFlow(flow, lib.sourceOf(flowId) === "project" ? "project" : "personal", project);
+      // The project's trust was checked before this write; the raised version is Flows' own change, not the repo's (#165).
+      if (project && lib.sourceOf(flowId) === "project") retrustOwnWrite(opts.home, project, file);
       compiled = compileFlow(flowId, libraryFor(project), "t3", runtimeModeOf(opts.home));
       note = [note, "Raised the version because the flow changed; runs of the old version will show as retired.", builtIn ? `Saved your own copy at ${file}, so the built-in ${flowId} no longer applies; delete that file to go back to it.` : ""].filter(Boolean).join(" ");
     }
