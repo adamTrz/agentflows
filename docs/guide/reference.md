@@ -128,7 +128,7 @@ A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The 
 
 Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. An agent timeout defaults to 45 minutes and a command timeout to 30.
 
-`retries` (0 to 10) gives an agent or command step that many more attempts, `retryDelay` (such as `"30 seconds"`) apart. After an agent step's last attempt fails, it takes its `failed` exit if that is wired; otherwise the run pauses. Set both in the flow file; the inspector doesn't show them. They run on the Flows runner and the simulator, and a T3 compile refuses them.
+`retries` (0 to 10) gives an agent or command step that many more attempts, `retryDelay` (such as `"30 seconds"`) apart. After an agent step's last attempt fails, it takes its `failed` exit if that is wired; otherwise the run pauses. Set them in the inspector or the flow file. They run on the Flows runner, the simulator and T3.
 
 ### Templates
 

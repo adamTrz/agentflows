@@ -105,7 +105,7 @@ test("doctor makes a missing worktrees root 0700, so a T3 run's walker finds it 
   assert.equal(statSync(worktrees).mode & 0o777, 0o700);
 });
 
-test("check reports a flow with retries or a wired failed exit as ready, with a warning that T3 refuses them (#185)", async () => {
+test("check reports a flow with retries or a wired failed exit as ready, with no T3 warning (#210)", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
   gitInit(root);
   mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
@@ -119,9 +119,9 @@ test("check reports a flow with retries or a wired failed exit as ready, with a 
   writeFileSync(join(root, ".agentflows", "flows", "solo.flow.json"), JSON.stringify(retried));
   writeFileSync(join(root, ".agentflows", "flows", "solo-failed.flow.json"), JSON.stringify(failedExit));
   const { out } = await inRepo(["check"], root, join(mkdtempSync(join(tmpdir(), "flows-home-")), "data"));
-  assert.match(out, /^ready     solo v1 \(project\)\n  warning t3_no_retries at nodes\[0\]\.retries: "Think" sets retries, which only the Flows runner supports so far/m);
-  assert.match(out, /^ready     solo-failed v1 \(project\)\n  warning t3_no_failed_exit at nodes\[0\]: "Think" wires its failed exit/m);
-  assert.doesNotMatch(out, /^ready     implement-chain v\d+ \(built-in\)\n  warning t3_/m, "a flow without them gets no warning");
+  assert.match(out, /^ready     solo v1 \(project\)$/m);
+  assert.match(out, /^ready     solo-failed v1 \(project\)$/m);
+  assert.doesNotMatch(out, /t3_no_/);
 });
 
 test("check, compile and sim in a repo refuse a project flow or sim that takes a personal id, and say so (#129)", async () => {
