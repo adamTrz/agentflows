@@ -26,7 +26,9 @@ export const CLAUDE_PROMPT_LIMIT = 14336;
 /** The summary's length in the brief: the run's own files carry the detail. */
 const SUMMARY_LIMIT = 500;
 
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+// Lone surrogates (from a cut or a paste) can't be URL-encoded for Claude, and U+2028/U+2029 would start a new line in the
+// receiving app, so both are written out like the trust prompt's hidden characters.
+const BRIEF_HIDDEN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\u2028\u2029]/g;
 
 /**
  * The brief as it is shown and sent: control and text-reordering characters written out as the trust prompt does (#288),
@@ -35,8 +37,7 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 export const escapeBrief = (text: string) =>
   text
     .replace(/\r\n/g, "\n")
-    // A lone surrogate (from a cut or a paste) can't be URL-encoded for Claude, so it is written out like other hidden characters.
-    .replace(LONE_SURROGATE, (c) => `\\u${c.charCodeAt(0).toString(16)}`)
+    .replace(BRIEF_HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16)}`)
     .split(/([\n\t])/)
     .map((part) => (part === "\n" || part === "\t" ? part : visible(part)))
     .join("");
@@ -75,7 +76,8 @@ function summaryOf(steps: RunDetail["steps"]) {
     .filter((l) => !PRODUCED_ONE.test(l))
     .join("\n")
     .trim();
-  const first = text.split(/\n\s*\n/)[0].trim();
+  // One line: a first paragraph wrapped over several lines is joined back, since Summary is a one-line field.
+  const first = text.split(/\n\s*\n/)[0].trim().replace(/\s*\n\s*/g, " ");
   // Cut by code points, so an emoji or other astral character is never split into a lone surrogate.
   const chars = [...first];
   return chars.length > SUMMARY_LIMIT ? `${chars.slice(0, SUMMARY_LIMIT - 3).join("").trimEnd()}...` : first;

@@ -90,6 +90,15 @@ test("a summary cut next to an emoji keeps it whole, so the brief still URL-enco
   assert.match(brief, /a\u{1F600}\.\.\.$/mu);
 });
 
+test("escapeBrief writes out line and paragraph separators, so they can't start a line", () => {
+  assert.equal(escapeBrief("a\u2028b\u2029c"), "a\\u2028b\\u2029c");
+});
+
+test("a first paragraph wrapped over several lines becomes a one-line summary", () => {
+  const { brief } = briefFromRun(finished({}, [agentStep("write-up", "Decision log and\nthe spec written.\n\nMore later.")]), { flow, produced: [], repo: null, runFolder: null });
+  assert.ok(brief.split("\n").includes("Summary: Decision log and the spec written."), brief);
+});
+
 test("escapeBrief writes out a lone surrogate, and keeps a whole emoji", () => {
   assert.equal(escapeBrief("cut \uD83D"), "cut \\ud83d");
   assert.equal(escapeBrief("\uDE00 tail"), "\\ude00 tail");
