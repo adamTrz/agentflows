@@ -70,11 +70,23 @@ test("no shipped step is told to choose between a PR and the local diff", () => 
         assert.doesNotMatch(n.prompt, /\{\{input\.pr\}\}|gh pr (diff|view)/, `${flow.id}/${n.id}`);
   const review = library.get("two-axis-review")!;
   for (const n of review.nodes) {
-    if (n.kind === "command") assert.doesNotMatch(n.command, /\{\{\s*input\.[a-z]+\s*\}\}/, `${n.id} passes inputs to the shell only as {{input.x|sh}}`);
     if (n.kind !== "agent") continue;
     assert.doesNotMatch(n.prompt, /gh pr|\{\{input\.pr\}\}|git (--no-pager )?(diff|status)/, `two-axis-review/${n.id} reads no change itself`);
     if (["check-standards", "check-spec", "verify-findings"].includes(n.id)) assert.match(n.prompt, /\{\{nodes\.change\.message\}\}/, n.id);
   }
+});
+
+// #95: a command step's values reach the shell as one quoted word, or run on purpose. Each value meant to run is listed here.
+const runsAsGiven = ["implement-chain/verify {{input.verify|raw}}"];
+
+test("every shipped command step quotes each value it is given with |sh, unless the value is a command it is meant to run", () => {
+  const unquoted: string[] = [];
+  for (const flow of loadLibrary(join(root, "flows")).values())
+    for (const n of flow.nodes) {
+      if (n.kind !== "command") continue;
+      for (const [template] of n.command.matchAll(/\{\{[^}]*\}\}/g)) if (!/^\{\{\s*[a-zA-Z0-9_.-]+\s*\|\s*sh\s*\}\}$/.test(template)) unquoted.push(`${flow.id}/${n.id} ${template}`);
+    }
+  assert.deepEqual(unquoted.sort(), runsAsGiven);
 });
 
 // #92: a checker without this rule ran `git diff` on a clean clone of the PR.

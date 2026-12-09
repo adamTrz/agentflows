@@ -21,8 +21,11 @@ const runShell = (command, cwd) =>
 
 // `{{x|sh}}` renders x as one single-quoted shell word, for values a command must not run.
 // `{{x|raw}}` renders x as is, like a bare `{{x}}`; it marks a command that runs x on purpose.
+// Any other filter throws, so a typo such as `{{x|shh}}` never reaches a shell as literal text.
 const render = (template, ctx, message) =>
-  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*(sh|raw)\s*)?\}\}/g, (whole, path, filter) => {
+  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*([^}\s]*)\s*)?\}\}/g, (whole, path, filter) => {
+    if (filter !== undefined && filter !== "sh" && filter !== "raw")
+      throw new Error(`unknown template filter "|${filter}" in ${whole}: the filters are |sh and |raw`);
     const value = (() => {
       if (path === "message") return message;
       const [root, a, b] = path.split(".");
