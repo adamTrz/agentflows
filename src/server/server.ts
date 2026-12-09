@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
@@ -326,11 +326,16 @@ export function startServer(opts: ServerOptions) {
     const dir = layerDir(target, project);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${flow.id}.flow.json`);
-    // With a valid lower flow, a broken file no longer hides it (#260), so the editor and install can reach a save
-    // that lands on that broken file. It holds the user's own edits: refuse rather than overwrite them.
-    const broken = libraryFor(project).invalid.find((f) => f.file === file && f.inEffect);
-    if (broken)
-      throw Object.assign(new Error(`${file} has your own version of "${flow.id}", but it doesn't load, so it would be overwritten. Fix or delete that file first.`), { status: 409, file });
+    // A broken file at the target holds the user's own edits (#260, #266): refuse rather than overwrite it, whatever
+    // stands behind it. That refusal comes first, since it names the file the save would actually change.
+    const invalid = libraryFor(project).invalid;
+    if (invalid.some((f) => f.file === file))
+      throw Object.assign(new Error(`${file} doesn't load, so it would be overwritten. Fix or delete that file first.`), { status: 409, file });
+    // A broken file with this id that loads after the target, in the same folder, drops it on the next load
+    // (`loadLibrary` reads names in sorted order): refuse rather than save a flow that disappears. One read before it hides nothing.
+    const hider = invalid.find((f) => f.id === flow.id && dirname(f.file) === dir && basename(f.file) > basename(file));
+    if (hider)
+      throw Object.assign(new Error(`${hider.file} has the id "${flow.id}" but doesn't load, so the flow saved at ${file} is dropped when it is read. Fix or delete ${hider.file} first.`), { status: 409, file: hider.file });
     writeFileSync(file, JSON.stringify(flow, null, 2) + "\n");
     return file;
   };
