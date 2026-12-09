@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.1](https://github.com/adamTrz/agentflows/compare/v0.8.0...v0.8.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **agent-review:** retry a short Apex outage, then skip the round instead of failing it ([#300](https://github.com/adamTrz/agentflows/issues/300)) ([b85abe5](https://github.com/adamTrz/agentflows/commit/b85abe5061fd546be5c6c88b5ab7b44c55384080))
+* **runner:** allow the runner's own submit_output without asking ([#298](https://github.com/adamTrz/agentflows/issues/298)) ([38ce3de](https://github.com/adamTrz/agentflows/commit/38ce3deaf2370a4ec0ff8c656c8ffd958843994f))
+
 ## [0.8.0](https://github.com/adamTrz/agentflows/compare/v0.7.0...v0.8.0) (2026-12-09)
 
 
