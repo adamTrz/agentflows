@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
-import { checkModels } from "../src/model/models.ts";
+import { checkModels, t3SetUp } from "../src/model/models.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
 import { simulate } from "../src/sim/run.ts";
 import { issuesByNode, toReactFlow } from "../web/src/graph.ts";
@@ -123,6 +123,14 @@ test("a provider with no cache file is a warning, not an error", () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(warnings.map((i) => [i.code, i.path]), [["model_cache_missing", "nodes[0].model"]]);
   assert.match(warnings[0].message, /codex\.json/);
+});
+
+test("T3 is set up when a T3 CLI is configured or T3 has written a provider cache, and not otherwise (#190)", () => {
+  const empty = mkdtempSync(join(tmpdir(), "flows-caches-"));
+  assert.equal(t3SetUp(join(empty, "missing"), undefined), false);
+  assert.equal(t3SetUp(empty, undefined), false);
+  assert.equal(t3SetUp(empty, "node t3.mjs"), true);
+  assert.equal(t3SetUp(caches, undefined), true);
 });
 
 test("check reports an unknown effort value and names the valid ones", () => {

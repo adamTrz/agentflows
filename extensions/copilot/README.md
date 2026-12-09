@@ -37,7 +37,7 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
 (gitignored), or set the env vars, which win:
 
 ```json
-{ "cli": ["/path/to/node26", "/path/to/agentflows/src/cli.ts"], "port": 4747, "root": "/path/to/data", "project": null }
+{ "cli": ["/path/to/node26/bin/node", "/path/to/agentflows/src/cli.ts"], "port": 4747, "root": "/path/to/data", "project": null }
 ```
 
 | Field | Env | Default |
@@ -48,6 +48,11 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
 | `project` | | the session's repo |
 
 A relative `root` or `project` in `config.json` is relative to this folder.
+
+When `cli[0]` is a node executable (an absolute path named `node`), serve starts with its directory first on
+PATH, ahead of the app's PATH. serve's doctor and the agent adapters (`#!/usr/bin/env node`) run the first `node`
+on PATH, so they get the Node that `cli` names even when the app's default `node` is older (#270). Any other
+`cli[0]` (bare, relative, or a wrapper such as an `agentflows` bin) leaves PATH as it is.
 
 serve needs its API token on every call (#130). The extension reads it from `server.token` in `root` on each
 use, so `root` must be the data folder the running serve uses; if it is not, actions fail with

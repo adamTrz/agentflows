@@ -40,7 +40,7 @@ agentflows check implement-chain --runner
 
 `check` validates each flow and says where it comes from (built-in, personal or project). `--runner` also checks each step, subflows included, against the agent it would run on: is that agent here, does it offer the step's model, and can it enforce the step's mode. Each problem names the step (`nodes[1]` is the second block in the file) and says what to do, such as which `substitutions.json` line to add.
 
-`check` also compares each step's model against T3's model lists, with or without `--runner`. Without T3, those warnings only say the list couldn't be read, and you can ignore them.
+`check` also compares each step's model against T3's model lists, with or without `--runner`. When T3 has no model lists here and `AGENTFLOWS_T3_CLI` isn't set, `check` skips this and says so once, in a `note models_not_checked` line.
 
 `--agent claude` checks as if every step ran on Claude, and `--agents claude,copilot` leaves the other agents out.
 

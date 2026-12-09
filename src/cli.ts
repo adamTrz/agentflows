@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary, type InvalidFlow, type Library } from "./compiler/compile.ts";
 import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
-import { checkModels } from "./model/models.ts";
+import { checkModels, t3SetUp } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
 import { agentsFile, checkPick, checkRunner, checkSkills, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, skillsHere, startAgents, unusedSubstitutions } from "./runner/agents.ts";
@@ -116,7 +116,7 @@ and asks whether to trust them. The trusted hashes go in config.json (trustedPro
 without asking; with no terminal to ask on (or CI set), the command stops instead. The editor asks in its
 Start dialog.
 
-Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
+Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/, or says once it has none and AGENTFLOWS_T3_CLI is unset), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3,
 AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkout.`;
 
@@ -237,7 +237,13 @@ try {
     case "check": {
       const lib = library();
       const caches = join(t3Home(), "caches");
+      // With no T3 CLI and no T3 caches, T3's model lists are skipped, and one line says so instead of a warning per model (#190).
+      const t3SetUpHere = t3SetUp(caches);
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
+      if (!t3SetUpHere && flows.length)
+        console.log(
+          `note models_not_checked: ${caches} has no model caches and AGENTFLOWS_T3_CLI is unset, so the flows' models were not checked against T3${values.runner ? "; the runner lines below check them against the agents here." : "; run `check --runner` to check them against the agents here."}`,
+        );
       const agentsPath = agentsFile(home().dir);
       const permissions = readableMode(agentsPath);
       // agents.json can hold env keys (F7, #134).
@@ -260,7 +266,7 @@ try {
       }
       let bad = 0;
       for (const flow of flows) {
-        const models = checkModels(flow, caches);
+        const models = t3SetUpHere ? checkModels(flow, caches) : { errors: [], warnings: [] };
         const onRunner = runner?.(flow);
         const issues = [...checkReadiness(flow, lib), ...models.errors, ...(onRunner?.errors ?? [])];
         bad += issues.length ? 1 : 0;
