@@ -5,7 +5,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compileFlow, FlowIssues, loadLibrary, runnerOnly } from "./compiler/compile.ts";
+import { compileFlow, FlowIssues, loadLibrary, runnerOnly, type InvalidFlow, type Library } from "./compiler/compile.ts";
+import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
@@ -179,6 +180,15 @@ const preflight = (folders: string[]) => {
     ],
   });
 };
+/** The override warnings for the broken files of `id` (#260): `check` prints them in its report on stdout; the other
+ * commands put them on stderr, since `compile` writes the workflow source to stdout. */
+const overrideLine = (f: InvalidFlow) => f.inEffect && `warning: ${overrideWarning(f, f.inEffect)}`;
+const warnOverride = (lib: Library, id: string) => {
+  for (const f of lib.invalid) {
+    const line = f.id === id && overrideLine(f);
+    if (line) console.error(line);
+  }
+};
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
 try {
@@ -239,6 +249,8 @@ try {
         bad++;
         console.log(`INVALID   ${flow.file} (${flow.source})`);
         for (const i of flow.issues) console.log(`  ${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`);
+        const line = overrideLine(flow);
+        if (line) console.log(`  ${line}`);
       }
       if (rest[0] && !lib.has(rest[0]) && !lib.invalid.some((f) => f.id === rest[0])) throw new Error(`No flow "${rest[0]}".`);
       process.exitCode = bad ? 1 : 0;
@@ -263,6 +275,7 @@ try {
     }
     case "compile": {
       const lib = library();
+      warnOverride(lib, rest[0]);
       const out = compileFlow(rest[0], lib, "t3", runtimeModeOf(home()));
       if (values.out) {
         if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
@@ -319,6 +332,7 @@ try {
         const shadow = f.id === rest[0] && f.issues.find((i) => i.code === "shadows");
         if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
       }
+      warnOverride(lib, rest[0]);
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
@@ -355,7 +369,9 @@ try {
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        child = await startAgents(rest[0], library(), input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
+        const lib = library();
+        warnOverride(lib, rest[0]);
+        child = await startAgents(rest[0], lib, input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
         for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${subs.file})`);
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
         console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
