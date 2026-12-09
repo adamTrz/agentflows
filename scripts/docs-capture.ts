@@ -391,9 +391,7 @@ try {
   // Scene 4: `check --runner` names what a flow lacks here, then the Start dialog asks which model to use for one the agent lacks.
   // check exits non-zero when a flow is not ready, which is the point here, so its output is read either way.
   const check = spawnSync(process.execPath, [resolve("src/cli.ts"), "check", "implement-chain", "--runner", "--root", HOME], { env, encoding: "utf8" });
-  // check warns about T3's model cache even with T3 unset (#190); those lines are T3 text, so they're left out until it's fixed.
-  const checked = (check.stdout + check.stderr).split("\n").filter((l) => !l.includes("model_cache_missing")).join("\n");
-  await p.tall(() => p.terminal("04-check", "agentflows check implement-chain --runner", checked));
+  await p.tall(() => p.terminal("04-check", "agentflows check implement-chain --runner", check.stdout + check.stderr));
   // Scene 4: the Start dialog asks which model to use for one the agent lacks.
   await p.go("#/flow/implement-chain", node("build"));
   await p.tall(async () => {

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Flow, ModelSelection } from "./flow.ts";
 import { validateFlow, type Issue } from "./validate.ts";
@@ -13,6 +13,19 @@ type ProviderCache = {
   /** Models T3 knows but the installed provider is too old to run. */
   updateRequiredModels?: { slug: string; minVersion?: string }[];
 };
+
+/**
+ * Whether T3 is set up here for `check`: a T3 CLI is configured, or T3 has written at least one provider cache.
+ * Without either, a user runs flows only on the Flows runner, so `check` skips T3's model lists (#190).
+ */
+export function t3SetUp(cacheDir: string, t3Cli = process.env.AGENTFLOWS_T3_CLI): boolean {
+  if (t3Cli) return true;
+  try {
+    return readdirSync(cacheDir).some((f) => f.endsWith(".json"));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Checks each model selection in a flow against T3's provider caches (`<cacheDir>/<instanceId>.json`).

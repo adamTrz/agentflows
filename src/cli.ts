@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary, type InvalidFlow, type Library } from "./compiler/compile.ts";
 import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
-import { checkModels } from "./model/models.ts";
+import { checkModels, t3SetUp } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
 import { agentsFile, checkPick, checkRunner, checkSkills, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, skillsHere, startAgents, unusedSubstitutions } from "./runner/agents.ts";
@@ -109,7 +109,7 @@ built-in examples, your personal flows (<data>/flows) and the project's .agentfl
 id, personal wins over built-in. A project flow can't take a built-in or personal id: it is refused and
 listed with both paths, and the flow you know stays.
 
-Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
+Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/ when it has any or AGENTFLOWS_T3_CLI is set), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3,
 AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkout.`;
 
@@ -212,6 +212,8 @@ try {
     case "check": {
       const lib = library();
       const caches = join(t3Home(), "caches");
+      // With no T3 CLI and no T3 caches, T3 isn't used here: its model lists are skipped, not warned about per model (#190).
+      const t3 = t3SetUp(caches);
       const flows = [...lib.values()].filter((f) => !rest[0] || f.id === rest[0]);
       const agentsPath = agentsFile(home().dir);
       const permissions = readableMode(agentsPath);
@@ -235,7 +237,7 @@ try {
       }
       let bad = 0;
       for (const flow of flows) {
-        const models = checkModels(flow, caches);
+        const models = t3 ? checkModels(flow, caches) : { errors: [], warnings: [] };
         const onRunner = runner?.(flow);
         const issues = [...checkReadiness(flow, lib), ...models.errors, ...(onRunner?.errors ?? [])];
         bad += issues.length ? 1 : 0;

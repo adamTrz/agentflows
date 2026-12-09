@@ -158,7 +158,7 @@ These hold on every engine; they live in the inlined graph walker.
 - `compile` prints or writes `flow-<id>.ts`; `install` writes it into T3's workflows folder (`T3CODE_WORKFLOWS`, or `<T3CODE_HOME>/workflows`) through the running server. Starting a T3 run from the editor needs `AGENTFLOWS_T3_CLI` in the server's environment. The server then uses `t3 workflow start`, `show`, `questions` and `signal`, and runs `t3 project add` for an agent's project folder first.
 - **Versions:** T3 replays runs by step name, so a changed body under the same version would corrupt open runs. The generated file carries a hash of the compiled behavior (layout excluded); install raises `version` when it changed. Overwriting retires the old version's open runs, so `install` and `compile --out` refuse a changed flow while T3 has open runs of it, or cannot be asked, unless `--force`. A forced install still retires those runs.
 - Installing into `~/.t3` needs `AGENTFLOWS_ALLOW_LIVE_T3=1`.
-- `check` reads T3's model caches (`T3CODE_HOME/caches`) to check models.
+- `check` reads T3's model caches (`T3CODE_HOME/caches`) to check models. With no `AGENTFLOWS_T3_CLI` and no cache files, T3 isn't set up, so `check` skips them.
 
 ## 10. Built-in flows
 
