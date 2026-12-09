@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { compileFlow, loadLibrary } from "../src/compiler/compile.ts";
 import { overrideWarning } from "../src/model/override.ts";
-import { activeProject, findProject, flowLayers, migrateDefaults, openHome, packageDir, projectFile, readConfig, simScriptFile, writeConfig, writeProject } from "../src/home.ts";
+import { activeProject, copiesEnv, ENV_FILES, findProject, flowLayers, migrateDefaults, openHome, packageDir, projectFile, readConfig, simScriptFile, writeConfig, writeProject } from "../src/home.ts";
 import type { Flow } from "../src/model/flow.ts";
 
 const temp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `flows-${name}-`)));
@@ -111,6 +111,30 @@ const put = (dir: string, f: Flow | string, name = typeof f === "string" ? "" : 
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, name), typeof f === "string" ? f : JSON.stringify(f));
 };
+
+test("copyEnv is on only when project.json sets it to true, and rewriting project.json keeps it", () => {
+  const repo = mkdtempSync(join(tmpdir(), "t3f-copyenv-"));
+  const defaults = { tickets: { kind: "none" as const, url: "" }, code: { url: "https://github.com/o/r" } };
+  assert.equal(copiesEnv(repo), false, "no project.json");
+  mkdirSync(join(repo, ".agentflows"));
+  for (const body of ["{", JSON.stringify({ copyEnv: "true" }), JSON.stringify({ copyEnv: 1 })]) {
+    writeFileSync(projectFile(repo), body);
+    assert.equal(copiesEnv(repo), false, body);
+  }
+  writeProject(repo, defaults);
+  assert.equal(copiesEnv(repo), false);
+  assert.equal("copyEnv" in JSON.parse(readFileSync(projectFile(repo), "utf8")), false, "writeProject adds no copyEnv of its own");
+  writeFileSync(projectFile(repo), JSON.stringify({ ...defaults, copyEnv: true }));
+  assert.equal(copiesEnv(repo), true);
+  writeProject(repo, { ...defaults, code: { url: "https://github.com/o/other" } });
+  assert.equal(copiesEnv(repo), true, "saving defaults keeps the opt-in");
+});
+
+test("the copyEnv opt-in copies exactly .env and .env.local, in the runner and in the walker's worktree step", () => {
+  assert.deepEqual(ENV_FILES, [".env", ".env.local"]);
+  const walker = readFileSync(new URL("../src/runtime/interpreter.ts", import.meta.url), "utf8");
+  assert.deepEqual([...walker.matchAll(/for f in ([^;]*);/g)].map((m) => m[1]), [ENV_FILES.join(" ")], "the worktree step's shell copies the same files");
+});
 
 test("personal wins an id clash with built-in; a project flow adds its own ids", () => {
   const h = home();

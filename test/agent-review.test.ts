@@ -280,6 +280,77 @@ test("the reviewer's git refuses --output, which would write a file, however it 
   assert.match(diff.stdout, /a\.md/);
 });
 
+/** The reviewer's gh as the install step writes it for PR 42 on owner/repo, with /usr/bin/gh swapped for a fake. */
+const ghShim = () => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-review-gh-"));
+  const fake = join(dir, "real-gh");
+  writeFileSync(fake, '#!/bin/bash\necho "ran: $*"\n', { mode: 0o755 });
+  const shim = join(dir, "gh");
+  const body = envBlock("GH_SHIM").replaceAll("@PR@", "42").replaceAll("@REPO@", "owner/repo").replace("/usr/bin/gh", fake);
+  writeFileSync(shim, body, { mode: 0o755 });
+  return (...args: string[]) => spawnSync(shim, args, { encoding: "utf8", env: { ...process.env, GH_REPO: "other/repo" } });
+};
+
+test("the reviewer's gh runs only the diff of the PR under review, on this repo", () => {
+  const gh = ghShim();
+  for (const [args, ran] of [
+    [["pr", "diff", "42"], "pr diff 42 --repo owner/repo"],
+    [["pr", "diff", "--name-only", "42"], "pr diff 42 --repo owner/repo --name-only"],
+    [["pr", "diff", "42", "--patch"], "pr diff 42 --repo owner/repo --patch"],
+  ] as const) {
+    const result = gh(...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, `ran: ${ran}\n`, args.join(" "));
+  }
+});
+
+test("the reviewer's gh refuses another PR, a URL, another repo and every other gh command (#236)", () => {
+  const gh = ghShim();
+  for (const args of [
+    ["pr", "diff", "7"],
+    ["pr", "diff", "https://github.com/someone/fork/pull/42"],
+    ["pr", "diff", "42", "-R", "other/repo"],
+    ["pr", "diff", "-R", "other/repo", "42"],
+    ["pr", "diff", "42", "--repo=other/repo"],
+    ["pr", "diff", "42", "7"],
+    ["pr", "diff", "42", "42"],
+    ["pr", "diff", "42", "--web"],
+    ["pr", "diff", "#42"],
+    ["pr", "diff"],
+    ["pr", "view", "42", "--comments"],
+    ["api", "repos/owner/repo/pulls/42"],
+    ["issue", "view", "236"],
+    ["-R", "other/repo", "pr", "diff", "42"],
+    [],
+  ]) {
+    const result = gh(...args);
+    assert.equal(result.status, 1, `gh ${args.join(" ")} should be refused`);
+    assert.equal(result.stdout, "", `gh ${args.join(" ")} reached the real gh`);
+    assert.match(result.stderr, /is refused in the review job; only `gh pr diff 42` \(this PR's diff/, args.join(" "));
+  }
+});
+
+test("the gh shim is root-owned, installed with the PR number and repo baked in, and checked first on PATH", () => {
+  const steps = workflow.slice(workflow.indexOf("- name: Start the model proxy and the git and gh shims"), workflow.indexOf("- name: Review\n"));
+  assert.match(steps, /sudo install -d -o root -g root -m 755 "\$bin"/);
+  assert.match(steps, /gh_shim=\$\{GH_SHIM\/\/@PR@\/\$PR\}/);
+  assert.match(steps, /printf '%s' "\$\{gh_shim\/\/@REPO@\/\$REPO\}" \| sudo tee "\$bin\/gh" >\/dev\/null/);
+  assert.match(steps, /sudo chmod 755 "\$bin\/git" "\$bin\/gh"/);
+  assert.match(steps, /echo "\$bin" >> "\$GITHUB_PATH"/);
+  // The check step runs before the reviewer and fails the round when a shim isn't the one on PATH, or isn't root's.
+  assert.match(steps, /- name: Check the shims come first on PATH/);
+  assert.match(steps, /for tool in git gh; do/);
+  assert.match(steps, /\[ "\$\(command -v "\$tool"\)" = "\/opt\/agent-review\/bin\/\$tool" \]/);
+  assert.match(steps, /\[ "\$\(stat -c '%U %a' "\/opt\/agent-review\/bin\/\$tool"\)" = "root 755" \]/);
+  // The allowlist matches only a bare `gh`, so /usr/bin/gh or a PATH override isn't a command the reviewer may run.
+  const prefixes = workflow
+    .match(/--allowedTools "([^"]*)"/)![1]
+    .split(",")
+    .flatMap((tool) => tool.match(/^Bash\((.*):\*\)$/)?.[1] ?? []);
+  assert.deepEqual(prefixes.filter((prefix) => /(^|\/|=)gh\b/.test(prefix)), ["gh pr diff"]);
+  assert.ok(!prefixes.some((prefix) => /^(env|export|PATH=|sudo|bash|sh|chmod|cp|mv|install)\b/.test(prefix)), prefixes.join(","));
+});
+
 test("the reviewer can't start sub-agents, whose rounds hung until the step timeout (#122)", () => {
   const args = workflow.match(/--allowedTools "([^"]*)"/);
   assert.ok(args, "--allowedTools not found in agent-review.yml");

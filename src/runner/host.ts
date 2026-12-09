@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
 import { DEFAULT_RUNTIME_MODE, isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
 import { QUEUED, type AskRequest, type RunDetail, type RunStep } from "../model/run.ts";
-import { ensureWorktreesRoot } from "../home.ts";
+import { copiesEnv, ENV_FILES, ensureWorktreesRoot, projectRoot } from "../home.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
 type LogEvent =
@@ -279,8 +279,8 @@ export async function newWorktree(project: string, step: string, baseRef: string
     if (fetched && (await git(project, ["rev-parse", "-q", "--verify", `origin/${branch}^{commit}`]).then(() => true, () => false))) base = `origin/${branch}`;
   }
   await git(project, ["worktree", "add", "-q", "-b", `flows/${basename(dir)}`, "--", dir, base], { signal });
-  // Gitignored, so git does not carry it.
-  for (const f of [".env", ".env.local"]) if (existsSync(join(project, f))) copyFileSync(join(project, f), join(dir, f));
+  // Gitignored, so git does not carry them; copied only when the project opts in, so an agent step does not get its secrets by default (#133).
+  if (copiesEnv(projectRoot(project))) for (const f of ENV_FILES) if (existsSync(join(project, f))) copyFileSync(join(project, f), join(dir, f));
   return dir;
 }
 

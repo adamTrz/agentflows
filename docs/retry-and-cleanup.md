@@ -4,9 +4,10 @@ Status: built, not yet tried on a live T3 run. Where the build differs from the 
 
 - Simulator leases: simlock forbids agents from setting their own agent id under Claude Code, so the server cannot tell which leases a run holds and releases none. Agents lease with `--ttl 2h` and release when done; a forgotten lease expires.
 - Retention goes by worktree state, not by run outcome: idle 7 days and clean removes the worktree (and its `flows/*` branch when it has no commit of its own); idle 14 days with uncommitted work deletes node_modules only. "Idle" means no file outside node_modules and .git changed in that time. A worktree with uncommitted work is never removed, so no patch is saved.
+- Untracked top-level `.env` / `.env.*` copies are the one exception: an idle worktree loses them before the sweep decides, so a worktree whose only change was such a copy counts as clean (#133).
 - No ownership record: the sweep only looks inside the flows' own worktrees folder (`AGENTFLOWS_WORKTREES`, default `~/.agentflows/worktrees`), which nothing else writes to.
 - Not built: the worktree size and the "Delete now" button on the run page.
-- `.env` and `.env.local` are copied from the checkout; `.wayfinder` is not linked.
+- `.env` and `.env.local` are copied from the checkout only when `project.json` sets `"copyEnv": true` (#133); `.wayfinder` is not linked.
 
 ## Part 1: Retry build
 
@@ -73,7 +74,7 @@ A server job, not a flow step: a step cannot run after a run fails, gets stuck o
 
 ### Never
 
-- Delete a worktree with uncommitted or untracked changes without a click.
+- Delete a worktree with uncommitted or untracked changes without a click, other than the untracked top-level `.env` / `.env.*` copies, which the sweep deletes from an idle worktree before it decides (#133).
 - Touch worktrees the run did not make: `~/.t3/worktrees`, `mi-worktrees` siblings, or one passed in as `worktree`.
 - Kill a process outside the run's worktree, or kill by port alone.
 - Release a lease not tagged with the runId; no global `simlock cleanup` or `simlock nuke`.
@@ -81,7 +82,7 @@ A server job, not a flow step: a step cannot run after a run fails, gets stuck o
 
 ### Related bug
 
-Fixed: the worktree step now copies `.env` and `.env.local` (`src/runtime/interpreter.ts`). Before that, the interpreter's `git worktree add` did not copy `.env`, which `mi-worktrees add` does, so `bun install` got a 401 from the private registry and Build in a flow worktree failed on the mobile repo. Retry build depends on Build working at all.
+Fixed: the worktree step copies `.env` and `.env.local` (`src/runtime/interpreter.ts`), since #133 only when the project's `.agentflows/project.json` sets `"copyEnv": true`. A repo like this one, whose install needs a token from `.env`, has to set it, or Build in a flow worktree fails again and Retry build has nothing to retry. Before that, the interpreter's `git worktree add` did not copy `.env`, which `mi-worktrees add` does, so `bun install` got a 401 from the private registry and Build in a flow worktree failed on the mobile repo. Retry build depends on Build working at all.
 
 ## Open questions (defaults unconfirmed)
 
