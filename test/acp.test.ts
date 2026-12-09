@@ -109,6 +109,7 @@ test("submit_output's input schema is the step's result schema, so the exits are
     assert.deepEqual(tools.map((t: { name: string }) => t.name), ["submit_output"]);
     // The runner allows its own tools without asking (#273), so the list it checks must name exactly what the server offers.
     assert.deepEqual([...SUBMIT_TOOLS], ["submit_output"]);
+    assert.deepEqual(tools.map((t: { name: string }) => t.name), [...SUBMIT_TOOLS]);
     assert.deepEqual(tools[0].inputSchema.properties.exit.enum, ["done"]);
     const bad = await mcp.request("tools/call", { name: "submit_output", arguments: { exit: "finished", message: "x" } });
     assert.equal(bad.isError, true);
