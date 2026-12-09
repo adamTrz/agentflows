@@ -47,3 +47,15 @@ export function noFlowView(id: string, l: LatestLoad): null | { kind: "failed"; 
   if (l.state === "failed") return { kind: "failed", error: l.error };
   return missingFlow(id, l.invalid);
 }
+
+/** A broken file that would have overridden the open flow, and the file in effect instead (#260). */
+export type BrokenOverride = { file: string; source: InvalidFlow["source"]; inEffect: NonNullable<InvalidFlow["inEffect"]>; problems: Problem[] };
+
+/** The broken files of `id` that a lower-layer flow stands in for, so the editor can say which file it has open. */
+export function brokenOverrides(id: string, invalid: readonly InvalidFlow[]): BrokenOverride[] {
+  return invalid.flatMap((f) =>
+    f.id === id && f.inEffect
+      ? [{ file: f.file, source: f.source, inEffect: f.inEffect, problems: f.issues.map((i) => ({ message: i.message, detail: i.path ? `${i.code} at ${i.path}` : i.code })) }]
+      : [],
+  );
+}

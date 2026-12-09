@@ -40,8 +40,13 @@ export class FlowIssues extends Error {
 /** A folder of flows, and for a project, its folder of sim scripts. */
 export type Layer = { dir: string; source: FlowSource; sims?: string };
 
-/** A flow file that did not load: its id (or file name), where it is, and why. */
-export type InvalidFlow = { id: string; file: string; source: FlowSource; issues: Issue[] };
+/** A flow file that did not load: its id (or file name), where it is, and why. `inEffect` is the lower-layer file that
+ * still loads under the same id, when this broken file would have overridden it (#260). */
+export type InvalidFlow = { id: string; file: string; source: FlowSource; issues: Issue[]; inEffect?: { source: FlowSource; file: string } };
+
+/** The warning for a broken file that a lower-layer flow stands in for, naming both files (#260). */
+export const overrideWarning = (f: InvalidFlow) =>
+  f.inEffect && `${f.file} (${f.source}) doesn't load, so the ${f.inEffect.source} flow "${f.id}" from ${f.inEffect.file} is used instead. Fix the file to use your version.`;
 
 /** Every flow by id, with the layer and file each came from, and the files that did not load. */
 export class Library extends Map<string, Flow> {
@@ -71,8 +76,9 @@ const shadows = (kind: "flow" | "sim script", id: string, owner: { source: FlowS
 /**
  * Reads the layers in order; personal wins an id clash with built-in. A project file may not take an id a lower layer
  * has: it is refused and listed in `invalid`, and the lower flow stays (#129); so is a project sim script for a flow
- * the project does not own. Any other flow file that does not load is listed in `invalid` and hides the same id from
- * lower layers, so nothing silently runs in its place.
+ * the project does not own. Any other flow file that does not load is listed in `invalid`. A valid flow from a lower
+ * layer keeps its id, and the entry names it as `inEffect` so every surface can warn (#260); with none, the id is
+ * missing, and the broken file explains why.
  */
 export function loadLibrary(layers: string | Layer[]): Library {
   const library = new Library();
@@ -95,6 +101,11 @@ export function loadLibrary(layers: string | Layer[]): Library {
         continue;
       }
       if (issues.length) {
+        const lower = library.origins.get(id);
+        if (lower && lower.source !== source) {
+          library.invalid.push({ id, file, source, issues, inEffect: lower });
+          continue;
+        }
         library.delete(id);
         library.origins.delete(id);
         library.invalid.push({ id, file, source, issues });

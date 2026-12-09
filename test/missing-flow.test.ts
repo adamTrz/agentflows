@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLibrary } from "../src/compiler/compile.ts";
-import { missingFlow, noFlowView, noLoad, settleLoad, startLoad } from "../web/src/missingFlow.ts";
+import { brokenOverrides, missingFlow, noFlowView, noLoad, settleLoad, startLoad } from "../web/src/missingFlow.ts";
 import type { InvalidFlow } from "../src/compiler/compile.ts";
 
 const dupIds = {
@@ -65,4 +65,15 @@ test("a later successful load replaces an earlier failure, and the other way rou
   const ok = settleLoad(startLoad(noLoad), 1, { invalid: broken });
   const after = startLoad(ok);
   assert.equal(noFlowView("dup-ids", settleLoad(after, after.seq, { error: { message: "Server error" } }))?.kind, "failed");
+});
+
+test("the editor names a broken override and the file it has open instead; other broken files are not overrides (#260)", () => {
+  const invalid: InvalidFlow[] = [
+    { id: "pr-review", file: "/me/flows/pr-review.flow.json", source: "personal", issues: [{ code: "unreadable", path: "", message: "Unexpected token" }], inEffect: { source: "built-in", file: "/pkg/flows/pr-review.flow.json" } },
+    { id: "pr-review", file: "/repo/.agentflows/flows/pr-review.flow.json", source: "project", issues: [{ code: "shadows", path: "id", message: "taken" }] },
+  ];
+  assert.deepEqual(brokenOverrides("pr-review", invalid), [
+    { file: "/me/flows/pr-review.flow.json", source: "personal", inEffect: { source: "built-in", file: "/pkg/flows/pr-review.flow.json" }, problems: [{ message: "Unexpected token", detail: "unreadable" }] },
+  ]);
+  assert.deepEqual(brokenOverrides("other", invalid), []);
 });

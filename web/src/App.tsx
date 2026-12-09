@@ -27,7 +27,7 @@ import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
-import { noFlowView, noLoad, settleLoad, startLoad, type LatestLoad } from "./missingFlow.ts";
+import { brokenOverrides, noFlowView, noLoad, settleLoad, startLoad, type BrokenOverride, type LatestLoad } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
@@ -123,6 +123,7 @@ export function App() {
           key={route.id}
           initial={library.get(route.id)!}
           source={lib.sources[route.id]}
+          overrides={brokenOverrides(route.id, lib.invalid)}
           library={library}
           settings={settings}
           onSettings={setSettings}
@@ -517,6 +518,12 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               {invalid.map((f) => (
                 <li key={f.file}>
                   <code>{f.file}</code>: {f.issues.map((i) => i.message).join(" ")}
+                  {f.inEffect && (
+                    <>
+                      {" "}
+                      The {f.inEffect.source} flow from <code>{f.inEffect.file}</code> is used instead.
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -721,7 +728,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   );
 }
 
-function Editor({ initial, source, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
+function Editor({ initial, source, overrides, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; overrides: BrokenOverride[]; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
   const [hist, setHist] = useState(() => undoHistory.start(initial));
   const flow = hist.present;
   // Server answers (save, install) swap the flow in place, without an undo step.
@@ -945,6 +952,21 @@ function Editor({ initial, source, library, settings, onSettings, go, onSaved }:
           Run…
         </button>
       </header>
+      {overrides.map((o) => (
+        <div key={o.file} className="save-note small warning" role="alert">
+          Your {o.source} file <code>{o.file}</code> has a mistake, so it isn't used. This is the {o.inEffect.source} flow from <code>{o.inEffect.file}</code>. Fix that file, then reload this page to use your version.
+          <details>
+            <summary>What's wrong</summary>
+            <ul>
+              {o.problems.map((p, k) => (
+                <li key={k}>
+                  {p.message} <code>{p.detail}</code>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      ))}
       {note && dirty && <div className={`save-note small${note.warning ? " warning" : ""}`} role="note">{note.text}</div>}
       {showIssues && issues.length > 0 && (
         <ul className="issues floating">
