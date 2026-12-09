@@ -377,12 +377,10 @@ runi() {
 AFC=(${QA_AF:-agentflows})
 af() { "${AFC[@]}" "$@"; }
 
-# Group environment: A scenarios run with GH_HOST set to the GHE host,
-# everything else without it (GH_HOST would send gh to GHE).
-group_env() {
-  if [[ "$1" == A* ]] && [[ -n "$(get GHE_HOST)" ]]; then export GH_HOST; GH_HOST=$(get GHE_HOST)
-  else unset GH_HOST; fi
-}
+# Group environment: every scenario runs without GH_HOST. In the GHE clone gh
+# takes the host from the remote, and the flows name it with --hostname or a
+# https://<host>/ link (#209). A GH_HOST left over would send B's and C's gh to GHE.
+group_env() { unset GH_HOST; }
 
 helper() { QA_TOKEN_FILE="$QA_HOME/server.token" node "$HELPER" "$1" "$PORT" "${2:-}" 2>/dev/null || true; }
 # canvas_url: the canvas link, with #token=… when serve wrote one (#130).
@@ -400,7 +398,7 @@ kill_tree() {
 }
 
 # The canvas (agentflows serve) runs in the background, started by this
-# wizard with the version and GH_HOST the row needs.
+# wizard with the version the row needs.
 SERVE_PID=""
 stop_serve() {
   local pid="${SERVE_PID:-$(get SERVE_PID)}"
@@ -412,7 +410,7 @@ stop_serve() {
   local i=0; while port_up && (( i < 20 )); do sleep 0.5; i=$((i + 1)); done
 }
 ensure_serve() {
-  local want="$VERSION|${GH_HOST:-}" pid
+  local want="$VERSION" pid
   pid=$(get SERVE_PID)
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ "$(get SERVE_KEY)" == "$want" ]] && port_up; then
     SERVE_PID="$pid"; return 0
@@ -420,7 +418,7 @@ ensure_serve() {
   [[ -n "$pid" ]] && stop_serve
   while port_up; do
     warn "Something this wizard didn't start is serving on port $PORT."
-    say "Stop it (Ctrl-C in its terminal), so the wizard can run the canvas${GH_HOST:+ with GH_HOST=$GH_HOST}."
+    say "Stop it (Ctrl-C in its terminal), so the wizard can run the canvas."
     pause "Press Enter once it's stopped."
   done
   local log; log="$LOG_DIR/serve-$(ts).log"
@@ -435,20 +433,20 @@ ensure_serve() {
       return 1
     fi
   done
-  note "canvas: $(canvas_url) ($VERSION${GH_HOST:+, GH_HOST=$GH_HOST}, log ${log/#$HOME/~})"
+  note "canvas: $(canvas_url) ($VERSION, log ${log/#$HOME/~})"
 }
 
 # start_bg LABEL DIR ARGS...: `af start ARGS` in the background, so the wizard
 # can watch the run and take answers. Sets BG_PID and BG_LOG. The output is
 # redacted as it's written, so a run that outlives the wizard keeps logging.
-BG_PID=""; BG_LOG=""; NO_GH_HOST=""
+BG_PID=""; BG_LOG=""
 start_bg() { local label="$1" dir="$2"; shift 2; bg_af "$label" "$dir" start "$@"; }
 # bg_af LABEL DIR SUBCOMMAND ARGS...: any af command in the background.
 bg_af() {
   local label="$1" dir="$2"; shift 2
   BG_LOG="$LOG_DIR/${CUR_ROW}-${label}.log"
   printf '  %s$ (in %s) %s %s%s\n' "$DIM" "${dir/#$HOME/~}" "${AFC[*]}" "$*" "$RESET" | redact
-  ( cd "$dir" && { [[ -n "$NO_GH_HOST" ]] && unset GH_HOST; true; } && exec "${AFC[@]}" "$@" ) > >(redact > "$BG_LOG") 2>&1 &
+  ( cd "$dir" && exec "${AFC[@]}" "$@" ) > >(redact > "$BG_LOG") 2>&1 &
   BG_PID=$!
 }
 # reap_bg: waits for the background command, sets START_RC, and gives the
@@ -466,7 +464,7 @@ watch_run() {
   local id="$1" info="" last="" line rc started=$SECONDS shown=0
   ROW_RUNS+=("$id")
   START_RC=""; START_LEFT_AT=""
-  say "Run ${BOLD}$id${RESET}: watch it on http://127.0.0.1:$PORT"
+  say "Run ${BOLD}$id${RESET}: watch it on $(canvas_url)"
   while :; do
     if [[ -n "$BG_PID" && -z "$START_RC" ]] && ! kill -0 "$BG_PID" 2>/dev/null; then
       local pid="$BG_PID"; reap_bg; BG_PID="$pid"
@@ -1067,7 +1065,7 @@ sc_B3() {
   ensure_serve
   local subs="$QA_HOME/substitutions.json" pairs
   [[ -f "$subs" ]] && mv "$subs" "$subs.qa-before-B3"
-  say "First, on the canvas (http://127.0.0.1:$PORT), with no substitutions.json:"
+  say "First, on the canvas ($(canvas_url)), with no substitutions.json:"
   step "Open two-axis-review and press Start. The dialog shows the inputs, 'Flows runner', and an"
   step "Agent picker. Leave it on ${BOLD}Each step on the agent its model names${RESET} and press Start."
   step "The dialog should then say 'Some steps cannot run here as written' and ask, per model,"
@@ -1456,9 +1454,9 @@ sc_A1() {
 
 sc_A2() {
   if [[ $1 == info ]]; then
-    say "Goal: how init handles a host it doesn't know."
-    say "Answer: ${BOLD}github${RESET}, then ${BOLD}https://$(get GHE_HOST)/$(get GHE_REPO)${RESET}."
-    say "Expect: code from the remote; the tracker asked (only github.com implies one); --yes leaves it none."; return
+    say "Goal: init infers GitHub Issues for a GHE remote (#209)."
+    say "Expect: gh is logged in to $(get GHE_HOST), so init asks nothing and writes github with"
+    say "${BOLD}https://$(get GHE_HOST)/$(get GHE_REPO)${RESET} and code from the remote; --yes picks the same."; return
   fi
   ensure_serve
   runi "$GHE_DIR" af init
@@ -1480,8 +1478,9 @@ sc_A3() {
 
 sc_A4() {
   if [[ $1 == info ]]; then
-    say "Goal: does the gh-based PR read work on GHE without GHE support?"
-    say "Expect (best guess): change runs gh pr view in the clone and picks the GHE host from the remote."
+    say "Goal: the gh-based PR read works on GHE, with no GH_HOST set."
+    say "Expect: change runs gh pr view in the clone. The number takes the GHE host from the remote,"
+    say "the link from the link itself."
     say "If gh goes to github.com, change fails, the run stops before any agent step, and gh's error is"
     say "in the output. A silent pass with an empty diff is a bug."
     say "Also try the canvas's Start dialog with the PR link: does it flag a repo mismatch?"; return
@@ -1493,9 +1492,6 @@ sc_A4() {
   evid "change: $(helper step "$id" change)"
   id=$(newrun A4-link); start_bg start-link "$GHE_DIR" pr-review --input "project=$GHE_DIR" --input "pr=https://$host/$(get GHE_REPO)/pull/$n" --agent copilot --run-id "$id"; watch_run "$id"
   evid "change: $(helper step "$id" change)"
-  id=$(newrun A4-no-gh-host); NO_GH_HOST=1
-  start_bg start-no-gh-host "$GHE_DIR" pr-review --input "project=$GHE_DIR" --input "pr=$n" --agent copilot --run-id "$id"; NO_GH_HOST=""; watch_run "$id"
-  evid "without GH_HOST, change: $(helper step "$id" change)"
   judge
 }
 
