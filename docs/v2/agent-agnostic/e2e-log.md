@@ -186,3 +186,24 @@ The own-project cell stays skipped: it needs packaging, as section 2.3 of `testi
 
 - Claude only: $0.1391 over 2 runs (4 run folders counting subflow child runs): $0.0692 for `run-pr-review-mxbpjfsd` and $0.0699 for `run-pr-review-mxbpw8gs`.
 - Copilot only: 1.09M tokens over 2 runs (4 run folders), cost n/a: 487k in and 14k out for `run-pr-review-mxbpmo2o`, 572k in and 13k out for `run-pr-review-mxbq57ls`.
+
+## 2026-12-09, Codex contract cells (#116)
+
+### Setup
+
+- Node 26.3.0. `@agentclientprotocol/codex-acp@2.13.0` run through npx (it reports Codex 2.13.0), model `gpt-6-luna`. `agentflows agents --agents codex` printed `ready` and listed the models `gpt-5.5, gpt-6-luna, gpt-5.6-luna` and the modes `read-only, workspace-write, agent, agent-full-access`.
+- Branch `test/codex-live-cells-116` off origin/main at ae2b1b4: the shared-scenarios cell runs on full-access, and a timed-out step no longer holds the test file open. Run with `AGENTFLOWS_CONTRACT_AGENTS=<npx entry> node --test --test-concurrency=1 --test-name-pattern='^codex:' test/contract/*.test.ts`, under the test lock, as the only test run.
+
+### Results
+
+| Date | Cell | Agent, adapter | Model | Run id | Result | Note |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | contract x Codex: run | codex, codex-acp 2.13.0 | gpt-6-luna | `test:contract`, codex only | passed | 16.1 s: one-step `agentflows start`, `submit_output` accepted, usage and transcript journaled. |
+| 2026-12-09 | contract x Codex: shared scenarios | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 48.5 s, on full-access. It failed on 2026-12-09 earlier on approval-required: Codex asked to run `submit_output` (#273). |
+| 2026-12-09 | contract x Codex: cancel | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 16.6 s: cancelled within 30 s, run records cancelled. |
+| 2026-12-09 | contract x Codex: approval-required | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 49.2 s: put in `read-only`, asked before the command, the deny stopped it. |
+| 2026-12-09 | contract x Codex: resume | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 14.6 s: a new process recalled the codeword. |
+| 2026-12-09 | contract x Codex: every runtime mode | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 6.0 s: each mode set and confirmed before any prompt. |
+| 2026-12-09 | contract x Codex: parallel flow | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 18.7 s: two steps in their own sessions, then the join. |
+
+7 of 7 passed in 170 s, and the test file exited by itself.

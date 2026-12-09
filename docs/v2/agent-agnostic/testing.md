@@ -134,14 +134,14 @@ Where results go: `docs/v2/agent-agnostic/e2e-log.md`, committed with the step 1
 
 ### Cells
 
-The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` ("Fast and affordable model for easier tasks" in the models list of the `codex` 0.172.0 that codex-acp 2.13.0 brings). No Codex cell has run yet: on 2026-12-08 every one stopped at `session/new` with "Authentication required", before codex-acp lists any model, so whether this account is offered `gpt-6-luna` is unknown. If it is not, the run's failure lists the models it offers; change the cell's model in `test/contract/agents.test.ts`.
+The Codex live cells are the contract tests on the real agent, on `gpt-6-luna` ("Fast and affordable model for easier tasks" in the models list of the `codex` 0.172.0 that codex-acp 2.13.0 brings). On 2026-12-09 all 7 passed on `gpt-6-luna`, through codex-acp 2.13.0 run with npx (results on #116 and in `e2e-log.md`). Before that, on 2026-12-08, every cell stopped at `session/new` with "Authentication required", and signing in again fixed it (see Running them). If an account isn't offered `gpt-6-luna`, the run's failure lists the models it offers; change the cell's model in `test/contract/agents.test.ts`.
 
 The tests named "every runtime mode" and "a parallel flow" run for every agent in `CELLS`, Claude and Copilot too; the mode one opens sessions without a prompt, so it spends no tokens.
 
 | Cell | Contract test |
 | --- | --- |
 | run: a one-step flow through `agentflows start`, `submit_output` accepted, usage and transcript journaled | `codex: a one-agent-step run ...` |
-| the shared scenarios (correction loops, reply only) | `codex: every other shared scenario ...` |
+| the shared scenarios (correction loops, reply only), on full-access: on approval-required Codex asks before any MCP tool, `submit_output` included (#273) | `codex: every other shared scenario ...` |
 | cancel within 30 seconds | `codex: cancel stops a turn ...` |
 | permission request: approval-required sets `read-only`, Codex asks before a shell command, a deny stops it | `codex: on approval-required ...` |
 | resume: a new process continues the session | `codex: a new agent process continues the session ...` |
@@ -152,7 +152,7 @@ The tests named "every runtime mode" and "a parallel flow" run for every agent i
 
 ### Running them
 
-1. Codex signed in for codex-acp, not only for the `codex` CLI. `codex login status` reads the CLI's login file and can say "Logged in using ChatGPT" while codex-acp answers every `session/new` with "Authentication required" (seen 2026-12-08 on a login file last refreshed 2026-08-29). The check that counts: `node src/cli.ts agents --agents codex` lists Codex's models and modes. It reads `<data folder>/agents.json`, so without a global codex-acp, put the npx entry from step 2 there (or pass `--root` to a folder that has it). If it says "Authentication required", sign in again with `codex logout && codex login`, then check again (not tried yet: this is the usual fix for a stale login file, and the step that #116's live run waits on).
+1. Codex signed in for codex-acp, not only for the `codex` CLI. `codex login status` reads the CLI's login file and can say "Logged in using ChatGPT" while codex-acp answers every `session/new` with "Authentication required" (seen 2026-12-08 on a login file last refreshed 2026-08-29). The check that counts: `node src/cli.ts agents --agents codex` lists Codex's models and modes. It reads `<data folder>/agents.json`, so without a global codex-acp, put the npx entry from step 2 there (or pass `--root` to a folder that has it). If it says "Authentication required", sign in again with `codex logout && codex login`, then check again. That fixed the stale login file seen on 2026-12-08.
 2. Run, with Node 26 first on PATH:
 
    ```sh
