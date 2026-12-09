@@ -317,10 +317,23 @@ if ! "$AGENTFLOWS_NODE" --version >/dev/null 2>&1; then
   exit 1
 fi
 say "Using node: $AGENTFLOWS_NODE ($("$AGENTFLOWS_NODE" --version))"
-say "The extension puts this node's folder first on serve's PATH, so serve and its agents use it too."
-DEFAULT_NODE=$(command -v node || true)
-if [[ -n "$DEFAULT_NODE" ]] && [[ "$("$DEFAULT_NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 26 ]]; then
-  warn "Your default node ($DEFAULT_NODE, $("$DEFAULT_NODE" --version)) is below 26. That's fine for the canvas, but name a Node 26 here, not a wrapper."
+# serve's doctor and its agents run the first node on PATH (#270). This wizard's serve in stage 4 always starts
+# with $AGENTFLOWS_NODE's folder first; the extension does so only when that file is named node.
+if [[ "$(basename "$AGENTFLOWS_NODE")" == node ]]; then
+  say "The extension, and this wizard's own serve in stage 4, put this node's folder first on serve's PATH,"
+  say "so serve's doctor and its agents use it too, whatever your default node is."
+else
+  warn "This file is named $(basename "$AGENTFLOWS_NODE"), not node, so the extension starts serve on the app's PATH as it is,"
+  warn "and serve's doctor checks the first node there. Name the node binary itself (e.g. from nvm which 26) to avoid that."
+  DEFAULT_NODE=$(command -v node || true)
+  if [[ -n "$DEFAULT_NODE" ]]; then
+    DEFAULT_VERSION=$("$DEFAULT_NODE" --version 2>/dev/null || true)
+    if [[ ! "$DEFAULT_VERSION" =~ ^v([0-9]+)\. ]]; then
+      warn "Your default node ($DEFAULT_NODE) did not print its version${DEFAULT_VERSION:+ (it printed '$DEFAULT_VERSION')}. If the app's PATH has it first too, the canvas will show serve_failed."
+    elif (( BASH_REMATCH[1] < 26 )); then
+      warn "Your default node ($DEFAULT_NODE, $DEFAULT_VERSION) is below 26. If the app's PATH has it first too, the canvas will show serve_failed."
+    fi
+  fi
 fi
 write_env AGENTFLOWS_NODE "$AGENTFLOWS_NODE"
 move_old_config
@@ -371,7 +384,8 @@ if serve_up; then
 fi
 if ! serve_up; then
   say "Starting agentflows serve on $BASE first, so open() has a running server to reuse."
-  (cd "$REPO" && nohup "$AGENTFLOWS_NODE" src/cli.ts serve --port "$PORT" --root "$DATA" > "$REPO/.sandbox/copilot-canvas-serve.log" 2>&1 &)
+  # As the extension does (#270): serve's doctor and the agents run the first node on PATH.
+  (cd "$REPO" && PATH="$(dirname "$AGENTFLOWS_NODE"):$PATH" nohup "$AGENTFLOWS_NODE" src/cli.ts serve --port "$PORT" --root "$DATA" > "$REPO/.sandbox/copilot-canvas-serve.log" 2>&1 &)
   for _ in $(seq 30); do serve_up && break; sleep 1; done
   serve_up && say "serve is up." || warn "serve did not come up; see .sandbox/copilot-canvas-serve.log"
 fi

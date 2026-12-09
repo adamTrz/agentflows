@@ -367,7 +367,7 @@ function recordingSpawn() {
   return { calls, spawn };
 }
 
-test("serve starts with the directory of an absolute cli[0] first on its PATH, so the adapters' `node` is the same one (#270)", async () => {
+test("serve starts with the directory of an absolute `node` cli[0] first on its PATH, so the adapters' `node` is the same one (#270)", async () => {
   const { calls, spawn } = recordingSpawn();
   const before = process.env.PATH;
   const node26 = join(tmpdir(), "node26", "bin", "node");
