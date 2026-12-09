@@ -260,7 +260,10 @@ test("on T3 an attempt that may fail runs as agent.try, so retries and a wired f
 
   // An outcome that is neither done nor failed stops the walker instead of counting as a failed attempt.
   const odd = await onFakeT3(flowOf(agentNode({ retries: 1 }), [toOk, toGaveUp]), [{ outcome: "stopped" }]);
-  assert.equal(odd.exit._tag, "Failure");
+  assert.ok(
+    odd.exit._tag === "Failure" && odd.exit.cause.reasons.some((r) => r._tag === "Die" && String(r.defect).includes("neither done nor failed")),
+    "the walker dies on it, as a defect, not a failed attempt",
+  );
   assert.deepEqual(odd.steps, ["agent try"]);
 });
 

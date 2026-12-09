@@ -49,7 +49,7 @@ export const blockThreadWord = (t3Cli: boolean, source?: RunSource): ThreadWord 
 export const idHint = (t3Cli: boolean) => (t3Cli ? "Step name in T3; renaming rewires edges" : "Step name; renaming rewires edges");
 export const timeoutHint = (t3Cli: boolean) => (t3Cli ? 'e.g. "10 minutes"; runner only (T3 stops at 30 minutes); ends in "fail"' : 'e.g. "10 minutes"; ends in "fail"');
 
-/** The agent inspector's hints for a step's retries and retry delay (a command step sets them in the flow file only); T3 and the Flows runner both run them (#210). */
+/** The agent inspector's hints for a step's retries and retry delay; T3 and the Flows runner both run them (#210). */
 export const retriesHint = (max: number) => `More attempts after a failed one, up to ${max}`;
 export const retryDelayHint = () => 'Wait between attempts, e.g. "30 seconds"';
 

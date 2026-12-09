@@ -130,7 +130,7 @@ These hold on every engine; they live in the inlined graph walker.
 - **Editor:**
   - **Palette:** the seven block kinds. Drag one onto the canvas, or double-click to add it at the centre.
   - **Wiring:** each exit is its own output handle, so an edge carries the exit id; the Flow input pin wires the `start` list. Backspace or Delete removes the selection.
-  - **Inspector:** per-kind fields (prompt, model, plan mode, runtime mode, workspace, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges. `retries` and `retryDelay` are set in the file only.
+  - **Inspector:** per-kind fields (prompt, model, plan mode, runtime mode, workspace, continue-thread, exits and choices with "reason required", condition rules, subflow, timeouts) and flow settings (name, description, project, inputs). Renaming an id rewires its edges. `retries` and `retryDelay` are set in the inspector for an agent step, and in the file for a command step.
   - **Top bar:** Ready badge, Auto-arrange, Save, Install in T3 (shown only when T3 is set up), and Run (runner, simulator, or T3 when it is set up).
 - **Run canvas (read only, live over SSE):** each node gets a badge (Queued, Working, Needs you, Done ×N, Problem). Taken exits are bold and their edges green; the rest are dimmed. The inspector shows the run status and ending, open questions with answer buttons, each visit's output, the agent transcript with a resume command, command output, files the run produced, a drill-down into subflow runs, and Retry and Run again.
 - **Theme:** system, light or dark, with CSS variables named after T3's colour roles.
