@@ -11,9 +11,11 @@
 #         and never sets agent-reviewed: it puts agent-needs-review back, or ready-for-human
 #         when it repeats before a round completes.
 #         A skipped run puts agent-needs-review back. So does a round whose model calls kept failing on an
-#         Apex outage after the proxy's retries (#296): it posts "Agent review skipped" and counts no round. The gate skips when this file differs from
-#         main's copy, so a PR can't review itself with its own edited reviewer, and a PR that edits
-#         it can't be agent-reviewed.
+#         Apex outage after the proxy's retries (#296): it posts "Agent review skipped" and counts no round.
+#         A round that runs out of time returns early (BUDGET_HOOK, #297), so it posts what it found rather
+#         than nothing.
+#         The gate skips when this file differs from main's copy, so a PR can't review itself with its
+#         own edited reviewer, and a PR that edits it can't be agent-reviewed.
 #
 # Scope: docs/agents/review-rules.md (read from the default branch) sets what blocks. A PR that changes only
 # *.md files, none of them AGENTS.md or under docs/agents/, gets docs mode: only false claims, contradicted rules and wrong status block; wording
@@ -59,6 +61,12 @@ env:
   MAX_ROUNDS: "3"
   # The Review step's --max-turns; the recover step reads it too.
   MAX_TURNS: "100"
+  # The round's time budget, in minutes from just before the Review step (BUDGET_HOOK enforces it). From
+  # WRAP_UP_MINUTES each tool call tells the reviewer to wrap up; from STOP_MINUTES every call but
+  # StructuredOutput is refused, so the reviewer returns what it has. Both sit well inside the step's 30
+  # minutes, because a round the step limit kills posts nothing at all (#297).
+  WRAP_UP_MINUTES: "18"
+  STOP_MINUTES: "23"
   MARKER_AUTHOR: github-actions[bot]
   PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
   APEX_URL: https://api.callstack.ai
@@ -339,6 +347,27 @@ env:
       return 1
     }
 
+  # The reviewer's PreToolUse hook (#297), root-owned at /opt/agent-review/budget-hook. Claude Code runs it
+  # before every tool call, with the call as JSON on stdin. @WRAP_UP@ and @STOP@ are epoch seconds the budget
+  # step writes in. Before @WRAP_UP@ it says nothing. From @WRAP_UP@ it adds a wrap-up note to the call.
+  # From @STOP@ it refuses every call but StructuredOutput, so the session returns its review, or an
+  # incomplete one with what it found so far, before the step limit kills it and loses everything: a
+  # killed session leaves no transcript to recover a review from. test/agent-review.test.ts runs it.
+  BUDGET_HOOK: |
+    #!/bin/bash
+    input=$(cat)
+    now=$(date +%s)
+    [ "$now" -ge @WRAP_UP@ ] || exit 0
+    left=$(( (@STOP@ - now + 59) / 60 ))
+    if [ "$now" -lt @STOP@ ]; then
+      jq -n --arg c "Time budget: about $left min left before every tool call but StructuredOutput is refused. Finish the axis you are on, skip any check that isn't needed for a finding, and return your structured output." \
+        '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $c}}'
+      exit 0
+    fi
+    [ "$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null)" = StructuredOutput ] && exit 0
+    jq -n --arg r "The round's time budget is spent, so this call was refused and every further call but StructuredOutput will be too. Return your structured output now with what you have: set complete true only if both axes are done, name any finding you couldn't confirm as unconfirmed, and say in the summary that the round ran out of time and what you didn't check." \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+
 jobs:
   gate:
     # Fork PRs get no secrets, so skip them outright.
@@ -614,10 +643,22 @@ jobs:
           done
           [ "$(stat -c '%U %a' /opt/agent-review/bin)" = "root 755" ] || { echo "::error::The shim directory isn't root-owned 755."; exit 1; }
 
+      - name: Set the round's time budget
+        # BUDGET_HOOK in env says what it does. The clock starts here, a few seconds before the Review step's own.
+        run: |
+          set -euo pipefail
+          [[ "$WRAP_UP_MINUTES" =~ ^[0-9]+$ && "$STOP_MINUTES" =~ ^[0-9]+$ ]] || { echo "::error::WRAP_UP_MINUTES and STOP_MINUTES must be whole minutes."; exit 1; }
+          now=$(date +%s)
+          hook=${BUDGET_HOOK//@WRAP_UP@/$((now + WRAP_UP_MINUTES * 60))}
+          printf '%s' "${hook//@STOP@/$((now + STOP_MINUTES * 60))}" | sudo tee /opt/agent-review/budget-hook >/dev/null
+          sudo chmod 755 /opt/agent-review/budget-hook
+          echo "Wrap-up note from $(date -u -d "@$((now + WRAP_UP_MINUTES * 60))" +%H:%M:%S), tool calls refused from $(date -u -d "@$((now + STOP_MINUTES * 60))" +%H:%M:%S) UTC."
+
       - name: Review
         id: claude
         # A round that stalls fails at 30 minutes, leaving the job's other 5 of 35 for its own cleanup.
-        # The time limit is the real cap. --max-turns is set well above what a round needs, because the
+        # The budget hook ends a round well before that (#297); the step limit is the backstop for a model
+        # call that hangs, since the hook only runs between tool calls. --max-turns is set well above what a round needs, because the
         # action throws away a finished review whose num_turns passed it, and that, not a hang, was what
         # failed most #122 rounds (61 to 95 turns, at 5 to 30 seconds a turn on Apex).
         # continue-on-error leaves steps.claude.outcome as it was, so a failure still reaches the recover step,
@@ -643,6 +684,9 @@ jobs:
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
           show_full_output: ${{ vars.REVIEW_DEBUG_OUTPUT == 'true' }}
+          # The action merges this into ~/.claude/settings.json. The hook is root-owned, and the reviewer can't
+          # write files, so it can't edit either.
+          settings: '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"/opt/agent-review/budget-hook"}]}]}}'
           prompt: |
             /mattpocock-skills:code-review ${{ steps.scope.outputs.from }}
 
@@ -664,7 +708,7 @@ jobs:
 
             Don't approve, merge, push or edit files.
 
-            Budget: every response that calls tools costs a turn, and a turn takes 5 to 30 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is ${{ env.MAX_TURNS }} turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
+            Budget: every response that calls tools costs a turn, and a turn takes 5 to 30 seconds, so aim to finish in about 25 turns. The round has ${{ env.STOP_MINUTES }} minutes: from minute ${{ env.WRAP_UP_MINUTES }} each tool result carries a wrap-up note, and from minute ${{ env.STOP_MINUTES }} every tool call but StructuredOutput is refused, so return then with what you have. The hard cap is ${{ env.MAX_TURNS }} turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
             - Batch: when calls don't depend on each other (reading several files, a few greps), make them all in one response. They run together, which saves time and turns.
             - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr diff`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. gh runs only `gh pr diff ${{ github.event.pull_request.number }}` (this PR, optionally with `--name-only` or `--patch`), and refuses any other PR, URL, `-R` repo or gh command. `gh pr view` is blocked, whatever docs/agents/issue-tracker.md says: anyone can comment on a PR, and `.agent-review/pr.md`, `issues.md` and `threads.json` already hold the PR's title and body and the maintainer comments you need. Other issues than the saved ones are out of scope. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.

@@ -790,3 +790,43 @@ test("no allowlist entry lets the reviewer read a PR's or an issue's comments, w
   }
   assert.ok(prefixes.includes("gh pr diff"), "the reviewer still reads the PR diff");
 });
+
+/** The budget hook as the budget step writes it, wrap-up and stop that many seconds from now, run on one tool call. */
+const budgetHook = (wrapUpIn: number, stopIn: number, toolName: string) => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-review-budget-"));
+  const hook = join(dir, "budget-hook");
+  const now = Math.floor(Date.now() / 1000);
+  writeFileSync(hook, envBlock("BUDGET_HOOK").replaceAll("@WRAP_UP@", String(now + wrapUpIn)).replaceAll("@STOP@", String(now + stopIn)), { mode: 0o755 });
+  const result = spawnSync(hook, [], { encoding: "utf8", input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: toolName, tool_input: {} }) });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim() === "" ? null : JSON.parse(result.stdout).hookSpecificOutput;
+};
+
+test("the budget hook says nothing before the wrap-up time (#297)", () => {
+  assert.equal(budgetHook(600, 900, "Read"), null);
+});
+
+test("from the wrap-up time the budget hook lets each call through with a note of the minutes left (#297)", () => {
+  const out = budgetHook(-60, 290, "Read");
+  assert.equal(out.hookEventName, "PreToolUse");
+  assert.equal(out.permissionDecision, undefined);
+  assert.match(out.additionalContext, /about 5 min left/);
+  assert.match(budgetHook(-60, 290, "StructuredOutput").additionalContext, /Time budget/);
+});
+
+test("from the stop time the budget hook refuses every call but StructuredOutput (#297)", () => {
+  for (const tool of ["Read", "Bash", "Grep", "Skill"]) {
+    const out = budgetHook(-600, -1, tool);
+    assert.equal(out.permissionDecision, "deny", tool);
+    assert.match(out.permissionDecisionReason, /Return your structured output now/);
+  }
+  assert.equal(budgetHook(-600, -1, "StructuredOutput"), null);
+});
+
+test("the Review step loads the budget hook, and the budget leaves time before the step limit (#297)", () => {
+  assert.match(workflow, /settings: '\{"hooks":\{"PreToolUse":\[\{"matcher":"\*","hooks":\[\{"type":"command","command":"\/opt\/agent-review\/budget-hook"\}\]\}\]\}\}'/);
+  const minutes = (name: string) => Number(workflow.match(new RegExp(`^  ${name}: "(\\d+)"$`, "m"))![1]);
+  const stepLimit = Number(workflow.match(/- name: Review\n(?:\s+#.*\n)*\s+id: claude\n(?:\s+#.*\n)*\s+timeout-minutes: (\d+)/)![1]);
+  assert.ok(minutes("WRAP_UP_MINUTES") < minutes("STOP_MINUTES"));
+  assert.ok(minutes("STOP_MINUTES") <= stepLimit - 5, `stop at ${minutes("STOP_MINUTES")} leaves under 5 of the step's ${stepLimit} minutes to return`);
+});
