@@ -30,6 +30,8 @@ test("a run that lacks a required input is refused, naming each one; an empty va
   assert.equal(missingInputs(f, {}), 'Solo needs the input "project".');
   assert.equal(missingInputs(flow, { note: "x" }, "cli"), 'solo needs the inputs "project", "ticket" (--input project=<value> --input ticket=<value>)');
   assert.equal(missingInputs(flow, { project: "/repo", ticket: "Fix it" }), undefined);
+  // The run's payload schema decodes a required input before the interpreter reads its default, so a run without it pauses.
+  assert.equal(missingInputs({ ...flow, inputs: [{ id: "verify", required: true, default: "npm test" }] }, {}), 'Solo needs the input "verify".', "a default does not supply a required input");
 });
 
 const cli = (args: string[], data: string) =>

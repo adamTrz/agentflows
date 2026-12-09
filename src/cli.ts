@@ -355,7 +355,8 @@ try {
     }
     case "start": {
       if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
-      refuseMissingInputs(library(), rest[0]);
+      const lib = library();
+      refuseMissingInputs(lib, rest[0]);
       const config = agentConfig();
       const { runsDir } = home();
       const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
@@ -377,7 +378,6 @@ try {
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        const lib = library();
         warnOverride(lib, rest[0]);
         child = await startAgents(rest[0], lib, input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
         for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${subs.file})`);
