@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
@@ -264,15 +265,18 @@ test("the model proxy refuses a path that resolves to another host, so the key g
 });
 
 /** Starts the model proxy in front of UPSTREAM with outage waits cut to 10 ms, and returns a POST helper. */
-const outageProxy = async (t: { after: (fn: () => void) => void }, handler: (attempt: number, body: string) => [number, string]) => {
+const outageProxy = async (
+  t: { after: (fn: () => void) => void },
+  handler: (attempt: number, body: string) => [number, string | Buffer] | [number, string | Buffer, Record<string, string>],
+) => {
   const attempts: string[] = [];
   const upstream = createServer((req, res) => {
     let body = "";
     req.on("data", (d) => (body += d));
     req.on("end", () => {
       attempts.push(body);
-      const [status, text] = handler(attempts.length, body);
-      res.writeHead(status, { "content-type": "application/json" }).end(text);
+      const [status, text, headers = {}] = handler(attempts.length, body);
+      res.writeHead(status, { "content-type": "application/json", ...headers }).end(text);
     });
   });
   const upstreamPort = await listen(upstream);
@@ -298,7 +302,7 @@ const outageProxy = async (t: { after: (fn: () => void) => void }, handler: (att
       }
     }
   };
-  return { send, attempts, stderr: () => stderr };
+  return { send, attempts, port, stderr: () => stderr };
 };
 
 const noDeployments = JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "No deployments available for selected model, Try again in 5 seconds. Passed model=callstack/Apex." } });
@@ -314,6 +318,26 @@ test("the model proxy passes an Apex outage on after OUTAGE_TRIES attempts (#296
   const { send, attempts } = await outageProxy(t, () => [429, noDeployments]);
   assert.deepEqual(await send(), { status: 429, text: noDeployments });
   assert.equal(attempts.length, 3);
+});
+
+test("the model proxy retries an Apex outage whose body comes back compressed, and passes the bytes on unchanged (#300)", async (t) => {
+  const encoders = { gzip: gzipSync, deflate: deflateSync, br: brotliCompressSync };
+  for (const [encoding, encode] of Object.entries(encoders)) {
+    const { send, attempts } = await outageProxy(t, () => [429, encode(noDeployments), { "content-encoding": encoding }]);
+    assert.deepEqual(await send(), { status: 429, text: noDeployments }, encoding);
+    assert.equal(attempts.length, 3, `${encoding}: retried until OUTAGE_TRIES`);
+  }
+  // A body that doesn't decode passes on as it came, without a retry. fetch would fail to decode it, so read it raw.
+  const { send, attempts, port } = await outageProxy(t, (n) => (n === 1 ? [200, "up"] : [429, "not compressed", { "content-encoding": "gzip" }]));
+  assert.equal((await send()).text, "up");
+  const raw = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+    request({ port, path: "/v1/messages", method: "POST", headers: { "x-api-key": "placeholder" } }, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d)).on("end", () => resolve({ status: res.statusCode, body }));
+    }).on("error", reject).end("{}");
+  });
+  assert.deepEqual(raw, { status: 429, body: "not compressed" });
+  assert.equal(attempts.length, 2);
 });
 
 test("the model proxy passes other errors on at once, a plain rate limit included (#296)", async (t) => {

@@ -212,11 +212,17 @@ env:
   # 127.0.0.1:8787 and forwards to UPSTREAM, putting the key in place of whichever auth header the client sent;
   # it refuses a request that resolves to any other host, and retries an Apex outage as agent-review.yml says.
   PROXY_JS: |
-    const http = require("node:http"), https = require("node:https");
+    const http = require("node:http"), https = require("node:https"), zlib = require("node:zlib");
     const upstream = new URL(process.argv[1]);
     const client = upstream.protocol === "https:" ? https : http;
     const WAIT = Number(process.env.OUTAGE_WAIT_MS || 5000), TRIES = Number(process.env.OUTAGE_TRIES || 6);
     const OUTAGE = /no deployments available|no upstreams available/i;
+    // The client's accept-encoding goes upstream, so an error body may come back compressed: decode it to match.
+    const DECODE = { gzip: zlib.gunzipSync, "x-gzip": zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
+    const plain = (buf, encoding) => {
+      const name = String(encoding || "").trim().toLowerCase();
+      try { return (name && name !== "identity" ? DECODE[name](buf) : buf).toString("utf8"); } catch { return ""; }
+    };
     let key = "";
     process.stdin.on("data", (d) => (key += d)).on("end", () => {
       key = key.trim();
@@ -243,7 +249,7 @@ env:
               const parts = [];
               up.on("data", (d) => parts.push(d)).on("end", () => {
                 const text = Buffer.concat(parts);
-                if (OUTAGE.test(text.toString("utf8")) && attempt < TRIES && !res.destroyed) {
+                if (OUTAGE.test(plain(text, up.headers["content-encoding"])) && attempt < TRIES && !res.destroyed) {
                   console.error(`model outage (${up.statusCode}), attempt ${attempt} of ${TRIES}: retrying in ${WAIT} ms`);
                   setTimeout(() => send(attempt + 1), WAIT);
                   return;
