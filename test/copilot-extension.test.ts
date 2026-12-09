@@ -382,10 +382,10 @@ test("serve starts with the directory of an absolute cli[0] first on its PATH, s
   assert.equal(calls[0].opts.env.PATH, [join(tmpdir(), "node26", "bin"), "/old/node22/bin", "/usr/bin"].join(delimiter));
 });
 
-test("a bare or relative cli[0] leaves the child's PATH as it is (#270)", async () => {
-  for (const bin of ["agentflows", "bin/node"]) {
+test("a cli[0] that is not an absolute node, such as a bare, relative or wrapper command, leaves the child's PATH as it is (#270)", async () => {
+  for (const bin of ["agentflows", "bin/node", "node", join(tmpdir(), "wrapper", "bin", "agentflows")]) {
     const { calls, spawn } = recordingSpawn();
     await assert.rejects(ensureServe({ port: await freePort(), cli: [bin], root: null, project: null }, { spawn, waitMs: 0 }));
-    assert.equal(calls[0].opts.env?.PATH ?? process.env.PATH, process.env.PATH, bin);
+    assert.equal(calls[0].opts.env.PATH, process.env.PATH, bin);
   }
 });

@@ -49,10 +49,10 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
 
 A relative `root` or `project` in `config.json` is relative to this folder.
 
-When `cli[0]` is an absolute path, serve starts with its directory first on PATH, ahead of the app's PATH.
-serve's doctor and the agent adapters (`#!/usr/bin/env node`) run the first `node` on PATH, so with
-`cli[0]` naming Node 26 they get Node 26 even when the app's default `node` is older (#270). A bare or
-relative `cli[0]` leaves PATH as it is.
+When `cli[0]` is a node executable (an absolute path named `node`), serve starts with its directory first on
+PATH, ahead of the app's PATH. serve's doctor and the agent adapters (`#!/usr/bin/env node`) run the first `node`
+on PATH, so they get the Node that `cli` names even when the app's default `node` is older (#270). Any other
+`cli[0]` (bare, relative, or a wrapper such as an `agentflows` bin) leaves PATH as it is.
 
 serve needs its API token on every call (#130). The extension reads it from `server.token` in `root` on each
 use, so `root` must be the data folder the running serve uses; if it is not, actions fail with

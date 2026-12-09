@@ -317,6 +317,11 @@ if ! "$AGENTFLOWS_NODE" --version >/dev/null 2>&1; then
   exit 1
 fi
 say "Using node: $AGENTFLOWS_NODE ($("$AGENTFLOWS_NODE" --version))"
+say "The extension puts this node's folder first on serve's PATH, so serve and its agents use it too."
+DEFAULT_NODE=$(command -v node || true)
+if [[ -n "$DEFAULT_NODE" ]] && [[ "$("$DEFAULT_NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 26 ]]; then
+  warn "Your default node ($DEFAULT_NODE, $("$DEFAULT_NODE" --version)) is below 26. That's fine for the canvas, but name a Node 26 here, not a wrapper."
+fi
 write_env AGENTFLOWS_NODE "$AGENTFLOWS_NODE"
 move_old_config
 if [[ -f "$EXT_DIR/config.json" ]] && ! confirm "Replace the existing $EXT_DIR/config.json (port $PORT, data $DATA)?"; then
