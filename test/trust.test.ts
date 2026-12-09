@@ -61,11 +61,14 @@ test("the trust headline names only the self-approving modes the list shows (#28
   const file = { file: "flows/x.flow.json", hash: "h", commands: [{ node: "Go", command: "true" }], agents: [] as Agents };
   const ask = { project: "/repo", files: [file], changed: [file.file], firstTime: true };
   const withAgents = (...modes: RuntimeMode[]) => ({ ...ask, files: [{ ...file, agents: modes.map((mode, i) => ({ node: `S${i}`, mode })) }] });
-  assert.equal(trustHeadline(ask), "/repo has flows or sims in .agentflows/ that you have not trusted yet. Their command steps run on your machine, even in a simulated run.");
-  assert.equal(
-    trustHeadline({ ...withAgents("full-access"), firstTime: false }),
-    "Flows or sims in /repo/.agentflows changed since you trusted them (flows/x.flow.json). Their command steps run on your machine, even in a simulated run, and agent steps set to full-access approve their own requests without asking.",
-  );
+  const first = "/repo has flows or sims in .agentflows/ that you have not trusted yet.";
+  const again = "Flows or sims in /repo/.agentflows changed since you trusted them (flows/x.flow.json).";
+  const commands = "Their command steps run on your machine, even in a simulated run";
+  const agents = ", and agent steps set to full-access approve their own requests without asking";
+  // Every firstTime × has-a-self-approving-step corner, so neither clause can follow the other.
+  for (const firstTime of [true, false])
+    for (const modes of [[], ["full-access"]] as RuntimeMode[][])
+      assert.equal(trustHeadline({ ...withAgents(...modes), firstTime }), `${firstTime ? first : again} ${commands}${modes.length ? agents : ""}.`, `firstTime=${firstTime}, modes=${modes}`);
   assert.match(trustHeadline(withAgents("auto")), /, and agent steps set to auto approve their own requests without asking\.$/);
   assert.doesNotMatch(trustHeadline(withAgents("auto")), /full-access/);
   assert.match(trustHeadline(withAgents("auto-accept-edits", "full-access", "auto", "auto")), /, and agent steps set to full-access, auto or auto-accept-edits approve their own requests without asking\.$/);
