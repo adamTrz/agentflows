@@ -7,7 +7,7 @@ Every change reaches `main` through this pipeline, in order:
 3. **Review**: `/code-review` against the branch's base, unless `/implement` already ran it on the same diff. Done when every finding is fixed and committed, or noted in the PR body with the reason it was left.
 4. **PR body**: `/pr` writes the body (Summary / Evidence / Merge Danger). Every PR body goes through `/pr`, including follow-ups and one-line fixes. Each Evidence claim names the test or the command output that backs it (the test's name, or the command and the lines it printed); a claim nothing backs comes out. A checklist row marked skipped says why. After the `/pr` body, add `Closes #<n>` for each ticket whose acceptance boxes the PR meets, every one of them. For a ticket it meets only in part, add `Refs #<n>` instead and list the boxes still open. Add `Stacked on #<n>` when it is stacked.
 5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`); PRs are squash merged, so the PR title becomes the one commit subject on `main` that release-please reads; the `pr-title` CI job checks it. End each agent commit with a `Co-Authored-By:` trailer naming the model; [Merging](#merging) reads it.
-6. **Agent review**: request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`, or, for a PR the CI review can't run on, when the [local review](#local-review) is answered.
+6. **Agent review**: wait for Apex Sentinel's review and answer it, then request the CI review and answer it, as in [Agent review](#agent-review). Done when the PR has `agent-ready-to-merge`, or, for a PR the CI review can't run on, when the [local review](#local-review) is answered.
 7. **Merge**: see [Merging](#merging) for who merges and when.
 
 If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
@@ -40,17 +40,34 @@ sentinel_ok() {
 | `agent-changes-requested` | The round left blocking findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | No blocking findings (notes may remain), or no commits since the last round's findings were answered | The orchestrator (the agent that hands tickets to other agents, tracks their PRs and merges them) checks the threads |
 | `agent-ready-to-merge` | Every thread is answered and resolved, and `sentinel_ok` printed `ok` on the same head | The orchestrator checks and merges, as in [Merging](#merging) |
-| `ready-for-human` | Round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret; or the PR opens a [one-way door](#one-way-doors) | Tell the orchestrator; it handles it as in [Orchestrator](#orchestrator) |
+| `ready-for-human` | A second Sentinel review held the merge before round 1, round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret; or the PR opens a [one-way door](#one-way-doors) | Tell the orchestrator; it handles it as in [Orchestrator](#orchestrator) |
 
 ### Author agent
 
-1. **Request the review**: `gh pr edit <n> --add-label agent-needs-review`, once the PR is open, `npm run verify` passes and the body closes its issue.
-2. **Watch the PR**: use `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the review lands.
-3. **Answer every thread**: on `agent-changes-requested`, either fix each finding or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`. Notes in the summary need no answer; take them or leave them.
-4. **Resolve the threads you handled**: do it after the reply is posted and any fix is pushed. Leave a thread open only when it needs Adam, and say so in the reply.
-5. **Re-request**: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round. With new commits, the round reviews them ([Merging](#merging), condition 3). After round 3, ask the orchestrator for a [local review](#local-review) instead.
+Sentinel reviews first, then our rounds. Open the PR ready for review, not as a draft: Sentinel starts on it by itself.
+
+1. **Watch the PR**: use `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the reviews land.
+2. **Sentinel first**: wait until `sentinel_ok <head>` prints `ok`, defined as in [Apex Sentinel](#agent-review). A first review takes about 4 minutes, and at most 490 seconds. For any other result, see [Sentinel results](#orchestrator). Answer its threads as in steps 3 and 4. Each fix push gets a narrowed review by itself, so wait for it again. Don't push while Sentinel is reviewing: a push supersedes the running review.
+3. **Answer every thread**, from either reviewer: either fix each finding or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`. Notes in our summary need no answer; take them or leave them. For a Sentinel thread:
+   - Start the reply with the mention: `@$sentinel Fixed in <sha>`, `@$sentinel Deferred to #<n>`, or `@$sentinel <the reason it won't be fixed>`. For example: `gh api repos/adamTrz/agentflows/pulls/<n>/comments/<id>/replies -f body="@$sentinel Fixed in <sha>"`. Sentinel reads every reply from the author but acts only on one that opens with the mention. Then it records the finding as fixed or deferred in its next summary.
+   - Sentinel answers at most 10 replies and re-checks a day per PR. Past that it reacts 😕. The reply still stands as our record, so don't post it again.
+   - A minor or nit never turns the check red: an approve can carry open minors, as on #271 and #281. So condition 2 in [Merging](#merging) (every thread answered and resolved) is what holds them. Sentinel posts a major it couldn't verify as a minor, so judge a minor by its content, not its label.
+   - Never reply `note`, `pivot`, `dislike` or `like`, and never comment `stop`. Only Adam decides that a finding is wrong, dismissed or stopped.
+4. **Resolve the threads you handled**: do it after the reply is posted and any fix is pushed. Sentinel never resolves a thread itself. Leave a thread open only when it needs Adam, and say so in the reply.
+5. **Our rounds**:
+   - Request round 1 with `gh pr edit <n> --add-label agent-needs-review` once `sentinel_ok` prints `ok` on the head, or Sentinel's result is Skipped (its daily budget is spent: our round may run, and the merge still waits for Sentinel). `npm run verify` must also pass, and the body must close its issue.
+   - On `agent-changes-requested`, answer as in steps 3 and 4. Sentinel reviews your fix push by itself: it carries majors, blockers and open findings, and it counts a new minor or nit on code the push left alone in its summary without posting it. Wait for that review, and fold any new Sentinel finding into the same fix push, so one round covers both reviewers' fixes.
+   - Then re-request: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round. With new commits, the round reviews them ([Merging](#merging), condition 3). After round 3, ask the orchestrator for a [local review](#local-review) instead.
 
 The cap is 3 rounds, counted from the workflow's summary comments. Failed and skipped runs post no summary, so they don't count. Neither does a run whose reviewer returned before both axes reported: it never sets `agent-reviewed`. If round 3 leaves blocking findings, the PR goes to `ready-for-human`, and so does any request after round 3.
+
+Before round 1, Sentinel has a cap too. Count its reviews on the PR whose verdict is `request_changes` or `block`; the verdict ends the check's title. Approves, incomplete reviews (see [Sentinel results](#orchestrator)) and pushes that only fixed our reviewer's findings don't count. At the second one before round 1, the orchestrator labels the PR `ready-for-human`. Once our rounds start, our 3-round cap governs. Re-requesting Sentinel by hand doesn't reset the count. Run this before round 1. It prints every review whose title ends in either verdict, incomplete ones included, so take those off by hand:
+
+```sh
+for c in $(gh pr view <n> --json commits --jq '.commits[].oid'); do
+  gh api "repos/adamTrz/agentflows/commits/$c/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '.check_runs[] | select(.app.slug == "'"$sentinel"'") | .output.title // ""'
+done | grep -ciE '(request[ _]changes|block)$'
+```
 
 ### Limits
 
@@ -141,6 +158,20 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
   - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
   - `Kept \`ready-for-human\``: a skipped request kept an earlier outcome. Read the workflow comment before it for the reason.
   - None of these, and the PR is [held at a one-way door](#one-way-doors): it waits on Adam to merge. Leave it.
+- **Sentinel results**: when `sentinel_ok "$head"` prints anything but `ok`, read the check's state and title:
+
+  ```sh
+  gh api "repos/adamTrz/agentflows/commits/$head/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '.check_runs[] | select(.app.slug == "'"$sentinel"'") | "\(.status) \(.conclusion) \(.output.title)"'
+  ```
+
+  - Pending (queued or in progress), or Superseded (a newer push is being reviewed): wait.
+  - Draft (someone made the PR a draft): mark it ready with `gh pr ready <n>`, or comment `@$sentinel review`.
+  - `request_changes` or `block`: send it back to the author. It counts toward Sentinel's cap in [Author agent](#author-agent).
+  - An incomplete review: `request_changes` whose summary shows no major, because half or fewer of Sentinel's reviewers finished. Re-request once with `gh pr comment <n> --body "@$sentinel review"`. It doesn't count toward the cap.
+  - Review failed: re-request once the same way, and on a second failure ping Adam.
+  - Skipped: the daily budget is spent, the same for every repository, and `review` is refused until it resets at midnight UTC. Wait for the reset, then comment `@$sentinel review`. The author may still request our round meanwhile.
+  - Stopped or Cancelled: re-request with `@$sentinel review`.
+  - No run on the head (a PR opened before Sentinel was installed): comment `@$sentinel review`.
 - **Milestones**: a milestone is a release step. When every issue in one is closed, the orchestrator tells Adam, and Adam cuts the release by merging the release-please PR. Agents never merge it. This prints the milestones with no open issue left:
 
   ```sh
