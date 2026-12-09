@@ -50,3 +50,13 @@ for (const command of ["sim", "start"])
     const runs = join(data, "runs");
     assert.deepEqual(existsSync(runs) ? readdirSync(runs) : [], []);
   });
+
+for (const command of ["sim", "start"])
+  test(`${command} warns about a broken file another flow stands in for before refusing the run (#192)`, async () => {
+    const data = mkdtempSync(join(tmpdir(), "flows-home-"));
+    mkdirSync(join(data, "flows"), { recursive: true });
+    writeFileSync(join(data, "flows", "investigate-and-decide.flow.json"), "{ broken");
+    const refused = await cli([command, "investigate-and-decide"], data);
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.out, /^warning: .*investigate-and-decide\.flow\.json \(personal\) doesn't load[^\n]*\n(.*\n)*investigate-and-decide needs the input "project"/m);
+  });

@@ -332,14 +332,15 @@ try {
         break;
       }
       const lib = library();
-      refuseMissingInputs(lib, rest[0]);
-      const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
-      const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
+      // The warnings come first: a broken file that another flow stands in for explains a refusal that names the other one.
       for (const f of lib.invalid) {
         const shadow = f.id === rest[0] && f.issues.find((i) => i.code === "shadows");
         if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
       }
       warnOverride(lib, rest[0]);
+      refuseMissingInputs(lib, rest[0]);
+      const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
+      const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
@@ -356,6 +357,7 @@ try {
     case "start": {
       if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
       const lib = library();
+      warnOverride(lib, rest[0]);
       refuseMissingInputs(lib, rest[0]);
       const config = agentConfig();
       const { runsDir } = home();
@@ -378,7 +380,6 @@ try {
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        warnOverride(lib, rest[0]);
         child = await startAgents(rest[0], lib, input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
         for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${subs.file})`);
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
