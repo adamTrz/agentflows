@@ -4,23 +4,16 @@
 // see package.json for the version this was tested against.
 
 import { CanvasError, createCanvas, joinSession } from "@microsoft/copilot-sdk/extension";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ActionError, canvasUrl, makeActions, makeConnector, readConfig } from "./lib.mjs";
+import { ActionError, connectFrom, makeActions, makeOpener } from "./lib.mjs";
 
-// Config is read on first use, so a broken config.json is reported to the agent instead of failing the load.
-let connector = null;
-const connect = (cwd) => (connector ??= makeConnector(readConfig(dirname(fileURLToPath(import.meta.url)))))(cwd);
+// Config is read on first use, and again after a failed start, so a broken or missing config.json is reported to
+// the agent, and on the canvas as an error page, instead of failing the load (#78).
+const dir = dirname(fileURLToPath(import.meta.url));
+const connect = connectFrom(dir);
+const open = makeOpener(connect, { configFile: join(dir, "config.json") });
 const asCanvasError = (e) => (e instanceof ActionError ? new CanvasError(e.code, e.message) : new CanvasError("failed", e?.message ?? String(e)));
-
-/** The panel title: the run's or flow's name, never its id. */
-async function titleOf(client, { runId, flowId }) {
-  try {
-    if (runId) return (await client.getRun(runId)).run.title;
-    if (flowId) return `Edit ${(await client.listFlows()).flows.find((f) => f.id === flowId)?.name ?? "flow"}`;
-  } catch {}
-  return "Agentflows";
-}
 
 const canvas = createCanvas({
   id: "agentflows",
@@ -33,9 +26,7 @@ const canvas = createCanvas({
   },
   open: async (ctx) => {
     try {
-      const { base, started, client, token } = await connect(ctx.session?.workingDirectory);
-      const input = ctx.input && typeof ctx.input === "object" ? ctx.input : {};
-      return { url: canvasUrl(base, input, token), title: await titleOf(client, input), status: started ? "Started agentflows serve" : undefined };
+      return await open(ctx.input, ctx.session?.workingDirectory);
     } catch (e) {
       throw asCanvasError(e);
     }

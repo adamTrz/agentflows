@@ -216,6 +216,21 @@ test("a new flow refuses any id a flow file already has, and leaves that file al
   assert.equal((await call("PUT", "/api/flows/mine?to=personal", { ...emptyFlow("mine"), name: "Renamed" })).status, 200);
 });
 
+test("a broken personal file over a built-in: the API serves the built-in with a warning, and no save overwrites the broken file (#260)", async (t) => {
+  const { call, home } = await serve(t);
+  const personal = join(home.flowsDir, "pr-review.flow.json");
+  mkdirSync(home.flowsDir, { recursive: true });
+  writeFileSync(personal, "{ half-edited");
+  const lib = (await call<FlowLibrary>("GET", "/api/flows")).data;
+  assert.equal(lib.sources["pr-review"], "built-in");
+  assert.deepEqual(lib.invalid.map((f) => [f.file, f.inEffect]), [[personal, { source: "built-in", file: join(packageDir, "flows", "pr-review.flow.json") }]]);
+  const builtIn = lib.flows.find((f) => f.id === "pr-review")!;
+  const saved = await call<{ error: string; file: string }>("PUT", "/api/flows/pr-review?to=personal", { ...builtIn, name: "Edited" });
+  assert.deepEqual([saved.status, saved.data.file], [409, personal]);
+  assert.match(saved.data.error, /doesn't load, so it would be overwritten\. Fix or delete that file first\.$/);
+  assert.equal(readFileSync(personal, "utf8"), "{ half-edited");
+});
+
 test("the library API labels project flows and lists a shadowing project flow or sim; a simulated run uses neither (#129)", async (t) => {
   const root = repo();
   const { call, home } = await serve(t, { projectFlag: root });

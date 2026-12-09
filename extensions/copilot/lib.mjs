@@ -1,9 +1,11 @@
-// The agentflows canvas extension without the Copilot SDK: config, starting or reusing `agentflows serve`,
-// the HTTP client the actions go through, and the actions themselves. extension.mjs wires these into
-// createCanvas and joinSession; the tests drive them against a stand-in `agentflows`.
+// The agentflows canvas extension without the Copilot SDK: config, starting or reusing `agentflows serve`, the
+// HTTP client the actions go through, and the actions themselves. It also holds the canvas's open() (makeOpener):
+// the panel title, and the error page it shows from a 127.0.0.1 server of its own when serve can't start (#78).
+// extension.mjs wires these into createCanvas and joinSession; the tests drive them against a stand-in `agentflows`.
 
 import { spawn as spawnChild } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -134,7 +136,9 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
       child.kill();
     }
   }
-  throw new ActionError("serve_failed", `Could not start agentflows serve with \`${[bin, ...args].join(" ")}\`${failed ? `: ${failed.message}` : ` within ${waitMs / 1000}s`}. See ${log}. Set the command in config.json ("cli") or AGENTFLOWS_CLI.`);
+  // ENOENT is the usual first-run failure: no config.json, and a Dock-launched app has no `agentflows` on its PATH (#78).
+  const missing = failed?.code === "ENOENT" ? ` \`${bin}\` was not found: the Copilot app doesn't see your shell's PATH, so give the full command, like ["/path/to/node", "/path/to/agentflows"].` : "";
+  throw new ActionError("serve_failed", `Could not start agentflows serve with \`${[bin, ...args].join(" ")}\`${failed ? `: ${failed.message}` : ` within ${waitMs / 1000}s`}.${missing} See ${log}. Set the command in config.json ("cli") or AGENTFLOWS_CLI.`);
 }
 
 /**
@@ -385,5 +389,137 @@ export function makeConnector(config, { fetchImpl = fetch, spawn } = {}) {
     starting ??= ensureServe(config, { cwd, fetchImpl, spawn }).finally(() => (starting = null));
     const s = await starting;
     return { ...s, base: s.url, client: httpClient(s.url, fetchImpl, s.token) };
+  };
+}
+
+/**
+ * The extension's connect: config.json in `dir` is read on first use, and read again after a failed start, so
+ * fixing it and opening the canvas again works without reloading extensions.
+ */
+export function connectFrom(dir, { env = process.env, fetchImpl = fetch, spawn } = {}) {
+  let connector = null;
+  return async (cwd) => {
+    try {
+      connector ??= makeConnector(readConfig(dir, env), { fetchImpl, spawn });
+      return await connector(cwd);
+    } catch (e) {
+      connector = null;
+      throw e;
+    }
+  };
+}
+
+/** The panel title: the run's or flow's name, never its id. */
+async function titleOf(client, { runId, flowId }) {
+  try {
+    if (runId) return (await client.getRun(runId)).run.title;
+    if (flowId) return `Edit ${(await client.listFlows()).flows.find((f) => f.id === flowId)?.name ?? "flow"}`;
+  } catch {}
+  return "Agentflows";
+}
+
+const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/** What to do next for each failure code, after the message itself, which already names what failed. */
+const nextSteps = (code, configFile) => {
+  const file = configFile ? `<code>${escapeHtml(configFile)}</code>` : "<code>config.json</code> in the extension's folder";
+  if (code === "serve_failed")
+    return [
+      `Tell the extension how to start <code>agentflows serve</code>: put the full command in ${file}, like <code>{ "cli": ["/path/to/node", "/path/to/agentflows"] }</code>, or set <code>AGENTFLOWS_CLI</code>. The Copilot app doesn't see your shell's PATH.`,
+      "In a checkout of agentflows, <code>scripts/copilot-canvas-check.sh</code> writes that file for you.",
+    ];
+  if (code === "bad_config") return [`Fix ${file}, or the <code>AGENTFLOWS_*</code> variable the message names.`];
+  return [`Do what the message says. Settings live in ${file}.`];
+};
+
+/** The page the canvas shows when serve can't be reached or started. */
+export function errorPage({ code, message, configFile }) {
+  const steps = [...nextSteps(code, configFile), "Then open the Agentflows canvas again. The extension reads its config again after a failed start."];
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentflows couldn't start</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1f2328; --muted: #59636e; --bg: #ffffff; --box: #f6f8fa; --bad: #cf222e; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --muted: #9198a1; --bg: #0d1117; --box: #161b22; --bad: #ff7b72; } }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 12px; color: var(--bad); }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--box); padding: 12px; border-radius: 6px; margin: 0 0 16px; }
+  code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .code { color: var(--muted); font-size: 12px; }
+</style></head>
+<body><main>
+<h1>Agentflows couldn't start</h1>
+<pre id="message">${escapeHtml(message)}</pre>
+<h2 style="font-size:14px;margin:0 0 4px">What to do</h2>
+<ol>${steps.map((s) => `<li>${s}</li>`).join("")}</ol>
+<p class="code">Error code: <code>${escapeHtml(code)}</code></p>
+</main></body></html>
+`;
+}
+
+/**
+ * Error pages on a 127.0.0.1 port of the extension's own, the same kind of URL the canvas shows serve on, so a
+ * failed open shows what to fix instead of a blank panel (#78). The server starts on first use and does not keep
+ * the extension's process alive.
+ */
+export function makeErrorPages() {
+  const pages = new Map();
+  let n = 0;
+  let listening = null;
+  const server = createServer((req, res) => {
+    const id = (req.url ?? "/").slice(1).split(/[?#]/)[0];
+    const page = pages.get(id);
+    // Moved to the back on each view, so the cap drops the page seen longest ago, not one a panel shows now.
+    if (page) {
+      pages.delete(id);
+      pages.set(id, page);
+    }
+    res.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(page ?? errorPage({ code: "expired", message: "This error page has expired. Open the Agentflows canvas again." }));
+  });
+  server.unref();
+  return {
+    /** @param {{ code: string, message: string, configFile?: string }} problem */
+    show: async (problem) => {
+      listening ??= new Promise((ok, fail) => {
+        server.once("error", fail);
+        server.listen(0, "127.0.0.1", () => ok(server.address().port));
+      }).catch((e) => {
+        listening = null;
+        throw e;
+      });
+      const port = await listening;
+      const id = String(++n);
+      pages.set(id, errorPage(problem));
+      if (pages.size > 20) pages.delete(pages.keys().next().value);
+      return `http://127.0.0.1:${port}/${id}`;
+    },
+    close: () => new Promise((done) => (server.listening ? server.close(() => done()) : done())),
+  };
+}
+
+/**
+ * The canvas's open(): serve's page for a run, a flow or the home list. When serve can't be reached or started (no
+ * config.json, a wrong command, a taken port), it opens an error page that says what to fix instead (#78), and the
+ * status says the same to the agent. Only when that page can't be served either does it throw.
+ */
+export function makeOpener(connect, { configFile, errorPages = makeErrorPages() } = {}) {
+  return async (input, cwd) => {
+    const at = input && typeof input === "object" ? input : {};
+    let s;
+    try {
+      s = await connect(cwd);
+    } catch (e) {
+      const problem = { code: e instanceof ActionError ? e.code : "failed", message: e?.message ?? String(e), configFile };
+      let url;
+      try {
+        url = await errorPages.show(problem);
+      } catch {
+        throw e;
+      }
+      return { url, title: "Agentflows: not started", status: `Agentflows couldn't start: ${problem.message}` };
+    }
+    return { url: canvasUrl(s.base, at, s.token), title: await titleOf(s.client, at), status: s.started ? "Started agentflows serve" : undefined };
   };
 }

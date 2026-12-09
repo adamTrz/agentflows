@@ -326,6 +326,11 @@ export function startServer(opts: ServerOptions) {
     const dir = layerDir(target, project);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${flow.id}.flow.json`);
+    // With a valid lower flow, a broken file no longer hides it (#260), so the editor and install can reach a save
+    // that lands on that broken file. It holds the user's own edits: refuse rather than overwrite them.
+    const broken = libraryFor(project).invalid.find((f) => f.file === file && f.inEffect);
+    if (broken)
+      throw Object.assign(new Error(`${file} has your own version of "${flow.id}", but it doesn't load, so it would be overwritten. Fix or delete that file first.`), { status: 409, file });
     writeFileSync(file, JSON.stringify(flow, null, 2) + "\n");
     return file;
   };
