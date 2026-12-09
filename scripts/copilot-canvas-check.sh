@@ -309,8 +309,16 @@ say "so the extension needs the full command for agentflows serve. It goes in $E
 NODE26=$(bash -lc 'source ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 26 2>/dev/null' || true)
 [[ -n "$NODE26" ]] || NODE26=$(command -v node || true)
 note "Found: ${NODE26:-no node on PATH}"
-ask AGENTFLOWS_NODE "Path to a Node 26 binary (Enter uses the one found):" || true
+ask AGENTFLOWS_NODE "Absolute path to a Node 26 binary (Enter uses the one found):" || true
 [[ -n "${AGENTFLOWS_NODE:-}" ]] || AGENTFLOWS_NODE="$NODE26"
+# The app doesn't run from this shell, so config.json needs an absolute path (and the extension's PATH prepend,
+# #270, needs one too). A bare command name is resolved on this shell's PATH.
+[[ "$AGENTFLOWS_NODE" == */* ]] || AGENTFLOWS_NODE=$(command -v "$AGENTFLOWS_NODE" || echo "$AGENTFLOWS_NODE")
+if [[ "$AGENTFLOWS_NODE" != /* ]]; then
+  warn "'${AGENTFLOWS_NODE}' is not an absolute path, and the extension can't use one that isn't. Run the wizard again with a path that starts with /."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "node path not absolute; stopped" >> "$RESULTS_FILE"
+  exit 1
+fi
 if ! "$AGENTFLOWS_NODE" --version >/dev/null 2>&1; then
   warn "No runnable node at '${AGENTFLOWS_NODE}'. Install Node 26 (nvm install 26) and run the wizard again."
   printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 26 found; stopped" >> "$RESULTS_FILE"
@@ -319,12 +327,13 @@ fi
 say "Using node: $AGENTFLOWS_NODE ($("$AGENTFLOWS_NODE" --version))"
 # serve's doctor and its agents run the first node on PATH (#270). This wizard's serve in stage 4 always starts
 # with $AGENTFLOWS_NODE's folder first; the extension does so only when that file is named node.
-if [[ "$(basename "$AGENTFLOWS_NODE")" == node ]]; then
+if [[ "$AGENTFLOWS_NODE" == /* && "$(basename "$AGENTFLOWS_NODE")" == node ]]; then
   say "The extension, and this wizard's own serve in stage 4, put this node's folder first on serve's PATH,"
   say "so serve's doctor and its agents use it too, whatever your default node is."
 else
   warn "This file is named $(basename "$AGENTFLOWS_NODE"), not node, so the extension starts serve on the app's PATH as it is,"
-  warn "and serve's doctor checks the first node there. Name the node binary itself (e.g. from nvm which 26) to avoid that."
+  warn "and serve's doctor checks the first node there. (This wizard's own serve in stage 4 still puts its folder first.)"
+  warn "Name the node binary itself (e.g. from nvm which 26) to avoid that."
   DEFAULT_NODE=$(command -v node || true)
   if [[ -n "$DEFAULT_NODE" ]]; then
     DEFAULT_VERSION=$("$DEFAULT_NODE" --version 2>/dev/null || true)

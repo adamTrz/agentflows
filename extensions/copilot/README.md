@@ -37,7 +37,7 @@ A Dock-launched app does not see your shell's PATH. Put the serve command in `co
 (gitignored), or set the env vars, which win:
 
 ```json
-{ "cli": ["/path/to/node26", "/path/to/agentflows/src/cli.ts"], "port": 4747, "root": "/path/to/data", "project": null }
+{ "cli": ["/path/to/node26/bin/node", "/path/to/agentflows/src/cli.ts"], "port": 4747, "root": "/path/to/data", "project": null }
 ```
 
 | Field | Env | Default |
