@@ -179,9 +179,10 @@ const preflight = (folders: string[]) => {
     ],
   });
 };
-/** Says on stderr when a broken file of `id` would have overridden the flow that runs in its place (#260). */
+/** The override warnings for the broken files of `id` (#260): `check` prints them in its report on stdout; the other
+ * commands put them on stderr, since `compile` writes the workflow source to stdout. */
 const warnOverride = (lib: Library, id: string) => {
-  for (const f of lib.invalid) if (f.id === id && f.inEffect) console.error(`warning: ${overrideWarning(f)}`);
+  for (const f of lib.invalid) if (f.id === id && f.inEffect) console.error(`warning: ${overrideWarning(f, f.inEffect)}`);
 };
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
@@ -243,7 +244,7 @@ try {
         bad++;
         console.log(`INVALID   ${flow.file} (${flow.source})`);
         for (const i of flow.issues) console.log(`  ${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`);
-        if (flow.inEffect) console.log(`  warning: ${overrideWarning(flow)}`);
+        if (flow.inEffect) console.log(`  warning: ${overrideWarning(flow, flow.inEffect)}`);
       }
       if (rest[0] && !lib.has(rest[0]) && !lib.invalid.some((f) => f.id === rest[0])) throw new Error(`No flow "${rest[0]}".`);
       process.exitCode = bad ? 1 : 0;

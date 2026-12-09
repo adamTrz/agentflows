@@ -3,10 +3,14 @@
 // editor link would otherwise render nothing (#257). This module stays free of React so the
 // tests can load it under `node --test`.
 import type { InvalidFlow } from "../../src/compiler/compile.ts";
+import type { Issue } from "../../src/model/validate.ts";
+import { overrideWarning } from "../../src/model/override.ts";
 import type { ShownError } from "./request-error.ts";
 
 /** A problem in plain words, and the issue code and JSON path, which the page keeps behind a details toggle. */
 export type Problem = { message: string; detail: string };
+
+const problemsOf = (issues: readonly Issue[]): Problem[] => issues.map((i) => ({ message: i.message, detail: i.path ? `${i.code} at ${i.path}` : i.code }));
 
 export type MissingFlow =
   | { kind: "invalid"; id: string; files: { file: string; problems: Problem[] }[] }
@@ -16,7 +20,7 @@ export type MissingFlow =
 export function missingFlow(id: string, invalid: readonly InvalidFlow[]): MissingFlow {
   const files = invalid
     .filter((f) => f.id === id)
-    .map((f) => ({ file: f.file, problems: f.issues.map((i) => ({ message: i.message, detail: i.path ? `${i.code} at ${i.path}` : i.code })) }));
+    .map((f) => ({ file: f.file, problems: problemsOf(f.issues) }));
   return files.length ? { kind: "invalid", id, files } : { kind: "unknown", id };
 }
 
@@ -48,14 +52,14 @@ export function noFlowView(id: string, l: LatestLoad): null | { kind: "failed"; 
   return missingFlow(id, l.invalid);
 }
 
-/** A broken file that would have overridden the open flow, and the file in effect instead (#260). */
-export type BrokenOverride = { file: string; source: InvalidFlow["source"]; inEffect: NonNullable<InvalidFlow["inEffect"]>; problems: Problem[] };
+/** A broken file that would have overridden the open flow, the file in effect instead, and the shared warning (#260). */
+export type BrokenOverride = { file: string; warning: string; problems: Problem[] };
 
 /** The broken files of `id` that a lower-layer flow stands in for, so the editor can say which file it has open. */
 export function brokenOverrides(id: string, invalid: readonly InvalidFlow[]): BrokenOverride[] {
   return invalid.flatMap((f) =>
     f.id === id && f.inEffect
-      ? [{ file: f.file, source: f.source, inEffect: f.inEffect, problems: f.issues.map((i) => ({ message: i.message, detail: i.path ? `${i.code} at ${i.path}` : i.code })) }]
+      ? [{ file: f.file, warning: overrideWarning(f, f.inEffect), problems: problemsOf(f.issues) }]
       : [],
   );
 }

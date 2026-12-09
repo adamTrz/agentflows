@@ -13,6 +13,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { hostLabel } from "../../src/model/host.ts";
+import { overrideWarning } from "../../src/model/override.ts";
 import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
@@ -518,12 +519,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
               {invalid.map((f) => (
                 <li key={f.file}>
                   <code>{f.file}</code>: {f.issues.map((i) => i.message).join(" ")}
-                  {f.inEffect && (
-                    <>
-                      {" "}
-                      The {f.inEffect.source} flow from <code>{f.inEffect.file}</code> is used instead.
-                    </>
-                  )}
+                  {f.inEffect && ` ${overrideWarning(f, f.inEffect)}`}
                 </li>
               ))}
             </ul>
@@ -954,7 +950,7 @@ function Editor({ initial, source, overrides, library, settings, onSettings, go,
       </header>
       {overrides.map((o) => (
         <div key={o.file} className="save-note small warning" role="alert">
-          Your {o.source} file <code>{o.file}</code> has a mistake, so it isn't used. This is the {o.inEffect.source} flow from <code>{o.inEffect.file}</code>. Fix that file, then reload this page to use your version.
+          {o.warning} Then reload this page.
           <details>
             <summary>What's wrong</summary>
             <ul>

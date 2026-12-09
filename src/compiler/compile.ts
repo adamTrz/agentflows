@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_RUNTIME_MODE, failedExitWired, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, validateFlow, type Issue } from "../model/validate.ts";
+import { overrideWarning, type InEffect } from "../model/override.ts";
 
 const INTERPRETER = readFileSync(new URL("../runtime/interpreter.ts", import.meta.url), "utf8").split("// --- inline below ---\n")[1];
 
@@ -42,11 +43,9 @@ export type Layer = { dir: string; source: FlowSource; sims?: string };
 
 /** A flow file that did not load: its id (or file name), where it is, and why. `inEffect` is the lower-layer file that
  * still loads under the same id, when this broken file would have overridden it (#260). */
-export type InvalidFlow = { id: string; file: string; source: FlowSource; issues: Issue[]; inEffect?: { source: FlowSource; file: string } };
+export type InvalidFlow = { id: string; file: string; source: FlowSource; issues: Issue[]; inEffect?: InEffect };
 
-/** The warning for a broken file that a lower-layer flow stands in for, naming both files (#260). */
-export const overrideWarning = (f: InvalidFlow) =>
-  f.inEffect && `${f.file} (${f.source}) doesn't load, so the ${f.inEffect.source} flow "${f.id}" from ${f.inEffect.file} is used instead. Fix the file to use your version.`;
+export { overrideWarning };
 
 /** Every flow by id, with the layer and file each came from, and the files that did not load. */
 export class Library extends Map<string, Flow> {
