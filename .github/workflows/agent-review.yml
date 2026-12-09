@@ -68,6 +68,8 @@ env:
   # that finished took up to 29 minutes, 9 of 227 past 26; 37 of 269 hit the step limit.
   WRAP_UP_MINUTES: "20"
   STOP_MINUTES: "26"
+  # The Review step's timeout-minutes, which reads it from here so the budget step can check STOP_MINUTES against it.
+  REVIEW_STEP_MINUTES: "30"
   MARKER_AUTHOR: github-actions[bot]
   PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
   APEX_URL: https://api.callstack.ai
@@ -150,7 +152,7 @@ env:
     const DECODE = { gzip: zlib.gunzipSync, "x-gzip": zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
     const plain = (buf, encoding) => {
       const name = String(encoding || "").trim().toLowerCase();
-      try { return (name && name !== "identity" ? DECODE[name](buf) : buf).toString("utf8"); } catch { return ""; }
+      try { return (name && name !== "identity" ? DECODE[name](buf, { maxOutputLength: 1 << 20 }) : buf).toString("utf8"); } catch { return ""; }
     };
     let key = "";
     process.stdin.on("data", (d) => (key += d)).on("end", () => {
@@ -359,7 +361,9 @@ env:
   # step writes in. Before @WRAP_UP@ it says nothing. From @WRAP_UP@ it adds a wrap-up note to the call.
   # From @STOP@ it refuses every call but StructuredOutput, so the session returns its review, or an
   # incomplete one with what it found so far, before the step limit kills it and loses everything: a
-  # killed session leaves no transcript to recover a review from. test/agent-review.test.ts runs it.
+  # killed session leaves no transcript to recover a review from. Each refusal adds the tool's name to
+  # @MARK@, and the finish job treats a review from a round with any refusal as incomplete, whatever it
+  # says, since the reviewer still wanted to look at something. test/agent-review.test.ts runs it.
   BUDGET_HOOK: |
     #!/bin/bash
     input=$(cat)
@@ -371,9 +375,28 @@ env:
         '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $c}}'
       exit 0
     fi
-    [ "$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null)" = StructuredOutput ] && exit 0
+    tool=$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null || true)
+    [ "$tool" = StructuredOutput ] && exit 0
+    printf '%s\n' "${tool:-unknown}" >> '@MARK@' 2>/dev/null || true
     jq -n --arg r "The round's time budget is spent, so this call was refused and every further call but StructuredOutput will be too. Return your structured output now with what you have: set complete true only if both axes are done, name any finding you couldn't confirm as unconfirmed, and say in the summary that the round ran out of time and what you didn't check." \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+
+  # Shared by the budget step and test/agent-review.test.ts (eval "$BUDGET_LIB").
+  BUDGET_LIB: |
+    # budget_deadlines WRAP_UP STOP STEP NOW prints the wrap-up and stop times as epoch seconds, NOW plus
+    # WRAP_UP and STOP minutes. It fails, saying why, unless all three are whole minutes, WRAP_UP comes
+    # before STOP, and STOP leaves at least 4 of the Review step's STEP minutes for the reviewer to return.
+    budget_deadlines() {
+      local whole='^[1-9][0-9]*$'
+      if ! [[ "$1" =~ $whole && "$2" =~ $whole && "$3" =~ $whole ]]; then
+        echo "WRAP_UP_MINUTES ($1), STOP_MINUTES ($2) and REVIEW_STEP_MINUTES ($3) must be whole minutes"; return 1
+      fi
+      if [ "$1" -ge "$2" ]; then echo "WRAP_UP_MINUTES ($1) must be below STOP_MINUTES ($2)"; return 1; fi
+      if [ "$2" -gt $(($3 - 4)) ]; then
+        echo "STOP_MINUTES ($2) must leave at least 4 of the Review step's $3 minutes for the reviewer to return"; return 1
+      fi
+      echo "$(($4 + $1 * 60)) $(($4 + $2 * 60))"
+    }
 
 jobs:
   gate:
@@ -509,6 +532,8 @@ jobs:
       shims: ${{ steps.shims.outputs.why }}
       # "pass" only when the shim check got to its end; finish posts a review only then (fail closed).
       shims_checked: ${{ steps.shims.outputs.checked }}
+      # "true" when the time budget refused a tool call; finish then treats the review as incomplete (#297).
+      cut: ${{ steps.budget.outputs.cut }}
     steps:
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -652,14 +677,25 @@ jobs:
 
       - name: Set the round's time budget
         # BUDGET_HOOK in env says what it does. The clock starts here, a few seconds before the Review step's own.
+        # It fails the round on minutes that would put the stop too close to the step limit, and on a hook
+        # that didn't land root-owned and executable: without one the round would run with no budget.
         run: |
           set -euo pipefail
-          [[ "$WRAP_UP_MINUTES" =~ ^[0-9]+$ && "$STOP_MINUTES" =~ ^[0-9]+$ ]] || { echo "::error::WRAP_UP_MINUTES and STOP_MINUTES must be whole minutes."; exit 1; }
-          now=$(date +%s)
-          hook=${BUDGET_HOOK//@WRAP_UP@/$((now + WRAP_UP_MINUTES * 60))}
-          printf '%s' "${hook//@STOP@/$((now + STOP_MINUTES * 60))}" | sudo tee /opt/agent-review/budget-hook >/dev/null
+          eval "$BUDGET_LIB"
+          if ! deadlines=$(budget_deadlines "$WRAP_UP_MINUTES" "$STOP_MINUTES" "$REVIEW_STEP_MINUTES" "$(date +%s)"); then
+            echo "::error::$deadlines."; exit 1
+          fi
+          read -r wrap_up stop <<<"$deadlines"
+          mark=$RUNNER_TEMP/agent-review-budget-refused
+          rm -f "$mark"
+          hook=${BUDGET_HOOK//@WRAP_UP@/$wrap_up}
+          hook=${hook//@STOP@/$stop}
+          printf '%s' "${hook//@MARK@/$mark}" | sudo tee /opt/agent-review/budget-hook >/dev/null
           sudo chmod 755 /opt/agent-review/budget-hook
-          echo "Wrap-up note from $(date -u -d "@$((now + WRAP_UP_MINUTES * 60))" +%H:%M:%S), tool calls refused from $(date -u -d "@$((now + STOP_MINUTES * 60))" +%H:%M:%S) UTC."
+          for path in /opt/agent-review /opt/agent-review/budget-hook; do
+            [ "$(stat -c '%U %a' "$path")" = "root 755" ] || { echo "::error::$path isn't root-owned 755."; exit 1; }
+          done
+          echo "Wrap-up note from $(date -u -d "@$wrap_up" +%H:%M:%S), tool calls refused from $(date -u -d "@$stop" +%H:%M:%S) UTC."
 
       - name: Review
         id: claude
@@ -671,7 +707,7 @@ jobs:
         # continue-on-error leaves steps.claude.outcome as it was, so a failure still reaches the recover step,
         # which fails the job itself unless it took a review back or the failure was an Apex outage. So an outage
         # skip leaves no red job on the PR (#296).
-        timeout-minutes: 30
+        timeout-minutes: ${{ fromJSON(env.REVIEW_STEP_MINUTES) }}
         continue-on-error: true
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         # Claude Code talks to the proxy with placeholder credentials; the proxy swaps in the key. On the
@@ -766,6 +802,17 @@ jobs:
             exit 1
           fi
 
+      - name: Check whether the time budget refused a call
+        # BUDGET_HOOK in env says why a refusal makes the review incomplete.
+        id: budget
+        if: always() && (steps.claude.outcome == 'success' || steps.claude.outcome == 'failure')
+        run: |
+          mark=$RUNNER_TEMP/agent-review-budget-refused
+          if [ -s "$mark" ]; then
+            echo "cut=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::The time budget refused $(wc -l < "$mark") tool call(s) ($(sort -u "$mark" | paste -sd, -)), so the review counts as incomplete."
+          fi
+
       - name: Check the reviewer's git and gh went through the shims
         # SHIMS_LIB in env says what this proves. A review with no transcript to check it against isn't posted.
         # The last line writes checked=pass. The finish job posts a review only with it, so a step that dies
@@ -821,6 +868,8 @@ jobs:
           SHIMS: ${{ needs.review.outputs.shims }}
           # "pass" when the shim check finished clean; a review is posted only then.
           SHIMS_CHECKED: ${{ needs.review.outputs.shims_checked }}
+          # "true" when the time budget refused a tool call: the review counts as incomplete, whatever it says.
+          CUT: ${{ needs.review.outputs.cut }}
           ROUND: ${{ needs.gate.outputs.round }}
           LAST_AT: ${{ needs.gate.outputs.last_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -894,7 +943,7 @@ jobs:
             if [ "$RECOVERED" = result ]; then source="the session's result"; else source="the reviewer's last accepted StructuredOutput call"; fi
             summary+=$'\n\n'"_Recovered from $source, which the review action didn't pass on: ${WHY:-an error after the review was sent}._"
           fi
-          if ! jq -e '.complete == true' <<<"$RESULT" >/dev/null; then
+          if [ "$CUT" = true ] || ! jq -e '.complete == true' <<<"$RESULT" >/dev/null; then
             # No round marker, so this run counts no round and never sets agent-reviewed.
             # A repeat since the last counted round (or ever, before round 1) goes to Adam.
             prior_incomplete=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '
@@ -902,9 +951,11 @@ jobs:
               | select(.body | startswith("<!-- agent-review incomplete ")) | .id' | grep -c . || true)
             if [ "$prior_incomplete" -gt 0 ]; then next=ready-for-human; note=" It happened before too, so over to the orchestrator for a local review."
             else next=agent-needs-review; note=" To run it again, remove and re-add \`agent-needs-review\`."; fi
+            if [ "$CUT" = true ]; then why="The round ran out of time: its budget refused the reviewer's tool calls, so"
+            else why="The reviewer returned before both review axes reported, so"; fi
             # shellcheck disable=SC2016 # the backticks are markdown
-            body=$(printf '<!-- agent-review incomplete round=%s sha=%s -->\n## Agent review, round %s did not finish\n\nThe reviewer returned before both review axes reported, so `%s` was not fully reviewed. No round counted. Any inline comments it posted still need answers. Label: `%s`.%s\n\n%s\n\n[Run log](%s)\n' \
-              "$ROUND" "$HEAD_SHA" "$ROUND" "${HEAD_SHA:0:7}" "$next" "$note" "$summary" "$RUN_URL")
+            body=$(printf '<!-- agent-review incomplete round=%s sha=%s -->\n## Agent review, round %s did not finish\n\n%s `%s` was not fully reviewed. No round counted. Any inline comments it posted still need answers. Label: `%s`.%s\n\n%s\n\n[Run log](%s)\n' \
+              "$ROUND" "$HEAD_SHA" "$ROUND" "$why" "${HEAD_SHA:0:7}" "$next" "$note" "$summary" "$RUN_URL")
             gh pr comment "$PR" -R "$REPO" --body "$body"
             set_state "$next"
             echo "::warning::The review returned before both axes reported; see the PR comment."

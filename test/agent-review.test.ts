@@ -816,11 +816,12 @@ test("no allowlist entry lets the reviewer read a PR's or an issue's comments, w
 });
 
 /** The budget hook as the budget step writes it, wrap-up and stop that many seconds from now, run on one tool call. */
-const budgetHook = (wrapUpIn: number, stopIn: number, toolName: string) => {
+const budgetHook = (wrapUpIn: number, stopIn: number, toolName: string, mark = join(mkdtempSync(join(tmpdir(), "t3f-review-mark-")), "refused")) => {
   const dir = mkdtempSync(join(tmpdir(), "t3f-review-budget-"));
   const hook = join(dir, "budget-hook");
   const now = Math.floor(Date.now() / 1000);
-  writeFileSync(hook, envBlock("BUDGET_HOOK").replaceAll("@WRAP_UP@", String(now + wrapUpIn)).replaceAll("@STOP@", String(now + stopIn)), { mode: 0o755 });
+  const body = envBlock("BUDGET_HOOK").replaceAll("@WRAP_UP@", String(now + wrapUpIn)).replaceAll("@STOP@", String(now + stopIn)).replaceAll("@MARK@", mark);
+  writeFileSync(hook, body, { mode: 0o755 });
   const result = spawnSync(hook, [], { encoding: "utf8", input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: toolName, tool_input: {} }) });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim() === "" ? null : JSON.parse(result.stdout).hookSpecificOutput;
@@ -847,10 +848,65 @@ test("from the stop time the budget hook refuses every call but StructuredOutput
   assert.equal(budgetHook(-600, -1, "StructuredOutput"), null);
 });
 
+test("the budget hook records each call it refuses, and nothing else, for the finish job (#297)", () => {
+  const mark = join(mkdtempSync(join(tmpdir(), "t3f-review-mark-")), "refused");
+  budgetHook(600, 900, "Read", mark);
+  budgetHook(-60, 290, "Grep", mark);
+  budgetHook(-600, -1, "StructuredOutput", mark);
+  assert.equal(existsSync(mark), false, "no refusal, no mark");
+  budgetHook(-600, -1, "Read", mark);
+  budgetHook(-600, -1, "Bash", mark);
+  assert.equal(readFileSync(mark, "utf8"), "Read\nBash\n");
+});
+
+test("a review from a round the budget refused a call in counts as incomplete, whatever it says (#297)", () => {
+  assert.match(workflow, /cut: \$\{\{ steps\.budget\.outputs\.cut \}\}/);
+  assert.match(workflow, /CUT: \$\{\{ needs\.review\.outputs\.cut \}\}/);
+  assert.match(workflow, /if \[ "\$CUT" = true \] \|\| ! jq -e '\.complete == true' <<<"\$RESULT"/);
+  assert.match(workflow, /mark=\$RUNNER_TEMP\/agent-review-budget-refused\n\s+if \[ -s "\$mark" \]; then\n\s+echo "cut=true"/);
+});
+
+const deadlines = (...args: string[]) => bash(tmpdir(), `${envBlock("BUDGET_LIB")}\nbudget_deadlines ${args.map((a) => `'${a}'`).join(" ")}`);
+
+test("the budget step turns the minutes into deadlines from now (#297)", () => {
+  const result = deadlines("20", "26", "30", "1000");
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(result.stdout, `${1000 + 20 * 60} ${1000 + 26 * 60}\n`);
+});
+
+test("the budget step refuses minutes that would stop the round too close to the step limit, or out of order (#297)", () => {
+  for (const [wrapUp, stop, step, why] of [
+    ["20", "27", "30", /STOP_MINUTES \(27\) must leave at least 4 of the Review step's 30 minutes/],
+    ["20", "28", "30", /must leave at least 4/],
+    ["26", "26", "30", /WRAP_UP_MINUTES \(26\) must be below STOP_MINUTES \(26\)/],
+    ["25", "20", "30", /must be below/],
+    ["", "26", "30", /must be whole minutes/],
+    ["20", "26.5", "30", /must be whole minutes/],
+    ["08", "26", "30", /must be whole minutes/],
+    ["0", "26", "30", /must be whole minutes/],
+    ["20", "26", "${{ x }}", /must be whole minutes/],
+  ] as const) {
+    const result = deadlines(wrapUp, stop, step, "1000");
+    assert.equal(result.status, 1, `${wrapUp} ${stop} ${step}: ${result.stdout}`);
+    assert.match(result.stdout, why);
+  }
+});
+
+test("the budget step runs after the shim checks and right before the Review step, and checks the hook landed (#297)", () => {
+  const at = (name: string) => workflow.indexOf(`      - name: ${name}\n`);
+  const shims = at("Check the shims come first on PATH");
+  const budget = at("Set the round's time budget");
+  const review = at("Review");
+  assert.ok(shims > 0 && shims < budget && budget < review, "order: shim check, budget, Review");
+  assert.equal(workflow.slice(budget, review).match(/      - name: /g)?.length, 1, "no step between the budget and the Review");
+  assert.match(workflow.slice(budget, review), /for path in \/opt\/agent-review \/opt\/agent-review\/budget-hook; do\n\s+\[ "\$\(stat -c '%U %a' "\$path"\)" = "root 755" \]/);
+});
+
 test("the Review step loads the budget hook, and the budget leaves time before the step limit (#297)", () => {
   assert.match(workflow, /settings: '\{"hooks":\{"PreToolUse":\[\{"matcher":"\*","hooks":\[\{"type":"command","command":"\/opt\/agent-review\/budget-hook"\}\]\}\]\}\}'/);
   const minutes = (name: string) => Number(workflow.match(new RegExp(`^  ${name}: "(\\d+)"$`, "m"))![1]);
-  const stepLimit = Number(workflow.match(/- name: Review\n(?:\s+#.*\n)*\s+id: claude\n(?:\s+#.*\n)*\s+timeout-minutes: (\d+)/)![1]);
+  assert.match(workflow, /- name: Review\n(?:\s+#.*\n)*\s+id: claude\n(?:\s+#.*\n)*\s+timeout-minutes: \$\{\{ fromJSON\(env\.REVIEW_STEP_MINUTES\) \}\}\n/);
+  const stepLimit = minutes("REVIEW_STEP_MINUTES");
   assert.ok(minutes("WRAP_UP_MINUTES") < minutes("STOP_MINUTES"));
   assert.ok(minutes("STOP_MINUTES") <= stepLimit - 4, `stop at ${minutes("STOP_MINUTES")} leaves under 4 of the step's ${stepLimit} minutes to return`);
 });

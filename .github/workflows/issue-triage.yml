@@ -221,7 +221,7 @@ env:
     const DECODE = { gzip: zlib.gunzipSync, "x-gzip": zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
     const plain = (buf, encoding) => {
       const name = String(encoding || "").trim().toLowerCase();
-      try { return (name && name !== "identity" ? DECODE[name](buf) : buf).toString("utf8"); } catch { return ""; }
+      try { return (name && name !== "identity" ? DECODE[name](buf, { maxOutputLength: 1 << 20 }) : buf).toString("utf8"); } catch { return ""; }
     };
     let key = "";
     process.stdin.on("data", (d) => (key += d)).on("end", () => {
