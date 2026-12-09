@@ -149,10 +149,17 @@ env:
     const WAIT = Number(process.env.OUTAGE_WAIT_MS || 5000), TRIES = Number(process.env.OUTAGE_TRIES || 6);
     const OUTAGE = /no deployments available|no upstreams available/i;
     // The client's accept-encoding goes upstream, so an error body may come back compressed: decode it to match.
+    // Codings apply in the order listed, so they come off last first. An unknown one, or a body that won't decode
+    // within 1 MiB, falls back to the raw bytes, which still match an outage sent uncompressed under any header.
     const DECODE = { gzip: zlib.gunzipSync, "x-gzip": zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
     const plain = (buf, encoding) => {
-      const name = String(encoding || "").trim().toLowerCase();
-      try { return (name && name !== "identity" ? DECODE[name](buf, { maxOutputLength: 1 << 20 }) : buf).toString("utf8"); } catch { return ""; }
+      const names = String(encoding || "").toLowerCase().split(",").map((n) => n.trim()).filter((n) => n && n !== "identity");
+      let out = buf;
+      for (const name of names.reverse()) {
+        if (!DECODE[name]) return buf.toString("utf8");
+        try { out = DECODE[name](out, { maxOutputLength: 1 << 20 }); } catch { return buf.toString("utf8"); }
+      }
+      return out.toString("utf8");
     };
     let key = "";
     process.stdin.on("data", (d) => (key += d)).on("end", () => {
@@ -378,7 +385,7 @@ env:
     tool=$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null || true)
     [ "$tool" = StructuredOutput ] && exit 0
     printf '%s\n' "${tool:-unknown}" >> '@MARK@' 2>/dev/null || true
-    jq -n --arg r "The round's time budget is spent, so this call was refused and every further call but StructuredOutput will be too. Return your structured output now with what you have: set complete true only if both axes are done, name any finding you couldn't confirm as unconfirmed, and say in the summary that the round ran out of time and what you didn't check." \
+    jq -n --arg r "The round's time budget is spent, so this call was refused and every further call but StructuredOutput will be too. Return your structured output now with what you have. The round counts as incomplete whatever complete says, so spend no turns on it: put every finding you have in comments and the summary, name any you couldn't confirm as unconfirmed, and say in the summary what you didn't check." \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
 
   # Shared by the budget step and test/agent-review.test.ts (eval "$BUDGET_LIB").
@@ -958,7 +965,8 @@ jobs:
               "$ROUND" "$HEAD_SHA" "$ROUND" "$why" "${HEAD_SHA:0:7}" "$next" "$note" "$summary" "$RUN_URL")
             gh pr comment "$PR" -R "$REPO" --body "$body"
             set_state "$next"
-            echo "::warning::The review returned before both axes reported; see the PR comment."
+            if [ "$CUT" = true ]; then echo "::warning::The round ran out of time: its budget refused a tool call, so the review counts as incomplete; see the PR comment."
+            else echo "::warning::The review returned before both axes reported; see the PR comment."; fi
             if [ "$next" = ready-for-human ]; then exit 1; fi
             exit 0
           fi

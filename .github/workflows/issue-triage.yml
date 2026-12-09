@@ -218,10 +218,17 @@ env:
     const WAIT = Number(process.env.OUTAGE_WAIT_MS || 5000), TRIES = Number(process.env.OUTAGE_TRIES || 6);
     const OUTAGE = /no deployments available|no upstreams available/i;
     // The client's accept-encoding goes upstream, so an error body may come back compressed: decode it to match.
+    // Codings apply in the order listed, so they come off last first. An unknown one, or a body that won't decode
+    // within 1 MiB, falls back to the raw bytes, which still match an outage sent uncompressed under any header.
     const DECODE = { gzip: zlib.gunzipSync, "x-gzip": zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
     const plain = (buf, encoding) => {
-      const name = String(encoding || "").trim().toLowerCase();
-      try { return (name && name !== "identity" ? DECODE[name](buf, { maxOutputLength: 1 << 20 }) : buf).toString("utf8"); } catch { return ""; }
+      const names = String(encoding || "").toLowerCase().split(",").map((n) => n.trim()).filter((n) => n && n !== "identity");
+      let out = buf;
+      for (const name of names.reverse()) {
+        if (!DECODE[name]) return buf.toString("utf8");
+        try { out = DECODE[name](out, { maxOutputLength: 1 << 20 }); } catch { return buf.toString("utf8"); }
+      }
+      return out.toString("utf8");
     };
     let key = "";
     process.stdin.on("data", (d) => (key += d)).on("end", () => {

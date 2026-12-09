@@ -327,17 +327,36 @@ test("the model proxy retries an Apex outage whose body comes back compressed, a
     assert.deepEqual(await send(), { status: 429, text: noDeployments }, encoding);
     assert.equal(attempts.length, 3, `${encoding}: retried until OUTAGE_TRIES`);
   }
-  // A body that doesn't decode passes on as it came, without a retry. fetch would fail to decode it, so read it raw.
-  const { send, attempts, port } = await outageProxy(t, (n) => (n === 1 ? [200, "up"] : [429, "not compressed", { "content-encoding": "gzip" }]));
-  assert.equal((await send()).text, "up");
-  const raw = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+  assert.equal(await rawOutage(t, "not compressed", { "content-encoding": "gzip" }), 1, "a body with no outage text passes on at once");
+});
+
+/** Sends one request through the proxy to an upstream that answers 429 with BODY and HEADERS, reading the
+ * answer raw (fetch would try to decode it), and returns how many attempts reached the upstream. */
+const rawOutage = async (t: { after: (fn: () => void) => void }, body: Buffer | string, headers: Record<string, string>) => {
+  const { send, attempts, port } = await outageProxy(t, (n) => (n === 1 ? [200, "up"] : [429, body, headers]));
+  assert.equal((await send()).text, "up", "the proxy is listening");
+  const answer = await new Promise<{ status?: number; body: Buffer }>((resolve, reject) => {
     request({ port, path: "/v1/messages", method: "POST", headers: { "x-api-key": "placeholder" } }, (res) => {
-      let body = "";
-      res.on("data", (d) => (body += d)).on("end", () => resolve({ status: res.statusCode, body }));
+      const parts: Buffer[] = [];
+      res.on("data", (d: Buffer) => parts.push(d)).on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(parts) }));
     }).on("error", reject).end("{}");
   });
-  assert.deepEqual(raw, { status: 429, body: "not compressed" });
-  assert.equal(attempts.length, 2);
+  assert.equal(answer.status, 429);
+  assert.ok(answer.body.equals(Buffer.from(body)), "the bytes pass on unchanged");
+  return attempts.length - 1;
+};
+
+test("the model proxy decodes a multi-coding outage body last coding first, and matches an unknown coding's raw bytes (#302)", async (t) => {
+  assert.equal(await rawOutage(t, brotliCompressSync(gzipSync(noDeployments)), { "content-encoding": "gzip, br" }), 3, "gzip, br");
+  assert.equal(await rawOutage(t, noDeployments, { "content-encoding": "zstd" }), 3, "unknown coding, plain body");
+  assert.equal(await rawOutage(t, noDeployments, { "content-encoding": "gzip" }), 3, "labelled gzip, plain body");
+  assert.equal(await rawOutage(t, gzipSync(noDeployments), { "content-encoding": "gzip, zstd" }), 1, "an unknown outer coding hides the text");
+});
+
+test("the model proxy decodes at most 1 MiB of an error body before it gives up on finding the outage text (#302)", async (t) => {
+  const padded = (size: number) => gzipSync(" ".repeat(size - noDeployments.length) + noDeployments);
+  assert.equal(await rawOutage(t, padded(1 << 20), { "content-encoding": "gzip" }), 3, "1 MiB decoded: retried");
+  assert.equal(await rawOutage(t, padded((1 << 20) + 1), { "content-encoding": "gzip" }), 1, "past 1 MiB: passed on");
 });
 
 test("the model proxy passes other errors on at once, a plain rate limit included (#296)", async (t) => {
@@ -843,7 +862,7 @@ test("from the stop time the budget hook refuses every call but StructuredOutput
   for (const tool of ["Read", "Bash", "Grep", "Skill"]) {
     const out = budgetHook(-600, -1, tool);
     assert.equal(out.permissionDecision, "deny", tool);
-    assert.match(out.permissionDecisionReason, /Return your structured output now/);
+    assert.match(out.permissionDecisionReason, /Return your structured output now with what you have\. The round counts as incomplete whatever complete says/);
   }
   assert.equal(budgetHook(-600, -1, "StructuredOutput"), null);
 });
