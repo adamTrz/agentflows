@@ -311,6 +311,11 @@ NODE26=$(bash -lc 'source ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 26 2>/dev/n
 note "Found: ${NODE26:-no node on PATH}"
 ask AGENTFLOWS_NODE "Absolute path to a Node 26 binary (Enter uses the one found):" || true
 [[ -n "${AGENTFLOWS_NODE:-}" ]] || AGENTFLOWS_NODE="$NODE26"
+if [[ -z "$AGENTFLOWS_NODE" ]]; then
+  warn "No node found and none given. Install Node 26 (nvm install 26) and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 26 found; stopped" >> "$RESULTS_FILE"
+  exit 1
+fi
 # The app doesn't run from this shell, so config.json needs an absolute path (and the extension's PATH prepend,
 # #270, needs one too). A bare command name is resolved on this shell's PATH.
 [[ "$AGENTFLOWS_NODE" == */* ]] || AGENTFLOWS_NODE=$(command -v "$AGENTFLOWS_NODE" || echo "$AGENTFLOWS_NODE")
@@ -324,10 +329,16 @@ if ! "$AGENTFLOWS_NODE" --version >/dev/null 2>&1; then
   printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 26 found; stopped" >> "$RESULTS_FILE"
   exit 1
 fi
-say "Using node: $AGENTFLOWS_NODE ($("$AGENTFLOWS_NODE" --version))"
+NODE_VERSION=$("$AGENTFLOWS_NODE" --version)
+if [[ ! "$NODE_VERSION" =~ ^v([0-9]+)\. ]] || (( BASH_REMATCH[1] < 26 )); then
+  warn "$AGENTFLOWS_NODE is ${NODE_VERSION:-no version}, and agentflows needs Node 26 or newer. Install it (nvm install 26) and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "node below 26; stopped" >> "$RESULTS_FILE"
+  exit 1
+fi
+say "Using node: $AGENTFLOWS_NODE ($NODE_VERSION)"
 # serve's doctor and its agents run the first node on PATH (#270). This wizard's serve in stage 4 always starts
 # with $AGENTFLOWS_NODE's folder first; the extension does so only when that file is named node.
-if [[ "$AGENTFLOWS_NODE" == /* && "$(basename "$AGENTFLOWS_NODE")" == node ]]; then
+if [[ "$(basename "$AGENTFLOWS_NODE")" == node ]]; then
   say "The extension, and this wizard's own serve in stage 4, put this node's folder first on serve's PATH,"
   say "so serve's doctor and its agents use it too, whatever your default node is."
 else
