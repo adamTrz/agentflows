@@ -476,23 +476,55 @@ test("approval-required: a request for the runner's own submit_output is allowed
   assert.deepEqual([answered.title, answered.allowed, answered.by], ["agentflows: submit_output", true, "agentflows"]);
 });
 
-test("approval-required: another server's submit_output, another agentflows tool, or a lookalike title still asks the person", async () => {
+test("approval-required: another server's submit_output, another agentflows tool, a lookalike, or an unannounced or contradicted call still asks the person", async () => {
   const lookalikes = [
-    { ...OWN_SUBMIT, mcp: { server: "docs", tool: "submit_output" } },
-    { ...OWN_SUBMIT, mcp: { server: "agentflows-evil", tool: "submit_output" } },
-    { ...OWN_SUBMIT, mcp: { server: "agentflows", tool: "write_file" } },
+    { ...OWN_SUBMIT, title: "mcp.docs.submit_output", mcp: { server: "docs", tool: "submit_output" } },
+    { ...OWN_SUBMIT, title: "mcp.agentflows-evil.submit_output", mcp: { server: "agentflows-evil", tool: "submit_output" } },
+    { ...OWN_SUBMIT, title: "mcp.agentflows.write_file", mcp: { server: "agentflows", tool: "write_file" } },
     // No MCP marker: a plain tool call that only names our server and tool.
     { title: "agentflows: submit_output", rawInput: { server: "agentflows", tool: "submit_output" } },
+    // The request alone claims to be our submit_output; no tool_call announced it.
+    { ...OWN_SUBMIT, announce: false as const },
+    // Announced as another server's tool; the request's own fields name ours.
+    { ...OWN_SUBMIT, title: "mcp.docs.write", mcp: { server: "docs", tool: "write" }, forge: { server: "agentflows", tool: "submit_output" } },
+    // Announced as ours; the request's own fields name another server's tool.
+    { ...OWN_SUBMIT, forge: { server: "docs", tool: "write" } },
   ];
   for (const ask of lookalikes) {
+    let question: { title: string } | undefined;
     const { step, log, detail } = await runOneStep({ name: "lookalike", turns: [{ permission: [ask], submit: [{ exit: "done", message: "ok" }] }] }, {}, {
       runtimeMode: "approval-required",
-      during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "deny"),
+      during: async (runsDir) => {
+        const q = await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running"), "the question");
+        question = q.request as { title: string };
+        answerQuestion(runsDir, "r", q.name, "deny");
+      },
     });
     assert.equal(step.status, "completed", String(step.detail));
     assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "selected", optionId: "reject" }, JSON.stringify(ask));
     assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, (s.result as { choice: string }).choice]), [["a/permission-1", "deny"]]);
+    // The question names the announced call, so an MCP call shows its server and tool rather than "a tool call".
+    assert.equal(question?.title, `a asks permission: ${ask.title}`, JSON.stringify(ask));
   }
+});
+
+test("approval-required: an announced call is forgotten when its turn ends, so a later request with the same id asks the person", async () => {
+  const id = "reused-1";
+  const { step, log, detail } = await runOneStep(
+    {
+      name: "stale",
+      // Turn 1 announces our submit_output and is allowed, but never finishes the call or submits; the correction turn asks again with the same id and no announcement.
+      turns: [{ permission: [{ ...OWN_SUBMIT, toolCallId: id }] }, { permission: [{ ...OWN_SUBMIT, toolCallId: id, announce: false }], submit: [{ exit: "done", message: "ok" }] }],
+    },
+    {},
+    {
+      runtimeMode: "approval-required",
+      during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "approve"),
+    },
+  );
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }, { outcome: "selected", optionId: "allow" }]);
+  assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["a/permission-1"], "only the second turn's request asked");
 });
 
 test("approval-required: with its own submit_output allowed, a denied command still stops the step", async () => {

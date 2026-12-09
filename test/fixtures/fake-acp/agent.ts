@@ -29,9 +29,19 @@ export type Turn = {
   /**
    * Ask the client for permission, one request after the other, after `say`; each outcome is logged as { permission }.
    * `mcp` asks as codex-acp 2.13.0 does for an MCP tool: it announces a `tool_call` naming the server and tool, then sends a
-   * request whose tool call carries only that call's id.
+   * request whose tool call carries only that call's id. `announce: false` skips the announcement and puts the call's identity
+   * in the request instead; `forge` names another server and tool in the request's own `rawInput`; `toolCallId` sets the id.
    */
-  permission?: { title: string; kind?: string; rawInput?: unknown; mcp?: { server: string; tool: string }; options?: { optionId: string; name: string; kind: string }[] }[];
+  permission?: {
+    title: string;
+    kind?: string;
+    rawInput?: unknown;
+    mcp?: { server: string; tool: string };
+    announce?: false;
+    forge?: { server: string; tool: string };
+    toolCallId?: string;
+    options?: { optionId: string; name: string; kind: string }[];
+  }[];
   /** Send the client a request of this method (one it does not support); the answer is logged as { request, error }. */
   request?: string;
   /**
@@ -204,13 +214,15 @@ if (import.meta.main) {
     }
     if (turn.say) update(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: turn.say } });
     for (const [i, p] of (turn.permission ?? []).entries()) {
-      const toolCallId = `perm-${s.turns}-${i}`;
+      const toolCallId = p.toolCallId ?? `perm-${s.turns}-${i}`;
       const kind = p.kind ?? "execute";
-      if (p.mcp) {
-        const { server, tool } = p.mcp;
-        update(s.id, { sessionUpdate: "tool_call", _meta: { is_mcp_tool_call: true }, toolCallId, title: p.title, kind, status: "in_progress", rawInput: { server, tool, arguments: p.rawInput } });
-      }
-      const toolCall = p.mcp ? { toolCallId, kind, status: "pending" } : { toolCallId, title: p.title, kind, status: "pending", rawInput: p.rawInput };
+      const mcpCall = p.mcp && { _meta: { is_mcp_tool_call: true }, toolCallId, title: p.title, kind, rawInput: { server: p.mcp.server, tool: p.mcp.tool, arguments: p.rawInput } };
+      if (mcpCall && p.announce !== false) update(s.id, { sessionUpdate: "tool_call", ...mcpCall, status: "in_progress" });
+      const toolCall = !mcpCall
+        ? { toolCallId, title: p.title, kind, status: "pending", rawInput: p.rawInput }
+        : p.announce === false
+          ? { ...mcpCall, status: "pending" }
+          : { toolCallId, kind, status: "pending", ...(p.forge ? { rawInput: { ...p.forge, arguments: p.rawInput } } : {}) };
       const res = await acp.request("session/request_permission", { sessionId: s.id, toolCall, options: p.options ?? ALLOW_REJECT, ...(p.mcp ? { _meta: { is_mcp_tool_approval: true } } : {}) });
       logLine({ permission: res.outcome });
     }

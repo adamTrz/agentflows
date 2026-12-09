@@ -214,8 +214,8 @@ for (const { id, model } of CELLS) {
   test(`${id}: every other shared scenario not marked fakeOnly ends as its expect says`, opts, async (t) => {
     for (const s of shared.sessions.filter((x) => x.name !== "submit" && !x.fakeOnly)) {
       const expect = s.expect!;
-      // On full-access, as the run cell: on approval-required, Codex asks before it runs any MCP tool, submit_output included (#273),
-      // and this test answers no questions.
+      // On full-access, as the run cell. It was the workaround for approval-required Codex asking before submit_output, which the runner
+      // now allows itself (#273); it stays until a live run shows every scenario passes on the default, since this test answers no questions.
       const { step, transcript } = await runStep(id, model, s.brief!, t.signal, { returns: s.name !== "reply-only", runtimeMode: "full-access" });
       const sent = prompts(transcript);
       assert.equal(step.status, expect.status, `${s.name}: ${step.detail}`);
