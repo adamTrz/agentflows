@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { visible } from "./model/trust.ts";
 import type { Produced, RunDetail } from "./model/run.ts";
 import { PRIVATE_DIR } from "./home.ts";
+import { PRODUCED_LINE } from "../web/src/outputs.ts";
 import { which as onPath } from "./which.ts";
 
 export const HANDOFF_TARGETS = ["t3", "claude", "copilot"] as const;
@@ -94,7 +95,7 @@ function checkProduced(produced: Pick<Produced, "target">[]) {
  * keeping listed files that no longer exist, which `producedIn` drops, so the brief can warn about them.
  */
 const listedIn = (steps: RunDetail["steps"]) =>
-  steps.flatMap((s) => [...stepText(s.result).matchAll(/^[\s>*-]*Produced:\s*<?([^\s<>]+?)>?[.,;)]?(?=\s|$)/gim)].map((m) => ({ target: m[1] })));
+  steps.flatMap((s) => [...stepText(s.result).matchAll(PRODUCED_LINE)].map((m) => ({ target: m[1] })));
 
 export type BriefContext = {
   /** The run's flow, for its name and its ending's name; the ids show when it can't be found. */

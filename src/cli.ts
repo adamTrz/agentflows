@@ -534,12 +534,12 @@ try {
       const input = (detail.run.input ?? {}) as Record<string, unknown>;
       const folder = typeof input.project === "string" && input.project.startsWith("/") ? input.project : null;
       if (!folder) throw new Error(`Run ${rest[0]} names no project folder, so there is no project to open the app on.`);
-      const here = existsSync(folder);
-      const flow = loadLibrary(flowLayers(home(), here ? folder : project())).get(flowIdOf(detail.run.workflow));
+      if (!existsSync(folder)) throw new Error(`The run's project folder ${folder} no longer exists, so there is no project to open the app on.`);
+      const flow = loadLibrary(flowLayers(home(), folder)).get(flowIdOf(detail.run.workflow));
       let { brief, warnings } = briefFromRun(detail, {
         flow,
         produced: producedIn(detail.steps, detail.run.startedAt, linked),
-        repo: here ? originOf(folder) : null,
+        repo: originOf(folder),
         link: `${server}/#/run/${encodeURIComponent(rest[0])}`,
       });
       const probes = realProbes();
@@ -551,7 +551,6 @@ try {
         if (!terminal) throw new Error("--edit needs a terminal to open the editor in.");
         brief = editBrief(brief);
       }
-      if (!here) warnings = [`The project folder ${folder} no longer exists.`, ...warnings];
       for (const w of warnings) console.error(`warning: ${w}`);
       console.log(brief);
       console.error(`\n${handoffDisclaimer(target)}`);

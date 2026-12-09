@@ -23,6 +23,7 @@ const cli = (home: string, args: string[], env: Record<string, string> = {}) =>
 /** A data folder holding one finished Investigate and decide run, and a child run of it. */
 function dataWithRun() {
   const home = mkdtempSync(join(tmpdir(), "flows-home-"));
+  const project = mkdtempSync(join(tmpdir(), "flows-project-"));
   const run = (runId: string, over: Record<string, unknown> = {}) => {
     mkdirSync(join(home, "runs", runId), { recursive: true });
     const detail = {
@@ -36,7 +37,7 @@ function dataWithRun() {
         result: { ending: "planned" },
         parentRunId: null,
         parentStep: null,
-        input: { project: "/repo/app", base: "main" },
+        input: { project, base: "main" },
         startedAt: "2026-12-09T10:00:00.000Z",
         updatedAt: "2026-12-09T10:05:00.000Z",
         endedAt: "2026-12-09T10:05:00.000Z",
@@ -50,6 +51,7 @@ function dataWithRun() {
   };
   run("run-done");
   run("run-done.chain", { parentRunId: "run-done", parentStep: "chain" });
+  run("run-moved", { input: { project: join(project, "moved-away") } });
   return home;
 }
 
@@ -72,7 +74,7 @@ test("handoff stops under CI too, unless --yes", async () => {
   assert.match(r.out, /Not handed off: there is no terminal to ask on/);
 });
 
-test("handoff refuses a child run, an unknown target, and a T3 run that has not ended", async () => {
+test("handoff refuses a child run, an unknown target, a T3 run that has not ended, a project folder that is gone and an unknown run", async () => {
   const home = dataWithRun();
   const child = await cli(home, ["handoff", "run-done.chain", "--to", "claude"]);
   assert.equal(child.code, 1);
@@ -83,6 +85,9 @@ test("handoff refuses a child run, an unknown target, and a T3 run that has not 
   const open = await cli(home, ["handoff", "t3-ask-1", "--to", "t3"]);
   assert.equal(open.code, 1);
   assert.match(open.out, /^Run t3-ask-1 has not ended yet \(waiting\)/m);
+  const moved = await cli(home, ["handoff", "run-moved", "--to", "claude", "--yes"]);
+  assert.equal(moved.code, 1);
+  assert.match(moved.out, /^The run's project folder .*moved-away no longer exists, so there is no project to open the app on\.$/m);
   const missing = await cli(home, ["handoff", "no-such-run"], { AGENTFLOWS_T3_CLI: "" });
   assert.equal(missing.code, 1);
   assert.match(missing.out, /^No run no-such-run in .*runs, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read\.$/m);

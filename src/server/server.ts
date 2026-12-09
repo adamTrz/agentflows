@@ -15,7 +15,7 @@ import { agentsFile, checkModels, checkSkills, commandProblem, limitAgents, load
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
-import { outputsIn } from "../../web/src/outputs.ts";
+import { outputsIn, PRODUCED_LINE } from "../../web/src/outputs.ts";
 import { retrustOwnWrite, trustNeeded, trustProject, untrusted } from "../trust.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
@@ -204,7 +204,7 @@ export function producedIn(steps: { name: string; result: unknown }[], startedAt
   const since = Date.parse(startedAt) - 1000;
   for (const s of steps) {
     const text = stepText(s.result);
-    for (const m of text.matchAll(/^[\s>*-]*Produced:\s*<?([^\s<>]+?)>?[.,;)]?(?=\s|$)/gim)) {
+    for (const m of text.matchAll(PRODUCED_LINE)) {
       if (out.has(m[1]) || (m[1].startsWith("/") && !existsSync(m[1]))) continue;
       out.set(m[1], { target: m[1], step: s.name, how: "the agent listed it" });
     }
