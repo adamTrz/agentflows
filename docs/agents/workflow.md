@@ -61,12 +61,12 @@ Sentinel reviews first, then our rounds. Open the PR ready for review, not as a 
 
 The cap is 3 rounds, counted from the workflow's summary comments. Failed and skipped runs post no summary, so they don't count. Neither does a run whose reviewer returned before both axes reported: it never sets `agent-reviewed`. If round 3 leaves blocking findings, the PR goes to `ready-for-human`, and so does any request after round 3.
 
-Before round 1, Sentinel has a cap too. Count its reviews on the PR whose verdict is `request_changes` or `block`; the verdict ends the check's title. Approves, incomplete reviews (see [Sentinel results](#orchestrator)) and pushes that only fixed our reviewer's findings don't count. At the second one before round 1, the orchestrator labels the PR `ready-for-human`. Once our rounds start, our 3-round cap governs. Re-requesting Sentinel by hand doesn't reset the count. Run this before round 1. It prints every review whose title ends in either verdict, incomplete ones included, so take those off by hand:
+Before round 1, Sentinel has a cap too. Count its reviews on the PR whose verdict is `request_changes` or `block`. Approves, incomplete reviews (see [Sentinel results](#orchestrator)), Review failed and pushes that only fixed our reviewer's findings don't count. At the second one before round 1, the orchestrator labels the PR `ready-for-human`. Once our rounds start, our 3-round cap governs. Re-requesting Sentinel by hand doesn't reset the count. Run this before round 1. No `request_changes` or `block` run has been seen on this repo yet, so it doesn't parse the verdict: it prints one line per completed run that held the merge, with its conclusion and title, and you count the verdicts among them by reading the titles. A run whose title you can't place counts, so the cap errs toward Adam:
 
 ```sh
 for c in $(gh pr view <n> --json commits --jq '.commits[].oid'); do
-  gh api "repos/adamTrz/agentflows/commits/$c/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '.check_runs[] | select(.app.slug == "'"$sentinel"'") | .output.title // ""'
-done | grep -ciE '(request[ _]changes|block)$'
+  gh api "repos/adamTrz/agentflows/commits/$c/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '.check_runs[] | select(.app.slug == "'"$sentinel"'") | select(.status == "completed" and (.conclusion | IN("success", "neutral", "cancelled", "skipped") | not)) | "\(.conclusion) \(.output.title // "")"'
+done
 ```
 
 ### Limits
