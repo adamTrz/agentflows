@@ -106,12 +106,22 @@ test("every shipped step that reviews the read change is told not to read it any
 });
 
 // #127: steps that read PR, ticket or board text ask before they act; only Build, after the plan is approved, opts into full access.
-test("every shipped agent step runs in approval-required by default, except Build, which runs after the plan approval", () => {
+// #163: so does babysit-ci's Push, after "Push this fix?"; its fix and write-up steps read CI logs and take the default.
+test("every shipped agent step runs in approval-required by default, except Build and Push, which run after an approval", () => {
   const library = loadLibrary(join(root, "flows"));
   const modes = [...library.keys()].flatMap((id) => agentStepModes(id, library).filter((s) => s.flowId === id));
-  assert.deepEqual(modes.filter((s) => s.mode !== "approval-required").map((s) => [`${s.flowId}/${s.nodeId}`, s.mode, s.from]), [["implement-chain/build", "full-access", "node"]]);
+  assert.deepEqual(modes.filter((s) => s.mode !== "approval-required").map((s) => [`${s.flowId}/${s.nodeId}`, s.mode, s.from]), [
+    ["babysit-ci/push", "full-access", "node"],
+    ["implement-chain/build", "full-access", "node"],
+  ]);
   const chain = library.get("implement-chain")!;
   assert.ok(chain.edges.some((e) => e.from === "approve-plan" && e.exit === "implement" && e.to === "build"), "Build follows the plan approval");
+  // The Start dialog lists agentStepModes for the flow it starts, so it shows Push's full access and where it comes from.
+  assert.deepEqual(agentStepModes("babysit-ci", library).filter((s) => s.flowId === "babysit-ci").map((s) => [s.nodeId, s.mode, s.from]), [
+    ["fix", "approval-required", "default"],
+    ["push", "full-access", "node"],
+    ["report", "approval-required", "continued"],
+  ]);
   assert.ok(modes.some((s) => s.flowId === "two-axis-review" && s.nodeId === "standards" && s.mode === "approval-required" && s.from === "default"));
 });
 
@@ -128,7 +138,7 @@ test("no shipped step reads statusCheckRollup; the steps that report CI state re
       if (ci) assert.ok(viaChecks, `${flow.id}/${n.id} reports CI state without agentflows checks`);
       if (viaChecks) readers.push(`${flow.id}/${n.id}`);
     }
-  assert.deepEqual(readers.sort(), ["ci-gate/wait", "morning-digest/prs", "verify-ticket/verify"]);
+  assert.deepEqual(readers.sort(), ["babysit-ci/confirm", "babysit-ci/fix", "babysit-ci/report", "ci-gate/wait", "morning-digest/prs", "verify-ticket/verify"]);
 });
 
 // #162: the CI gate a flow drops in as a subflow: read only, its inputs quoted for the shell, and three endings.
@@ -176,4 +186,101 @@ test("every shipped step that checkSkills says names a skill also says what to d
       assert.doesNotMatch(n.prompt, /SKILL\.md|~\/\.\w+\/skills/, `${id} names no skill file to read instead`);
     }
   assert.deepEqual(naming.sort(), ["implement-chain/pr-draft", "investigate-and-decide/grill", "investigate-and-decide/investigate", "investigate-and-decide/write-up", "verify-ticket/device"]);
+});
+
+// #163: babysit-ci may push (the D8 exception, D25), but only behind its own "Push this fix?" each round.
+// A step pushes or commits when a line of its prompt or command starts with the git command: "Never run git push" is a rule, not a push.
+const writesGit = (n: { kind: string; prompt?: string; command?: string }) => /^\s*git (push|commit)\b/m.test(n.kind === "agent" ? n.prompt! : n.kind === "command" ? n.command! : "");
+
+test("only babysit-ci's Push step commits or pushes, in every shipped flow and the subflows they run", () => {
+  const library = loadLibrary(join(root, "flows"));
+  const writers = [...library.values()].flatMap((f) => f.nodes.filter(writesGit).map((n) => `${f.id}/${n.id}`));
+  assert.deepEqual(writers, ["babysit-ci/push"]);
+  // D8 holds for the implement chain: nothing in it commits or pushes, and it is not a subflow of babysit-ci.
+  assert.ok(!library.get("babysit-ci")!.nodes.some((n) => n.kind === "subflow" && n.flow !== "ci-gate"), "babysit-ci runs only ci-gate as a subflow");
+});
+
+test("babysit-ci: no path from a proposed fix to the push skips the \"Push this fix?\" Human step", () => {
+  const flow = loadLibrary(join(root, "flows")).get("babysit-ci")!;
+  const approval = flow.nodes.find((n) => n.id === "approve-push")!;
+  assert.equal(approval.kind, "human");
+  assert.equal(approval.kind === "human" && approval.title, "Push this fix?");
+  const next = (id: string) => flow.edges.filter((e) => e.from === id).map((e) => e.to);
+  // Every node reachable from `from` without passing through `blocked`.
+  const reach = (from: string[], blocked: string) => {
+    const seen = new Set<string>();
+    for (const queue = from.filter((id) => id !== blocked); queue.length; ) {
+      const id = queue.shift()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      queue.push(...next(id).filter((to) => to !== blocked));
+    }
+    return seen;
+  };
+  const pushers = flow.nodes.filter(writesGit).map((n) => n.id);
+  assert.deepEqual(pushers, ["push"]);
+  // With the approval taken out, the push can't be reached from the start or from any node that may change files,
+  // so each visit of the fix step, every round, is followed by its own approval before a push.
+  const editors = flow.nodes.filter((n) => n.kind === "agent" && n.id !== "push").map((n) => n.id);
+  assert.deepEqual(editors.sort(), ["fix", "report"]);
+  for (const from of [flow.start, ...editors.map((id) => [id])]) assert.ok(!reach(from, "approve-push").has("push"), `${from} reaches the push only through the approval`);
+  // Without the approval the push is still reachable through the loop, so the check above is not vacuous.
+  assert.ok(reach(["approve-push"], "").has("push") && reach(["push"], "").has("fix"), "the loop runs fix, approval, push, then fix again");
+  // Between the approval and the push there is only the command step that checks the staged change is still the approved one.
+  const before = (id: string) => flow.edges.filter((e) => e.to === id);
+  assert.deepEqual(before("push").map((e) => [e.from, e.exit]), [["recheck", "pass"]]);
+  assert.deepEqual(before("recheck").map((e) => [e.from, e.exit]), [["approve-push", "push"]]);
+  assert.equal(flow.nodes.find((n) => n.id === "recheck")!.kind, "command");
+});
+
+test("babysit-ci pushes only to the PR's own head branch, without --force, and only the commit just approved", () => {
+  const flow = loadLibrary(join(root, "flows")).get("babysit-ci")!;
+  const node = (id: string) => flow.nodes.find((n) => n.id === id)!;
+  const push = node("push");
+  assert.ok(push.kind === "agent");
+  const runs = push.prompt.split("\n").filter((l) => /^git /.test(l));
+  assert.deepEqual(runs, [
+    'git commit -q -m "fix(ci): make the failing checks pass" -m "Approved in the agentflows babysit-ci flow."',
+    'git push origin "HEAD:refs/heads/$(cat "$(git rev-parse --git-dir)/agentflows-babysit/branch")"',
+  ]);
+  assert.doesNotMatch(runs.join("\n"), /--force|\+HEAD|-f\b/);
+  assert.match(push.prompt, /Never use --force, --force-with-lease, a `\+` refspec or another branch or remote\./);
+  // The branch file holds the PR's head branch, and only after the PR is checked as open and from this repo, not a fork.
+  const prepare = node("prepare");
+  assert.ok(prepare.kind === "command");
+  assert.match(prepare.command, /--json number,state,isCrossRepository,headRefName,headRefOid/);
+  assert.match(prepare.command, /\[ "\$cross" = false \] \|\|/);
+  assert.match(prepare.command, /printf '%s\\n' "\$branch" > "\$d\/branch"/);
+  // Push gets the re-check's short output as its incoming message, never the diff or the CI logs.
+  assert.ok(flow.edges.every((e) => e.to !== "push" || e.from === "recheck"));
+  assert.doesNotMatch(push.prompt, /\{\{(message|nodes\.|input\.)/);
+  // After the push, Confirm push checks one commit on top of the round's head, holding exactly the approved tree, now on origin.
+  const confirm = node("confirm");
+  assert.ok(confirm.kind === "command");
+  for (const check of [/rev-parse 'HEAD\^'\)" = "\$\(cat "\$d\/head"\)"/, /rev-parse 'HEAD\^\{tree\}'\)" = "\$\(cat "\$d\/tree"\)"/, /git ls-remote origin "refs\/heads\/\$\(cat "\$d\/branch"\)"/])
+    assert.match(confirm.command, check);
+  assert.deepEqual(flow.edges.filter((e) => e.from === "confirm").map((e) => [e.exit, e.to]), [["pass", "gate"], ["fail", "push-failed"]]);
+});
+
+test("babysit-ci stops on pass, timeout, a no, after 3 pushed rounds, or when there is nothing to push, and each ending says why", () => {
+  const flow = loadLibrary(join(root, "flows")).get("babysit-ci")!;
+  const ends = flow.nodes.filter((n) => n.kind === "end");
+  assert.deepEqual(ends.map((n) => n.id).sort(), ["ci-timeout", "declined", "green", "no-fix", "push-failed", "setup-failed", "still-failing"]);
+  for (const n of ends) assert.ok(n.kind === "end" && n.description, `${n.id} says why it ended`);
+  const to = (from: string, exit: string) => flow.edges.find((e) => e.from === from && e.exit === exit)?.to;
+  assert.equal(to("gate", "pass"), "green");
+  assert.equal(to("gate", "timeout"), "ci-timeout");
+  assert.equal(to("gate", "fail"), "rounds");
+  assert.equal(to("approve-push", "stop"), "declined");
+  assert.equal(to("rounds", "give-up"), "report");
+  assert.equal(to("report", "done"), "still-failing");
+  // The gate's first failure is the CI the run started with, so the 4th arrival comes after 3 pushed fixes.
+  const rounds = flow.nodes.find((n) => n.id === "rounds")!;
+  assert.ok(rounds.kind === "condition");
+  assert.deepEqual(rounds.rules, [{ exit: "give-up", name: "3 pushed fixes still fail", fromVisit: 4 }]);
+  // The write-up continues the fix step's thread, so it sees every round, not just the last one.
+  const report = flow.nodes.find((n) => n.id === "report")!;
+  assert.ok(report.kind === "agent" && report.continueThreadOf === "fix");
+  // ci-gate takes `timeout` from the parent's inputs by id.
+  assert.deepEqual(flow.inputs.map((i) => i.id), ["project", "pr", "timeout"]);
 });
