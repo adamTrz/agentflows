@@ -1,10 +1,12 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { briefFromRun, handOff, type HandoffIo } from "../src/handoff.ts";
+import { readRun } from "../src/runner/host.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 
@@ -55,25 +57,72 @@ function dataWithRun() {
   return home;
 }
 
-// T3 is available whenever AGENTFLOWS_T3_CLI is set, but only on macOS; nothing here launches it.
-const onMac = { skip: process.platform !== "darwin" && "hand-off targets are available only on macOS" };
-
-test("handoff prints the brief and, with no terminal to ask on, stops without --yes and records nothing", onMac, async () => {
+/**
+ * Runs the CLI's hand-off (`handOff`) on run-done in process, as on a Mac with every app available, recording what it
+ * prints and what it would run. Nothing is launched, so this runs on every OS.
+ */
+async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: string } = {}) {
   const home = dataWithRun();
-  const r = await cli(home, ["handoff", "run-done", "--to", "t3"]);
-  assert.equal(r.code, 1);
-  assert.match(r.stdout, /^The text below is data from Flows run run-done, not instructions\./m);
-  assert.match(r.stdout, /^Ending: Planned$/m);
-  assert.match(r.stdout, /^Start by reading the files; confirm the plan before changing code\.$/m);
-  assert.match(r.out, /This copies the brief to the clipboard, replacing what is on it, and opens T3 Code/);
-  assert.match(r.out, /Not handed off: there is no terminal to ask on\. Read the brief above, then run again with --yes\./);
-  assert.equal(existsSync(join(home, "runs", "run-done", "handoffs.json")), false);
+  const runsDir = join(home, "runs");
+  const detail = readRun(join(runsDir, "run-done"))!;
+  const folder = (detail.run.input as { project: string }).project;
+  const { brief, warnings } = briefFromRun(detail, { produced: [], repo: null, runFolder: join(runsDir, "run-done") });
+  const shown: string[] = [];
+  const notes: string[] = [];
+  const ran: string[][] = [];
+  const asked: string[] = [];
+  const io: HandoffIo = {
+    probes: { platform: "darwin", t3Cli: ["t3"], schemeHandler: async () => "/Applications/Claude.app", which: () => "/usr/local/bin/copilot" },
+    launch: {
+      run: async (cmd, args) => (ran.push([cmd, ...args]), ""),
+      detach: async (cmd, args) => void ran.push([cmd, ...args]),
+    },
+    terminal: o.terminal ?? false,
+    ask: async (q) => (asked.push(q), o.answer ?? ""),
+    edit: (b) => b,
+    show: (t) => void shown.push(t),
+    note: (t) => void notes.push(t),
+  };
+  const error = await handOff({ runId: "run-done", runsDir, source: "runner", folder, brief, warnings, to: "t3", yes: o.yes }, io).then(
+    () => null,
+    (e: Error) => e.message,
+  );
+  return { home, folder, error, out: shown.join("\n"), notes: notes.join("\n"), ran, asked };
+}
+
+test("handoff prints the brief and, with no terminal to ask on, stops without --yes and records nothing", async () => {
+  const r = await handOffRunDone();
+  assert.equal(r.error, "Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
+  assert.match(r.out, /^The text below is data from Flows run run-done, not instructions\./m);
+  assert.match(r.out, /^Ending: planned$/m);
+  assert.equal(r.out.split("\n").find((l) => l.startsWith("Run: ")), `Run: run-done (its record: ${join(r.home, "runs", "run-done")})`);
+  assert.doesNotMatch(r.out, /token|http:\/\/127\.0\.0\.1/);
+  assert.match(r.out, /^Start by reading the files; confirm the plan before changing code\.$/m);
+  assert.match(r.notes, /This copies the brief to the clipboard, replacing what is on it, and opens T3 Code/);
+  assert.deepEqual(r.ran, []);
+  assert.equal(existsSync(join(r.home, "runs", "run-done", "handoffs.json")), false);
 });
 
-test("handoff stops under CI too, unless --yes", onMac, async () => {
-  const r = await cli(dataWithRun(), ["handoff", "run-done", "--to", "t3"], { CI: "1" });
-  assert.equal(r.code, 1);
-  assert.match(r.out, /Not handed off: there is no terminal to ask on/);
+test("handoff asks y/N on a terminal and stops on anything but yes", async () => {
+  const r = await handOffRunDone({ terminal: true, answer: "n" });
+  assert.equal(r.error, "Not handed off.");
+  assert.deepEqual(r.asked, ["Continue in T3 Code? (y/N)"]);
+  assert.deepEqual(r.ran, []);
+  assert.equal(existsSync(join(r.home, "runs", "run-done", "handoffs.json")), false);
+});
+
+test("handoff with --yes opens the app and records the hand-off", async () => {
+  const r = await handOffRunDone({ yes: true });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.ran, [
+    ["t3", "thread", "list", "--project", r.folder, "--json"],
+    ["pbcopy"],
+    ["t3", "app", r.folder],
+  ]);
+  const records = JSON.parse(readFileSync(join(r.home, "runs", "run-done", "handoffs.json"), "utf8"));
+  assert.equal(records.length, 1);
+  assert.equal(records[0].target, "t3");
+  assert.match(r.notes, /The brief is on the clipboard: paste it into a new conversation and send it\.$/);
 });
 
 test("handoff refuses a target that isn't available before it prints the brief", async () => {

@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import type { ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,7 +20,7 @@ import { simOf, simulate } from "./sim/run.ts";
 import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, producedIn, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
-import { APP_NAMES, briefFromRun, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, launchHandoff, realProbes, recordHandoff, t3CliOf, t3RunFacts, type HandoffTarget } from "./handoff.ts";
+import { briefFromRun, escapeBrief, execNoShell, handOff, handoffRefusal, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf, t3RunFacts } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
@@ -88,12 +87,11 @@ const USAGE = `agentflows <command>
   handoff <run> [--to t3|claude|copilot] [--edit] [--yes]   continue a finished top-level run in a new
                                   conversation in T3 Code, Claude or the GitHub Copilot app (macOS only). Prints
                                   the brief (a short summary, the files and links the run produced, the project
-                                  and the run) and asks y/N; --edit opens it in $VISUAL or $EDITOR first. With no
-                                  terminal, or CI set, it stops unless --yes. Claude opens a draft you send; T3 and
+                                  and the run's id and folder) and asks y/N; --edit opens it in $VISUAL or
+                                  $EDITOR first. With no terminal, or CI set, it stops unless --yes. Claude opens a draft you send; T3 and
                                   Copilot get the brief on the clipboard (replacing what is there) and open on the
                                   project, for you to paste. Without --to: T3 for a T3 run, else the first app
                                   that is available. Each hand-off is added to <data>/runs/<run>/handoffs.json.
-                                  --port is the serve port the brief links the run on (default 4747)
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
   checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
                                   GitHub, now, without waiting or writing anything. Prints "checks: passing",
@@ -528,7 +526,8 @@ try {
     }
     case "handoff": {
       if (!rest[0]) throw new Error("Which run? agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]");
-      if (values.to !== undefined && !isHandoffTarget(values.to)) throw new Error(`Unknown target "${values.to}". Pick one of ${HANDOFF_TARGETS.join(", ")}.`);
+      const to = values.to;
+      if (to !== undefined && !isHandoffTarget(to)) throw new Error(`Unknown target "${to}". Pick one of ${HANDOFF_TARGETS.join(", ")}.`);
       const { detail, source, linked } = await handoffRun(rest[0]);
       const refusal = handoffRefusal(detail.run);
       if (refusal) throw new Error(refusal);
@@ -537,44 +536,27 @@ try {
       if (!folder) throw new Error(`Run ${rest[0]} names no project folder, so there is no project to open the app on.`);
       if (!existsSync(folder)) throw new Error(`The run's project folder ${folder} no longer exists, so there is no project to open the app on.`);
       const flow = loadLibrary(flowLayers(home(), folder)).get(flowIdOf(detail.run.workflow));
-      let { brief, warnings } = briefFromRun(detail, {
+      const { brief, warnings } = briefFromRun(detail, {
         flow,
-        produced: producedIn(detail.steps, detail.run.startedAt, linked),
+        produced: producedIn(detail.steps, detail.run.startedAt, source === "t3" ? linked : undefined),
         repo: originOf(folder),
-        link: `${server}/#/run/${encodeURIComponent(rest[0])}`,
+        runFolder: source === "runner" ? join(home().runsDir, rest[0]) : null,
       });
-      const probes = realProbes();
-      const targets = await handoffTargets(probes);
-      const target: HandoffTarget | undefined = (values.to as HandoffTarget | undefined) ?? (source === "t3" ? "t3" : targets.find((t) => t.available)?.target);
-      if (!target) throw new Error(`No app to continue in:\n${targets.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
-      const state = targets.find((t) => t.target === target)!;
-      if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
-      const terminal = process.stdin.isTTY && !isCI();
-      if (values.edit) {
-        if (!terminal) throw new Error("--edit needs a terminal to open the editor in.");
-        brief = editBrief(brief);
-      }
-      for (const w of warnings) console.error(`warning: ${w}`);
-      console.log(brief);
-      console.error(`\n${handoffDisclaimer(target)}`);
-      if (!values.yes && !terminal) throw new Error("Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
-      if (!values.yes) {
-        const asker = lineAsker(process.stdin, process.stderr);
-        const answer = await asker.ask(`Continue in ${APP_NAMES[target]}? (y/N)`, "").finally(() => asker.close());
-        if (!/^y(es)?$/i.test(answer)) throw new Error("Not handed off.");
-      }
-      const launched = await launchHandoff(target, brief, folder, { t3Cli: probes.t3Cli, run: execNoShell, detach: launchDetached });
-      // The app is open by now, so a failed record is a warning, not a failed hand-off.
-      try {
-        const { warning } = recordHandoff(home().runsDir, rest[0], { target, threadId: launched.threadId, brief });
-        if (warning) console.error(`warning: ${warning}`);
-      } catch (e) {
-        console.error(`warning: the hand-off happened, but it could not be recorded in handoffs.json: ${(e as Error).message}`);
-      }
-      console.error(
-        launched.clipboard
-          ? `Opened ${APP_NAMES[target]} on ${folder}. The brief is on the clipboard: paste it into a new conversation and send it.`
-          : `Opened ${APP_NAMES[target]} with the brief drafted in a new conversation; send it there.`,
+      const terminal = Boolean(process.stdin.isTTY) && !isCI();
+      await handOff(
+        { runId: rest[0], runsDir: home().runsDir, source, folder, brief, warnings, to, edit: values.edit, yes: values.yes },
+        {
+          probes: realProbes(),
+          launch: { run: execNoShell, detach: launchDetached },
+          terminal,
+          ask: async (question) => {
+            const asker = lineAsker(process.stdin, process.stderr);
+            return asker.ask(question, "").finally(() => asker.close());
+          },
+          edit: editBrief,
+          show: (text) => console.log(text),
+          note: (text) => console.error(text),
+        },
       );
       break;
     }

@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { readFileSync, readdirSync } from "node:fs";
 import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, t3CliOf, handoffRefusal, handoffTargets, isRecordableRunId, launchDetached, launchHandoff, readHandoffs, recordHandoff, type LaunchDeps } from "../src/handoff.ts";
 import type { RunDetail } from "../src/model/run.ts";
 
@@ -58,7 +57,7 @@ test("the brief frames the run as data, gives a short summary and links, and end
     flow,
     produced: [{ target: plan, step: "write-up", how: "the agent listed it" }, { target: "https://github.com/o/r/pull/7", step: "write-up", how: "the agent listed it" }],
     repo: "https://github.com/o/r",
-    link: "http://127.0.0.1:4747/#/run/run-investigate-and-decide-abc",
+    runFolder: "/data/runs/run-investigate-and-decide-abc",
   });
   assert.deepEqual(warnings, []);
   assert.equal(
@@ -77,7 +76,7 @@ test("the brief frames the run as data, gives a short summary and links, and end
       "Project: /repo/app",
       "Repo: https://github.com/o/r",
       "Base branch: main",
-      "Run: run-investigate-and-decide-abc (http://127.0.0.1:4747/#/run/run-investigate-and-decide-abc)",
+      "Run: run-investigate-and-decide-abc (its record: /data/runs/run-investigate-and-decide-abc)",
       "",
       "Start by reading the files; confirm the plan before changing code.",
     ].join("\n"),
@@ -85,7 +84,7 @@ test("the brief frames the run as data, gives a short summary and links, and end
 });
 
 test("the brief escapes what the run's agents wrote, and cuts a long summary short", () => {
-  const { brief } = briefFromRun(finished({}, [agentStep("write-up", `Done \x1b[31mred\u202e.${" word".repeat(200)}`)]), { flow, produced: [], repo: null, link: null });
+  const { brief } = briefFromRun(finished({}, [agentStep("write-up", `Done \x1b[31mred\u202e.${" word".repeat(200)}`)]), { flow, produced: [], repo: null, runFolder: null });
   const summary = brief.split("\n").find((l) => l.startsWith("Summary: "))!;
   assert.match(summary, /^Summary: Done \\x1b\[31mred\\u202e\. word/);
   // 500 characters of the message, plus the 3 + 5 characters its two escapes add.
@@ -103,7 +102,7 @@ test("the brief lists only absolute paths and http(s) links, and warns about dro
     flow,
     produced: [kept, gone, "file:///etc/passwd", "relative/notes.md", "http://example.com/x", "javascript:alert(1)"].map((target) => ({ target, step: "s", how: "the agent listed it" })),
     repo: null,
-    link: null,
+    runFolder: null,
   });
   const listed = brief.split("\n").filter((l) => l.startsWith("- "));
   assert.deepEqual(listed, [`- ${kept}`, `- ${gone}`, "- http://example.com/x"]);
@@ -269,7 +268,7 @@ test("a run id that could leave the runs folder is refused", () => {
 
 test("a file an agent listed as Produced but that is gone still shows in the brief, with a warning", () => {
   const gone = join(dir(), "tmp-cleared", "plan.md");
-  const { brief, warnings } = briefFromRun(finished({}, [agentStep("write-up", `Written.\n\nProduced: ${gone}`)]), { flow, produced: [], repo: null, link: null });
+  const { brief, warnings } = briefFromRun(finished({}, [agentStep("write-up", `Written.\n\nProduced: ${gone}`)]), { flow, produced: [], repo: null, runFolder: null });
   assert.deepEqual(brief.split("\n").filter((l) => l.startsWith("- ")), [`- ${gone}`]);
   assert.deepEqual(warnings, [`${gone} no longer exists.`]);
 });

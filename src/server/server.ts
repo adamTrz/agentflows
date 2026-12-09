@@ -24,6 +24,7 @@ import { agentRuns } from "./agent-runs.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { simRuns } from "./sim-runs.ts";
 import { openT3RunFolders, t3Command, t3Runs } from "./t3-runs.ts";
+import { readT3Db, t3LinkedPrs, t3RunInputs } from "./t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
 
 export type ServerOptions = {
@@ -484,35 +485,13 @@ export function startServer(opts: ServerOptions) {
     }
   };
 
-  // shortcut: reads T3's own database, read-only, for run inputs and token use the CLI does not report; breaks if T3 changes its schema.
-  const t3Db = <T>(read: (db: DatabaseSync) => T, fallback: T): T => {
-    const file = join(t3Home(), "userdata", "statev2.sqlite");
-    if (!opts.t3Cli || !existsSync(file)) return fallback;
-    let db: DatabaseSync | undefined;
-    try {
-      db = new DatabaseSync(file, { readOnly: true });
-      return read(db);
-    } catch (e) {
-      console.error("reading T3's database:", (e as Error).message);
-      return fallback;
-    } finally {
-      db?.close();
-    }
-  };
-  const runInputs = () =>
-    t3Db((db) => {
-      const rows = db.prepare("SELECT run_id, input_json FROM workflow_runs WHERE workflow LIKE 'flow-%'").all() as { run_id: string; input_json: string | null }[];
-      return new Map(rows.map((r) => [r.run_id, JSON.parse(r.input_json ?? "{}") as Record<string, unknown>]));
-    }, new Map<string, Record<string, unknown>>());
+  // Reads T3's database (src/server/t3-db.ts) only while serve talks to a T3 CLI.
+  const t3Db = <T>(read: (db: DatabaseSync) => T, fallback: T): T =>
+    opts.t3Cli ? readT3Db(t3Home(), read, fallback, (e) => console.error("reading T3's database:", e.message)) : fallback;
+  const runInputs = () => t3Db((db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());
 
-  const linkedPrs = (steps: { name: string; threadId?: string | null }[]) => {
-    const threads = steps.filter((s) => s.threadId);
-    if (!threads.length) return [];
-    return t3Db((db) => {
-      const ask = db.prepare("SELECT url FROM projection_thread_pull_requests WHERE thread_id = ?");
-      return threads.flatMap((s) => (ask.all(s.threadId!) as { url: string }[]).map((r) => ({ step: s.name, url: r.url })));
-    }, [] as { step: string; url: string }[]);
-  };
+  const linkedPrs = (steps: { name: string; threadId?: string | null }[]) =>
+    steps.some((s) => s.threadId) ? t3Db((db) => t3LinkedPrs(db, steps), [] as { step: string; url: string }[]) : [];
 
   const runs = createRunSource(
     opts.runAdapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Runs({ cli: t3, connected: () => t3Status.ok, runInputs, logDir: join(runsDir, "t3") })],

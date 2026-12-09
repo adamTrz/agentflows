@@ -4,12 +4,12 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { visible } from "./model/trust.ts";
 import type { Produced, RunDetail } from "./model/run.ts";
 import { PRIVATE_DIR } from "./home.ts";
 import { PRODUCED_LINE } from "../web/src/outputs.ts";
 import { isT3RunId } from "./server/t3-runs.ts";
+import { readT3Db, t3LinkedPrs, t3RunInputs } from "./server/t3-db.ts";
 import { which as onPath } from "./which.ts";
 
 export const HANDOFF_TARGETS = ["t3", "claude", "copilot"] as const;
@@ -108,15 +108,18 @@ export type BriefContext = {
   produced: Produced[];
   /** The project's origin, when it has one. */
   repo: string | null;
-  /** The run's page in the Flows editor. */
-  link: string | null;
+  /**
+   * The run's folder (runs/<id>/, with run.json and the log), for a runner run; null for a T3 run, which keeps no such
+   * folder. Not a link to the run's page: that page needs serve's API token, which never goes into a brief.
+   */
+  runFolder: string | null;
 };
 
 /**
  * The hand-off brief: one fixed template (#303). It says the text is data from the run, not instructions; then the ending,
  * a short summary of the final message (Adam chose this option on 2026-12-09, in chat with the chief of staff: a short
  * summary plus links to the files the run produced, not the full final message), the produced items, the project, repo
- * and base branch, and the run. It closes asking the agent to read the files and confirm a plan first.
+ * and base branch, and the run's id and folder. It closes asking the agent to read the files and confirm a plan first.
  *
  * Where the fields come from is the same on both engines: the ending is `run.result.ending`, the project and base branch
  * are the run's `project` and `base` inputs, the summary is the last agent step's message, and the produced items are
@@ -143,7 +146,7 @@ export function briefFromRun(detail: RunDetail, ctx: BriefContext) {
     ...(project ? [`Project: ${project}`] : []),
     ...(ctx.repo ? [`Repo: ${ctx.repo}`] : []),
     ...(base ? [`Base branch: ${base}`] : []),
-    `Run: ${run.runId}${ctx.link ? ` (${ctx.link})` : ""}`,
+    `Run: ${run.runId}${ctx.runFolder ? ` (its record: ${ctx.runFolder})` : ""}`,
     "",
     "Start by reading the files; confirm the plan before changing code.",
   ];
@@ -284,6 +287,61 @@ export function handoffDisclaimer(target: HandoffTarget) {
   return `${how} The agent works with ${app}'s own permissions and settings.`;
 }
 
+/** What `handOff` reaches outside itself; the CLI passes this machine, tests pass stand-ins. */
+export type HandoffIo = {
+  probes: TargetProbes;
+  launch: Omit<LaunchDeps, "t3Cli">;
+  /** Whether there is a terminal to ask on: stdin is one and CI is not set. */
+  terminal: boolean;
+  /** Asks a yes/no question on the terminal and returns the answer. */
+  ask: (question: string) => Promise<string>;
+  /** Opens the brief in an editor and returns the edited text, escaped again. */
+  edit: (brief: string) => string;
+  /** Prints the brief (stdout). */
+  show: (text: string) => void;
+  /** Prints warnings, the disclaimer and the outcome (stderr). */
+  note: (text: string) => void;
+};
+
+/**
+ * The CLI's hand-off once the run is loaded and its brief built: pick the target (`to`, else T3 for a T3 run, else the
+ * first available app), refuse one that isn't available before anything is printed, show the brief and the disclaimer,
+ * stop with no terminal unless `yes`, ask y/N, launch, and record the hand-off. It throws when nothing was handed off.
+ */
+export async function handOff(
+  o: { runId: string; runsDir: string; source: "runner" | "t3"; folder: string; brief: string; warnings: string[]; to?: HandoffTarget; edit?: boolean; yes?: boolean },
+  io: HandoffIo,
+) {
+  const targets = await handoffTargets(io.probes);
+  const target = o.to ?? (o.source === "t3" ? "t3" : targets.find((t) => t.available)?.target);
+  if (!target) throw new Error(`No app to continue in:\n${targets.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
+  const state = targets.find((t) => t.target === target)!;
+  if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
+  let brief = o.brief;
+  if (o.edit) {
+    if (!io.terminal) throw new Error("--edit needs a terminal to open the editor in.");
+    brief = io.edit(brief);
+  }
+  for (const w of o.warnings) io.note(`warning: ${w}`);
+  io.show(brief);
+  io.note(`\n${handoffDisclaimer(target)}`);
+  if (!o.yes && !io.terminal) throw new Error("Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
+  if (!o.yes && !/^y(es)?$/i.test(await io.ask(`Continue in ${APP_NAMES[target]}? (y/N)`))) throw new Error("Not handed off.");
+  const launched = await launchHandoff(target, brief, o.folder, { ...io.launch, t3Cli: io.probes.t3Cli });
+  // The app is open by now, so a failed record is a warning, not a failed hand-off.
+  try {
+    const { warning } = recordHandoff(o.runsDir, o.runId, { target, threadId: launched.threadId, brief });
+    if (warning) io.note(`warning: ${warning}`);
+  } catch (e) {
+    io.note(`warning: the hand-off happened, but it could not be recorded in handoffs.json: ${(e as Error).message}`);
+  }
+  io.note(
+    launched.clipboard
+      ? `Opened ${APP_NAMES[target]} on ${o.folder}. The brief is on the clipboard: paste it into a new conversation and send it.`
+      : `Opened ${APP_NAMES[target]} with the brief drafted in a new conversation; send it there.`,
+  );
+}
+
 /** One hand-off in `<data>/runs/<runId>/handoffs.json`. */
 export type HandoffRecord = { target: HandoffTarget; threadId: string | null; at: string; briefSha256: string };
 
@@ -315,7 +373,8 @@ export function readHandoffs(runsDir: string, runId: string): { records: Handoff
 }
 
 /**
- * Appends a hand-off to the run's handoffs.json, for runner and T3 runs alike: a T3 run gets a folder under runs/ for it.
+ * Adds a hand-off to the end of the run's handoffs.json, for runner and T3 runs alike: a T3 run gets a folder under runs/
+ * for it. The file is rewritten whole, through a temporary file and a rename, so it is not append-only.
  * Only the brief's SHA-256 is kept, not the brief. The file is private (0600), like the rest of a run's record.
  * An existing file that can't be read is moved aside (handoffs.json.bad, or a dated name when that is taken), never
  * dropped, and `warning` says so. It throws only for a refused id or a failed write; call it after a launch inside a try.
@@ -338,23 +397,11 @@ export function recordHandoff(runsDir: string, runId: string, h: { target: Hando
 }
 
 /**
- * What `t3 workflow show` leaves out of a T3 run, read from T3's database as serve does: the run's input (its project and
- * base branch) and the PRs T3 linked to its steps' threads. Empty when the database is missing or can't be read.
+ * What `t3 workflow show` leaves out of a T3 run, read from T3's database through serve's reader (src/server/t3-db.ts):
+ * the run's input (its project and base branch) and the PRs T3 linked to its steps' threads. Empty when the database is
+ * missing or can't be read.
  */
 export function t3RunFacts(t3HomeDir: string, runId: string, steps: { name: string; threadId?: string | null }[]) {
-  const file = join(t3HomeDir, "userdata", "statev2.sqlite");
   const none = { input: null as Record<string, unknown> | null, linked: [] as { step: string; url: string }[] };
-  if (!existsSync(file)) return none;
-  let db: DatabaseSync | undefined;
-  try {
-    db = new DatabaseSync(file, { readOnly: true });
-    const row = db.prepare("SELECT input_json FROM workflow_runs WHERE run_id = ?").get(runId) as { input_json: string | null } | undefined;
-    const ask = db.prepare("SELECT url FROM projection_thread_pull_requests WHERE thread_id = ?");
-    const linked = steps.filter((s) => s.threadId).flatMap((s) => (ask.all(s.threadId!) as { url: string }[]).map((r) => ({ step: s.name, url: r.url })));
-    return { input: row?.input_json ? (JSON.parse(row.input_json) as Record<string, unknown>) : null, linked };
-  } catch {
-    return none;
-  } finally {
-    db?.close();
-  }
+  return readT3Db(t3HomeDir, (db) => ({ input: t3RunInputs(db, runId).get(runId) ?? null, linked: t3LinkedPrs(db, steps) }), none);
 }
