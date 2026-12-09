@@ -19,8 +19,12 @@ the port, or starts one detached, and returns its `http://127.0.0.1:<port>` page
 
 ## Install
 
-- **Project scope**: nothing to do. The app loads `.github/extensions/agentflows/` for sessions in this repo.
 - **User scope**: link or copy this folder to `~/.copilot/extensions/agentflows`, so every session loads it.
+  `scripts/copilot-canvas-check.sh` makes the link, and moves an old one (and its `config.json`) over from
+  `.github/extensions/agentflows`.
+- **Project scope, in another repo**: copy this folder to that repo's `.github/extensions/agentflows/`, with its
+  own `config.json`. This repo keeps it out of `.github/extensions/` on purpose: the app loads that folder for
+  every session in the repo, worktrees included, and a worktree's copy has no `config.json` (#78).
 - **Plugin**: not packaged yet.
 
 The app resolves `@microsoft/copilot-sdk/extension` to the SDK it bundles; nothing is installed here.
@@ -64,6 +68,9 @@ links from the canvas panel, or in a tab that already has the page open.
 - One serve per port serves every session. It starts in the folder of the first session that needs it, so a
   session in another repo still sees the first repo's project flows, and `edit_flow` to `project` saves into
   that first repo.
-- `config.json` is read once, on the extension's first use. After editing it, reload extensions (ask the agent
-  to, or `/clear`).
+- `config.json` is read on the extension's first use, and again after a failed start. After editing a working
+  one, reload extensions (ask the agent to, or `/clear`).
+- When serve can't be reached or started (no `config.json` and no `agentflows` on the app's PATH, a bad
+  `config.json`, a taken port), the canvas opens an error page from the extension's own `127.0.0.1` port with the
+  error and what to fix, and `open`'s status says the same to the agent.
 - No zero-setup fallback is needed: without the extension, open the link `agentflows serve` printed (`http://127.0.0.1:4747/#token=…`) in the app's Browser canvas.

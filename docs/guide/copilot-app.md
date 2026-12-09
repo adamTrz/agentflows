@@ -6,10 +6,12 @@ Recordings of this page are still to come; [assets/README.md](assets/README.md#s
 
 ## Install the extension
 
-The extension is `.github/extensions/agentflows/` in the agentflows repo. It isn't in the npm package yet, so take it from a clone of [adamTrz/agentflows](https://github.com/adamTrz/agentflows):
+The extension is `extensions/copilot/` in the agentflows repo. It isn't in the npm package yet, so take it from a clone of [adamTrz/agentflows](https://github.com/adamTrz/agentflows):
 
 - **In every session:** link or copy that folder to `~/.copilot/extensions/agentflows`.
-- **In one repo:** copy it to that repo's `.github/extensions/agentflows/`. The app loads it for sessions in the repo.
+- **In one repo:** copy it to that repo's `.github/extensions/agentflows/`. The app loads it for sessions in the repo. Use one or the other: with both, the app loads two copies, and each needs its own `config.json`.
+
+The agentflows repo keeps it out of `.github/extensions/` on purpose: the app loads that folder for every session in a repo, worktrees included, and a worktree's copy has no `config.json`, since it is gitignored (#78).
 
 An app launched from the Dock doesn't see your shell's PATH, so tell the extension how to start `agentflows serve`. Put the command in `config.json` in the extension's folder:
 
@@ -18,6 +20,18 @@ An app launched from the Dock doesn't see your shell's PATH, so tell the extensi
 ```
 
 `cli` defaults to `agentflows`, `port` to 4747, `root` to serve's default data folder, and `project` to the session's repo. The env vars `AGENTFLOWS_CLI`, `AGENTFLOWS_PORT` and `AGENTFLOWS_HOME` win over the file. The extension reads serve's API token from `server.token` in `root` on every use, so `root` must be the data folder the running serve uses; otherwise its actions fail with `token_refused`. Links the agent gets back in the chat leave the token out: open them from the canvas panel, or in a tab that already has the page open. In a checkout of agentflows, `scripts/copilot-canvas-check.sh` writes the file and walks you through the checks in the app.
+
+If the extension can't start serve, for example because there's no `config.json` and the app can't find `agentflows`, the canvas opens an error page with the error and what to fix. Fix it, then open the canvas again: the extension reads `config.json` again after a failed start.
+
+### Moving from `.github/extensions/agentflows`
+
+Before #78 the extension lived at `.github/extensions/agentflows/`. After you pull, a link at `~/.copilot/extensions/agentflows` still points there, and the old folder holds only your gitignored `config.json`, so the app loads no agentflows extension. Run `scripts/copilot-canvas-check.sh`: it moves `config.json` to `extensions/copilot/` and points the link at the new folder. By hand:
+
+```sh
+mv .github/extensions/agentflows/config.json extensions/copilot/   # if you had one
+rmdir .github/extensions/agentflows .github/extensions 2>/dev/null
+ln -sfn "$PWD/extensions/copilot" ~/.copilot/extensions/agentflows
+```
 
 ## Use it
 
@@ -41,7 +55,7 @@ For example: "Open the Flows canvas, then run two-axis-review in sim mode on thi
 
 - The canvas shows only in Copilot app sessions. A session started over ACP, such as one in T3 Code, doesn't get it.
 - One `agentflows serve` per port serves every session. It starts in the folder of the first session that needs it, so a session in another repo sees the first repo's project flows.
-- `config.json` is read on the extension's first use. After you edit it, reload extensions (ask the agent, or `/clear`).
+- `config.json` is read on the extension's first use, and again after a failed start. After you edit a working one, reload extensions (ask the agent, or `/clear`).
 - The app's canvas API is experimental. The extension is tested against the SDK that GitHub Copilot app 1.5.0 ships.
 
 Next: [reference](reference.md).

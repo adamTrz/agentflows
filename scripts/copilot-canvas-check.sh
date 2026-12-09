@@ -206,7 +206,11 @@ finish() {
 REPO=$(git rev-parse --show-toplevel)
 ENV_FILE="$REPO/.sandbox/copilot-canvas-check.env"
 RESULTS_FILE="$REPO/.sandbox/copilot-canvas-check.md"
-EXT_DIR="$REPO/.github/extensions/agentflows"
+EXT_DIR="$REPO/extensions/copilot"
+# Where the extension lived before #78. The app loads .github/extensions/ for every session in a repo, worktrees
+# included, and a worktree's copy has no config.json, so the extension moved out of it.
+OLD_EXT_DIR="$REPO/.github/extensions/agentflows"
+LINK="$HOME/.copilot/extensions/agentflows"
 APP="/Applications/GitHub Copilot.app"
 # Not 4747: an everyday serve there uses another data folder, and the Q3 check must see this run's journal.
 PORT=4787
@@ -229,6 +233,41 @@ record() {
   done
   read -e -r -p "  Note (what you saw; Enter for none): " why || true
   printf '| %s | %s | %s |\n' "$check" "$verdict" "${why//|/\\|}" >> "$RESULTS_FILE"
+}
+
+# move_old_config moves a config.json left in the pre-#78 folder (gitignored, so a pull leaves it behind) to
+# EXT_DIR, unless EXT_DIR has one already, and removes the old folders once they are empty.
+move_old_config() {
+  [[ -f "$OLD_EXT_DIR/config.json" ]] || return 0
+  if [[ -f "$EXT_DIR/config.json" ]]; then
+    warn "Both $OLD_EXT_DIR/config.json and $EXT_DIR/config.json exist; using the new one. Delete the old one when you're done."
+    return 0
+  fi
+  mv "$OLD_EXT_DIR/config.json" "$EXT_DIR/config.json"
+  printf '  %s✓ moved%s %s → %s\n' "$GREEN" "$RESET" "$OLD_EXT_DIR/config.json" "$EXT_DIR/config.json"
+  rmdir "$OLD_EXT_DIR" "$(dirname "$OLD_EXT_DIR")" 2>/dev/null || true
+}
+
+# link_extension points LINK at EXT_DIR: it makes the link, or repoints one that goes to the pre-#78 folder or
+# nowhere. Anything else at LINK is left as is.
+link_extension() {
+  mkdir -p "$(dirname "$LINK")"
+  if [[ -L "$LINK" ]]; then
+    local target; target=$(readlink "$LINK")
+    if [[ "$target" == "$EXT_DIR" ]]; then say "$LINK already points at $EXT_DIR."; return 0; fi
+    if [[ "$target" == */.github/extensions/agentflows || ! -e "$LINK" ]]; then
+      warn "$LINK points at $target, $([[ -e "$LINK" ]] && echo "where the extension lived before #78" || echo "which is gone")."
+      if confirm "Point it at $EXT_DIR instead?"; then
+        ln -sfn "$EXT_DIR" "$LINK" && printf '  %s✓ relinked%s %s → %s\n' "$GREEN" "$RESET" "$LINK" "$EXT_DIR"
+      fi
+      return 0
+    fi
+    warn "$LINK points at $target; left as is. To use this checkout: ln -sfn \"$EXT_DIR\" \"$LINK\""
+  elif [[ -e "$LINK" ]]; then
+    warn "$LINK already exists and is not a link; left as is"
+  elif confirm "Link it into $LINK?"; then
+    ln -s "$EXT_DIR" "$LINK" && printf '  %s✓ linked%s %s\n' "$GREEN" "$RESET" "$LINK"
+  fi
 }
 
 # run_field RUN_ID 'JS expression over d' prints it for serve's run detail d; nothing when serve has no such run.
@@ -278,6 +317,7 @@ if ! "$AGENTFLOWS_NODE" --version >/dev/null 2>&1; then
 fi
 say "Using node: $AGENTFLOWS_NODE ($("$AGENTFLOWS_NODE" --version))"
 write_env AGENTFLOWS_NODE "$AGENTFLOWS_NODE"
+move_old_config
 if [[ -f "$EXT_DIR/config.json" ]] && ! confirm "Replace the existing $EXT_DIR/config.json (port $PORT, data $DATA)?"; then
   note "kept $EXT_DIR/config.json"
   PORT=$("$AGENTFLOWS_NODE" -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).port ?? 4747) } catch { console.log(4747) }' "$EXT_DIR/config.json")
@@ -302,13 +342,9 @@ if ! (cd "$REPO" && "$AGENTFLOWS_NODE" --input-type=module -e '
 fi
 
 stage "Load the extension"
-say "Project scope: the app finds .github/extensions/agentflows when a session runs in this repo."
-say "User scope: a link in ~/.copilot/extensions makes it load in every repo."
-if confirm "Also link it into ~/.copilot/extensions/agentflows (user scope)?"; then
-  mkdir -p ~/.copilot/extensions
-  if [[ -e ~/.copilot/extensions/agentflows ]]; then warn "~/.copilot/extensions/agentflows already exists; left as is"
-  else ln -s "$EXT_DIR" ~/.copilot/extensions/agentflows && printf '  %s✓ linked%s ~/.copilot/extensions/agentflows\n' "$GREEN" "$RESET"; fi
-fi
+say "The extension is $EXT_DIR. This repo keeps it out of .github/extensions/, so the app doesn't load it as a"
+say "project extension (#78): it loads it in every repo through a link at $LINK."
+link_extension
 step "In the app, start a new session on the folder $REPO."
 step "In the chat, ask: \"List the loaded extensions and their canvases.\""
 step "Expect an extension named agentflows with a canvas Agentflows. If it failed, ask the agent to inspect it."

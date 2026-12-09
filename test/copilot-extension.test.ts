@@ -1,4 +1,4 @@
-// The Copilot app canvas extension (.github/extensions/agentflows), against a stand-in `agentflows serve`
+// The Copilot app canvas extension (extensions/copilot), against a stand-in `agentflows serve`
 // (test/fake-agentflows.ts): no Copilot app, no SDK, no runner and no agents, real or simulated.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -7,10 +7,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { ActionError, canvasUrl, ensureServe, httpClient, makeActions, makeConnector, readConfig, type Config } from "../.github/extensions/agentflows/lib.mjs";
+import { EventEmitter } from "node:events";
+import { ActionError, canvasUrl, connectFrom, ensureServe, httpClient, makeActions, makeConnector, makeErrorPages, makeOpener, readConfig, type Config } from "../extensions/copilot/lib.mjs";
 
 const repo = new URL("..", import.meta.url).pathname;
-const extDir = join(repo, ".github", "extensions", "agentflows");
+const extDir = join(repo, "extensions", "copilot");
 const standIn = [process.execPath, join(repo, "test", "fake-agentflows.ts")];
 const started: number[] = [];
 after(() =>
@@ -269,4 +270,73 @@ test("the extension declares every ticket action, imports only the SDK the app r
   const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   assert.deepEqual(Object.keys(pkg.dependencies), ["effect"]);
   assert.ok(!JSON.stringify(pkg).includes("copilot-sdk"));
+});
+
+/** A spawn that fails as Node's does when the command is not on PATH, so no real `agentflows` is ever started. */
+const notOnPath = (() => {
+  const child = Object.assign(new EventEmitter(), { pid: undefined, unref() {}, kill() {} });
+  setImmediate(() => child.emit("error", Object.assign(new Error("spawn agentflows ENOENT"), { code: "ENOENT" })));
+  return child;
+}) as any;
+
+test("with no config.json the canvas opens an error page that says what to fix, and opens serve once config.json is fixed (#78)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-copilot-noconfig-"));
+  const configFile = join(dir, "config.json");
+  // Env picks a free port only, so a serve on 4747 on this machine is never reused.
+  const env = { AGENTFLOWS_PORT: String(await freePort()) };
+  let spawn = notOnPath;
+  const connect = connectFrom(dir, { env, spawn: (...a: unknown[]) => spawn(...a) });
+  const errorPages = makeErrorPages();
+  after(() => errorPages.close());
+  // Keeps the pid of the serve the second open starts, so after() stops it.
+  const tracked = async (cwd?: string) => {
+    const s = await connect(cwd);
+    if (s.pid) started.push(s.pid);
+    return s;
+  };
+  const open = makeOpener(tracked, { configFile, errorPages });
+
+  const failed = await open({});
+  assert.equal(failed.title, "Agentflows: not started");
+  assert.match(failed.status!, /^Agentflows couldn't start: Could not start agentflows serve with `agentflows serve --port \d+`: spawn agentflows ENOENT\. `agentflows` was not found/);
+  assert.match(failed.url, /^http:\/\/127\.0\.0\.1:\d+\/\d+$/);
+  const res = await fetch(failed.url);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type")!, /^text\/html/);
+  const page = await res.text();
+  assert.match(page, /<h1>Agentflows couldn't start<\/h1>/);
+  assert.ok(page.includes("spawn agentflows ENOENT"), "the page shows the error");
+  assert.ok(page.includes(`<code>${configFile}</code>`), "the page names the config.json to write");
+  assert.match(page, /AGENTFLOWS_CLI/);
+  assert.match(page, /Error code: <code>serve_failed<\/code>/);
+
+  // The config is read again after the failed start: fixing config.json is enough, no extension reload.
+  const root = mkdtempSync(join(tmpdir(), "flows-copilot-data-"));
+  writeFileSync(configFile, JSON.stringify({ cli: standIn, root }));
+  process.env.FAKE_AGENTFLOWS_LOG = join(root, "log.jsonl");
+  spawn = (await import("node:child_process")).spawn;
+  const opened = await open({ runId: "run-demo-1" });
+  const token = readFileSync(join(root, "server.token"), "utf8");
+  assert.equal(opened.url, `http://127.0.0.1:${env.AGENTFLOWS_PORT}/#/run/run-demo-1?token=${token}`);
+  assert.equal(opened.status, "Started agentflows serve");
+  assert.equal(lines(join(root, "log.jsonl")).filter((l) => l.started).length, 1);
+});
+
+test("the error page escapes the message, and a bad config.json is named on it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-copilot-badconfig-"));
+  writeFileSync(join(dir, "config.json"), "{ nope");
+  const errorPages = makeErrorPages();
+  after(() => errorPages.close());
+  const open = makeOpener(connectFrom(dir, { env: {} }), { configFile: join(dir, "config.json"), errorPages });
+  const failed = await open(undefined);
+  assert.match(failed.status!, /config\.json is not valid JSON/);
+  const page = await (await fetch(failed.url)).text();
+  assert.match(page, /Error code: <code>bad_config<\/code>/);
+  assert.match(page, /Fix <code>[^<]*config\.json<\/code>/);
+
+  const shown = await errorPages.show({ code: "failed", message: '<script>alert("x")</script>' });
+  const escaped = await (await fetch(shown)).text();
+  assert.ok(!escaped.includes("<script>"));
+  assert.ok(escaped.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"));
+  assert.equal((await fetch(shown.replace(/\/\d+$/, "/999"))).status, 404);
 });
