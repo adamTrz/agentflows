@@ -16,12 +16,12 @@ import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { outputsIn } from "../../web/src/outputs.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
-import { openRunFolders, runWorktree, stopServersIn, sweepWorktrees, SWEEP_EVERY_MS } from "./cleanup.ts";
+import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { agentRuns } from "./agent-runs.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { simRuns } from "./sim-runs.ts";
-import { t3Command, t3Runs } from "./t3-runs.ts";
+import { openT3RunFolders, t3Command, t3Runs } from "./t3-runs.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
 
 export type ServerOptions = {
@@ -1081,9 +1081,11 @@ export function startServer(opts: ServerOptions) {
     watchOpenRuns();
   }, REWATCH_MS);
   server.on("close", () => [rewatch, ...watchers.values()].forEach((timer) => clearInterval(timer)));
-  const sweep = () => {
+  const sweep = async () => {
     try {
-      for (const r of sweepWorktrees(undefined, { keep: openRunFolders(opts.home.runsDir) })) if (r.action !== "kept") console.log(`worktree ${r.action}: ${r.path} (${r.reason})`);
+      const { report, t3Error } = await sweepKeepingOpenRuns(opts.home.runsDir, opts.t3Cli ? () => openT3RunFolders({ cli: t3, runInputs }) : null);
+      if (t3Error) console.error(`worktree sweep: every worktree kept, since T3's runs could not be read: ${t3Error}`);
+      for (const r of report) if (r.action !== "kept") console.log(`worktree ${r.action}: ${r.path} (${r.reason})`);
     } catch (e) {
       console.error("worktree sweep:", (e as Error).message);
     }

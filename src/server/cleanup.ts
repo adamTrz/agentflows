@@ -58,7 +58,8 @@ function removeEnvFiles(dir: string) {
 /**
  * Frees disk from flow worktrees. Idle 7 days and clean: worktree removed, its branch too when it holds no commit
  * found on any other branch or remote. Idle 14 days with uncommitted work: only node_modules goes. An idle worktree loses its
- * untracked `.env` and `.env.*` files first, whether it is kept or removed; one an open run works in, or used within its days, keeps them.
+ * untracked `.env` and `.env.*` files first, whether it is kept or removed; one in `keep`, or used within its days, keeps them.
+ * `keep` is the worktrees open runs work in: see `sweepKeepingOpenRuns`.
  */
 export function sweepWorktrees(root = worktreesRoot(), opts: { cleanDays?: number; dirtyDays?: number; keep?: Set<string> } = {}) {
   const { cleanDays = 7, dirtyDays = 14, keep = new Set() } = opts;
@@ -122,4 +123,22 @@ export function openRunFolders(runsDir: string) {
     for (const s of detail.steps) if (s.session?.cwd) out.add(s.session.cwd);
   }
   return out;
+}
+
+/**
+ * The sweep the server runs: it keeps the worktrees open runner runs work in (`openRunFolders`) and those open T3 runs
+ * work in (`t3Folders`, null when no T3 CLI is configured). When T3's runs can't be read, it keeps every worktree,
+ * since it can't tell which ones an open T3 run works in.
+ */
+export async function sweepKeepingOpenRuns(runsDir: string, t3Folders: (() => Promise<Set<string>>) | null, root = worktreesRoot(), opts: { cleanDays?: number; dirtyDays?: number } = {}) {
+  let t3: Set<string>;
+  try {
+    t3 = t3Folders ? await t3Folders() : new Set();
+  } catch (e) {
+    const t3Error = (e as Error).message.split("\n")[0];
+    const reason = `T3's runs could not be read: ${t3Error}`;
+    const report = existsSync(root) ? readdirSync(root).filter((name) => existsSync(join(root, name, ".git"))).map((name) => ({ path: join(root, name), action: "kept" as const, reason })) : [];
+    return { report, t3Error };
+  }
+  return { report: sweepWorktrees(root, { ...opts, keep: new Set([...openRunFolders(runsDir), ...t3]) }), t3Error: null };
 }

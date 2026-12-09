@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openRunFolders, sweepWorktrees } from "../src/server/cleanup.ts";
+import { openRunFolders, sweepKeepingOpenRuns, sweepWorktrees } from "../src/server/cleanup.ts";
+import { openT3RunFolders } from "../src/server/t3-runs.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -96,4 +97,74 @@ test("sweep keeps the worktrees an open runner run works in, and takes them once
     if (before === undefined) delete process.env.AGENTFLOWS_WORKTREES;
     else process.env.AGENTFLOWS_WORKTREES = before;
   }
+});
+
+// A `t3` CLI stand-in: `workflow list` gives `runs`, `workflow show` gives each run's steps and input.
+const fakeT3 = (runs: { runId: string; status: string; endedAt: string | null; parentRunId?: string; worktree?: string; input?: Record<string, unknown> | null }[]) => async (args: string[]) => {
+  if (args[1] === "list") return JSON.stringify(runs.map(({ worktree, input, ...r }) => ({ workflow: "flow-implement-chain", parentRunId: null, ...r })));
+  const run = runs.find((r) => r.runId === args.at(-1));
+  if (args[1] !== "show" || !run) throw new Error(`t3 ${args.join(" ")}: no such run`);
+  const steps = run.worktree ? [{ name: "worktree", kind: "command", status: "done", result: { code: 0, output: run.worktree + "\n" } }] : [];
+  return JSON.stringify({ run: { runId: run.runId, status: run.status, input: run.input ?? (run.input === null ? null : {}) }, steps });
+};
+
+test("sweep keeps the worktrees an open T3 run works in, with their .env copies, whatever their idle time", async () => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const wts = mkdtempSync(join(tmpdir(), "t3f-wt-"));
+  const runs = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  for (const name of ["own", "given", "child", "ended"]) {
+    execFileSync("git", ["worktree", "add", "-q", "-b", `flows/${name}`, join(wts, name)], { cwd: sample });
+    writeFileSync(join(wts, name, ".env"), "SECRET=1\n");
+  }
+  const before = process.env.AGENTFLOWS_WORKTREES;
+  process.env.AGENTFLOWS_WORKTREES = wts;
+  try {
+    const cli = fakeT3([
+      { runId: "t3-own", status: "running", endedAt: null, worktree: join(wts, "own") },
+      { runId: "t3-given", status: "waiting", endedAt: null, input: { worktree: join(wts, "given") + "/" } },
+      { runId: "t3-child", status: "running", endedAt: null, parentRunId: "t3-own", worktree: join(wts, "child") },
+      { runId: "t3-ended", status: "completed", endedAt: "2026-12-04T00:00:00.000Z", worktree: join(wts, "ended") },
+    ]);
+    const folders = await openT3RunFolders({ cli, runInputs: () => new Map() });
+    assert.deepEqual([...folders].sort(), [join(wts, "child"), join(wts, "given"), join(wts, "own")]);
+    const { report, t3Error } = await sweepKeepingOpenRuns(runs, () => openT3RunFolders({ cli, runInputs: () => new Map() }), wts, { cleanDays: 0, dirtyDays: 0 });
+    assert.equal(t3Error, null);
+    assert.deepEqual(
+      report.map((r) => [r.path, r.action]),
+      [[join(wts, "child"), "kept"], [join(wts, "ended"), "removed"], [join(wts, "given"), "kept"], [join(wts, "own"), "kept"]],
+    );
+    for (const name of ["own", "given", "child"]) assert.ok(existsSync(join(wts, name, ".env")), `${name} keeps its .env`);
+  } finally {
+    if (before === undefined) delete process.env.AGENTFLOWS_WORKTREES;
+    else process.env.AGENTFLOWS_WORKTREES = before;
+  }
+});
+
+test("sweep keeps every worktree, .env copies included, when T3's runs can't be read", async () => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const wts = mkdtempSync(join(tmpdir(), "t3f-wt-"));
+  const runs = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  execFileSync("git", ["worktree", "add", "-q", "-b", "flows/idle", join(wts, "idle")], { cwd: sample });
+  writeFileSync(join(wts, "idle", ".env"), "SECRET=1\n");
+  const down = async () => {
+    throw new Error("t3 workflow list --json: connection refused");
+  };
+  // T3 lists an open run, then can't show it.
+  const half = fakeT3([{ runId: "t3-gone", status: "running", endedAt: null }]);
+  const showFails = async (args: string[]) => (args[1] === "list" ? half(args) : down());
+  // T3 shows an open run but not its input, and T3's database has none either.
+  const noInput = fakeT3([{ runId: "t3-retry", status: "running", endedAt: null, input: null }]);
+  for (const [cli, error] of [
+    [down, "t3 workflow list --json: connection refused"],
+    [showFails, "t3 workflow list --json: connection refused"],
+    [noInput, "the input of open T3 run t3-retry could not be read"],
+  ] as const) {
+    const { report, t3Error } = await sweepKeepingOpenRuns(runs, () => openT3RunFolders({ cli, runInputs: () => new Map() }), wts, { cleanDays: 0, dirtyDays: 0 });
+    assert.equal(t3Error, error);
+    assert.deepEqual(report.map((r) => [r.path, r.action]), [[join(wts, "idle"), "kept"]]);
+    assert.ok(existsSync(join(wts, "idle", ".env")));
+  }
+  // With no T3 CLI configured there are no T3 runs, so the idle worktree goes.
+  const { report } = await sweepKeepingOpenRuns(runs, null, wts, { cleanDays: 0, dirtyDays: 0 });
+  assert.deepEqual(report.map((r) => r.action), ["removed"]);
 });
