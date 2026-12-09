@@ -10,7 +10,7 @@ import { flowLayers, openHome } from "../src/home.ts";
 import { hashesOf, projectFiles, retrustOwnWrite, trustNeeded, trustProject } from "../src/trust.ts";
 import { readFileSync } from "node:fs";
 import { readConfig } from "../src/home.ts";
-import { trustText, visible } from "../src/model/trust.ts";
+import { trustHeadline, trustText, visible } from "../src/model/trust.ts";
 
 const flow = (id: string, nodes: unknown[]) => ({ format: "agentflows/v1", id, name: id, version: 1, inputs: [], start: [(nodes[0] as { id: string }).id], nodes: [...nodes, { id: "done", kind: "end", name: "Done" }], edges: [] });
 
@@ -53,6 +53,17 @@ test("the trust list names each agent step set to full-access, with its mode, an
   assert.ok(text.includes('  .agentflows/flows/x.flow.json\n    command "Go": true\n    agent "Build\\r\\x1b[2K": full-access'), text);
   assert.doesNotMatch(text, /[\r\u001b]/);
   assert.doesNotMatch(text, /Plan|Auto|Plain/);
+});
+
+test("the trust headline names full-access agent steps only when the list shows one (#288)", () => {
+  const file = { file: "flows/x.flow.json", hash: "h", commands: [{ node: "Go", command: "true" }], agents: [] as { node: string; mode: "full-access" }[] };
+  const ask = { project: "/repo", files: [file], changed: [file.file], firstTime: true };
+  assert.equal(trustHeadline(ask), "/repo has flows or sims in .agentflows/ that you have not trusted yet. Their command steps run on your machine, even in a simulated run.");
+  const bold = { ...ask, files: [{ ...file, agents: [{ node: "Build", mode: "full-access" as const }] }], firstTime: false };
+  assert.equal(
+    trustHeadline(bold),
+    "Flows or sims in /repo/.agentflows changed since you trusted them (flows/x.flow.json). Their command steps run on your machine, even in a simulated run, and agent steps set to full-access may run anything without asking.",
+  );
 });
 
 test("install's own rewrite keeps a file trusted only when the file was trusted as it was just before the write (#165)", () => {

@@ -19,14 +19,15 @@ const ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" 
 export const visible = (text: string) =>
   text.replace(HIDDEN, (c) => ESCAPES[c] ?? (c.charCodeAt(0) < 0x100 ? `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}` : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`));
 
-// What the listed steps can do, said once for both headlines.
-const RISK = "Their command steps run on your machine, even in a simulated run, and agent steps set to full-access may run anything without asking.";
+// What the listed steps can do, said once for both headlines; the full-access clause only when a full-access step is listed.
+const risk = (ask: TrustAsk) =>
+  `Their command steps run on your machine, even in a simulated run${ask.files.some((f) => f.agents.length > 0) ? ", and agent steps set to full-access may run anything without asking" : ""}.`;
 
 export function trustHeadline(ask: TrustAsk) {
   const what = ask.firstTime
     ? `${ask.project} has flows or sims in .agentflows/ that you have not trusted yet.`
     : `Flows or sims in ${ask.project}/.agentflows changed since you trusted them (${ask.changed.map(visible).join(", ")}).`;
-  return `${what} ${RISK}`;
+  return `${what} ${risk(ask)}`;
 }
 
 /** The ask as the CLI prints it: each file, marked when new or changed, with its command steps and full-access agent steps. */
