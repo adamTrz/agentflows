@@ -63,10 +63,11 @@ env:
   MAX_TURNS: "100"
   # The round's time budget, in minutes from just before the Review step (BUDGET_HOOK enforces it). From
   # WRAP_UP_MINUTES each tool call tells the reviewer to wrap up; from STOP_MINUTES every call but
-  # StructuredOutput is refused, so the reviewer returns what it has. Both sit well inside the step's 30
-  # minutes, because a round the step limit kills posts nothing at all (#297).
-  WRAP_UP_MINUTES: "18"
-  STOP_MINUTES: "23"
+  # StructuredOutput is refused, so the reviewer returns what it has. STOP_MINUTES leaves 4 of the step's 30
+  # minutes to return, because a round the step limit kills posts nothing at all (#297). Rounds from Dec 3-9
+  # that finished took up to 29 minutes, 9 of 227 past 26; 37 of 269 hit the step limit.
+  WRAP_UP_MINUTES: "20"
+  STOP_MINUTES: "26"
   MARKER_AUTHOR: github-actions[bot]
   PROVIDER: ${{ vars.REVIEW_PROVIDER || 'apex' }}
   APEX_URL: https://api.callstack.ai

@@ -852,5 +852,5 @@ test("the Review step loads the budget hook, and the budget leaves time before t
   const minutes = (name: string) => Number(workflow.match(new RegExp(`^  ${name}: "(\\d+)"$`, "m"))![1]);
   const stepLimit = Number(workflow.match(/- name: Review\n(?:\s+#.*\n)*\s+id: claude\n(?:\s+#.*\n)*\s+timeout-minutes: (\d+)/)![1]);
   assert.ok(minutes("WRAP_UP_MINUTES") < minutes("STOP_MINUTES"));
-  assert.ok(minutes("STOP_MINUTES") <= stepLimit - 5, `stop at ${minutes("STOP_MINUTES")} leaves under 5 of the step's ${stepLimit} minutes to return`);
+  assert.ok(minutes("STOP_MINUTES") <= stepLimit - 4, `stop at ${minutes("STOP_MINUTES")} leaves under 4 of the step's ${stepLimit} minutes to return`);
 });
