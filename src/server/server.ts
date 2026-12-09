@@ -8,6 +8,7 @@ import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
+import { missingInputs } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, checkSkills, commandProblem, limitAgents, loadAgents, resolveOne, skillsHere, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
@@ -693,8 +694,8 @@ export function startServer(opts: ServerOptions) {
         };
         if (!input.project && active && flow.inputs.some((i) => i.id === "project")) input.project = active;
         if (!input.out && flow.inputs.some((i) => i.id === "out")) input.out = join(runsDir, "plans");
-        const missing = flow.inputs.filter((i) => i.required && !input[i.id]);
-        if (missing.length) throw Object.assign(new Error(`Missing input: ${missing.map((i) => i.id).join(", ")}`), { status: 400 });
+        const missing = missingInputs(flow, input);
+        if (missing) throw Object.assign(new Error(missing), { status: 400 });
         const mismatch = prRepoMismatch(input, input.project);
         if (mismatch) throw Object.assign(new Error(mismatch), { status: 400 });
         if (body.mode === "t3") {
