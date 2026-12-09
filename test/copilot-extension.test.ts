@@ -339,4 +339,18 @@ test("the error page escapes the message, and a bad config.json is named on it",
   assert.ok(!escaped.includes("<script>"));
   assert.ok(escaped.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"));
   assert.equal((await fetch(shown.replace(/\/\d+$/, "/999"))).status, 404);
+
+  // The config path is escaped too.
+  const odd = await errorPages.show({ code: "bad_config", message: "x", configFile: "/a&b/<i>/config.json" });
+  const oddPage = await (await fetch(odd)).text();
+  assert.ok(oddPage.includes("<code>/a&amp;b/&lt;i&gt;/config.json</code>"));
+  assert.ok(!oddPage.includes("<i>"));
+
+  // The cap drops the page viewed longest ago: one a panel keeps open outlives 20 newer failures.
+  for (let i = 0; i < 20; i++) {
+    await fetch(shown);
+    await errorPages.show({ code: "failed", message: `newer ${i}` });
+  }
+  assert.equal((await fetch(shown)).status, 200);
+  assert.equal((await fetch(odd)).status, 404);
 });

@@ -258,11 +258,12 @@ link_extension() {
     if [[ "$target" == */.github/extensions/agentflows || ! -e "$LINK" ]]; then
       warn "$LINK points at $target, $([[ -e "$LINK" ]] && echo "where the extension lived before #78" || echo "which is gone")."
       if confirm "Point it at $EXT_DIR instead?"; then
-        ln -sfn "$EXT_DIR" "$LINK" && printf '  %s✓ relinked%s %s → %s\n' "$GREEN" "$RESET" "$LINK" "$EXT_DIR"
+        # Not ln -sfn: with a link to a folder that still exists, ln makes the new link inside that folder.
+        rm -f "$LINK" && ln -s "$EXT_DIR" "$LINK" && printf '  %s✓ relinked%s %s → %s\n' "$GREEN" "$RESET" "$LINK" "$EXT_DIR"
       fi
       return 0
     fi
-    warn "$LINK points at $target; left as is. To use this checkout: ln -sfn \"$EXT_DIR\" \"$LINK\""
+    warn "$LINK points at $target; left as is. To use this checkout: rm \"$LINK\" && ln -s \"$EXT_DIR\" \"$LINK\""
   elif [[ -e "$LINK" ]]; then
     warn "$LINK already exists and is not a link; left as is"
   elif confirm "Link it into $LINK?"; then

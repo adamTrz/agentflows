@@ -30,7 +30,7 @@ Before #78 the extension lived at `.github/extensions/agentflows/`. After you pu
 ```sh
 mv .github/extensions/agentflows/config.json extensions/copilot/   # if you had one
 rmdir .github/extensions/agentflows .github/extensions 2>/dev/null
-ln -sfn "$PWD/extensions/copilot" ~/.copilot/extensions/agentflows
+rm ~/.copilot/extensions/agentflows && ln -s "$PWD/extensions/copilot" ~/.copilot/extensions/agentflows
 ```
 
 ## Use it

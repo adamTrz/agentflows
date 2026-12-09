@@ -1,6 +1,7 @@
-// The agentflows canvas extension without the Copilot SDK: config, starting or reusing `agentflows serve`,
-// the HTTP client the actions go through, the actions themselves, and the canvas's open() with its error page. extension.mjs wires these into
-// createCanvas and joinSession; the tests drive them against a stand-in `agentflows`.
+// The agentflows canvas extension without the Copilot SDK: config, starting or reusing `agentflows serve`, the
+// HTTP client the actions go through, and the actions themselves. It also holds the canvas's open() (makeOpener):
+// the panel title, and the error page it shows from a 127.0.0.1 server of its own when serve can't start (#78).
+// extension.mjs wires these into createCanvas and joinSession; the tests drive them against a stand-in `agentflows`.
 
 import { spawn as spawnChild } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
@@ -467,7 +468,10 @@ export function makeErrorPages() {
   let n = 0;
   let listening = null;
   const server = createServer((req, res) => {
-    const page = pages.get((req.url ?? "/").slice(1).split(/[?#]/)[0]);
+    const id = (req.url ?? "/").slice(1).split(/[?#]/)[0];
+    const page = pages.get(id);
+    // Moved to the back on each view, so the cap drops the page seen longest ago, not one a panel shows now.
+    if (page) pages.delete(id), pages.set(id, page);
     res.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(page ?? errorPage({ code: "expired", message: "This error page has expired. Open the Agentflows canvas again." }));
   });
