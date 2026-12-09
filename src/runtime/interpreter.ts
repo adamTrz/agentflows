@@ -21,8 +21,11 @@ const runShell = (command, cwd) =>
 
 // `{{x|sh}}` renders x as one single-quoted shell word, for values a command must not run.
 // `{{x|raw}}` renders x as is, like a bare `{{x}}`; it marks a command that runs x on purpose.
+// Any other filter throws, so a typo such as `{{x|shh}}` never reaches a shell as literal text.
 const render = (template, ctx, message) =>
-  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*(sh|raw)\s*)?\}\}/g, (whole, path, filter) => {
+  String(template ?? "").replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*([^}\s]*)\s*)?\}\}/g, (whole, path, filter) => {
+    if (filter !== undefined && filter !== "sh" && filter !== "raw")
+      throw new Error(`unknown template filter "|${filter}" in ${whole}: the filters are |sh and |raw`);
     const value = (() => {
       if (path === "message") return message;
       const [root, a, b] = path.split(".");
@@ -279,7 +282,11 @@ const makeBody = (flow, defs) =>
     yield* title(`${flow.name}: ${runSubject(flow, input)}`);
     if (flow.worktree && !ctx.worktree && input.project) {
       // Starts from the fetched remote default branch so a stale checkout does not leak in; an explicit base wins.
-      // .env is gitignored, so git does not carry it; without it a private registry install fails.
+      // .env is gitignored, so git does not carry it; without it a private registry install fails. It is copied only when the
+      // project's project.json (in its main checkout, as home.ts copiesEnv reads it) sets "copyEnv": true (#133).
+      // The flag is read with node, the same test as copiesEnv: top-level copyEnv === true, and a missing, unreadable or
+      // invalid file is off. The project is a run input, so the compiler cannot decide it. With no node on PATH nothing is copied.
+      // Its stderr is dropped: the step's output is stdout then stderr, and its last line must be the worktree folder.
       // The base reaches the shell as one single-quoted word after `--`, so it never runs or reads as an option.
       // This check only gives a clear stop; like two-axis-review, it refuses every control character.
       if (input.base && input.base !== "HEAD" && (/^\s*-/.test(input.base) || !input.base.trim() || /[\x00-\x1f\x7f]/.test(input.base)))
@@ -290,7 +297,7 @@ const makeBody = (flow, defs) =>
         { returns: Schema.Struct({ code: Schema.Number, output: Schema.String }) },
         Effect.promise(() =>
           runShell(
-            `dir="\${AGENTFLOWS_WORKTREES:-$HOME/.agentflows/worktrees}/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-$$" && git worktree add -q -b "flows/$(basename "$dir")" -- "$dir" ${base} && { for f in .env .env.local; do [ -f "$f" ] && cp "$f" "$dir/"; done; echo "$dir"; }`,
+            `dir="\${AGENTFLOWS_WORKTREES:-$HOME/.agentflows/worktrees}/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-$$" && git worktree add -q -b "flows/$(basename "$dir")" -- "$dir" ${base} && { node -e 'try{process.exit(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))?.copyEnv===true?0:1)}catch{process.exit(1)}' "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.agentflows/project.json" 2>/dev/null && for f in .env .env.local; do [ -f "$f" ] && cp "$f" "$dir/"; done; echo "$dir"; }`,
             input.project,
           ),
         ),

@@ -33,7 +33,8 @@
 #   gate    (write token)  claims the PR and decides whether a round runs.
 #   review  (read token)   runs the reviewer. The model key sits in a proxy that runs as root, so the
 #                          reviewer's processes get only a placeholder; no write token, no OIDC. A root-owned
-#                          git shim refuses --output, the one way the allowlisted commands could write a file.
+#                          git shim refuses --output, the one way the allowlisted commands could write a file,
+#                          and a root-owned gh shim runs only `gh pr diff` for the PR under review.
 #   finish  (write token)  posts the reviewer's inline comments and summary and sets the label.
 name: Agent review
 
@@ -241,6 +242,31 @@ env:
       case "$arg" in --ou*) echo "git: $arg is not allowed in the review job" >&2; exit 1 ;; esac
     done
     exec /usr/bin/git "$@"
+  # The reviewer's gh, next to its git. The allowlist's `gh pr diff:*` would take any PR number, URL or -R repo,
+  # so an outsider's PR diff on any repo; this runs only `gh pr diff` for the PR under review, on this repo.
+  # The install step writes the PR number and repo into the root-owned copy, so nothing the reviewer can set
+  # changes them, and --repo overrides GH_REPO. --name-only and --patch don't change which diff it reads.
+  GH_SHIM: |
+    #!/bin/bash
+    pr='@PR@'
+    repo='@REPO@'
+    refuse() {
+      echo "gh: $1 is refused in the review job; only \`gh pr diff $pr\` (this PR's diff, with --name-only or --patch) runs" >&2
+      exit 1
+    }
+    if [ "$#" -lt 2 ] || [ "$1" != pr ] || [ "$2" != diff ]; then refuse "\`gh $*\`"; fi
+    shift 2
+    named=false
+    flags=()
+    for arg in "$@"; do
+      case "$arg" in
+        "$pr") if [ "$named" = true ]; then refuse "naming the PR twice"; fi; named=true ;;
+        --name-only | --patch) flags+=("$arg") ;;
+        *) refuse "\`$arg\`" ;;
+      esac
+    done
+    if [ "$named" != true ]; then refuse "\`gh pr diff\` without the PR number"; fi
+    exec /usr/bin/gh pr diff "$pr" --repo "$repo" "${flags[@]}"
 
 jobs:
   gate:
@@ -459,7 +485,7 @@ jobs:
           jq "$THREADS_JQ" .agent-review/threads-raw.json > .agent-review/threads.json
           rm .agent-review/threads-raw.json
 
-      - name: Start the model proxy and the git shim
+      - name: Start the model proxy and the git and gh shims
         # The key reaches the root proxy on stdin, so it is in no process's environment or command line
         # that the runner user can read. This step's own shell, which has KEY, exits before the review.
         env:
@@ -483,7 +509,10 @@ jobs:
           bin=/opt/agent-review/bin
           sudo install -d -o root -g root -m 755 "$bin"
           printf '%s' "$GIT_SHIM" | sudo tee "$bin/git" >/dev/null
-          sudo chmod 755 "$bin/git"
+          [[ "$PR" =~ ^[0-9]+$ && "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::Unexpected PR or repo."; exit 1; }
+          gh_shim=${GH_SHIM//@PR@/$PR}
+          printf '%s' "${gh_shim//@REPO@/$REPO}" | sudo tee "$bin/gh" >/dev/null
+          sudo chmod 755 "$bin/git" "$bin/gh"
           echo "$bin" >> "$GITHUB_PATH"
           for _ in $(seq 50); do
             if curl -s -o /dev/null http://127.0.0.1:8787; then exit 0; fi
@@ -492,6 +521,17 @@ jobs:
           echo "::error::The model proxy didn't start."
           cat "$RUNNER_TEMP/proxy.log"
           exit 1
+
+      - name: Check the shims come first on PATH
+        # GITHUB_PATH takes effect from this step on. A shim the reviewer could edit, or one a directory
+        # earlier on PATH shadows, guards nothing, so the round stops here rather than run without it.
+        run: |
+          set -euo pipefail
+          for tool in git gh; do
+            [ "$(command -v "$tool")" = "/opt/agent-review/bin/$tool" ] || { echo "::error::$tool resolves to $(command -v "$tool"), not the shim."; exit 1; }
+            [ "$(stat -c '%U %a' "/opt/agent-review/bin/$tool")" = "root 755" ] || { echo "::error::The $tool shim isn't root-owned 755."; exit 1; }
+          done
+          [ "$(stat -c '%U %a' /opt/agent-review/bin)" = "root 755" ] || { echo "::error::The shim directory isn't root-owned 755."; exit 1; }
 
       - name: Review
         id: claude
@@ -541,7 +581,7 @@ jobs:
 
             Budget: every response that calls tools costs a turn, and a turn takes 5 to 30 seconds, so aim to finish in about 25 turns, well inside the round's 30 minutes. The hard cap is ${{ env.MAX_TURNS }} turns; a round that passes it posts nothing and counts no round. A denied call costs a turn too.
             - Batch: when calls don't depend on each other (reading several files, a few greps), make them all in one response. They run together, which saves time and turns.
-            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr diff`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. `gh pr view` is blocked, whatever docs/agents/issue-tracker.md says: anyone can comment on a PR, and `.agent-review/pr.md`, `issues.md` and `threads.json` already hold the PR's title and body and the maintainer comments you need. Other issues than the saved ones are out of scope. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
+            - Commands: Bash runs only `git diff/log/show/rev-parse`, `gh pr diff`, `cat`, `grep`, `head`, `tail`, `wc` and `ls`. Run one command per call: no `for` loops, `;`, `&&`, `>` or `tee`; a pipe works only into another command on this list. git refuses `--output`. gh runs only `gh pr diff ${{ github.event.pull_request.number }}` (this PR, optionally with `--name-only`), and refuses any other PR, URL, `-R` repo or gh command. `gh pr view` is blocked, whatever docs/agents/issue-tracker.md says: anyone can comment on a PR, and `.agent-review/pr.md`, `issues.md` and `threads.json` already hold the PR's title and body and the maintainer comments you need. Other issues than the saved ones are out of scope. For a line range use the Read tool with `offset` and `limit`, not `sed`. `node` and `npm` are blocked: check a CLI claim against `src/cli.ts` with Read or Grep. Never retry a denied command; switch to an allowed one.
             - Fact-check only what the PR changes: the lines in `.agent-review/changed-lines.txt`. Search the repo only as far as one finding needs, never a repo-wide sweep.
             - By turn 40, stop investigating and return what you have. Name any finding you couldn't confirm in the summary as unconfirmed.
 

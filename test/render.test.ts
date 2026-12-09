@@ -32,5 +32,13 @@ test("{{x|raw}} renders the value as is, like a bare {{x}}", () => {
   assert.equal(render("{{input.verify|raw}}", ctx, ""), "npm test && echo ok");
   assert.equal(render("{{ nodes.plan.message | raw }}", ctx, ""), "it's");
   assert.equal(render("{{message|raw}}", ctx, "$(x)"), "$(x)");
-  assert.equal(render("{{input.verify|nope}}", ctx, ""), "{{input.verify|nope}}", "an unknown filter is left alone");
+});
+
+// #95: an unknown filter used to stay in the text as `{{x|shh}}`, so a typo reached the shell unquoted.
+test("render throws on any filter but sh and raw, and names the template", () => {
+  const ctx = { input: { x: "it's" }, nodes: {} };
+  for (const template of ["{{input.x|shh}}", "{{ input.x | nope }}", "{{input.x|}}", "{{input.x|sh|raw}}", "{{message|SH}}", "echo {{nodes.a.message|json}}"])
+    assert.throws(() => render(template, ctx, ""), /unknown template filter "\|[^"]*" in \{\{.*\}\}: the filters are \|sh and \|raw/, template);
+  assert.equal(render("{{ input.x | sh }}", ctx, ""), `'it'\\''s'`);
+  assert.equal(render("a | b {{input.x}} | c", ctx, ""), "a | b it's | c", "a pipe outside a template is text");
 });

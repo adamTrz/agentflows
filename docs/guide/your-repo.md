@@ -30,7 +30,7 @@ my-app/.agentflows/
   sims/             # simulator answers for project flows (optional), <flow>.sim.json
 ```
 
-`tickets` is how flows such as `implement-chain` read a ticket given as a number, like `12` or `#12`. Nothing private goes in `.agentflows/`. Runs and your list of known projects stay in your data folder.
+`tickets` is how flows such as `implement-chain` read a ticket given as a number, like `12` or `#12`. Run worktrees don't get your gitignored `.env` and `.env.local` unless `project.json` sets `"copyEnv": true`, for a build that needs them (a private registry token, say). Nothing private goes in `.agentflows/`. Runs and your list of known projects stay in your data folder.
 
 ## Project flows
 
