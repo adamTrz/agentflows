@@ -171,6 +171,7 @@ export function compileFlow(flowId: string, library: Map<string, Flow>, engine: 
   const modeLine = `const DEFAULT_RUNTIME_MODE = ${engine === "t3" ? JSON.stringify(defaultMode) : "undefined"};`;
   const lines = [
     `import { ${engine === "t3" ? "exec" : "spawn"} } from "node:child_process";`,
+    `import { createContext, runInContext } from "node:vm";`,
     `const PREFIX = ${JSON.stringify(workflowName(flowId))};`,
     `const ORDER = ${JSON.stringify(order)};`,
     `const FLOWS = ${JSON.stringify(flows, null, 2)};`,
