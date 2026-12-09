@@ -26,8 +26,12 @@ export type Turn = {
   hang?: boolean;
   /** Like `fail`, only the first time any process of the scenario gets here; later visits play the turn. */
   failOnce?: string;
-  /** Ask the client for permission, one request after the other, after `say`; each outcome is logged as { permission }. */
-  permission?: { title: string; kind?: string; rawInput?: unknown; options?: { optionId: string; name: string; kind: string }[] }[];
+  /**
+   * Ask the client for permission, one request after the other, after `say`; each outcome is logged as { permission }.
+   * `mcp` asks as codex-acp 2.13.0 does for an MCP tool: it announces a `tool_call` naming the server and tool, then sends a
+   * request whose tool call carries only that call's id.
+   */
+  permission?: { title: string; kind?: string; rawInput?: unknown; mcp?: { server: string; tool: string }; options?: { optionId: string; name: string; kind: string }[] }[];
   /** Send the client a request of this method (one it does not support); the answer is logged as { request, error }. */
   request?: string;
   /**
@@ -200,8 +204,14 @@ if (import.meta.main) {
     }
     if (turn.say) update(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: turn.say } });
     for (const [i, p] of (turn.permission ?? []).entries()) {
-      const toolCall = { toolCallId: `perm-${s.turns}-${i}`, title: p.title, kind: p.kind ?? "execute", status: "pending", rawInput: p.rawInput };
-      const res = await acp.request("session/request_permission", { sessionId: s.id, toolCall, options: p.options ?? ALLOW_REJECT });
+      const toolCallId = `perm-${s.turns}-${i}`;
+      const kind = p.kind ?? "execute";
+      if (p.mcp) {
+        const { server, tool } = p.mcp;
+        update(s.id, { sessionUpdate: "tool_call", _meta: { is_mcp_tool_call: true }, toolCallId, title: p.title, kind, status: "in_progress", rawInput: { server, tool, arguments: p.rawInput } });
+      }
+      const toolCall = p.mcp ? { toolCallId, kind, status: "pending" } : { toolCallId, title: p.title, kind, status: "pending", rawInput: p.rawInput };
+      const res = await acp.request("session/request_permission", { sessionId: s.id, toolCall, options: p.options ?? ALLOW_REJECT, ...(p.mcp ? { _meta: { is_mcp_tool_approval: true } } : {}) });
       logLine({ permission: res.outcome });
     }
     if (turn.request) logLine({ request: turn.request, error: await acp.request(turn.request, { sessionId: s.id }).then(() => null, (e: Error) => e.message) });

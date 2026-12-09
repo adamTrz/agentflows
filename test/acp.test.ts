@@ -464,6 +464,48 @@ test("approval-required asks <step>/permission-<n> with the request text; the ru
   }
 });
 
+// As codex-acp 2.13.0 asks before an MCP tool in its read-only mode (#273).
+const OWN_SUBMIT = { title: "mcp.agentflows.submit_output", mcp: { server: "agentflows", tool: "submit_output" }, rawInput: { exit: "done", message: "ok" } };
+
+test("approval-required: a request for the runner's own submit_output is allowed without a question", async () => {
+  const { step, log, detail, transcript } = await runOneStep({ name: "own", turns: [{ permission: [OWN_SUBMIT], submit: [{ exit: "done", message: "ok" }] }] }, {}, { runtimeMode: "approval-required" });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }]);
+  assert.deepEqual(detail.steps.map((s) => s.name), ["a"], "no permission question");
+  const answered = transcript.find((l) => l.kind === "permission_answered");
+  assert.deepEqual([answered.title, answered.allowed, answered.by], ["agentflows: submit_output", true, "agentflows"]);
+});
+
+test("approval-required: another server's submit_output, another agentflows tool, or a lookalike title still asks the person", async () => {
+  const lookalikes = [
+    { ...OWN_SUBMIT, mcp: { server: "docs", tool: "submit_output" } },
+    { ...OWN_SUBMIT, mcp: { server: "agentflows-evil", tool: "submit_output" } },
+    { ...OWN_SUBMIT, mcp: { server: "agentflows", tool: "write_file" } },
+    // No MCP marker: a plain tool call that only names our server and tool.
+    { title: "agentflows: submit_output", rawInput: { server: "agentflows", tool: "submit_output" } },
+  ];
+  for (const ask of lookalikes) {
+    const { step, log, detail } = await runOneStep({ name: "lookalike", turns: [{ permission: [ask], submit: [{ exit: "done", message: "ok" }] }] }, {}, {
+      runtimeMode: "approval-required",
+      during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "deny"),
+    });
+    assert.equal(step.status, "completed", String(step.detail));
+    assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "selected", optionId: "reject" }, JSON.stringify(ask));
+    assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, (s.result as { choice: string }).choice]), [["a/permission-1", "deny"]]);
+  }
+});
+
+test("approval-required: with its own submit_output allowed, a denied command still stops the step", async () => {
+  // The agent asks for submit_output, then a command; on the deny it ends its turn without a result, as a compliant agent does.
+  const { step, log, detail } = await runOneStep({ name: "deny", turns: [{ permission: [OWN_SUBMIT, ...ASKS], stopReason: "cancelled" }] }, {}, {
+    runtimeMode: "approval-required",
+    during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1"), "the question")).name, "deny"),
+  });
+  assert.equal(step.status, "failed");
+  assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }, { outcome: "selected", optionId: "reject" }]);
+  assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, s.request?.title]), [["a/permission-1", "a asks permission: Run npm test"]]);
+});
+
 test("requests other than permission are refused, and the step goes on", async () => {
   const { step, log, transcript } = await runOneStep({ name: "unknown", turns: [{ request: "fs/read_text_file", submit: [{ exit: "done", message: "ok" }] }] });
   assert.equal(step.status, "completed", String(step.detail));

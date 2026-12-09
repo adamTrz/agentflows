@@ -14,6 +14,7 @@ import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
+import { SUBMIT_SERVER, SUBMIT_TOOLS } from "./submit-mcp.ts";
 
 // By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no submit-mcp.ts (#174).
 export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
@@ -108,6 +109,20 @@ const describe = (toolCall: any) => {
   const input = toolCall?.rawInput === undefined ? "" : JSON.stringify(toolCall.rawInput, null, 2);
   return { title: String(toolCall?.title ?? "a tool call"), text: input.length > 2000 ? `${input.slice(0, 2000)}...` : input, ...(typeof toolCall?.kind === "string" ? { toolKind: toolCall.kind } : {}) };
 };
+
+/**
+ * The runner's own tool a permission request is for, or undefined. codex-acp's request for an MCP tool names only the
+ * call's id; the server and tool are on the `tool_call` it announced, so `announced` is that call and the request's own
+ * fields win over it (#273). Only an MCP call to the server the runner started this session, for a tool that server offers, counts.
+ */
+export function ownTool(toolCall: any, announced: any, ownServer: string | undefined): string | undefined {
+  if (!ownServer) return undefined;
+  const call = { ...announced, ...toolCall };
+  const meta = { ...announced?._meta, ...toolCall?._meta };
+  const input = call.rawInput;
+  if (meta.is_mcp_tool_call !== true || input?.server !== ownServer || typeof input?.tool !== "string") return undefined;
+  return SUBMIT_TOOLS.includes(input.tool) ? input.tool : undefined;
+}
 
 type Submitted = { output: unknown; misfit?: string };
 
@@ -258,6 +273,10 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       };
       let turn: { reply: string; signal: AbortSignal; cut?: string } | undefined;
       let lastCost: Usage["cost"] | undefined;
+      // The tool calls the agent announced and has not finished, by id, so a permission request naming only an id can be matched to its tool.
+      const calls = new Map<string, any>();
+      // Set once the runner starts its own MCP server for this session.
+      let ownServer: string | undefined;
       // The latest auth/status_update, and a promise of the next one.
       let pushed = () => {};
       let nextPush = new Promise<void>((r) => (pushed = r));
@@ -273,6 +292,12 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           // A tool call's own `kind` is kept as toolKind, since `kind` names the update in the transcript.
           const { sessionUpdate, kind: toolKind, ...rest } = params?.update ?? {};
           o.onUpdate({ kind: String(sessionUpdate), ...rest, ...(toolKind !== undefined ? { toolKind } : {}) });
+          if ((sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update") && typeof rest.toolCallId === "string") {
+            const { sessionUpdate: _, ...call } = params.update;
+            const before = sessionUpdate === "tool_call" ? undefined : calls.get(rest.toolCallId);
+            if (rest.status === "completed" || rest.status === "failed") calls.delete(rest.toolCallId);
+            else calls.set(rest.toolCallId, { ...before, ...call, _meta: { ...before?._meta, ...call._meta } });
+          }
           if (sessionUpdate === "agent_message_chunk" && rest.content?.type === "text" && turn) turn.reply += rest.content.text;
           if (sessionUpdate === "usage_update" && typeof rest.cost?.amount === "number") lastCost = { amount: rest.cost.amount, currency: String(rest.cost.currency ?? "USD") };
         },
@@ -286,11 +311,19 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           o.onUpdate({ kind: "permission_requested", toolCall: params?.toolCall ?? null, options });
           // Outside a turn, or once the turn is cancelled, the answer is cancelled, as ACP asks.
           if (!turn || turn.signal.aborted) return { outcome: { outcome: "cancelled" } };
+          const id = params?.toolCall?.toolCallId;
+          const own = ownTool(params?.toolCall, typeof id === "string" ? calls.get(id) : undefined, ownServer);
           let allowed: boolean;
-          try {
-            allowed = await o.permission(describe(params?.toolCall), turn.signal);
-          } catch {
-            return { outcome: { outcome: "cancelled" } };
+          if (own) {
+            // The runner's own tool (submit_output) is how the step hands back its result, so asking a person about it would only stall the step (#273).
+            allowed = true;
+            o.onUpdate({ kind: "permission_answered", title: `${ownServer}: ${own}`, text: "", allowed, by: "agentflows" });
+          } else {
+            try {
+              allowed = await o.permission(describe(params?.toolCall), turn.signal);
+            } catch {
+              return { outcome: { outcome: "cancelled" } };
+            }
           }
           const kinds = allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"];
           const pick = kinds.map((k) => options.find((op) => op.kind === k)).find(Boolean);
@@ -343,7 +376,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
         if (o.outputSchema) {
           const schemaFile = join(dir, "schema.json");
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
-          mcpServers.push({ name: "agentflows", command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
+          mcpServers.push({ name: SUBMIT_SERVER, command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
+          ownServer = SUBMIT_SERVER;
         }
         const opened = earlier
           ? await resume(rpc, init.agentCapabilities, { sessionId: earlier, cwd, mcpServers }, o.onUpdate)

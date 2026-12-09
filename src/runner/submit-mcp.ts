@@ -35,6 +35,10 @@ export function misfit(schema: JsonSchema, value: unknown, path = "input"): stri
 
 const TOOL = "submit_output";
 
+/** The name the runner gives this server in a session's `mcpServers`, and the tools it offers: the runner approves a permission request for these itself (#273). */
+export const SUBMIT_SERVER = "agentflows";
+export const SUBMIT_TOOLS: readonly string[] = [TOOL];
+
 if (import.meta.main) {
   const [schemaFile, resultsFile] = process.argv.slice(2);
   const schema = toolSchema(JSON.parse(readFileSync(schemaFile, "utf8")));
@@ -47,7 +51,7 @@ if (import.meta.main) {
   peer(process.stdin, process.stdout, {
     request: (method, params) => {
       if (method === "initialize")
-        return { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "agentflows", version: "1" } };
+        return { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: SUBMIT_SERVER, version: "1" } };
       if (method === "ping") return {};
       if (method === "tools/list") return { tools: [tool] };
       if (method === "tools/call") {
