@@ -7,7 +7,7 @@ import { spawn as spawnChild } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** An action failure the agent can act on; extension.mjs turns it into a CanvasError. */
 export class ActionError extends Error {
@@ -89,6 +89,16 @@ async function isServe(base, fetchImpl, token) {
 }
 
 /**
+ * serve's doctor and the agent adapters (`#!/usr/bin/env node`) run the first `node` on PATH, which in the app is
+ * often an older default than the Node `cli` names (#270). An absolute cli[0] puts its directory first, so they run
+ * that one; a bare or relative one leaves PATH as it is.
+ */
+function childEnv(bin, env = process.env) {
+  if (!isAbsolute(bin)) return env;
+  return { ...env, PATH: [dirname(bin), env.PATH].filter(Boolean).join(delimiter) };
+}
+
+/**
  * Reuses the serve already on the port, else starts one detached, so it outlives extension reloads.
  * @returns {Promise<{ url: string, started: boolean, token: string | null, pid?: number, log?: string }>}
  */
@@ -109,7 +119,7 @@ export async function ensureServe(config, { cwd, fetchImpl = fetch, spawn = spaw
   let failed = null;
   let child;
   try {
-    child = spawn(bin, args, { cwd: cwd && existsSync(cwd) ? cwd : undefined, detached: true, stdio: ["ignore", out, out] });
+    child = spawn(bin, args, { cwd: cwd && existsSync(cwd) ? cwd : undefined, detached: true, stdio: ["ignore", out, out], env: childEnv(bin) });
   } finally {
     closeSync(out);
   }
