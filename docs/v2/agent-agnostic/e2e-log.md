@@ -199,7 +199,7 @@ The own-project cell stays skipped: it needs packaging, as section 2.3 of `testi
 | Date | Cell | Agent, adapter | Model | Run id | Result | Note |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-09 | contract x Codex: run | codex, codex-acp 2.13.0 | gpt-6-luna | `test:contract`, codex only | passed | 16.1 s: one-step `agentflows start`, `submit_output` accepted, usage and transcript journaled. |
-| 2026-12-09 | contract x Codex: shared scenarios | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 48.5 s, on full-access. It failed on 2026-12-09 earlier on approval-required: Codex asked to run `submit_output` (#273). |
+| 2026-12-09 | contract x Codex: shared scenarios | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 48.5 s, on full-access. In the earlier run that day it failed on approval-required: Codex asked to run `submit_output` (#273). |
 | 2026-12-09 | contract x Codex: cancel | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 16.6 s: cancelled within 30 s, run records cancelled. |
 | 2026-12-09 | contract x Codex: approval-required | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 49.2 s: put in `read-only`, asked before the command, the deny stopped it. |
 | 2026-12-09 | contract x Codex: resume | codex, codex-acp 2.13.0 | gpt-6-luna | same | passed | 14.6 s: a new process recalled the codeword. |
