@@ -111,7 +111,7 @@ test("sim save writes the project's sim script from a run, refuses to overwrite 
   assert.deepEqual(JSON.parse(readFileSync(join(sims, "loop.sim.json"), "utf8")), simFromRun(join(fixture, "runs"), "run-loop").script);
 
   const original = JSON.parse(readFileSync(join(fixture, "runs", "run-loop", "run.json"), "utf8")).run.result;
-  const replay = await inRepo(["sim", "loop", "--run-id", "replay", "--input", `project=${root}`], root, data);
+  const replay = await inRepo(["sim", "loop", "--run-id", "replay", "--input", `project=${root}`, "--trust"], root, data);
   assert.equal(replay.code, 0, replay.out);
   assert.deepEqual(JSON.parse(readFileSync(join(runs, "replay", "run.json"), "utf8")).run.result, original);
 

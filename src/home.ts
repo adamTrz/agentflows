@@ -25,6 +25,8 @@ export type Config = {
   knownProjects?: string[];
   /** The runtime mode of agent nodes that set none (decision 5). */
   runtimeMode?: RuntimeMode;
+  /** Per project root, the hash of each `.agentflows/` flow and sim file the user trusted (#165, `src/trust.ts`). */
+  trustedProjects?: Record<string, Record<string, string>>;
 };
 
 export const defaultHome = (user = homedir()) => join(user, ".agentflows");

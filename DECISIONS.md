@@ -124,3 +124,19 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
 - Cost: every shipped flow's T3 file changed (a new hash), so `install` treats them as changed. On T3, retrying steps journal the agent attempt under its own name first, then `<attempt>/outcome`. No open T3 run had the old shape, because the T3 compile refused these flows until #263. On a T3 without `agent.try`, retries and the `failed` exit do not help: the first failed attempt pauses the run.
 - Sources: #185 (retries and the failed exit, runner-only at first); PR #263, merged by Adam on 2026-12-09, its body's before and after live T3 runs and the test `on T3 an attempt that may fail runs as agent.try, so retries and a wired failed exit go on without pausing the run` in `test/retries.test.ts`.
 - Agreed by Adam on 2026-12-09: "ok, i agree" (in chat with the chief of staff, replying to the recommendation to add this entry)
+
+## D20. Project flows ask for trust before they run (#165)
+- Decision: the nine "Choices for Adam" in PR #279's body. Choices 1 to 7 stay as built:
+  1. Whole-project trust: one trust covers every flow and sim file in `.agentflows/`, and any new or changed file asks again, even when the flow being run didn't change.
+  2. Only a start, install or `compile --out` that uses a project flow (the flow itself, or a subflow it reaches) asks; built-in and personal flows never ask, and a project sim script only drives a project flow, so the check covers sims too.
+  3. The CLI prints the list to stderr and asks `y/N`; `--trust` answers yes; with no terminal, or with `CI` set, it stops with exit 1; there is no separate `agentflows trust` command.
+  4. `install` and `compile --out` ask too, because T3 can start an installed file at any time.
+  5. The server refuses with a 409 that carries the list; the Start dialog shows it and its button becomes **Trust and start**, and the editor's Install button shows the refusal in a toast.
+  6. The hashes go in `config.json` under `trustedProjects: { "<project root>": { "<path under .agentflows/>": "<sha256>" } }`, files that don't load included.
+  7. `POST /api/trust` records only the hashes the page showed, and refuses with a 409 and a fresh list when a file changed since.
+- Choice 8 changes: the trust list will also show agent steps whose `runtimeMode` is `full-access`, in the CLI list and the Start dialog, besides the command steps it shows now. This isn't built yet; #288 tracks it. Until then, changing such a step still asks again, because the hash covers the whole file, but the list doesn't say why.
+- Choice 9 is this entry.
+- Reason: a cloned repo's `.agentflows/flows` can carry command steps that run as the user as soon as a flow starts, so a project's flows run only once the user has seen what they run and trusted the files as they are now. The `trustedProjects` key and the `--trust` flag are one-way, which is why the choices are recorded.
+- Adam chose the recommended option for all 9 choices on 2026-12-09, in chat with the chief of staff.
+- Sources: #165; PR #279 (merged as 4d178b0), its body's "Choices for Adam"; #288.
+- Unconfirmed.

@@ -27,6 +27,7 @@ import { configuredAgentIds, doctor, failed, MIN_NODE, octalMode, report } from 
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
+import { hashesOf, trustNeeded, trustProject, trustText } from "./trust.ts";
 
 const USAGE = `agentflows <command>
 
@@ -43,9 +44,9 @@ const USAGE = `agentflows <command>
   agents [--agents id,...]        detect the agents in agents.json: the command is found, a session opens
                                   (no prompt is sent), and the models and modes it offers. Exits non-zero
                                   only when none of them can run here
-  compile <flow> [--out file] [--force]   print or write the generated T3 workflow file; like install, it
+  compile <flow> [--out file] [--force] [--trust]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
-  sim <flow> [--input k=v ...]    run a flow in the simulator (<flow>.sim.json answers agents, from the
+  sim <flow> [--input k=v ...] [--trust]   run a flow in the simulator (<flow>.sim.json answers agents, from the
                                   project's .agentflows/sims for a project flow, else the package's sims/).
                                   "save" is reserved here for sim save, so a flow with the id save can't be
                                   simulated by name
@@ -59,7 +60,7 @@ const USAGE = `agentflows <command>
                                   answers and command steps the same exit codes and output, since commands run
                                   for real
   answer <run> <step> <choice> [reason]   answer a simulated run's question
-  start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
+  start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust]
                                   run a flow on real agents on the Flows runner and wait for it to end or
                                   pause. Each step's model resolves through substitutions.json in the data
                                   folder ({ "<instanceId>/<model>": "<agent>[/<model>]" }), then agents.json
@@ -79,7 +80,7 @@ const USAGE = `agentflows <command>
                                   no AZURE_DEVOPS_EXT_PAT when the project's tracker is GitHub, and a warning
                                   with the chmod 700 for a data folder, runs root or worktrees root that group
                                   or other users can open. Run it before live checks
-  install <flow> [--force] [--port 4747]   install a flow into T3 through the running server; refuses while
+  install <flow> [--force] [--trust] [--port 4747]   install a flow into T3 through the running server; refuses while
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
@@ -110,13 +111,19 @@ built-in examples, your personal flows (<data>/flows) and the project's .agentfl
 id, personal wins over built-in. A project flow can't take a built-in or personal id: it is refused and
 listed with both paths, and the flow you know stays.
 
+Project trust: before sim, start, install or compile --out first uses a project flow, and again after any of
+the project's .agentflows/flows or sims files changes, the command lists those files with their command steps
+and asks whether to trust them. The trusted hashes go in config.json (trustedProjects). --trust answers yes
+without asking; with no terminal to ask on (or CI set), the command stops instead. The editor asks in its
+Start dialog.
+
 Environment: T3CODE_HOME (T3 home, default ~/.t3; check reads its caches/, or says once it has none and AGENTFLOWS_T3_CLI is unset), T3CODE_WORKFLOWS (install target), AGENTFLOWS_T3_CLI (e.g. "node /path/bin.mjs"),
 AGENTFLOWS_WORKTREES (default ~/.agentflows/worktrees), AGENTFLOWS_ALLOW_LIVE_T3=1 to allow installing into ~/.t3,
 AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkout.`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -138,7 +145,7 @@ async function callServer(path: string, init: RequestInit = {}) {
   }
   const out = await res.json();
   if (res.status === 401) throw new Error(`The server on ${server} refused the token in ${tokenFile(dir)}. Either it serves another data folder, so pass the --root and --port it uses, or another serve on that folder wrote a newer token; stop the extra serves and try again.`);
-  if (!res.ok) throw new Error(out.error);
+  if (!res.ok) throw Object.assign(new Error(out.error), { trust: out.trust });
   return out;
 }
 /** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
@@ -196,6 +203,24 @@ const warnOverride = (lib: Library, id: string) => {
     if (line) console.error(line);
   }
 };
+/**
+ * Asks before a run, install or compile uses a project flow the user has not trusted as it is now (#165): it lists the
+ * project's flows and sims with their command steps. --trust answers yes; with no terminal to ask on, it refuses.
+ */
+async function gateTrust(lib: Library, flowId: string) {
+  const proj = project();
+  const ask = proj && trustNeeded(home(), proj, lib, flowId);
+  if (!ask || !proj) return;
+  console.error(trustText(ask));
+  if (!values.trust) {
+    if (!process.stdin.isTTY || isCI()) throw new Error("Not trusted, so nothing ran. Read the files above, then run again with --trust, or trust them from the Start dialog in the editor.");
+    const asker = lineAsker(process.stdin, process.stderr);
+    const answer = await asker.ask("Trust this project's flows and sims and go on? (y/N)", "").finally(() => asker.close());
+    if (!/^y(es)?$/i.test(answer)) throw new Error("Not trusted, so nothing ran.");
+  }
+  trustProject(home(), proj, hashesOf(ask));
+  console.error(`Trusted. ${ask.files.length} file(s) recorded in ${home().configFile}; a change to any of them asks again.`);
+}
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
 try {
@@ -290,6 +315,8 @@ try {
       warnOverride(lib, rest[0]);
       const out = compileFlow(rest[0], lib, "t3", runtimeModeOf(home()));
       if (values.out) {
+        // A file written to T3's workflows folder runs when T3 starts it.
+        await gateTrust(lib, rest[0]);
         if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
         const installed = existsSync(values.out) ? readFileSync(values.out, "utf8") : "";
         const replaced = refuseOtherProject(installed, rest[0], lib, values.force === true, "run again with --force");
@@ -345,6 +372,7 @@ try {
       }
       warnOverride(lib, rest[0]);
       refuseMissingInputs(lib, rest[0]);
+      await gateTrust(lib, rest[0]);
       const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
       const { runsDir } = home();
@@ -365,6 +393,7 @@ try {
       const lib = library();
       warnOverride(lib, rest[0]);
       refuseMissingInputs(lib, rest[0]);
+      await gateTrust(lib, rest[0]);
       const config = agentConfig();
       const { runsDir } = home();
       const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
@@ -442,7 +471,15 @@ try {
     }
     case "install": {
       if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
-      const out = await callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) });
+      // Asked here, where there is a terminal; the server reads the same config.json when it shares this --root.
+      await gateTrust(library(), rest[0]);
+      const out = await callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) }).catch((e) => {
+        // Trusted above, and the server reads the same data folder (the token is read from it), so a refusal means a project
+        // file changed between the two checks.
+        if (e.trust)
+          throw new Error(`${trustText(e.trust)}\n\nNothing was installed: the project's files changed after this command trusted them. Read the list above, then run install again.`);
+        throw e;
+      });
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
       break;
     }
