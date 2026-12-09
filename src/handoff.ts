@@ -312,16 +312,15 @@ export async function handOff(
   o: { runId: string; runsDir: string; source: "runner" | "t3"; folder: string; brief: string; warnings: string[]; to?: HandoffTarget; edit?: boolean; yes?: boolean },
   io: HandoffIo,
 ) {
+  // First, so --edit needs a terminal whatever else is passed, --yes included.
+  if (o.edit && !io.terminal) throw new Error("--edit needs a terminal to open the editor in.");
   const targets = await handoffTargets(io.probes);
   const target = o.to ?? (o.source === "t3" ? "t3" : targets.find((t) => t.available)?.target);
   if (!target) throw new Error(`No app to continue in:\n${targets.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
   const state = targets.find((t) => t.target === target)!;
   if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
   let brief = o.brief;
-  if (o.edit) {
-    if (!io.terminal) throw new Error("--edit needs a terminal to open the editor in.");
-    brief = io.edit(brief);
-  }
+  if (o.edit) brief = io.edit(brief);
   for (const w of o.warnings) io.note(`warning: ${w}`);
   io.show(brief);
   io.note(`\n${handoffDisclaimer(target)}`);

@@ -88,9 +88,10 @@ const USAGE = `agentflows <command>
                                   conversation in T3 Code, Claude or the GitHub Copilot app (macOS only). Prints
                                   the brief (a short summary, the files and links the run produced, the project
                                   and the run's id and folder) and asks y/N; --edit opens it in $VISUAL or
-                                  $EDITOR first. With no terminal, or CI set, it stops unless --yes. Claude opens a draft you send; T3 and
-                                  Copilot get the brief on the clipboard (replacing what is there) and open on the
-                                  project, for you to paste. Without --to: T3 for a T3 run, else the first app
+                                  $EDITOR first, and needs a terminal. With no terminal, or CI set, it stops
+                                  unless --yes. Claude opens a draft you send; T3 and Copilot get the brief on
+                                  the clipboard (replacing what is there) and open on the project, for you to
+                                  paste. Without --to: T3 for a T3 run, else the first app
                                   that is available. Each hand-off is added to <data>/runs/<run>/handoffs.json.
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
   checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on

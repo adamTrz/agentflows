@@ -24,7 +24,7 @@ function t3Home() {
 
 test("serve and the hand-off read T3's run inputs and linked PRs through one reader", () => {
   const home = t3Home();
-  const inputs = readT3Db(home, (db) => t3RunInputs(db), new Map());
+  const inputs = readT3Db(home, (db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());
   assert.deepEqual([...inputs.keys()], ["r1", "r2"]);
   assert.deepEqual(inputs.get("r2"), {});
   const steps = [{ name: "plan", threadId: "th-1" }, { name: "ask", threadId: null }];
