@@ -44,7 +44,8 @@ console.log("wrote web/public/favicon.svg");
 await withChrome("agentflows-brand-", async (send) => {
   for (const s of SHOTS) {
     await send("Emulation.setDeviceMetricsOverride", { width: s.width, height: s.height, deviceScaleFactor: 1, mobile: false });
-    await send("Emulation.setDefaultBackgroundColorOverride", s.transparent ? { color: { r: 0, g: 0, b: 0, a: 0 } } : {});
+    // Set on every shot, never left to an earlier one: transparent for the favicon, opaque white otherwise.
+    await send("Emulation.setDefaultBackgroundColorOverride", { color: s.transparent ? { r: 0, g: 0, b: 0, a: 0 } : { r: 255, g: 255, b: 255, a: 1 } });
     // Page.navigate returns before the new document commits; painted() waits for it, by the marker in its <title>.
     await send("Page.navigate", { url: `data:text/html;base64,${Buffer.from(s.html.replace("<head>", `<head><title>${s.file}</title>`)).toString("base64")}` });
     await painted(send, s.file);
