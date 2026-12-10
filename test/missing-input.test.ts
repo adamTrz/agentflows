@@ -155,6 +155,10 @@ for (const command of ["sim", "start"])
     assert.equal(given.code, 0, given.out);
     assert.match(given.out, /\\ngot-bye\\n/);
     assert.match(given.out, /"title": "Defaulted: bye"/);
+    // A required input given its default's value still names the run: it is what the run is about, not a leftover default.
+    const same = await cli([command, "defaulted", "--input", "verify=hello"], data);
+    assert.equal(same.code, 0, same.out);
+    assert.match(same.out, /"title": "Defaulted: hello"/);
   });
 
 test("a subflow's required input with a default needs nothing from its caller, and the run uses the default (#283, #282)", async () => {
