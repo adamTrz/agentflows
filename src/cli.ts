@@ -12,7 +12,8 @@ import { isActiveRun, type RunDetail, type RunSummary } from "./model/run.ts";
 import { checkModels, t3SetUp } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
-import { agentsFile, checkPick, checkRunner, checkSkills, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, skillsHere, startAgents, unusedSubstitutions } from "./runner/agents.ts";
+import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, startAgents, unusedSubstitutions } from "./runner/agents.ts";
+import { checkDeclaredSkills, commandCache, declaredSkills, installedSkills } from "./skills.ts";
 import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
@@ -42,7 +43,9 @@ const USAGE = `agentflows <command>
                                   and T3 models for one or all flows, with where each comes from: built-in,
                                   personal or project. --runner also checks each step, subflows included,
                                   against the agent it runs on in the Flows runner as start resolves it, as
-                                  detected here (a session opens, no prompt is sent)
+                                  detected here (a session opens, no prompt is sent), and warns on each skill
+                                  a step declares that its agent lacks (skill folders and enabled plugins),
+                                  with the command that installs it
   agents [--agents id,...]        detect the agents in agents.json: the command is found, a session opens
                                   (no prompt is sent), and the models and modes it offers. Exits non-zero
                                   only when none of them can run here
@@ -81,7 +84,9 @@ const USAGE = `agentflows <command>
                                   AGENTS.md or CLAUDE.md above the worktrees folder or a given fixture folder,
                                   no AZURE_DEVOPS_EXT_PAT when the project's tracker is GitHub, and a warning
                                   with the chmod 700 for a data folder, runs root or worktrees root that group
-                                  or other users can open. Run it before live checks
+                                  or other users can open, and a warning per agent that can start listing the
+                                  skills the flows here declare that it lacks, with the install command.
+                                  Run it before live checks
   install <flow> [--force] [--trust] [--port 4747]   install a flow into T3 through the running server; refuses while
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
@@ -190,13 +195,23 @@ const preflight = (folders: string[]) => {
   const active = activeProject(home(), { flag: values.project, cwd: process.cwd() });
   // Made here so serve's T3 runs find it at 0700 too; the compiled walker leaves a missing root to git and the umask (#134).
   const worktrees = ensureWorktreesRoot();
+  const agents = agentConfig();
+  const configured = values.agents ? Object.keys(agents) : configuredAgentIds(file);
+  // The skills the flows here declare (#45); a project folder that can't be read leaves them out.
+  let declared: string[] = [];
+  let here: string | undefined;
+  try {
+    here = project() ?? undefined;
+    declared = declaredSkills(library().values());
+  } catch {}
   return doctor({
     env: process.env,
     node: process.versions.node,
     packageDir,
-    agents: agentConfig(),
+    agents,
     // limitAgents keeps exactly the ids --agents names, so with the flag those are the configured ones.
-    configuredAgents: values.agents ? Object.keys(agentConfig()) : configuredAgentIds(file),
+    configuredAgents: configured,
+    skills: declared.length ? { declared, installed: installedSkills(agents, { userHome: homedir(), project: here }), command: commandCache(agents) } : undefined,
     folders: [{ path: worktrees, kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
     tickets: active ? readProject(active)?.tickets?.kind : undefined,
     ownerOnlyFolders: [
@@ -311,11 +326,12 @@ try {
         const subs = pick.agent ? NO_SUBSTITUTIONS : substitutionStore(home().dir);
         for (const key of unusedSubstitutions(lib, subs.map)) console.log(`warning runner substitution_unused: "${key}" in ${subs.file} matches no step of any flow here; check it for a typo.`);
         const detected = await interruptible((signal) => detectForCheck(flows.map((f) => f.id), lib, config, pick, subs.map, signal));
-        const skills = skillsHere(config, homedir(), project() ?? undefined);
+        const skills = installedSkills(config, { userHome: homedir(), project: project() ?? undefined });
+        const command = commandCache(config);
         const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
         runner = (flow) => {
           const r = checkRunner(flow.id, lib, config, detected, runtimeModeOf(home()), pick, subs);
-          return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkSkills(flow.id, lib, config, skills, pick, subs.map)]) };
+          return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkDeclaredSkills(flow.id, lib, config, skills, command, pick, subs.map)]) };
         };
       }
       let bad = 0;

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { commandProblem, type AgentConfig } from "./runner/agents.ts";
+import { hasSkill, knownSource, type InstalledSkills } from "./skills.ts";
 import { staleReason, webBuildState } from "./server/web-build.ts";
 import { which } from "./which.ts";
 
@@ -164,6 +165,33 @@ export function checkFolderPermissions(folders: OwnerOnlyFolder[]): Finding[] {
   });
 }
 
+/** The skills the flows here declare, each agent's installed skills, and the command that installs them for an agent. */
+export type DeclaredSkills = { declared: string[]; installed: InstalledSkills; command: (agent: string) => string };
+
+/**
+ * For each agent that can start here (its `agents` finding is ok), the declared skills it lacks (#45). Only warns:
+ * a step whose agent lacks a skill still runs, following its built-in steps. Doctor never installs; `fix` is the command.
+ */
+export function checkSkillsInstalled(skills: DeclaredSkills, agentFindings: Finding[]): Finding[] {
+  return agentFindings.flatMap((f): Finding[] => {
+    if (f.status !== "ok" || !f.check.startsWith("agent ")) return [];
+    const id = f.check.slice("agent ".length);
+    const check = `skills ${id}`;
+    const missing = skills.declared.filter((s) => !hasSkill(skills.installed[id], s));
+    if (!missing.length) return [{ check, status: "ok", message: `has the ${skills.declared.length} skills the flows here declare` }];
+    const unknown = missing.filter((s) => !knownSource(s));
+    const fixes = [...(unknown.length < missing.length ? [skills.command(id)] : []), ...(unknown.length ? [`no install command is known for ${unknown.join(", ")}; install them for ${id} yourself`] : [])];
+    return [
+      {
+        check,
+        status: "warn",
+        message: `${id} lacks ${missing.join(", ")}, which the flows here declare; steps on ${id} that rely on them run without them and follow their built-in steps`,
+        fix: fixes.join("; "),
+      },
+    ];
+  });
+}
+
 export type DoctorInput = {
   env: NodeJS.ProcessEnv;
   /** The Node version running agentflows. */
@@ -177,13 +205,17 @@ export type DoctorInput = {
   tickets?: string;
   /** The data folder, runs root and worktrees root, checked for loose modes. */
   ownerOnlyFolders?: OwnerOnlyFolder[];
+  /** The declared skills to look for on each agent that can start; none skips the check. */
+  skills?: DeclaredSkills;
 };
 
 export function doctor(input: DoctorInput): Finding[] {
   const tracker = checkTrackerEnv(input.tickets, input.env);
+  const agents = checkAgents(input.agents, input.configuredAgents, input.env);
   return [
     checkNode(input.env, input.node, input.nodeVersionOf),
-    ...checkAgents(input.agents, input.configuredAgents, input.env),
+    ...agents,
+    ...(input.skills ? checkSkillsInstalled(input.skills, agents) : []),
     checkWebBuild(input.packageDir, input.env),
     ...checkFolders(input.folders),
     ...checkFolderPermissions(input.ownerOnlyFolders ?? []),
