@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/adamTrz/agentflows/compare/v0.9.0...v0.10.0) (2026-12-10)
+
+
+### Features
+
+* **model:** flows and nodes declare the skills they rely on ([#312](https://github.com/adamTrz/agentflows/issues/312)) ([a428e72](https://github.com/adamTrz/agentflows/commit/a428e72f4f32e850b067c488ca22c0bfca5534f3))
+
 ## [0.9.0](https://github.com/adamTrz/agentflows/compare/v0.8.1...v0.9.0) (2026-12-10)
 
 
