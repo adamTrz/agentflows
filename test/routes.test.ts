@@ -201,6 +201,23 @@ test("starting a flow that doesn't pass a subflow's required input is refused as
   assert.deepEqual(start.data.issues.map((i) => [i.code, i.message]), [["subflow_input_missing", '"S" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.']]);
 });
 
+test("starting a run without a required input that has a default runs on the default, and a given value wins (#282)", async (t) => {
+  const flow = { format: "agentflows/v1", id: "defaulted", name: "Defaulted", version: 1, inputs: [{ id: "verify", required: true, default: "hello" }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.verify|sh}}" }, { id: "e", kind: "end", name: "E" }], edges: [{ from: "c", exit: "pass", to: "e" }] };
+  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(flow) } });
+  const inputOf = async (input: Record<string, string>) => {
+    const start = await call<{ runId: string }>("POST", "/api/flows/defaulted/runs", { mode: "sim", input });
+    assert.equal(start.status, 200, JSON.stringify(start.data));
+    let run: { status: string; input?: Record<string, string> } | undefined;
+    for (const end = Date.now() + 5000; Date.now() < end && run?.status !== "completed"; await new Promise((r) => setTimeout(r, 50)))
+      run = (await call<{ run: typeof run }>("GET", `/api/runs/${start.data.runId}`)).data.run;
+    assert.equal(run?.status, "completed", JSON.stringify(run));
+    return run?.input;
+  };
+  assert.deepEqual(await inputOf({}), { verify: "hello" });
+  assert.deepEqual(await inputOf({ verify: "" }), { verify: "hello" });
+  assert.deepEqual(await inputOf({ verify: "bye" }), { verify: "bye" });
+});
+
 test("installing a changed flow while the T3 CLI does not answer fails, since its open runs cannot be checked", async (t) => {
   const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
   const { call, root } = await serve(t, [memoryRuns("t3", []).adapter], { workflowsDir, t3Cli: ["false"] });

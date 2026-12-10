@@ -268,7 +268,10 @@ const makeBody = (flow, defs) =>
             return { exit, message };
           }
           case "subflow": {
-            const ended = yield* invoke(name, defs[node.flow], { ...ctx.input, message, ...(ctx.worktree ? { worktree: ctx.worktree } : {}) });
+            // A required input the caller has no value for takes the subflow's default, as a run's start does (#282).
+            const passed = { ...ctx.input };
+            for (const field of FLOWS[node.flow].inputs) if (field.required && !passed[field.id] && field.default) passed[field.id] = field.default;
+            const ended = yield* invoke(name, defs[node.flow], { ...passed, message, ...(ctx.worktree ? { worktree: ctx.worktree } : {}) });
             if (ended.outcome !== "completed") return yield* stop(`subflow "${node.name}" ${ended.outcome}: ${ended.reason}`);
             return { exit: ended.value.ending, message: ended.value.message };
           }

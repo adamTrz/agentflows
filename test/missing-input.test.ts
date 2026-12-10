@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { missingInputs } from "../src/model/inputs.ts";
+import { missingInputs, withDefaults } from "../src/model/inputs.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 const flow = {
@@ -30,8 +30,15 @@ test("a run that lacks a required input is refused, naming each one; an empty va
   assert.equal(missingInputs(f, {}), 'Solo needs the input "project".');
   assert.equal(missingInputs(flow, { note: "x" }, "cli"), 'solo needs the inputs "project", "ticket" (--input project=<value> --input ticket=<value>)');
   assert.equal(missingInputs(flow, { project: "/repo", ticket: "Fix it" }), undefined);
-  // The run's payload schema decodes a required input before the interpreter reads its default, so a run without it pauses.
-  assert.equal(missingInputs({ ...flow, inputs: [{ id: "verify", required: true, default: "npm test" }] }, {}), 'Solo needs the input "verify".', "a default does not supply a required input");
+});
+
+test("a required input with a default takes the default when it has no value, and a value overrides it (#282)", () => {
+  const f = { ...flow, inputs: [{ id: "verify", required: true, default: "npm test" }, { id: "note", default: "hi" }, { id: "ticket", required: true }] };
+  // Only the required one is filled in: the interpreter already falls back to an optional input's default.
+  assert.deepEqual(withDefaults(f, {}), { verify: "npm test" });
+  assert.deepEqual(withDefaults(f, { verify: "" }), { verify: "npm test" }, "an empty value counts as none");
+  assert.deepEqual(withDefaults(f, { verify: "npm run verify", ticket: "Fix it" }), { verify: "npm run verify", ticket: "Fix it" });
+  assert.equal(missingInputs(f, withDefaults(f, {}), "cli"), 'solo needs the input "ticket" (--input ticket=<value>)');
 });
 
 const cli = (args: string[], data: string) =>
@@ -116,4 +123,51 @@ test("sim passes a declared input on to the subflow and finishes (#283)", async 
   const done = await cli(["sim", "parent", "--input", "need=here"], subflowHome([{ id: "need", required: true }]));
   assert.equal(done.code, 0, done.out);
   assert.match(done.out, /"status": "completed"/);
+});
+
+// `required` with a `default` means required, with a fallback: the default goes into the payload before the run starts (#282).
+const defaulted = {
+  format: "agentflows/v1",
+  id: "defaulted",
+  name: "Defaulted",
+  version: 1,
+  inputs: [{ id: "verify", required: true, default: "hello" }],
+  start: ["c"],
+  nodes: [
+    { id: "c", kind: "command", name: "Echo", command: "echo got-{{input.verify|sh}}" },
+    { id: "done", kind: "end", name: "Done" },
+  ],
+  edges: [{ from: "c", exit: "pass", to: "done" }],
+};
+
+for (const command of ["sim", "start"])
+  test(`${command} runs a required input's default when no --input gives it, and --input overrides it (#282)`, async () => {
+    const data = mkdtempSync(join(tmpdir(), "flows-home-"));
+    mkdirSync(join(data, "flows"), { recursive: true });
+    writeFileSync(join(data, "flows", "defaulted.flow.json"), JSON.stringify(defaulted));
+    const fallback = await cli([command, "defaulted"], data);
+    assert.equal(fallback.code, 0, fallback.out);
+    assert.match(fallback.out, /"status": "completed"/);
+    assert.match(fallback.out, /\\ngot-hello\\n/);
+    const given = await cli([command, "defaulted", "--input", "verify=bye"], data);
+    assert.equal(given.code, 0, given.out);
+    assert.match(given.out, /\\ngot-bye\\n/);
+  });
+
+test("a subflow's required input with a default needs nothing from its caller, and the run uses the default (#283, #282)", async () => {
+  const data = mkdtempSync(join(tmpdir(), "flows-home-"));
+  mkdirSync(join(data, "flows"), { recursive: true });
+  const fallback = { ...child, inputs: [{ id: "need", required: true, default: "fallback" }] };
+  writeFileSync(join(data, "flows", "child.flow.json"), JSON.stringify(fallback));
+  writeFileSync(join(data, "flows", "parent.flow.json"), JSON.stringify(parent([])));
+  const checked = await cli(["check", "parent"], data);
+  assert.match(checked.out, /^ready +parent v1 \(personal\)$/m, checked.out);
+  const done = await cli(["sim", "parent"], data);
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /"status": "completed"/);
+  assert.match(done.out, /\\nfallback\\n/);
+  // A caller that declares the input but leaves it empty gets the default too, as a run's start does.
+  writeFileSync(join(data, "flows", "parent.flow.json"), JSON.stringify(parent([{ id: "need" }])));
+  assert.match((await cli(["sim", "parent"], data)).out, /\\nfallback\\n/);
+  assert.match((await cli(["sim", "parent", "--input", "need=given"], data)).out, /\\ngiven\\n/);
 });
