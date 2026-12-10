@@ -56,6 +56,16 @@ export async function withChrome<T>(prefix: string, use: (send: Send) => Promise
   }
 }
 
-/** Resolves once the page's fonts have loaded and a frame has painted after that. */
-export const painted = (send: Send): Promise<unknown> =>
-  send("Runtime.evaluate", { expression: "document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))", awaitPromise: true });
+/**
+ * Resolves once the page titled `title` has replaced the previous one (Page.navigate returns before the new document
+ * commits), its fonts have loaded and a frame has painted after that.
+ */
+export async function painted(send: Send, title: string, timeoutMs = 10_000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  const check = `document.title === ${JSON.stringify(title)} && document.readyState === "complete"`;
+  while (!(await send("Runtime.evaluate", { expression: check, returnByValue: true })).result.value) {
+    if (Date.now() > until) throw new Error(`the page titled ${title} did not load in ${timeoutMs / 1000}s`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await send("Runtime.evaluate", { expression: "document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))", awaitPromise: true });
+}

@@ -5,13 +5,11 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
+import { DESCRIPTION, SITE, TITLE } from "./site.ts";
 
 const docs = fileURLToPath(new URL("..", import.meta.url));
 const PAGES = new Set(["index.md", "changelog.md", "guide"]);
 const REPO = "https://github.com/adamTrz/agentflows";
-const SITE = "https://adamtrz.github.io/agentflows/";
-const TITLE = "Flows";
-const DESCRIPTION = "Draw agent workflows. Run them on Claude, Copilot or Codex, and watch every run live.";
 const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 
 export default defineConfig({

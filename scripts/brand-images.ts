@@ -1,5 +1,5 @@
 // Regenerates the icon files and the docs link card from docs/public/logo.svg: `npm run images:brand`.
-// Rerun it when the logo, TITLE or DESCRIPTION in docs/.vitepress/config.mts changes. Needs Chrome: set CHROME
+// Rerun it when the logo, or TITLE or DESCRIPTION in docs/.vitepress/site.ts, changes. Needs Chrome: set CHROME
 // to its binary when it is not at the macOS default path. The card's text uses the system sans-serif font, so a
 // run on another OS can differ by a few pixels.
 //
@@ -8,16 +8,10 @@
 // - web/public/favicon.png (48×48) and web/public/apple-touch-icon.png (180×180): for browsers that skip SVG icons
 // - docs/public/social-card.png (1200×630): the og:image link preview card for the docs site
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { DESCRIPTION as description, TITLE as title } from "../docs/.vitepress/site.ts";
 import { painted, withChrome } from "./cdp.ts";
 
 const logo = readFileSync("docs/public/logo.svg", "utf8");
-const config = readFileSync("docs/.vitepress/config.mts", "utf8");
-const constant = (name: string) => {
-  const value = new RegExp(`^const ${name} = "([^"]+)"`, "m").exec(config)?.[1];
-  if (!value) throw new Error(`no ${name} in docs/.vitepress/config.mts`);
-  return value;
-};
-const title = constant("TITLE"), description = constant("DESCRIPTION");
 if (!/<svg\b/.test(logo)) throw new Error("docs/public/logo.svg has no <svg> tag");
 
 const page = (body: string, background = "transparent") =>
@@ -51,8 +45,9 @@ await withChrome("agentflows-brand-", async (send) => {
   for (const s of SHOTS) {
     await send("Emulation.setDeviceMetricsOverride", { width: s.width, height: s.height, deviceScaleFactor: 1, mobile: false });
     await send("Emulation.setDefaultBackgroundColorOverride", s.transparent ? { color: { r: 0, g: 0, b: 0, a: 0 } } : {});
-    await send("Page.navigate", { url: `data:text/html;base64,${Buffer.from(s.html).toString("base64")}` });
-    await painted(send);
+    // Page.navigate returns before the new document commits; painted() waits for it, by the marker in its <title>.
+    await send("Page.navigate", { url: `data:text/html;base64,${Buffer.from(s.html.replace("<head>", `<head><title>${s.file}</title>`)).toString("base64")}` });
+    await painted(send, s.file);
     const { data } = await send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: s.width, height: s.height, scale: 1 } });
     writeFileSync(s.file, Buffer.from(data, "base64"));
     console.log(`wrote ${s.file}`);
