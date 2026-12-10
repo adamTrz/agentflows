@@ -7,11 +7,8 @@
 // - web/public/favicon.svg: a copy of the logo, so the served app and the docs show the same icon
 // - web/public/favicon.png (48×48) and web/public/apple-touch-icon.png (180×180): for browsers that skip SVG icons
 // - docs/public/social-card.png (1200×630): the og:image link preview card for the docs site
-import { type ChildProcess } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { chrome } from "./cdp.ts";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { painted, withChrome } from "./cdp.ts";
 
 const logo = readFileSync("docs/public/logo.svg", "utf8");
 const config = readFileSync("docs/.vitepress/config.mts", "utf8");
@@ -50,21 +47,14 @@ const SHOTS: Shot[] = [
 copyFileSync("docs/public/logo.svg", "web/public/favicon.svg");
 console.log("wrote web/public/favicon.svg");
 
-const dir = mkdtempSync(join(tmpdir(), "agentflows-brand-"));
-let browser: ChildProcess | undefined;
-try {
-  const { send } = await chrome(dir, (p) => (browser = p));
+await withChrome("agentflows-brand-", async (send) => {
   for (const s of SHOTS) {
     await send("Emulation.setDeviceMetricsOverride", { width: s.width, height: s.height, deviceScaleFactor: 1, mobile: false });
     await send("Emulation.setDefaultBackgroundColorOverride", s.transparent ? { color: { r: 0, g: 0, b: 0, a: 0 } } : {});
     await send("Page.navigate", { url: `data:text/html;base64,${Buffer.from(s.html).toString("base64")}` });
-    await new Promise((r) => setTimeout(r, 500));
+    await painted(send);
     const { data } = await send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: s.width, height: s.height, scale: 1 } });
     writeFileSync(s.file, Buffer.from(data, "base64"));
     console.log(`wrote ${s.file}`);
   }
-} finally {
-  // Chrome writes to its profile until it exits, so wait for the exit before removing it.
-  if (browser && browser.exitCode === null) await new Promise((r) => (browser!.once("exit", r), browser!.kill()));
-  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-}
+});

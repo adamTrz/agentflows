@@ -1,6 +1,8 @@
 // A minimal Chrome DevTools protocol client over Node's built-in WebSocket, for the screenshot scripts
 // (readme-screenshots.ts, docs-capture.ts). Needs Chrome: set CHROME to its binary when it is not at the macOS default path.
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -37,3 +39,23 @@ export async function chrome(dir: string, onSpawn: (p: ChildProcess) => void): P
   const send: Send = (method, params = {}) => new Promise((resolve, reject) => (pending.set(++id, { resolve, reject }), ws.send(JSON.stringify({ id, method, params }))));
   return { send };
 }
+
+/**
+ * Runs `use` against a headless Chrome with a throwaway profile, then stops Chrome and removes the profile. Chrome
+ * writes to its profile until it exits, so the profile goes only after the exit.
+ */
+export async function withChrome<T>(prefix: string, use: (send: Send) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  let browser: ChildProcess | undefined;
+  try {
+    const { send } = await chrome(dir, (p) => (browser = p));
+    return await use(send);
+  } finally {
+    if (browser && browser.exitCode === null && browser.signalCode === null) await new Promise((r) => (browser!.once("exit", r), browser!.kill()));
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/** Resolves once the page's fonts have loaded and a frame has painted after that. */
+export const painted = (send: Send): Promise<unknown> =>
+  send("Runtime.evaluate", { expression: "document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))", awaitPromise: true });
