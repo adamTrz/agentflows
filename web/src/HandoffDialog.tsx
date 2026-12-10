@@ -94,7 +94,8 @@ export function HandoffDialog({ runId, onClose, onSent }: { runId: string; onClo
                 const sent = await api.handoff(runId, target, brief);
                 rememberTarget(target);
                 const note = sent.clipboard ? `Opened ${APP_NAMES[target]}. The brief is on the clipboard: paste it into the new conversation and send it.` : `Opened ${APP_NAMES[target]} with the brief drafted in a new conversation; send it there.`;
-                onSent(sent.warning ? `${note} Warning: ${sent.warning}` : note);
+                const told = sent.notice ? `${note} ${sent.notice}` : note;
+                onSent(sent.warning ? `${told} Warning: ${sent.warning}` : told);
               } catch (e) {
                 setError(shown(e));
                 setSending(false);

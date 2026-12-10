@@ -56,11 +56,15 @@ There are no step transcripts. The run's own files carry the detail.
 
 | App | When you confirm | Available when |
 |---|---|---|
-| T3 Code | Checks that the project is a T3 project, copies the brief to the clipboard (replacing what is on it), and runs `t3 app <project>`. Paste the brief into a new thread and send it. | `AGENTFLOWS_T3_CLI` is set: in serve's environment for the run view, in your shell for the CLI. The run's project must also be a T3 project, which is checked only when you confirm |
+| T3 Code | Opens a new, unsent T3 draft in the project with the brief typed in. You send it in T3. When it can't draft, it copies the brief to the clipboard (replacing what is on it) and runs `t3 app <project>` instead. | An app opens `t3code://` links (T3 Code), or `AGENTFLOWS_T3_CLI` is set: in serve's environment for the run view, in your shell for the CLI |
 | Claude | Opens `claude://code/new` with the project folder and the brief as a draft. You send it in Claude. | An app opens `claude://` links (the Claude desktop app) |
 | GitHub Copilot | Copies the brief to the clipboard (replacing what is on it) and runs `copilot app` in the project folder. Paste the brief into a new session and send it. | `copilot` is on `PATH` |
 
-**T3 Code** opens paused: nothing starts until you paste and send. The aim is to start the thread on `approval-required` at once, but `t3 thread start` has no flag to set the mode (verified on t3 v0.1.14-nightly.20261201.5550), so Flows opens it paused instead. If the project isn't a T3 project, the hand-off stops with a `t3 project add <path>` hint. Flows never adds it.
+**T3 Code** gets a draft through its `t3code://new?prompt=<brief>&repo=<owner/name>` link: a new conversation in the project with the brief typed in, which nothing sends until you do. T3 picks the project by its GitHub remote, so the link needs the project's origin on github.com. When several T3 projects share that remote (a second clone, say), T3 chooses among them, so the draft can open in another of them than the run's folder. The draft opens on the current checkout with T3's default model; pick a worktree or a model in T3 before you send, if you want one. With `AGENTFLOWS_T3_CLI` set, Flows first checks that the project is a T3 project; if it isn't, the hand-off stops with a `t3 project add <path>` hint. Flows never adds it.
+
+- **Long briefs:** T3 refuses a prompt over 8000 characters, so a longer brief goes to `runs/<run>/handoff-brief-<hash>.md` (private, 0600), and the draft asks the agent to read that file. The hand-off note says so. The file is in the Flows data folder, outside the project, so T3's agent may ask before it reads it.
+- **When it can't draft:** with no app for `t3code://` links, a project with no github.com origin (no origin, GitHub Enterprise, another host), or a link `open` fails to pass to T3, Flows falls back to the paused path, if `AGENTFLOWS_T3_CLI` is set: it copies the brief to the clipboard and runs `t3 app <project>`, and the note says why. Paste the brief into a new thread and send it. Without `AGENTFLOWS_T3_CLI`, the hand-off stops with the reason.
+- The link was checked on T3 Code nightly 0.1.14 (2026-12-10).
 
 **Claude** cuts the prompt in a `claude://` link at 14336 characters (verified on Claude.app 18.57950.1). Flows refuses a longer brief rather than cut it: shorten it and try again. The dialog says when the brief is too long.
 
@@ -76,11 +80,11 @@ Flows passes no workspace, permission mode or model, so the app's own defaults a
 - **Claude:** its worktree toggle and presets.
 - **GitHub Copilot:** a worktree by default.
 
-The T3 build checked (nightly 0.1.14) has no runtime-mode flag on `thread start`, and whether a build applies the project's default mode was not checked, so there is no minimum T3 version to name yet. When a build's `thread start` takes a mode, the T3 path can start the thread directly with the brief.
+T3's draft link returns no thread id, so a T3 hand-off records none. When T3 has a CLI command that creates a drafted conversation and returns its id (asked for upstream in pingdotgg/t3code discussion #36931), Flows can record it.
 
 ## The records
 
-- `<data>/runs/<run>/handoffs.json`: one entry per hand-off, oldest first: `target`, `threadId`, `at` (the time) and `briefSha256` (a hash of the brief; the brief itself isn't kept). `threadId` is `null` on every current path, since no app reports one. The file is private (0600). A run on T3's engine gets a `runs/<run>/` folder for it. If the file can't be read, the run view says so, and the next hand-off moves it to `handoffs.json.bad` and starts a new one.
+- `<data>/runs/<run>/handoffs.json`: one entry per hand-off, oldest first: `target`, `threadId`, `at` (the time) and `briefSha256` (a hash of the brief; the brief itself isn't kept, except in the `handoff-brief-<hash>.md` file a T3 brief too long for its link goes to). `threadId` is `null` on every current path, since no app reports one. The file is private (0600). A run on T3's engine gets a `runs/<run>/` folder for it. If the file can't be read, the run view says so, and the next hand-off moves it to `handoffs.json.bad` and starts a new one.
 - `<data>/runs/started-from.json`: the app each run was started from, keyed by run id, for the preselection. Only the Copilot app extension's starts are noted (`"copilot"`); T3 runs count as T3 by their engine. Each write drops the entries of runs whose folder is gone and that were noted more than a day ago, so a start still making its folder keeps its tag. A file that can't be read is moved to `started-from.json.bad`, and the start goes on.
 
 Cleanup removes worktrees, never run folders, so it keeps `handoffs.json` with its run. A T3 run's folder that holds only `handoffs.json` is skipped like any ended run.
