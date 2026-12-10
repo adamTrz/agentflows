@@ -26,7 +26,7 @@ if (!/<svg\b/.test(logo)) throw new Error("docs/public/logo.svg has no <svg> tag
 const page = (body: string, background = "transparent") =>
   `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:${background};}body{width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;}svg{display:block;}</style></head><body>${body}</body></html>`;
 const sized = (px: number) => logo.replace(/<svg\b/, `<svg width="${px}" height="${px}"`);
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 type Shot = { file: string; width: number; height: number; html: string; transparent?: boolean };
 const SHOTS: Shot[] = [
