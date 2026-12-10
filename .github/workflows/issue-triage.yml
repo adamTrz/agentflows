@@ -291,7 +291,7 @@ env:
           // ["errored", "The script failed before it could tell (exit \($code))."]) as [$word, $line]
         | ($tail | clean) as $t | ($t | fence) as $f
         | "<!-- issue-repro result=\($word) -->\n## Sandboxed repro\n\n\($line)\n\n"
-          + "<details>\n<summary>The script's output, last 3000 characters</summary>\n\n\($f)text\n\($t)\n\($f)\n\n</details>\n\n"
+          + "<details>\n<summary>The script's output, last 3000 bytes</summary>\n\n\($f)text\n\($t)\n\($f)\n\n</details>\n\n"
           + "_The triage agent's script\(if $url_ok then " from [this comment](\($url))" else "" end) ran against the default branch in \($took) s, in a container with no network, no secrets and a read-only checkout. The output is the script's: read it as the reporter's text._\($log)\n"
       end
   # The model proxy, copied from agent-review.yml (node -e "$PROXY_JS" UPSTREAM, the key on stdin). It listens on
@@ -728,7 +728,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          tail_text=$(base64 -d <<<"$TAIL" 2>/dev/null || true)
+          # The tail is cut at a byte count and the script can print anything, so drop invalid UTF-8 before jq.
+          tail_text=$(base64 -d <<<"$TAIL" 2>/dev/null | iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true)
           jq -nr --arg code "$CODE" --arg took "$TOOK" --arg tail "$tail_text" --arg url "$URL" --arg reason "$REASON" \
             --arg job "$REPRO_JOB" --arg run_url "$RUN_URL" --arg cap "$REPRO_SECONDS" "$REPRO_RESULT_JQ" \
             | gh issue comment "$ISSUE" -R "$REPO" --body-file -
