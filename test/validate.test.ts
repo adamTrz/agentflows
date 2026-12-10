@@ -151,6 +151,26 @@ test("a nested subflow's required input must reach it through every flow on the 
   assert.deepEqual(codes(parent, new Map([["grand", grand], ["child", { ...child, inputs: [{ id: "deep" }] }]])), []);
 });
 
+test("a subflow chain of four flows checks each call against its own caller, and names the flow with the gap (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, inputs: Flow["inputs"], flow: string) =>
+    base({ id, inputs, start: ["s"], nodes: [{ id: "s", kind: "subflow", name: `Call ${flow}`, flow }, end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const deep = [{ id: "deep", required: true }];
+  const chain = (childInputs: Flow["inputs"], grandInputs: Flow["inputs"]) =>
+    new Map([["greatgrand", base({ id: "greatgrand", inputs: deep, start: ["e"], nodes: [end] })], ["grandchild", calling("grandchild", grandInputs, "greatgrand")], ["child", calling("child", childInputs, "grandchild")]]);
+  const parent = calling("parent", deep, "child");
+  // Every flow on the way declares it, so each call passes it on and the run reaches greatgrand with it.
+  assert.deepEqual(codes(parent, chain(deep, deep)), []);
+  // Grandchild, which calls greatgrand directly, doesn't declare it, so greatgrand never gets it: grandchild is named.
+  assert.deepEqual(checkReadiness(parent, chain(deep, [])).map((i) => i.message), [
+    `"Call child" calls "child", which calls "grandchild", which calls "greatgrand", which needs the input "deep" that "grandchild" doesn't declare.`,
+  ]);
+  // Child doesn't declare it, so grandchild gets nothing to pass on; child is named, for its call to grandchild.
+  assert.deepEqual(checkReadiness(parent, chain([], deep)).map((i) => i.message), [
+    `"Call child" calls "child", which calls "grandchild", which needs the input "deep" that "child" doesn't declare.`,
+  ]);
+});
+
 test("nested parallel branches join in the right place and every step name is unique", async () => {
   // a fans out to b and c; c fans out again to d and e; d and e join, then that join and b join.
   const flow = base({

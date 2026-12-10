@@ -241,7 +241,8 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
               `${at}.flow`,
               via.length === 1
                 ? `"${node.name}" calls "${via[0]}", which needs the input "${input}"; add an input "${input}" to this flow to pass it on.`
-                : `"${node.name}" calls "${via.join('", which calls "')}", which needs the input "${input}" that "${via.at(-2)}" doesn't declare.`,
+                : // via.at(-1) needs the input and via.at(-2) calls it directly: the gap is between those two.
+                  `"${node.name}" calls "${via.join('", which calls "')}", which needs the input "${input}" that "${via.at(-2)}" doesn't declare.`,
             );
         break;
       }
@@ -292,9 +293,11 @@ function reachesFlow(flow: Flow, target: string, lib: Map<string, Flow>, seen: S
 
 /**
  * The required inputs a call from `caller` to `callee` leaves out, here or in any subflow `callee` calls in turn, with the
- * chain of flows down to the one that needs it (#283). A subflow gets its caller's inputs and nothing else, so an input the
- * caller doesn't declare never reaches it, and its payload schema stops the run with SchemaError. A default doesn't supply
- * a required input: the schema decodes before the default applies.
+ * chain of flows from `callee` down to the one that needs it (#283). A subflow gets its direct caller's declared inputs and
+ * nothing else, so each call is checked against its own caller only: the recursion passes `callee` as the next caller. An
+ * input that every flow on the way declares reaches the bottom; a gap is reported against the flow just above the one that
+ * needs it (`via.at(-2)`, or the top-level flow when `via` has one entry). A default doesn't supply a required input: the
+ * schema decodes before the default applies.
  */
 function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>, seen = new Set<string>()): { via: string[]; input: string }[] {
   const declared = new Set(caller.inputs.map((i) => i.id));
