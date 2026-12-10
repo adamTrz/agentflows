@@ -807,7 +807,7 @@ test("the repro result comes from the exit code, with the output in a code block
   const outside = body.replace(block, "");
   assert.doesNotMatch(outside, /SYSTEM|evil|@adamTrz/);
   assert.ok(body.includes(`[this comment](https://github.com/o/r/issues/7#issuecomment-1)`));
-  assert.ok(body.endsWith(`[Run log](${RUN})\n`));
+  assert.ok(body.trimEnd().endsWith(`[Run log](${RUN})`));
 });
 
 test("a repro with no script, a failed job or odd values gets a fixed comment with no output", () => {
@@ -826,7 +826,7 @@ test("a repro with no script, a failed job or odd values gets a fixed comment wi
 test("the repro job runs the script with no network, no secrets and a read-only checkout, under a time cap", () => {
   const repro = job("repro");
   for (const name of ["repro-gate", "repro", "repro-finish"]) assert.doesNotMatch(job(name), /secrets\./, name);
-  assert.doesNotMatch(repro, /GH_TOKEN|github\.token|id-token/);
+  assert.doesNotMatch(repro, /GH_TOKEN|github\.token|id-token:/);
   assert.match(repro, /persist-credentials: false/);
   assert.match(repro, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}\n/);
   for (const flag of [

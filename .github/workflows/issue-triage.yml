@@ -262,7 +262,7 @@ env:
         and (.body | startswith("<!-- issue-triage verdict=")) and $at != null and .created_at <= $at)) | last) as $c
     | if $at == null then {script: "", url: "", reason: "no-label-event"}
       elif $c == null then {script: "", url: "", reason: "no-triage-comment"}
-      else (try ($c.body | capture("^<!-- issue-triage verdict=[a-z-]+ repro=(?<b>[A-Za-z0-9+/]+=*) -->\n").b) catch "") as $b
+      else ([$c.body | capture("^<!-- issue-triage verdict=[a-z-]+ repro=(?<b>[A-Za-z0-9+/]+=*) -->\n") | .b] | first // "") as $b
         | {script: $b, url: $c.html_url, reason: (if $b == "" then "no-script" else "" end)} end
   # The result comment (jq -nr with --arg code, took, tail, url, reason, job, run_url, cap "$REPRO_RESULT_JQ").
   # $tail is the output's last characters, the script's text, so it goes in a code block only. Every other
