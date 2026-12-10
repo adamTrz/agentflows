@@ -178,8 +178,11 @@ test("each target is available only when it can work, and says why when it can't
 /** Records the commands a launch would run, instead of running them. */
 const recorder = (fail: (cmd: string, args: string[]) => Error | false = () => false) => {
   const calls: { cmd: string; args: string[]; cwd?: string; input?: string; detached?: true }[] = [];
-  const deps: LaunchDeps = {
+  const deps: LaunchDeps & { saveBrief: (brief: string) => string } = {
     t3Cli: ["node", "t3.mjs"],
+    saveBrief: () => {
+      throw new Error("no brief file expected here");
+    },
     run: async (cmd, args, opts = {}) => {
       calls.push({ cmd, args, ...opts });
       const e = fail(cmd, args);
@@ -274,8 +277,6 @@ test("a brief over T3's prompt limit goes to a file in the run folder, and the d
   assert.equal(new URL(calls.at(-1)!.args[0]).searchParams.get("prompt"), t3BriefPointer("/data/runs/r/handoff-brief-1.md"));
   assert.ok(t3BriefPointer("/data/runs/r/handoff-brief-1.md").length <= T3_PROMPT_LIMIT);
   assert.match(out.notice ?? "", /^The brief is 8001 characters, more than T3 Code's draft takes \(8000\), so it is in \/data\/runs\/r\/handoff-brief-1\.md/);
-  const { deps: noSave } = t3Machine();
-  await assert.rejects(launchHandoff("t3", long, "/repo/app", noSave), (e: Error & { status?: number }) => e.status === 400 && /too long for T3 Code's draft link/.test(e.message));
 });
 
 test("a project with no github.com origin falls back to the clipboard path through the CLI, or is refused without it", async () => {

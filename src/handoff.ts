@@ -28,7 +28,7 @@ export { APP_NAMES };
 export const CLAUDE_PROMPT_LIMIT = 14336;
 /**
  * T3 Code's prompt links (`t3code://new?prompt=…`) refuse a prompt longer than this many characters, counted after the link
- * is decoded (read from T3 Code's promptLinks module, nightly 0.1.14 and beta 0.1.7). A longer brief goes to a file in the run
+ * is decoded (read from T3 Code's promptLinks module in nightly 0.1.14). A longer brief goes to a file in the run
  * folder, and the link's prompt points to it.
  */
 export const T3_PROMPT_LIMIT = 8000;
@@ -239,8 +239,6 @@ export type LaunchDeps = {
   schemeHandler?: (scheme: string) => Promise<string | null>;
   /** The project's origin as a web link (`originOf`); without it, the project's git remote is read. */
   origin?: (folder: string) => string | null;
-  /** Saves a brief too long for T3's link and returns the file's path; without it, a long brief is refused (400). */
-  saveBrief?: (brief: string) => string;
   run: (cmd: string, args: string[], opts?: { cwd?: string; input?: string }) => Promise<string>;
   /** Starts a launcher that may keep running for the app's life, as `launchDetached` does. */
   detach: (cmd: string, args: string[], opts?: { cwd?: string }) => Promise<void>;
@@ -288,7 +286,8 @@ const refused = (status: 400 | 409, message: string) => Object.assign(new Error(
  * - Claude: `open claude://code/new?folder=<project>&q=<brief>` opens a draft the person sends.
  * - GitHub Copilot: no prompt link, so the brief goes to the clipboard and `copilot app` runs in the project folder (it takes no path).
  */
-export async function launchHandoff(target: HandoffTarget, brief: string, project: string, deps: LaunchDeps): Promise<Launched> {
+/** `saveBrief` saves a brief too long for T3's link and returns the file's path; `launchAndRecord` gives the run folder's. */
+export async function launchHandoff(target: HandoffTarget, brief: string, project: string, deps: LaunchDeps & { saveBrief: (brief: string) => string }): Promise<Launched> {
   if (!project.startsWith("/")) throw refused(409, `The run's project must be an absolute path, not ${JSON.stringify(project)}.`);
   const clipboard = () => deps.run("pbcopy", [], { input: brief });
   // The brief is already on the clipboard when the app fails to open, so the error says so.
@@ -330,7 +329,6 @@ export async function launchHandoff(target: HandoffTarget, brief: string, projec
     let prompt = brief;
     let notice: string | undefined;
     if (brief.length > T3_PROMPT_LIMIT) {
-      if (!deps.saveBrief) throw refused(400, `The brief is ${brief.length} characters, too long for T3 Code's draft link, which takes ${T3_PROMPT_LIMIT}. Shorten it and try again.`);
       const file = (saved = deps.saveBrief(brief));
       prompt = t3BriefPointer(file);
       notice = `The brief is ${brief.length} characters, more than T3 Code's draft takes (${T3_PROMPT_LIMIT}), so it is in ${file} and the draft points to it.`;
@@ -420,7 +418,7 @@ export async function handOff(
  * by the CLI's `handOff` and by serve's POST /api/runs/<id>/handoff. It throws only when the launch fails.
  */
 export async function launchAndRecord(runsDir: string, runId: string, target: HandoffTarget, brief: string, folder: string, deps: LaunchDeps) {
-  const launched = await launchHandoff(target, brief, folder, { saveBrief: (b) => saveBrief(runsDir, runId, b), ...deps });
+  const launched = await launchHandoff(target, brief, folder, { ...deps, saveBrief: (b) => saveBrief(runsDir, runId, b) });
   try {
     const { record, warning } = recordHandoff(runsDir, runId, { target, threadId: launched.threadId, brief });
     return { launched, record: record as HandoffRecord | null, warning };
