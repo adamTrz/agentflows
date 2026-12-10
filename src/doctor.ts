@@ -169,14 +169,14 @@ export function checkFolderPermissions(folders: OwnerOnlyFolder[]): Finding[] {
 export const startable = (findings: Finding[]) => findings.filter((f) => f.status === "ok" && f.check.startsWith("agent ")).map((f) => f.check.slice("agent ".length));
 
 /**
- * For each agent in `agents`, the declared skills it lacks (#45), one per plain name. Only warns: a step whose agent
+ * For each agent in `agents`, the declared skills it lacks (#45), each skill once, as `missingSkills` counts them. Only warns: a step whose agent
  * lacks a skill still runs, following its built-in steps. Doctor never installs; `fix` is the command.
  */
 export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[]): Finding[] {
   return agents.map((id): Finding => {
     const check = `skills ${id}`;
     const missing = missingSkills(here.installed[id], declared);
-    if (!missing.length) return { check, status: "ok", message: `has the ${declared.length} skills the flows here declare` };
+    if (!missing.length) return { check, status: "ok", message: `has the ${missingSkills(undefined, declared).length} skills the flows here declare` };
     const unknown = missing.filter((s) => !knownSource(s, here.provided));
     const command = unknown.length < missing.length ? here.command(id) : undefined;
     const fixes = [...(command ? [command] : []), ...(unknown.length ? [`no install command is known for ${unknown.join(", ")}; install them for ${id} yourself`] : [])];

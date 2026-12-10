@@ -162,6 +162,8 @@ test("a step whose prompt names a declared skill gets one warning, not the decis
   assert.deepEqual(undeclared.map((w) => w.code), ["skill_missing"], "the decision-9 note stays for an undeclared skill");
   const declared = checkDeclaredSkills("one", new Map([["one", flowWith(undefined, ["mattpocock-skills:pr"], "Write it with the pr skill.")]]), DEFAULT_AGENTS, here(skills));
   assert.deepEqual(declared.map((w) => w.code), ["skill_not_installed"]);
+  const other = checkDeclaredSkills("one", new Map([["one", flowWith(undefined, ["acme:pr"], "Write it with the pr skill.")]]), DEFAULT_AGENTS, here(skills));
+  assert.deepEqual(other.map((w) => w.code), ["skill_not_installed"], "the declaration names the skill the prompt means, whichever plugin it is from");
 });
 
 test("doctor warns per agent on the declared skills it lacks, with the install command as the fix", async (t) => {
@@ -187,7 +189,7 @@ test("doctor warns per agent on the declared skills it lacks, with the install c
     },
   ]);
   skills.claude.set("grilling", "plugin mattpocock-skills").set("house-style", "~/.claude/skills").set("mattpocock-skills:pr", "plugin mattpocock-skills");
-  assert.deepEqual(checkSkillsInstalled(declared, here(skills), ["claude"]), [{ check: "skills claude", status: "ok", message: "has the 4 skills the flows here declare" }]);
+  assert.deepEqual(checkSkillsInstalled(declared, here(skills), ["claude"]), [{ check: "skills claude", status: "ok", message: "has the 3 skills the flows here declare" }]);
 });
 
 test("plain check (no --runner) warns on a declared skill the step's agent lacks, with no session opened, and skips a step no agent answers to", async (t) => {

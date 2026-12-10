@@ -329,6 +329,8 @@ export function checkDeclaredSkills(
     const at = `${owner}nodes[${flow.nodes.indexOf(node)}]`;
     const covered = new Set<string>();
     for (const skill of missingSkills(here.installed[agent], stepSkills(flow, node))) {
+      // A declaration says which skill the prompt's name means, so a warning for acme:pr covers the note on "the pr
+      // skill": the warning names the skill the step relies on, and another agent's plain pr folder may not be it.
       covered.add(plain(skill));
       const command = knownSource(skill, here.provided) && here.command(agent);
       declared.push({
@@ -343,7 +345,9 @@ export function checkDeclaredSkills(
     // The decision-9 note for this step alone, without the skills its declared warnings already cover: checkSkills
     // over a one-step flow, with those names taken out of every agent's list so it never matches them.
     const one = new Map([[flow.id, { ...flow, nodes: [node] }]]);
-    const skills = Object.fromEntries(Object.entries(plainInstalled).map(([id, found]) => [id, new Map([...found].filter(([name]) => !covered.has(name)))]));
+    const skills = covered.size
+      ? Object.fromEntries(Object.entries(plainInstalled).map(([id, found]) => [id, new Map([...found].filter(([name]) => !covered.has(name)))]))
+      : plainInstalled;
     for (const note of checkSkills(flow.id, one, config, skills, pick, subs)) named.push({ ...note, path: `${at}.prompt` });
   }
   return [...declared, ...named];
