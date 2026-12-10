@@ -302,6 +302,9 @@ test("a draft link that open can't hand to T3 falls back to the clipboard path w
   assert.deepEqual(r.calls.map((c) => c.cmd), ["node", "open", "pbcopy", "node"]);
   assert.deepEqual([out.clipboard, out.notice], [true, "T3 Code couldn't open a draft: open failed (open: LSOpenURLsWithRole() failed with error -1712.). Flows opened the project instead."]);
   await assert.rejects(launchHandoff("t3", "the brief", "/repo/app", { ...deps, t3Cli: null }), /-1712/);
+  // A long brief already saved to a file keeps saying where, after the fallback.
+  const long = await launchHandoff("t3", "x".repeat(T3_PROMPT_LIMIT + 1), "/repo/app", { ...deps, saveBrief: () => "/data/runs/r/handoff-brief-1.md" });
+  assert.match(long.notice ?? "", /^T3 Code couldn't open a draft: open failed .*Flows opened the project instead\. The brief is also in \/data\/runs\/r\/handoff-brief-1\.md\.$/);
 });
 
 test("T3's repo is the origin's owner/name on github.com only", () => {

@@ -324,12 +324,14 @@ export async function launchHandoff(target: HandoffTarget, brief: string, projec
     });
   }
   let why = noDraft;
+  // Where a long brief was saved, kept for the fallback's notice too, since the file stays.
+  let saved: string | undefined;
   if (!why && repo) {
     let prompt = brief;
     let notice: string | undefined;
     if (brief.length > T3_PROMPT_LIMIT) {
       if (!deps.saveBrief) throw refused(400, `The brief is ${brief.length} characters, too long for T3 Code's draft link, which takes ${T3_PROMPT_LIMIT}. Shorten it and try again.`);
-      const file = deps.saveBrief(brief);
+      const file = (saved = deps.saveBrief(brief));
       prompt = t3BriefPointer(file);
       notice = `The brief is ${brief.length} characters, more than T3 Code's draft takes (${T3_PROMPT_LIMIT}), so it is in ${file} and the draft points to it.`;
     }
@@ -347,7 +349,7 @@ export async function launchHandoff(target: HandoffTarget, brief: string, projec
   // The fallback (#303): T3 opens on the project, paused, with the brief on the clipboard.
   await clipboard();
   await openApp(cli![0], [...cli!.slice(1), "app", project]);
-  return { threadId: null, clipboard: true, notice: `T3 Code couldn't open a draft: ${why}. Flows opened the project instead.` };
+  return { threadId: null, clipboard: true, notice: `T3 Code couldn't open a draft: ${why}. Flows opened the project instead.${saved ? ` The brief is also in ${saved}.` : ""}` };
 }
 
 /** What the confirm step says before anything opens: what happens, and with whose permissions. */
