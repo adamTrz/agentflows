@@ -239,14 +239,21 @@ export async function installCommand(id: string, entry: AgentEntry, opts: { env?
 /** The plain name of a skill: `pr` for `mattpocock-skills:pr`. */
 const plain = (skill: string) => skill.slice(skill.indexOf(":") + 1);
 
-/** The skills of `declared` an agent lacks, one per plain name: `pr` and `mattpocock-skills:pr` both missing are one skill. */
+/**
+ * The skills of `declared` an agent lacks, each skill once. A bare name and one plugin's name for it are one skill (`pr`
+ * and `mattpocock-skills:pr` both missing warn once, under the first declared); two plugins' skills of the same name are
+ * not (`mattpocock-skills:pr` and `acme:pr` both warn).
+ */
 export function missingSkills(found: Map<string, string> | undefined, declared: Iterable<string>): string[] {
-  const seen = new Set<string>();
-  return [...declared].filter((skill) => {
-    if (hasSkill(found, skill) || seen.has(plain(skill))) return false;
-    seen.add(plain(skill));
-    return true;
-  });
+  const kept: { skill: string; pair: boolean }[] = [];
+  for (const skill of declared) {
+    if (hasSkill(found, skill)) continue;
+    const bare = !skill.includes(":");
+    const same = kept.find((k) => k.skill === skill || (!k.pair && plain(k.skill) === plain(skill) && bare !== !k.skill.includes(":")));
+    if (same) same.pair ||= same.skill !== skill;
+    else kept.push({ skill, pair: false });
+  }
+  return kept.map((k) => k.skill);
 }
 
 /** What `check` and `doctor` know about skills here: each detected agent's installed skills, and the commands. */
@@ -298,7 +305,7 @@ const RUNS_WITHOUT = "The step still runs without it and follows its built-in st
 /**
  * The skill warnings for a flow, never errors: for each declared skill (`stepSkills`) an agent step's resolved agent
  * doesn't have, a `skill_not_installed` warning with the command that installs it when agentflows knows its source,
- * whether or not another agent has the skill (`pr` and `mattpocock-skills:pr` warn once); and, with `notes`, the
+ * whether or not another agent has the skill (each skill once, as `missingSkills` counts them); and, with `notes`, the
  * decision-9 note (`checkSkills`'s `skill_missing`) for each skill a prompt names, unless a declared warning already
  * covers that step and skill. A step that resolves to no agent is left to the model checks.
  */
@@ -312,17 +319,19 @@ export function checkDeclaredSkills(
   /** Also give the decision-9 notes; plain `check` (no `--runner`) gives only the declared-skill warnings. */
   notes = true,
 ): Issue[] {
-  const warnings: Issue[] = [];
-  const covered = new Set<string>();
+  const declared: Issue[] = [];
+  const named: Issue[] = [];
+  const plainInstalled = plainNames(here.installed);
   for (const { flow, node, sel } of agentSteps(flowId, library)) {
     const agent = resolveOne(config, sel, pick, subs)?.agent;
     if (!agent || !Object.hasOwn(config, agent)) continue;
     const owner = flow.id === flowId ? "" : `${flow.id}: `;
     const at = `${owner}nodes[${flow.nodes.indexOf(node)}]`;
+    const covered = new Set<string>();
     for (const skill of missingSkills(here.installed[agent], stepSkills(flow, node))) {
-      covered.add(`${at} ${plain(skill)}`);
+      covered.add(plain(skill));
       const command = knownSource(skill, here.provided) && here.command(agent);
-      warnings.push({
+      declared.push({
         code: "skill_not_installed",
         path: node.skills?.includes(skill) ? `${at}.skills` : `${owner}skills`,
         message: `Step "${node.name}" relies on the ${skill} skill, which ${agent} does not have installed. ${
@@ -330,13 +339,14 @@ export function checkDeclaredSkills(
         } ${RUNS_WITHOUT}`,
       });
     }
+    if (!notes) continue;
+    // The decision-9 note for this step alone, without the skills its declared warnings already cover: checkSkills
+    // over a one-step flow, with those names taken out of every agent's list so it never matches them.
+    const one = new Map([[flow.id, { ...flow, nodes: [node] }]]);
+    const skills = Object.fromEntries(Object.entries(plainInstalled).map(([id, found]) => [id, new Map([...found].filter(([name]) => !covered.has(name)))]));
+    for (const note of checkSkills(flow.id, one, config, skills, pick, subs)) named.push({ ...note, path: `${at}.prompt` });
   }
-  if (!notes) return warnings;
-  const prompts = checkSkills(flowId, library, config, plainNames(here.installed), pick, subs).filter((n) => {
-    const name = n.message.match(/ names the (\S+) skill/)?.[1];
-    return !(name && covered.has(`${n.path.replace(/\.prompt$/, "")} ${name}`));
-  });
-  return [...warnings, ...prompts];
+  return [...declared, ...named];
 }
 
 /** The declared skills across `flows`, each name once. */

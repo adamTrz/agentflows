@@ -9,7 +9,7 @@ import test from "node:test";
 import { checkSkillsInstalled } from "../src/doctor.ts";
 import type { Flow } from "../src/model/flow.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
-import { checkDeclaredSkills, declaredSkills, detectSkills, hasSkill, installCommand, installedSkills, MATTPOCOCK_SKILLS, pluginSkillNames, skillNeeds, type RunCli, type SkillsHere } from "../src/skills.ts";
+import { checkDeclaredSkills, declaredSkills, detectSkills, hasSkill, installCommand, installedSkills, MATTPOCOCK_SKILLS, missingSkills, pluginSkillNames, skillNeeds, type RunCli, type SkillsHere } from "../src/skills.ts";
 
 const CLAUDE_CMD = "claude plugin install mattpocock-skills@claude-plugins-official --scope user";
 const COPILOT_CMD = "copilot plugin marketplace add mattpocock/skills && copilot plugin install mattpocock-skills@mattpocock";
@@ -266,4 +266,31 @@ test("a step declaring both pr and mattpocock-skills:pr gets one warning for the
   const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
   const lib = new Map([["one", flowWith(["pr"], ["mattpocock-skills:pr"])]]);
   assert.deepEqual(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, here(skills)).map((w) => [w.path, w.message.match(/the (\S+) skill/)?.[1]]), [["skills", "pr"]]);
+});
+
+test("two plugins' skills of the same name are two skills: both warn, while a bare name merges with one of them", async (t) => {
+  const f = tmp(t);
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
+  const lib = new Map([["one", flowWith(undefined, ["mattpocock-skills:pr", "acme:pr", "pr"])]]);
+  assert.deepEqual(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, here(skills)).map((w) => w.message.match(/the (\S+) skill/)?.[1]), ["mattpocock-skills:pr", "acme:pr"]);
+  assert.deepEqual(missingSkills(undefined, ["pr", "mattpocock-skills:pr", "acme:pr"]), ["pr", "acme:pr"]);
+  assert.deepEqual(missingSkills(undefined, ["acme:pr", "mattpocock-skills:pr"]), ["acme:pr", "mattpocock-skills:pr"]);
+  assert.deepEqual(missingSkills(new Map([["mattpocock-skills:pr", "plugin mattpocock-skills"], ["pr", "plugin mattpocock-skills"]]), ["pr", "acme:pr"]), ["acme:pr"]);
+});
+
+test("a declared warning drops only that step's note for that skill: the prompt's other skills and other steps keep theirs", async (t) => {
+  const f = tmp(t);
+  for (const name of ["pr", "grilling"]) skill(join(f.home, ".copilot", "skills", name));
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
+  const base = flowWith(undefined, ["pr"], "Use the pr skill, then the grilling skill.");
+  // The second step's name is the decision-9 note's own wording; nothing reads names back out of messages.
+  const other = { ...base.nodes[0], id: "b", name: 'Step names the pr skill', skills: undefined };
+  const flow = { ...base, nodes: [base.nodes[0], other, end] } as Flow;
+  const issues = checkDeclaredSkills("one", new Map([["one", flow]]), DEFAULT_AGENTS, here(skills));
+  assert.deepEqual(issues.map((w) => [w.code, w.path, w.message.match(/" (?:relies on|names) the (\S+) skill/)?.[1]]).sort(), [
+    ["skill_missing", "nodes[0].prompt", "grilling"],
+    ["skill_missing", "nodes[1].prompt", "grilling"],
+    ["skill_missing", "nodes[1].prompt", "pr"],
+    ["skill_not_installed", "nodes[0].skills", "pr"],
+  ]);
 });
