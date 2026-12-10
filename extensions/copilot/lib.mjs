@@ -176,8 +176,9 @@ export function httpClient(base, fetchImpl = fetch, token = null) {
   const id = (s) => encodeURIComponent(s);
   return {
     listFlows: () => call("GET", "/api/flows"),
+    // startedFrom tags the run as started from the Copilot app, so its "Continue in <App>" dialog preselects Copilot (#303).
     startRun: (flowId, input, { mode, agent, model }) =>
-      call("POST", `/api/flows/${id(flowId)}/runs`, { mode, input, ...(agent ? { agent } : {}), ...(model ? { model } : {}) }),
+      call("POST", `/api/flows/${id(flowId)}/runs`, { mode, input, ...(agent ? { agent } : {}), ...(model ? { model } : {}), startedFrom: "copilot" }),
     getRun: (runId) => call("GET", `/api/runs/${id(runId)}`),
     answer: (runId, step, choice, reason) => call("POST", `/api/runs/${id(runId)}/answer`, { step, choice, reason }),
     cancel: (runId, reason) => call("POST", `/api/runs/${id(runId)}/cancel`, { reason }),

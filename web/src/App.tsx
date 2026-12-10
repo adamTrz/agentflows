@@ -36,6 +36,8 @@ import * as undoHistory from "./history.ts";
 import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
+import { HandoffDialog, Handoffs } from "./HandoffDialog.tsx";
+import { canHandOff } from "./handoff.ts";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
 
@@ -1247,6 +1249,8 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   const [implementing, setImplementing] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [handingOff, setHandingOff] = useState(false);
+  const [handoffNote, setHandoffNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const rf = useReactFlow();
   useEffect(() => watchRun(runId, setDetail), [runId]);
@@ -1305,6 +1309,12 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
             Retry build
           </button>
         )}
+        <Handoffs handoffs={detail.handoffs ?? []} problem={detail.handoffsProblem} />
+        {canHandOff(detail) && (
+          <button className="ghost" onClick={() => (setHandoffNote(null), setHandingOff(true))}>
+            Continue in…
+          </button>
+        )}
         {rerun && (
           <button className="ghost" onClick={() => setRerunning(true)}>
             Run again
@@ -1314,6 +1324,12 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
           Edit flow
         </button>
       </header>
+      {handoffNote && (
+        <p className="small start-warning" role="status">
+          {handoffNote}
+        </p>
+      )}
+      {handingOff && <HandoffDialog runId={runId} onClose={() => setHandingOff(false)} onSent={(note) => (setHandingOff(false), setHandoffNote(note))} />}
       {rerunning && rerun && (
         <RunDialog flow={flow} source={sources[flow.id]} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}

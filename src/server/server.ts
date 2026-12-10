@@ -4,13 +4,13 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { missingInputs } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
+import { isOpenRun, type HandoffEntry, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, checkSkills, commandProblem, limitAgents, loadAgents, resolveOne, skillsHere, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
@@ -18,6 +18,8 @@ import { startSim } from "../sim/run.ts";
 import { outputsIn, PRODUCED_LINE } from "../../web/src/outputs.ts";
 import { retrustOwnWrite, trustNeeded, trustProject, untrusted } from "../trust.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
+import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, isRecordableRunId, readHandoffs, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
+import { noteStartedFrom, requestedStart, startedFromOf } from "./started-from.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { agentRuns } from "./agent-runs.ts";
@@ -50,6 +52,8 @@ export type ServerOptions = {
   token?: string;
   /** How many run event streams may be open at once; defaults to MAX_STREAMS. */
   maxStreams?: number;
+  /** How hand-offs (#303) find the apps and launch them; tests pass stand-ins. Defaults to this machine, with `t3Cli`. */
+  handoff?: { probes?: TargetProbes; run?: LaunchDeps["run"]; detach?: LaunchDeps["detach"] };
 };
 
 /** The largest request body the API reads, in bytes. A bigger one is cut off while it streams in. */
@@ -100,6 +104,8 @@ export function insideAny(file: string, roots: string[]) {
 export const STUCK_MS = 30 * 60_000;
 /** How often the server looks for open runs it does not watch yet, and asks an unreachable T3 CLI again. */
 const REWATCH_MS = 30_000;
+/** How long the "Continue in" dialog reuses its answer about which apps are available. */
+const HANDOFF_PROBE_TTL_MS = 30_000;
 
 /** What the run list shows about a run. Outcome is the ending's name once ended, otherwise the node the run is at. */
 export function summarizeRun(
@@ -376,7 +382,45 @@ export function startServer(opts: ServerOptions) {
       retry: await retryOf(view, lib),
       retryOf: retries[runId] ?? null,
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
+      startedFrom: startedFromOf(runsDir, runId, detail.source),
+      ...handoffsOf(runId),
     };
+  };
+
+  // "Continue in <App>" (#303): the run view's dialog previews the hand-off, then serve launches it. The project and
+  // everything in the brief come from the run; a request names only the app and the (edited) brief.
+  const probes = (): TargetProbes => opts.handoff?.probes ?? { ...realProbes(), t3Cli: opts.t3Cli };
+  // Opening the dialog asks LaunchServices and PATH; the answer is kept briefly (and shared while it is being asked), so
+  // reopening the dialog or a burst of requests starts at most one round of probes. A launch checks afresh.
+  let targetsCache: { at: number; states: Promise<TargetState[]> } | null = null;
+  const cachedTargets = () => {
+    if (!targetsCache || Date.now() - targetsCache.at > HANDOFF_PROBE_TTL_MS) {
+      const states = handoffTargets(probes());
+      targetsCache = { at: Date.now(), states };
+      states.catch(() => (targetsCache = null));
+    }
+    return targetsCache.states;
+  };
+  /** The run's hand-offs, and why handoffs.json couldn't be read when it couldn't, for the run view to show. */
+  const handoffsOf = (runId: string): { handoffs: HandoffEntry[]; handoffsProblem: string | null } => {
+    // readHandoffs throws only for an id it can't keep a record for, which has no hand-offs.
+    if (!isRecordableRunId(runId)) return { handoffs: [], handoffsProblem: null };
+    const { records, problem } = readHandoffs(runsDir, runId);
+    return { handoffs: records.map(({ target, threadId, at }) => ({ target, threadId, at })), handoffsProblem: problem };
+  };
+  /** The run to hand off and its project folder, or a 409 saying why it can't be. */
+  const handoffSource = async (runId: string) => {
+    const detail = await getDetail(runId);
+    const refusal = handoffRefusal(detail.run);
+    if (refusal) throw Object.assign(new Error(refusal), { status: 409 });
+    const folder = (detail.run.input as Record<string, unknown> | null | undefined)?.project;
+    const cannot = (why: string) => Object.assign(new Error(`${why}, so there is no project to open the app on.`), { status: 409 });
+    if (typeof folder !== "string" || !folder.trim()) throw cannot(`Run ${runId} names no project folder`);
+    // Absolute, so it can't read as an option to `t3`, `open` or `copilot`, nor resolve against serve's own folder.
+    if (folder.startsWith("-")) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} starts with "-" and would read as an option`);
+    if (!isAbsolute(folder)) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} is a relative path, not an absolute folder`);
+    if (!existsSync(folder)) throw cannot(`The run's project folder ${folder} no longer exists`);
+    return { detail, folder };
   };
 
   const retriesFile = join(runsDir, "retries.json");
@@ -694,8 +738,10 @@ export function startServer(opts: ServerOptions) {
         const ask = trustNeeded(opts.home, active, lib, flow.id);
         if (ask) throw untrusted(ask);
         const input = Object.fromEntries(Object.entries(body.input ?? {}).filter(([, v]) => v !== "")) as Record<string, string>;
+        const startedFrom = requestedStart(body.startedFrom);
         const noteRetry = (runId: string) => {
           if (typeof body.retryOf === "string") writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: body.retryOf }, null, 2));
+          if (startedFrom) noteStartedFrom(runsDir, runId, startedFrom);
         };
         if (!input.project && active && flow.inputs.some((i) => i.id === "project")) input.project = active;
         if (!input.out && flow.inputs.some((i) => i.id === "out")) input.out = join(runsDir, "plans");
@@ -812,6 +858,39 @@ export function startServer(opts: ServerOptions) {
       }),
     ],
     ["GET", /^\/api\/runs\/([^/]+)$/, (m) => getDetail(decodeURIComponent(m[1]))],
+    [
+      "GET",
+      /^\/api\/runs\/([^/]+)\/handoff$/,
+      async (m) => {
+        const runId = decodeURIComponent(m[1]);
+        const { detail, folder } = await handoffSource(runId);
+        const { brief, warnings } = briefFromRun(detail, { flow: detail.flows[detail.flowId], produced: detail.produced, repo: originOf(folder), runFolder: detail.source === "runner" ? join(runsDir, runId) : null });
+        const disclaimers = Object.fromEntries(HANDOFF_TARGETS.map((t) => [t, handoffDisclaimer(t)]));
+        return { brief, warnings, targets: await cachedTargets(), disclaimers, startedFrom: detail.startedFrom, project: folder, claudeLimit: CLAUDE_PROMPT_LIMIT };
+      },
+    ],
+    [
+      // The dialog's confirm is the approval; no project-trust check, since a hand-off runs no project flow or sim (#165).
+      "POST",
+      /^\/api\/runs\/([^/]+)\/handoff$/,
+      async (m, body) => {
+        const runId = decodeURIComponent(m[1]);
+        if (!isHandoffTarget(body.target)) throw Object.assign(new Error(`Unknown app ${JSON.stringify(body.target ?? null)}. Pick one of ${HANDOFF_TARGETS.join(", ")}.`), { status: 400 });
+        // What the box showed is what is sent: escaped again, since the page's text is not trusted to be.
+        const brief = typeof body.brief === "string" ? escapeBrief(body.brief) : "";
+        if (!brief.trim()) throw Object.assign(new Error("The brief is empty, so nothing was handed off."), { status: 400 });
+        const { folder } = await handoffSource(runId);
+        const p = probes();
+        const state = (await handoffTargets(p)).find((s) => s.target === body.target)!;
+        if (!state.available) throw Object.assign(new Error(`${state.app} isn't available: ${state.reason}`), { status: 409 });
+        // The CLI's launch-then-record step: a record that can't be written after the app opened is a warning for the page.
+        const done = await launchAndRecord(runsDir, runId, body.target, brief, folder, { t3Cli: p.t3Cli, run: opts.handoff?.run ?? execNoShell, detach: opts.handoff?.detach ?? launchDetached }).catch((e: Error) => {
+          // launchHandoff's own refusals carry their status (400 or 409); anything else is a launcher that failed: a bad gateway.
+          throw Object.assign(new Error(e.message), { status: (e as { status?: number }).status ?? 502 });
+        });
+        return { handoff: done.record, clipboard: done.launched.clipboard, warning: done.warning };
+      },
+    ],
     ["GET", /^\/api\/runs\/([^/]+)\/transcript\/(.+)$/, (m) => runs.transcript(decodeURIComponent(m[1]), decodeURIComponent(m[2]))],
     [
       "POST",
