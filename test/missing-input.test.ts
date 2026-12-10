@@ -141,7 +141,7 @@ const defaulted = {
 };
 
 for (const command of ["sim", "start"])
-  test(`${command} runs a required input's default when no --input gives it, and --input overrides it (#282)`, async () => {
+  test(`${command} runs a required input's default when no --input gives it, and --input overrides it, titling the run by either (#282)`, async () => {
     const data = mkdtempSync(join(tmpdir(), "flows-home-"));
     mkdirSync(join(data, "flows"), { recursive: true });
     writeFileSync(join(data, "flows", "defaulted.flow.json"), JSON.stringify(defaulted));
@@ -149,9 +149,12 @@ for (const command of ["sim", "start"])
     assert.equal(fallback.code, 0, fallback.out);
     assert.match(fallback.out, /"status": "completed"/);
     assert.match(fallback.out, /\\ngot-hello\\n/);
+    // The default names the run, as a given --input does.
+    assert.match(fallback.out, /"title": "Defaulted: hello"/);
     const given = await cli([command, "defaulted", "--input", "verify=bye"], data);
     assert.equal(given.code, 0, given.out);
     assert.match(given.out, /\\ngot-bye\\n/);
+    assert.match(given.out, /"title": "Defaulted: bye"/);
   });
 
 test("a subflow's required input with a default needs nothing from its caller, and the run uses the default (#283, #282)", async () => {

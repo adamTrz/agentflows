@@ -368,7 +368,8 @@ const makeBody = (flow, defs) =>
     return { ending: end.node, message: ownWorktree ? `${end.message}\n\nWorktree: ${ctx.worktree}` : end.message };
   });
 
-// What the run is about: inputs that differ from their defaults (a PR link reads "PR #n"), then the project folder.
+// What the run is about: required inputs, and optional ones that differ from their defaults (a PR link reads "PR #n"), then
+// the project folder. A required input counts even when its default stood in, since that default is the value the run uses (#282).
 const runSubject = (flow, input) => {
   const short = (id, value) => {
     const pr = /\/pull\/(\d+)/.exec(value) ?? (id === "pr" && /^#?(\d+)$/.exec(value));
@@ -377,7 +378,7 @@ const runSubject = (flow, input) => {
     return line.length > 60 ? `${line.slice(0, 57)}...` : line;
   };
   const parts = flow.inputs
-    .filter((i) => i.id !== "project" && input[i.id] && input[i.id] !== (i.default ?? ""))
+    .filter((i) => i.id !== "project" && input[i.id] && (i.required || input[i.id] !== (i.default ?? "")))
     .map((i) => short(i.id, String(input[i.id])));
   if (input.project) parts.push(String(input.project).split("/").filter(Boolean).pop());
   return parts.join(" · ") || "run";
