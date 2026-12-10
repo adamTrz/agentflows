@@ -241,11 +241,14 @@ export async function installPlan(id: string, entry: AgentEntry, opts: { env?: N
   return { steps: known.has(COPILOT_MARKETPLACE) ? [install] : [["copilot", "plugin", "marketplace", "add", MATTPOCOCK_REPO], install], runnable: true };
 }
 
-/** A plan as one shell line. Its words hold no characters a shell treats specially, so they are not quoted. */
-export const shellLine = (plan: InstallPlan) => plan.steps.map((s) => s.join(" ")).join(" && ");
+/** A word as a shell reads it: single-quoted when it holds anything a shell treats specially, such as an agent id from agents.json. */
+const shellWord = (w: string) => (/^[A-Za-z0-9_@./:=+-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
 
-/** The shell command that installs the mattpocock-skills plugin for an agent. */
-export const installCommand = async (id: string, entry: AgentEntry, opts: { env?: NodeJS.ProcessEnv; run?: RunCli } = {}) => shellLine(await installPlan(id, entry, opts));
+/** One step as a shell line that runs exactly its argv. */
+export const shellStep = (step: string[]) => step.map(shellWord).join(" ");
+
+/** A plan as one shell line. */
+export const shellLine = (plan: InstallPlan) => plan.steps.map(shellStep).join(" && ");
 
 /** The plain name of a skill: `pr` for `mattpocock-skills:pr`. */
 const plain = (skill: string) => skill.slice(skill.indexOf(":") + 1);

@@ -8,10 +8,13 @@ import { dirname, join } from "node:path";
 import { declinedNote } from "./doctor.ts";
 import { readConfig, writeConfig, type Config, type Home } from "./home.ts";
 import type { AgentConfig } from "./runner/agents.ts";
-import { knownSource, MATTPOCOCK_PLUGIN, MATTPOCOCK_REPO, missingSkills, type SkillsHere } from "./skills.ts";
+import { knownSource, MATTPOCOCK_PLUGIN, MATTPOCOCK_REPO, missingSkills, shellStep, type SkillsHere } from "./skills.ts";
 
-/** Runs one command and returns its exit code, or the error that kept it from starting. Tests pass a fake CLI on PATH instead. */
-export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number | Error;
+/**
+ * Runs one command and returns its exit code, or, when it has none, why: it could not be started or a signal killed it.
+ * Tests pass a fake CLI on PATH instead.
+ */
+export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number | string;
 
 /**
  * Output goes to the terminal; stdin is closed to the command, since the asker's readline still holds it and anything
@@ -19,7 +22,8 @@ export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number | Error;
  */
 const exec: Exec = (argv, env) => {
   const r = spawnSync(argv[0], argv.slice(1), { stdio: ["ignore", "inherit", "inherit"], env });
-  return r.error ?? r.status ?? 1;
+  if (r.error) return `could not be started (${r.error.message})`;
+  return r.status ?? `was killed by ${r.signal ?? "an unknown signal"}`;
 };
 
 export type OfferInput = {
@@ -46,7 +50,13 @@ export type Outcome = "installed" | "failed" | "declined" | "declined-before" | 
  */
 type SkillsSetting = { skills?: { declined?: string[] } };
 
-const skillsSetting = (home: Home) => (readConfig(home) as SkillsSetting).skills;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** config.json's `skills`; a value that isn't an object counts as none, so recording a no replaces it. */
+const skillsSetting = (home: Home): SkillsSetting["skills"] => {
+  const skills = (readConfig(home) as { skills?: unknown }).skills;
+  return isObj(skills) ? skills : undefined;
+};
 
 /** The agents config.json says not to offer installs for; a value that isn't a list of strings counts as none. */
 export const declinedAgents = (home: Home): string[] => {
@@ -66,6 +76,7 @@ const yes = (answer: string) => /^y(es)?$/i.test(answer.trim());
 export async function offerSkillInstalls(input: OfferInput): Promise<Record<string, Outcome>> {
   const outcomes: Record<string, Outcome> = {};
   const declined = declinedAgents(input.home);
+  const offeredSettings = new Set<string>();
   const log = input.log;
   for (const agent of input.agents) {
     if (!Object.hasOwn(input.config, agent)) continue;
@@ -78,7 +89,7 @@ export async function offerSkillInstalls(input: OfferInput): Promise<Record<stri
       continue;
     }
     log(`${agent} lacks ${known.join(", ")}, which the flows here declare. ${plan.steps.length > 1 ? "These commands install" : "This command installs"} the ${MATTPOCOCK_PLUGIN} plugin for it:`);
-    for (const step of plan.steps) log(`  ${step.join(" ")}`);
+    for (const step of plan.steps) log(`  ${shellStep(step)}`);
     if (!plan.runnable) {
       log(`  ${agent} has no plugin marketplace, so agentflows doesn't run this for you (it copies the skill files); run it yourself if you want them.`);
       outcomes[agent] = "printed";
@@ -96,9 +107,9 @@ export async function offerSkillInstalls(input: OfferInput): Promise<Record<stri
       continue;
     }
     const env = { ...(input.env ?? process.env), ...input.config[agent].env };
-    let failed: { step: string[]; code: number | Error } | undefined;
+    let failed: { step: string[]; code: number | string } | undefined;
     for (const step of plan.steps) {
-      log(`$ ${step.join(" ")}`);
+      log(`$ ${shellStep(step)}`);
       const code = (input.exec ?? exec)(step, env);
       if (code !== 0) {
         failed = { step, code };
@@ -106,14 +117,19 @@ export async function offerSkillInstalls(input: OfferInput): Promise<Record<stri
       }
     }
     if (failed) {
-      const why = failed.code instanceof Error ? `could not be started (${failed.code.message})` : `exited with ${failed.code}`;
-      log(`${failed.step.join(" ")} ${why}${failed.step === plan.steps.at(-1) ? "" : ", so the commands after it did not run"}. ${MATTPOCOCK_PLUGIN} is not installed for ${agent}.`);
+      const why = typeof failed.code === "string" ? failed.code : `exited with ${failed.code}`;
+      log(`${shellStep(failed.step)} ${why}${failed.step === plan.steps.at(-1) ? "" : ", so the commands after it did not run"}. ${MATTPOCOCK_PLUGIN} is not installed for ${agent}.`);
       outcomes[agent] = "failed";
       continue;
     }
     log(`Installed ${MATTPOCOCK_PLUGIN} for ${agent}.`);
     outcomes[agent] = "installed";
-    if (plan.steps.at(-1)?.[0] === "copilot") await offerCopilotAutoUpdate(copilotSettingsFile(input.userHome, env), input.ask, log);
+    // One Copilot settings file per run at most is offered, so a no isn't asked again for the next Copilot agent.
+    const settings = copilotSettingsFile(input.userHome, env);
+    if (plan.steps.at(-1)?.[0] === "copilot" && !offeredSettings.has(settings)) {
+      offeredSettings.add(settings);
+      await offerCopilotAutoUpdate(settings, input.ask, log);
+    }
   }
   return outcomes;
 }
@@ -123,8 +139,6 @@ export const copilotSettingsFile = (userHome: string, env: NodeJS.ProcessEnv = p
 
 /** The marketplace entry the mattpocock/skills README adds to Copilot's settings so the plugin updates by itself. */
 const MATTPOCOCK_MARKETPLACE = { source: { source: "github", repo: MATTPOCOCK_REPO }, autoUpdate: true };
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * After a Copilot install, offers the README's auto-update edit: `extraKnownMarketplaces.mattpocock` with `autoUpdate: true`

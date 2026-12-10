@@ -9,7 +9,7 @@ import test from "node:test";
 import { checkSkillsInstalled } from "../src/doctor.ts";
 import type { Flow } from "../src/model/flow.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
-import { checkDeclaredSkills, declaredSkills, detectSkills, hasSkill, installCommand, installedSkills, MATTPOCOCK_SKILLS, missingSkills, pluginSkillNames, skillNeeds, type RunCli, type SkillsHere } from "../src/skills.ts";
+import { checkDeclaredSkills, declaredSkills, detectSkills, hasSkill, installedSkills, installPlan, shellLine, MATTPOCOCK_SKILLS, missingSkills, pluginSkillNames, skillNeeds, type RunCli, type SkillsHere } from "../src/skills.ts";
 
 const CLAUDE_CMD = "claude plugin install mattpocock-skills@claude-plugins-official --scope user";
 const COPILOT_CMD = "copilot plugin marketplace add mattpocock/skills && copilot plugin install mattpocock-skills@mattpocock";
@@ -111,6 +111,8 @@ test("a plugin's skills: the manifest's paths plus skills/<name>, and a root SKI
   assert.deepEqual(pluginSkillNames(escape, "claude", "escape"), [], "a path out of the plugin isn't followed");
 });
 
+const installCommand = async (...args: Parameters<typeof installPlan>) => shellLine(await installPlan(...args));
+
 test("install commands: the marketplace add only when the CLI doesn't know it; other agents get npx, printed", async (t) => {
   const f = tmp(t);
   fakeCli(f.bin, "claude", { "plugin marketplace list --json": [{ name: "claude-plugins-official" }] });
@@ -122,6 +124,8 @@ test("install commands: the marketplace add only when the CLI doesn't know it; o
   assert.equal(await installCommand("claude", DEFAULT_AGENTS.claude, { env: { PATH: join(f.dir, "none") } }), `claude plugin marketplace add anthropics/claude-plugins-official && ${CLAUDE_CMD}`);
   // An agents.json entry that starts Claude's adapter under another id still uses Claude's CLI.
   assert.match(await installCommand("work", { command: ["/opt/bin/claude-agent-acp"] }, { env }), /^claude plugin install/);
+  // An id a shell treats specially is quoted, so the printed line runs exactly the argv.
+  assert.equal(await installCommand("x; rm -rf ~ 'q'", { command: ["other-acp"] }, { env }), `npx skills@latest add mattpocock/skills -a 'x; rm -rf ~ '\\''q'\\'''`);
 });
 
 const end = { id: "end", kind: "end" as const, name: "End" };

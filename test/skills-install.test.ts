@@ -96,6 +96,21 @@ test("a failing command stops the rest and says so", async (t) => {
   assert.match(f.lines.join("\n"), /exited with 3, so the commands after it did not run/);
 });
 
+test("a command killed by a signal names the signal", async (t) => {
+  const f = await setup(t);
+  writeFileSync(join(f.bin, "claude"), "#!/bin/sh\nkill -TERM $$\n");
+  const out = await offerSkillInstalls(f.base(["claude"], async () => "yes"));
+  assert.deepEqual(out, { claude: "failed" });
+  assert.match(f.lines.join("\n"), /^claude plugin marketplace add \S+ was killed by SIGTERM, so the commands after it did not run/m);
+});
+
+test("a no replaces a skills value in config.json that isn't an object", async (t) => {
+  const f = await setup(t);
+  writeFileSync(f.home.configFile, JSON.stringify({ skills: "later", other: 1 }));
+  recordDecline(f.home, "claude");
+  assert.deepEqual(config(f.home.configFile), { skills: { declined: ["claude"] }, other: 1 });
+});
+
 test("a command that can't start says so, not that it exited", async (t) => {
   const f = await setup(t);
   rmSync(join(f.bin, "claude"));
@@ -160,6 +175,17 @@ test("after a Copilot install, the auto-update edit happens only on a yes and ke
   assert.equal(await offerCopilotAutoUpdate(file, async (q) => (asked.push(q), "y"), () => {}), true);
   assert.deepEqual(config(file), { ...before, extraKnownMarketplaces: { ...before.extraKnownMarketplaces, mattpocock: { ...before.extraKnownMarketplaces.mattpocock, autoUpdate: true } } });
   assert.equal(await offerCopilotAutoUpdate(file, async () => assert.fail("asked again"), () => {}), false, "already on: not offered");
+});
+
+test("a no to the Copilot edit isn't asked again for the next Copilot agent in the same run", async (t) => {
+  const f = await setup(t);
+  const asked: string[] = [];
+  const agents = { ...DEFAULT_AGENTS, copilot2: DEFAULT_AGENTS.copilot };
+  const here = { ...f.here({ copilot: new Map(), copilot2: new Map() }), plan: () => f.plans.copilot };
+  const out = await offerSkillInstalls({ ...f.base(["copilot", "copilot2"], async (q) => (asked.push(q), q.startsWith("Make this change") ? "n" : "y")), config: agents, here });
+  assert.deepEqual(out, { copilot: "installed", copilot2: "installed" });
+  assert.equal(asked.filter((q) => q.startsWith("Make this change")).length, 1);
+  assert.equal(asked.filter((q) => q.startsWith("Install")).length, 2);
 });
 
 test("the Copilot edit creates settings.json when there is none, in COPILOT_HOME when set, and leaves a broken one alone", async (t) => {
