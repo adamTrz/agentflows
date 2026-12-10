@@ -584,6 +584,9 @@ try {
       let asker: ReturnType<typeof lineAsker> | undefined;
       try {
         await offerSkills(declared, lacking, (question) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
+      } catch (e) {
+        // The findings are printed by now; a failed write (a read-only data folder) only cuts the offer short, as after init.
+        console.log(`Skipped the skills offer: ${(e as Error).message}`);
       } finally {
         asker?.close();
       }
