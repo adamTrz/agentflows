@@ -292,17 +292,25 @@ function reachesFlow(flow: Flow, target: string, lib: Map<string, Flow>, seen: S
 }
 
 type InputGap = { via: string[]; input: string };
+
+/**
+ * The inputs a subflow call from `caller` supplies: the caller's declared inputs, plus `message`, which the interpreter
+ * passes into every subflow call (src/runtime/interpreter.ts:271, `case "subflow"`). `worktree` is left out: it is passed
+ * only when the run has one, so a required `worktree` still needs declaring.
+ */
+const suppliedTo = (caller: Flow) => new Set(["message", ...caller.inputs.map((i) => i.id)]);
 const chain = (gap: InputGap) => gap.via.join("\0");
 
 /**
  * The required inputs a call from `caller` to `callee` leaves out, here or in any subflow `callee` calls in turn, with the
  * chain of flows from `callee` down to the one that needs it (#283). A subflow gets its direct caller's declared inputs and
- * nothing else, so each call is checked against its own caller only. An input that every flow on the way declares reaches
+ * `message` (see `suppliedTo`), so each call is checked against its own caller only. An input that every flow on the way
+ * declares reaches
  * the bottom; a gap is reported against the flow just above the one that needs it (`via.at(-2)`, or the top-level flow when
  * `via` has one entry). A default doesn't supply a required input: the schema decodes before the default applies.
  */
 function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>): InputGap[] {
-  const declared = new Set(caller.inputs.map((i) => i.id));
+  const declared = suppliedTo(caller);
   const direct = callee.inputs.filter((i) => i.required && !declared.has(i.id)).map((i) => ({ via: [callee.id], input: i.id }));
   const below = gapsBelow(callee, lib, new Map(), new Set()).map((g) => ({ via: [callee.id, ...g.via], input: g.input }));
   return [...direct, ...below];
@@ -324,7 +332,7 @@ function gapsBelow(flow: Flow, lib: Map<string, Flow>, memo: Map<string, InputGa
   if (hit) return hit;
   if (open.has(flow.id)) return [];
   open.add(flow.id);
-  const declared = new Set(flow.inputs.map((i) => i.id));
+  const declared = suppliedTo(flow);
   const best = new Map<string, InputGap>();
   const keep = (gap: InputGap) => {
     const key = [gap.via.at(-2) ?? flow.id, gap.via.at(-1), gap.input].join("\0");

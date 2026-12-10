@@ -152,6 +152,21 @@ test("a nested subflow's required input must reach it through every flow on the 
   assert.deepEqual(codes(parent, new Map([["grand", grand], ["child", { ...child, inputs: [{ id: "deep" }] }]])), []);
 });
 
+test("a subflow's required input \"message\" is supplied by every call, at any depth; \"worktree\" is not (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const call = (flow: string) => ({ id: "s", kind: "subflow" as const, name: `Call ${flow}`, flow });
+  const needs = (id: string, input: string) => base({ id, inputs: [{ id: input, required: true }], start: ["e"], nodes: [end] });
+  const calling = (id: string, flow: string) => base({ id, inputs: [], start: ["s"], nodes: [call(flow), end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  // The interpreter passes the caller's message into every subflow call, so a parent with no inputs supplies it.
+  const direct = new Map([["child", needs("child", "message")]]);
+  assert.deepEqual(checkReadiness(calling("parent", "child"), direct).filter((i) => i.code === "subflow_input_missing"), []);
+  // The middle flow doesn't declare it either, and still passes its own message on.
+  const deep = new Map([["grand", needs("grand", "message")], ["child", calling("child", "grand")]]);
+  assert.deepEqual(checkReadiness(calling("parent", "child"), deep).filter((i) => i.code === "subflow_input_missing"), []);
+  // A worktree is passed only when the run has one, so a required one still needs declaring.
+  assert.deepEqual(codes(calling("parent", "child"), new Map([["child", needs("child", "worktree")]])), ["subflow_input_missing"]);
+});
+
 test("a subflow chain of four flows checks each call against its own caller, and names the flow with the gap (#283)", () => {
   const end = { id: "e", kind: "end" as const, name: "e" };
   const calling = (id: string, inputs: Flow["inputs"], flow: string) =>
