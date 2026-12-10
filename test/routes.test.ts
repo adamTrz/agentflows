@@ -201,9 +201,11 @@ test("starting a flow that doesn't pass a subflow's required input is refused as
   assert.deepEqual(start.data.issues.map((i) => [i.code, i.message]), [["subflow_input_missing", '"S" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.']]);
 });
 
+// A flow whose one required input has a default, for the #282 route tests.
+const defaulted = { format: "agentflows/v1", id: "defaulted", name: "Defaulted", version: 1, inputs: [{ id: "verify", required: true, default: "hello" }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.verify|sh}}" }, { id: "e", kind: "end", name: "E" }], edges: [{ from: "c", exit: "pass", to: "e" }] };
+
 test("starting a run without a required input that has a default runs on the default, and a given value wins (#282)", async (t) => {
-  const flow = { format: "agentflows/v1", id: "defaulted", name: "Defaulted", version: 1, inputs: [{ id: "verify", required: true, default: "hello" }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.verify|sh}}" }, { id: "e", kind: "end", name: "E" }], edges: [{ from: "c", exit: "pass", to: "e" }] };
-  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(flow) } });
+  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(defaulted) } });
   const inputOf = async (input: Record<string, string>) => {
     const start = await call<{ runId: string }>("POST", "/api/flows/defaulted/runs", { mode: "sim", input });
     assert.equal(start.status, 200, JSON.stringify(start.data));
@@ -219,12 +221,11 @@ test("starting a run without a required input that has a default runs on the def
 });
 
 test("starting a run with an input that isn't text is refused, naming it, instead of taking the default (#282)", async (t) => {
-  const flow = { format: "agentflows/v1", id: "defaulted", name: "Defaulted", version: 1, inputs: [{ id: "verify", required: true, default: "hello" }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.verify|sh}}" }, { id: "e", kind: "end", name: "E" }], edges: [{ from: "c", exit: "pass", to: "e" }] };
-  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(flow) } });
+  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(defaulted) } });
   const start = (input: unknown) => call<{ error?: string; runId?: string }>("POST", "/api/flows/defaulted/runs", { mode: "sim", input });
-  assert.deepEqual(await start({ verify: false }), { status: 400, data: { error: 'The input "verify" must be text, not false.' } });
-  assert.deepEqual(await start({ verify: 3 }), { status: 400, data: { error: 'The input "verify" must be text, not 3.' } });
-  assert.deepEqual(await start({ verify: { a: 1 } }), { status: 400, data: { error: 'The input "verify" must be text, not {"a":1}.' } });
+  assert.deepEqual(await start({ verify: false }), { status: 400, data: { error: 'The input "verify" must be text, not a boolean.' } });
+  assert.deepEqual(await start({ verify: 3 }), { status: 400, data: { error: 'The input "verify" must be text, not a number.' } });
+  assert.deepEqual(await start({ verify: { a: 1 } }), { status: 400, data: { error: 'The input "verify" must be text, not an object.' } });
   assert.deepEqual(await start(["x"]), { status: 400, data: { error: "The run's input must be an object of input ids to text values." } });
   const ok = await start({ verify: "bye" });
   assert.equal(ok.status, 200, JSON.stringify(ok.data));

@@ -794,7 +794,9 @@ export function startServer(opts: ServerOptions) {
         // run's payload schema and pause the run with a raw SchemaError, so refuse it here, naming the input.
         if (body.input != null && (typeof body.input !== "object" || Array.isArray(body.input))) throw Object.assign(new Error("The run's input must be an object of input ids to text values."), { status: 400 });
         const nonString = Object.entries(body.input ?? {}).find(([, v]) => typeof v !== "string");
-        if (nonString) throw Object.assign(new Error(`The input "${nonString[0]}" must be text, not ${JSON.stringify(nonString[1]) ?? typeof nonString[1]}.`), { status: 400 });
+        // Name only the value's type: the value itself can be as large as the request body.
+        const kind = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? "a list" : typeof v === "object" ? "an object" : `a ${typeof v}`);
+        if (nonString) throw Object.assign(new Error(`The input "${nonString[0]}" must be text, not ${kind(nonString[1])}.`), { status: 400 });
         const input = Object.fromEntries(Object.entries(body.input ?? {}).filter(([, v]) => v !== "")) as Record<string, string>;
         const startedFrom = requestedStart(body.startedFrom);
         const noteRetry = (runId: string) => {

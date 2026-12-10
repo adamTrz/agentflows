@@ -295,7 +295,7 @@ type InputGap = { via: string[]; input: string };
 
 /**
  * The inputs a subflow call from `caller` supplies: the caller's declared inputs, plus `message`, which the interpreter
- * passes into every subflow call (src/runtime/interpreter.ts:271, `case "subflow"`). `worktree` is left out: it is passed
+ * passes into every subflow call (src/runtime/interpreter.ts:276, `case "subflow"`). `worktree` is left out: it is passed
  * only when the run has one, so a required `worktree` still needs declaring.
  */
 const suppliedTo = (caller: Flow) => new Set(["message", ...caller.inputs.map((i) => i.id)]);
