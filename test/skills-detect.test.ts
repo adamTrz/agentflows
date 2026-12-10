@@ -1,6 +1,7 @@
 // Declared skills (#45): plugin skills count as installed, the folder fallback when a plugin CLI is missing, and the
 // warnings `check --runner` and `doctor` give with the install command. Every test uses a fake HOME and fake CLIs.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -188,4 +189,35 @@ test("doctor warns per agent that can start on the declared skills it lacks, wit
   ]);
   skills.claude.set("grilling", "plugin mattpocock-skills").set("house-style", "~/.claude/skills");
   assert.deepEqual(checkSkillsInstalled({ declared, installed: skills, command: () => CLAUDE_CMD }, agents.slice(0, 1)), [{ check: "skills claude", status: "ok", message: "has the 3 skills the flows here declare" }]);
+});
+
+test("plain check (no --runner) warns on a declared skill the step's agent lacks, read from files only, and skips a step no agent answers to", async (t) => {
+  const f = tmp(t);
+  const data = join(f.dir, "data");
+  // Claude has every mattpocock skill as a plugin; Copilot has none, and already knows the mattpocock marketplace.
+  const live = join(f.home, ".claude", "plugins", "cache", "claude-plugins-official", "mattpocock-skills", "1.3.1");
+  for (const name of ["pr", "grilling", "diagnosing-bugs", "to-spec", "to-tickets", "tdd", "code-review"]) skill(join(live, "skills", name));
+  fakeCli(f.bin, "claude", { "plugin list --json": [{ id: "mattpocock-skills@claude-plugins-official", enabled: true, installPath: live }], "plugin marketplace list --json": [{ name: "claude-plugins-official" }] });
+  fakeCli(f.bin, "copilot", { "plugin list --json": [], "plugin marketplace list --json": [{ name: "mattpocock" }] });
+  const nobody: Flow = { ...flowWith(undefined, ["pr"]), id: "nobody", model: { instanceId: "no-such-provider", model: "x" } };
+  write(join(data, "flows", "nobody.flow.json"), JSON.stringify(nobody));
+  const run = (flow: string) =>
+    new Promise<{ code: number; out: string }>((done) =>
+      execFile(
+        process.execPath,
+        [join(new URL("..", import.meta.url).pathname, "src", "cli.ts"), "check", flow],
+        { cwd: f.dir, env: { ...process.env, PATH: `${f.bin}:${process.env.PATH}`, HOME: f.home, AGENTFLOWS_HOME: data, T3CODE_HOME: join(f.dir, "t3") } },
+        (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
+      ),
+    );
+  const chain = await run("implement-chain");
+  assert.match(chain.out, /^ready +implement-chain/m, chain.out);
+  assert.match(
+    chain.out,
+    /^ {2}warning skill_not_installed at nodes\[\d+\]\.skills: Step "Draft PR text" relies on the pr skill, which copilot does not have installed\. Install it with: copilot plugin install mattpocock-skills@mattpocock The step still runs without it and follows its built-in steps\.$/m,
+  );
+  assert.doesNotMatch(chain.out, /which claude does not have installed/, "claude has the skills as a plugin");
+  assert.doesNotMatch(chain.out, /skill_missing/, "plain check gives no decision-9 note");
+  const skipped = await run("nobody");
+  assert.doesNotMatch(skipped.out, /skill_not_installed/, skipped.out);
 });

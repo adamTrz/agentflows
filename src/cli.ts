@@ -43,9 +43,10 @@ const USAGE = `agentflows <command>
                                   and T3 models for one or all flows, with where each comes from: built-in,
                                   personal or project. --runner also checks each step, subflows included,
                                   against the agent it runs on in the Flows runner as start resolves it, as
-                                  detected here (a session opens, no prompt is sent), and warns on each skill
+                                  detected here (a session opens, no prompt is sent). Both warn on each skill
                                   a step declares that its agent lacks (skill folders and enabled plugins),
-                                  with the command that installs it
+                                  with the command that installs it; without --runner the agent is the one
+                                  agents.json or a substitution names for the step's model, from files only
   agents [--agents id,...]        detect the agents in agents.json: the command is found, a session opens
                                   (no prompt is sent), and the models and modes it offers. Exits non-zero
                                   only when none of them can run here
@@ -334,6 +335,24 @@ try {
           return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkDeclaredSkills(flow.id, lib, config, skills, command, pick, subs.map)]) };
         };
       }
+      // Without --runner, a step's agent is the one its model's instance id names in agents.json, or a substitution maps it
+      // to, read from files only (#45). A broken agents.json or substitutions file leaves this out; check --runner reports it.
+      let declared: ((flow: (typeof flows)[number]) => Issue[]) | undefined;
+      if (!values.runner && flows.length) {
+        let config: ReturnType<typeof agentConfig> | undefined;
+        let subs: ReturnType<typeof substitutionStore>["map"] = {};
+        try {
+          config = agentConfig();
+          subs = substitutionStore(home().dir).map;
+        } catch {
+          config = undefined;
+        }
+        if (config) {
+          const skills = installedSkills(config, { userHome: homedir(), project: project() ?? undefined });
+          const command = commandCache(config);
+          declared = (flow) => checkDeclaredSkills(flow.id, lib, config, skills, command, {}, subs, false);
+        }
+      }
       let bad = 0;
       for (const flow of flows) {
         const models = t3SetUpHere ? checkModels(flow, caches) : { errors: [], warnings: [] };
@@ -342,7 +361,7 @@ try {
         bad += issues.length ? 1 : 0;
         console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version} (${lib.sourceOf(flow.id)})`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);
-        for (const i of [...models.warnings, ...(onRunner?.warnings ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
+        for (const i of [...models.warnings, ...(onRunner?.warnings ?? []), ...(declared?.(flow) ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
       }
       for (const flow of lib.invalid) {
         if (rest[0] && flow.id !== rest[0]) continue;

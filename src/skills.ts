@@ -261,6 +261,8 @@ export function checkDeclaredSkills(
   command: (agent: string) => string,
   pick: Pick = {},
   subs: Substitutions = {},
+  /** Also give the decision-9 notes; plain `check` (no `--runner`) gives only the declared-skill warnings. */
+  notes = true,
 ): Issue[] {
   const warnings: Issue[] = [];
   const covered = new Set<string>();
@@ -281,11 +283,12 @@ export function checkDeclaredSkills(
       });
     }
   }
-  const notes = checkSkills(flowId, library, config, plainNames(skills), pick, subs).filter((n) => {
+  if (!notes) return warnings;
+  const prompts = checkSkills(flowId, library, config, plainNames(skills), pick, subs).filter((n) => {
     const name = n.message.match(/ names the (\S+) skill/)?.[1];
     return !(name && covered.has(`${n.path.replace(/\.prompt$/, "")} ${name}`));
   });
-  return [...warnings, ...notes];
+  return [...warnings, ...prompts];
 }
 
 /** The declared skills across `flows`, each name once. */
