@@ -12,7 +12,7 @@ import { missingInputs } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type HandoffEntry, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, commandProblem, limitAgents, loadAgents, resolveOne, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
-import { checkDeclaredSkills, detectSkills, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
+import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
@@ -333,14 +333,27 @@ export function startServer(opts: ServerOptions) {
   // (execFile, about 1.5 s), so each agents.json, project and needs key keeps the pending or settled detection for
   // SKILLS_TTL_MS: requests that arrive meanwhile await the same promise, and none blocks the event loop.
   const skillsCache = new Map<string, { at: number; here: Promise<SkillsHere> }>();
+  // The plugin CLIs read no project, so each command, its arguments and env run once per SKILLS_TTL_MS whatever the
+  // project: typing a project path re-reads only the skill folders, not the plugin lists.
+  const cliRuns = new Map<string, { at: number; out: Promise<string | undefined> }>();
+  const baseRun = opts.skillsCli ?? runCli;
+  const run: RunCli = (command, args, env) => {
+    const key = JSON.stringify([command, args, env]);
+    const now = Date.now();
+    for (const [k, e] of cliRuns) if (now - e.at >= SKILLS_TTL_MS) cliRuns.delete(k);
+    const hit = cliRuns.get(key);
+    if (hit) return hit.out;
+    const out = baseRun(command, args, env);
+    cliRuns.set(key, { at: now, out });
+    return out;
+  };
   const skillsFor = (config: AgentConfig, project: string | undefined, needs: Map<string, string[]>, detect: string[]) => {
     const key = JSON.stringify([config, project ?? null, [...needs].sort(), [...detect].sort()]);
     const now = Date.now();
     for (const [k, e] of skillsCache) if (now - e.at >= SKILLS_TTL_MS) skillsCache.delete(k);
     const hit = skillsCache.get(key);
     if (hit) return hit.here;
-    const run = opts.skillsCli;
-    const here = detectSkills(config, needs, { userHome: opts.userHome ?? homedir(), project, ...(run ? { run } : {}) }, detect);
+    const here = detectSkills(config, needs, { userHome: opts.userHome ?? homedir(), project, run }, detect);
     while (skillsCache.size >= SKILLS_CACHE_MAX) skillsCache.delete(skillsCache.keys().next().value!);
     skillsCache.set(key, { at: now, here });
     here.catch(() => skillsCache.get(key)?.here === here && skillsCache.delete(key));

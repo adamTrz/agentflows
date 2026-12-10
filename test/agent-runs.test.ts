@@ -600,3 +600,15 @@ test("Start notes detect skills without blocking the server, and requests for th
   await post({});
   assert.equal(post.calls.filter((c) => c.includes("plugin list")).length, 2, "a third request within SKILLS_TTL_MS reuses the detection");
 });
+
+test("Start notes for another project re-read the skill folders but not the plugin lists (#45)", async (t) => {
+  const { s, userHome } = grillingSetup(t);
+  const post = await notesServer(t, s, userHome);
+  for (const project of [join(s.dir, "p1"), join(s.dir, "p2"), join(s.dir, "p3")]) {
+    const projectSkill = join(project, ".claude", "skills", "grilling");
+    mkdirSync(projectSkill, { recursive: true });
+    writeFileSync(join(projectSkill, "SKILL.md"), "# grilling\n");
+    assert.match((await post({ project })).notes[0].message, DECLARED_NOTE);
+  }
+  assert.deepEqual(post.calls.filter((c) => c.includes("plugin list")).sort(), ["claude plugin list --json", "copilot plugin list --json"], "each plugin list read once across projects");
+});
