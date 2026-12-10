@@ -281,8 +281,9 @@ const refused = (status: 400 | 409, message: string) => Object.assign(new Error(
  *   GitHub remote is that repo (Adam chose this on 2026-12-10, in chat with the chief of staff). The link returns no thread
  *   id, so none is recorded. A brief over `T3_PROMPT_LIMIT` goes to a file (`deps.saveBrief`, which returns its path;
  *   `launchAndRecord` passes one that writes to the run folder) and the draft points to it. With
- *   `AGENTFLOWS_T3_CLI` set, the project is checked first. When no app opens t3code:// links, the project has no
- *   github.com origin, or `open` fails, it falls back to #303's paused path through the CLI: the brief goes to the clipboard and
+ *   `AGENTFLOWS_T3_CLI` set, the project is checked first, and one T3 doesn't know is refused (409, with a
+ *   `t3 project add` hint) before anything opens: no draft and no fallback. When no app opens t3code:// links, the
+ *   project has no github.com origin, or `open` fails, it falls back to #303's paused path through the CLI: the brief goes to the clipboard and
  *   `t3 app <project>` opens the project. `t3 thread start` sends its message at once, so it can't make the draft.
  * - Claude: `open claude://code/new?folder=<project>&q=<brief>` opens a draft the person sends.
  * - GitHub Copilot: no prompt link, so the brief goes to the clipboard and `copilot app` runs in the project folder (it takes no path).
