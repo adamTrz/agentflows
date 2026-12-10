@@ -184,7 +184,8 @@ test("a subflow's required input with a default needs nothing from its caller, a
 test("a subflow call fills defaults by the same rule as withDefaults, case by case (#282)", async () => {
   const childInputs: Record<string, { required?: boolean; default?: string }> = { "required, with a default": { required: true, default: "fallback" }, "required, no default": { required: true }, "required, empty default": { required: true, default: "" }, "optional, with a default": { default: "fallback" } };
   const callerValues: Record<string, string | undefined> = { missing: undefined, empty: "", given: "given" };
-  let ran = 0;
+  const compared: string[] = [];
+  const refused: string[] = [];
   for (const [kind, field] of Object.entries(childInputs))
     for (const [how, value] of Object.entries(callerValues)) {
       const data = mkdtempSync(join(tmpdir(), "flows-home-"));
@@ -198,13 +199,16 @@ test("a subflow call fills defaults by the same rule as withDefaults, case by ca
       // A required input with no default and no declaration is refused before the run (#283), so there's nothing to compare.
       if (expected === undefined && field.required) {
         assert.match(done.out, /subflow_input_missing/, `${kind}, ${how}`);
+        refused.push(`${kind}, ${how}`);
         continue;
       }
       assert.equal(done.code, 0, `${kind}, ${how}: ${done.out}`);
       // The interpreter reads an optional input that is missing from the payload as its default.
       const got = done.out.match(/\\n\[([^\]]*)\]\\n/)?.[1];
       assert.equal(got, expected ?? (field.required ? "" : (field.default ?? "")), `${kind}, ${how}: ${done.out}`);
-      ran++;
+      compared.push(`${kind}, ${how}`);
     }
-  assert.ok(ran >= 9, `compared ${ran} cases`);
+  // Every case is either compared or refused, by name, so a case that drops out of the comparison turns this red.
+  assert.deepEqual(refused, ["required, no default, missing", "required, empty default, missing"]);
+  assert.equal(compared.length + refused.length, Object.keys(childInputs).length * Object.keys(callerValues).length);
 });
