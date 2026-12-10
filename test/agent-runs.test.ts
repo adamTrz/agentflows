@@ -608,7 +608,9 @@ test("Start notes show none, and log why, when skill detection fails (#45)", asy
   failed.catch(() => {});
   const post = await notesServer(t, s, userHome, failed);
   assert.deepEqual((await post({})).notes, []);
-  assert.match(String(logged.mock.calls[0]?.arguments[0]), /Start notes for one: could not read the agents' skills: plugin folder vanished/);
+  // The server may log other lines first (on Linux, the notifier app it builds), so look through every one.
+  const lines = logged.mock.calls.map((c) => String(c.arguments[0]));
+  assert.ok(lines.some((l) => /^Start notes for one: could not read the agents' skills: plugin folder vanished$/.test(l)), lines.join("\n"));
 });
 
 test("Start notes for another project reuse the plugin lists read for the last one (#45)", async (t) => {
