@@ -110,7 +110,7 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
   // Only an agent step runs a prompt that can rely on a skill (#45).
   const skills = (node as { skills?: unknown }).skills;
   if (node.kind === "agent") checkSkillList(skills, `${at}.skills`, add);
-  else if (skills !== undefined) add("invalid_skills", `${at}.skills`, "only agent nodes take skills.");
+  else if (skills !== undefined && KINDS.includes(node.kind)) add("invalid_skills", `${at}.skills`, "only agent nodes take skills.");
   switch (node.kind) {
     case "agent":
       retrying(node);

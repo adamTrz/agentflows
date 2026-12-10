@@ -62,15 +62,21 @@ test("a flow and its agent nodes declare skills: names, optionally after their p
     { id: "e", kind: "end", name: "e" },
   ])
     assert.deepEqual(onKind(node), [["invalid_skills", "nodes[1].skills"]], `a ${node.kind} node takes no skills`);
+  assert.deepEqual(onKind({ id: "x", kind: "agentt", name: "x" }), [["invalid_kind", "nodes[1].kind"]], "a misspelled kind reports the kind, not the skills");
 });
 
 test("a step relies on its flow's skills plus its own, each once (#45)", () => {
   const node = { ...agent("a"), skills: ["pr", "grilling"] };
   assert.deepEqual(stepSkills(base({ skills: ["grilling", "diagnosing-bugs"], nodes: [node] }), node), ["grilling", "diagnosing-bugs", "pr"]);
   assert.deepEqual(stepSkills(base({ nodes: [agent("b")] }), agent("b")), []);
+  // A flow's skills reach the agent steps in its own file only; a subflow's steps take their own flow's skills.
+  const child = base({ id: "child", skills: ["pr"], nodes: [agent("c")] });
+  const parent = base({ id: "parent", skills: ["grilling"], start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "s", flow: "child" }] });
+  assert.deepEqual(validateFlow(parent), []);
+  assert.deepEqual(stepSkills(child, child.nodes[0] as never), ["pr"], "the parent's grilling does not reach the subflow's step");
 });
 
-test("the shipped flows declare the skills their prompts name, and the implement chain no longer names pr-body (#45)", () => {
+test("the implement chain and investigate-and-decide declare the skills their prompts name, and the chain no longer names pr-body (#45)", () => {
   const read = (id: string) => JSON.parse(readFileSync(join(import.meta.dirname, "..", "flows", `${id}.flow.json`), "utf8")) as Flow;
   const declared = (flow: Flow) => Object.fromEntries(flow.nodes.flatMap((n) => (n.kind === "agent" && n.skills ? [[n.id, n.skills]] : [])));
   const chain = read("implement-chain");
