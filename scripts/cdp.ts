@@ -57,8 +57,9 @@ export async function withChrome<T>(prefix: string, use: (send: Send) => Promise
 }
 
 /**
- * Resolves once the page titled `title` has replaced the previous one (Page.navigate returns before the new document
- * commits), its fonts have loaded and a frame has painted after that.
+ * Resolves when it is safe to capture the page titled `title`: that page has replaced the previous one (Page.navigate
+ * returns before the new document commits) and reached readyState "complete", its fonts have loaded, and two frames
+ * have painted after that. Two, not one: the first may still be the frame the fonts' layout was scheduled in.
  */
 export async function painted(send: Send, title: string, timeoutMs = 10_000): Promise<void> {
   const until = Date.now() + timeoutMs;
