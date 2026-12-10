@@ -601,7 +601,7 @@ test("Start notes detect skills without blocking the server, and requests for th
   assert.equal(post.calls.filter((c) => c.includes("plugin list")).length, 2, "a third request within SKILLS_TTL_MS reuses the detection");
 });
 
-test("Start notes for another project re-read the skill folders but not the plugin lists (#45)", async (t) => {
+test("Start notes for another project reuse the plugin lists read for the last one (#45)", async (t) => {
   const { s, userHome } = grillingSetup(t);
   const post = await notesServer(t, s, userHome);
   for (const project of [join(s.dir, "p1"), join(s.dir, "p2"), join(s.dir, "p3")]) {
