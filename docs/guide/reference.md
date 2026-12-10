@@ -5,7 +5,7 @@
 `agentflows --help` lists every command with the details.
 
 ```
-agentflows init [--yes] [--tickets <kind>[=<url>]] [--code <url>]
+agentflows init [--yes] [--tickets <kind>[=<url>]] [--code <url>] [--agents id,...]
 agentflows agents [--agents id,...]
 agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
 agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]

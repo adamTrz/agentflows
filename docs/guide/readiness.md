@@ -52,7 +52,7 @@ A missing skill never stops a run: the step runs without it, on what its prompt 
 
 - **`agentflows check`**, with or without `--runner`, prints a `skill_not_installed` warning for each step whose agent lacks a declared skill, with the command that installs it. Without `--runner`, the agent is the one `agents.json` or `substitutions.json` names for the step's model.
 - **The Start dialog** shows the same note under **Run on the Flows runner** and **Run in T3**. For T3, the agent is the one `agents.json` maps the step's `instanceId` to.
-- **`agentflows init` and `agentflows doctor`** list, for each agent that can start, the declared skills it lacks.
+- **`agentflows init` and `agentflows doctor`** list, for each agent that can start, the declared skills it lacks; `--agents id,...` limits that to those agents.
 
 The skills come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin, installed through each agent's plugin marketplace. Flows ships no copies. After the list, `init` and `doctor` show the exact commands and ask `y/N` before running them:
 
