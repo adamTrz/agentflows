@@ -334,7 +334,8 @@ export function startServer(opts: ServerOptions) {
   // SKILLS_TTL_MS: requests that arrive meanwhile await the same promise, and none blocks the event loop.
   const skillsCache = new Map<string, { at: number; here: Promise<SkillsHere> }>();
   // The plugin CLIs read no project, so each command, its arguments and env run once per SKILLS_TTL_MS whatever the
-  // project: typing a project path re-reads only the skill folders, not the plugin lists.
+  // project: typing a project path re-reads only the skill folders, not the plugin lists. Capped like skillsCache, since
+  // each distinct env (an agents.json entry's) is its own key.
   const cliRuns = new Map<string, { at: number; out: Promise<string | undefined> }>();
   const baseRun = opts.skillsCli ?? runCli;
   const run: RunCli = (command, args, env) => {
@@ -344,6 +345,7 @@ export function startServer(opts: ServerOptions) {
     const hit = cliRuns.get(key);
     if (hit) return hit.out;
     const out = baseRun(command, args, env);
+    while (cliRuns.size >= SKILLS_CACHE_MAX) cliRuns.delete(cliRuns.keys().next().value!);
     cliRuns.set(key, { at: now, out });
     return out;
   };
