@@ -234,6 +234,15 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
         else if (child.id === flow.id || reachesFlow(child, flow.id, lib, new Set()))
           add("subflow_cycle", `${at}.flow`, `"${node.flow}" would call this flow again.`);
         else if (!child.nodes.some((n) => n.kind === "end")) add("subflow_ending_required", `${at}.flow`, `"${node.flow}" has no end node.`);
+        else
+          for (const { via, input } of unsuppliedInputs(flow, child, lib))
+            add(
+              "subflow_input_missing",
+              `${at}.flow`,
+              via.length === 1
+                ? `"${node.name}" calls "${via[0]}", which needs the input "${input}"; add an input "${input}" to this flow to pass it on.`
+                : `"${node.name}" calls "${via.join('", which calls "')}", which needs the input "${input}" that "${via.at(-2)}" doesn't declare.`,
+            );
         break;
       }
     }
@@ -279,6 +288,23 @@ function reachesFlow(flow: Flow, target: string, lib: Map<string, Flow>, seen: S
   return flow.nodes.some(
     (n) => n.kind === "subflow" && (n.flow === target || (lib.has(n.flow) && reachesFlow(lib.get(n.flow)!, target, lib, seen))),
   );
+}
+
+/**
+ * The required inputs a call from `caller` to `callee` leaves out, here or in any subflow `callee` calls in turn, with the
+ * chain of flows down to the one that needs it (#283). A subflow gets its caller's inputs and nothing else, so an input the
+ * caller doesn't declare never reaches it, and its payload schema stops the run with SchemaError. A default doesn't supply
+ * a required input: the schema decodes before the default applies.
+ */
+function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>, seen = new Set<string>()): { via: string[]; input: string }[] {
+  const declared = new Set(caller.inputs.map((i) => i.id));
+  const found = callee.inputs.filter((i) => i.required && !declared.has(i.id)).map((i) => ({ via: [callee.id], input: i.id }));
+  if (seen.has(callee.id)) return found;
+  seen.add(callee.id);
+  for (const n of callee.nodes)
+    if (n.kind === "subflow" && lib.has(n.flow))
+      for (const f of unsuppliedInputs(callee, lib.get(n.flow)!, lib, seen)) found.push({ via: [callee.id, ...f.via], input: f.input });
+  return found;
 }
 
 /** Simple cycles that stay inside nodes matching `keep` (Johnson-lite DFS; flows are small). */

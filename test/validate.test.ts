@@ -122,6 +122,35 @@ test("subflow cycles are refused", () => {
   assert.ok(codes(a, lib).includes("subflow_cycle"));
 });
 
+test("a subflow call that leaves out one of the subflow's required inputs is refused, naming the subflow and the input (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const child = base({ id: "child", inputs: [{ id: "need", required: true }, { id: "spare" }], start: ["e"], nodes: [end] });
+  const parent = (inputs: Flow["inputs"]) => base({ id: "parent", inputs, start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "Call child", flow: "child" }, end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const lib = new Map([["child", child]]);
+  assert.deepEqual(checkReadiness(parent([]), lib), [
+    { code: "subflow_input_missing", path: "nodes[0].flow", message: '"Call child" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.' },
+  ]);
+  // The subflow gets the parent's declared inputs, filled in or empty, so declaring it is enough; an optional input needs nothing.
+  assert.deepEqual(codes(parent([{ id: "need" }]), lib), []);
+  // Until #282, a default doesn't supply a required input: the subflow's payload schema decodes before the default applies.
+  const defaulted = new Map([["child", { ...child, inputs: [{ id: "need", required: true, default: "x" }] }]]);
+  assert.deepEqual(codes(parent([]), defaulted), ["subflow_input_missing"]);
+});
+
+test("a nested subflow's required input must reach it through every flow on the way (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const call = (flow: string) => ({ id: "s", kind: "subflow" as const, name: `Call ${flow}`, flow });
+  const grand = base({ id: "grand", inputs: [{ id: "deep", required: true }], start: ["e"], nodes: [end] });
+  const child = base({ id: "child", inputs: [], start: ["s"], nodes: [call("grand"), end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const parent = base({ id: "parent", inputs: [{ id: "deep", required: true }], start: ["s"], nodes: [call("child"), end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const lib = new Map([["grand", grand], ["child", child]]);
+  // The parent declares it, but the child in between doesn't, so it never reaches the grandchild.
+  assert.deepEqual(checkReadiness(parent, lib).map((i) => [i.code, i.path, i.message]), [
+    ["subflow_input_missing", "nodes[0].flow", `"Call child" calls "child", which calls "grand", which needs the input "deep" that "child" doesn't declare.`],
+  ]);
+  assert.deepEqual(codes(parent, new Map([["grand", grand], ["child", { ...child, inputs: [{ id: "deep" }] }]])), []);
+});
+
 test("nested parallel branches join in the right place and every step name is unique", async () => {
   // a fans out to b and c; c fans out again to d and e; d and e join, then that join and b join.
   const flow = base({
