@@ -40,7 +40,7 @@ type Flow = {
   name: string;
   version: number;         // T3 workflow version; raised on install when behavior changes
   description?: string;
-  inputs: { id: string; description?: string; required?: boolean; default?: string }[];  // a required input with no value takes its default before the run starts, and in a subflow call; an empty default ("") counts as none
+  inputs: { id: string; description?: string; required?: boolean; default?: string }[];  // a required input with no value takes its default when Flows starts the run (CLI, run route) and in a subflow call; an empty default ("") counts as none. A run started directly on T3 still needs a value: the payload schema keeps it required
   project?: string;        // agent project folder; templates allowed ("{{input.project}}")
   worktree?: boolean;      // run in a fresh git worktree of project; subflows share it
   model?: { instanceId: string; model: string; options?: { id: string; value: string | boolean }[] };
