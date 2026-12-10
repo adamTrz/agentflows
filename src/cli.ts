@@ -13,7 +13,7 @@ import { checkModels, t3SetUp } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
 import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, startAgents, unusedSubstitutions } from "./runner/agents.ts";
-import { checkDeclaredSkills, commandCache, declaredSkills, installedSkills } from "./skills.ts";
+import { checkDeclaredSkills, declaredSkills, detectSkills, skillNeeds } from "./skills.ts";
 import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
@@ -26,7 +26,7 @@ import { startedFromOf } from "./server/started-from.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
-import { configuredAgentIds, doctor, failed, MIN_NODE, octalMode, report } from "./doctor.ts";
+import { checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
@@ -46,7 +46,8 @@ const USAGE = `agentflows <command>
                                   detected here (a session opens, no prompt is sent). Both warn on each skill
                                   a step declares that its agent lacks (skill folders and enabled plugins),
                                   with the command that installs it; without --runner the agent is the one
-                                  agents.json or a substitution names for the step's model, from files only
+                                  agents.json or a substitution names for the step's model (no session opens),
+                                  and only those agents' plugin lists are read, when a step declares skills
   agents [--agents id,...]        detect the agents in agents.json: the command is found, a session opens
                                   (no prompt is sent), and the models and modes it offers. Exits non-zero
                                   only when none of them can run here
@@ -191,7 +192,7 @@ async function interruptible<T>(detect: (signal: AbortSignal) => Promise<T>) {
   }
 }
 /** `doctor`'s checks, on the worktrees folder flows make plus any fixture `folders`, and the active project's tracker. */
-const preflight = (folders: string[]) => {
+const preflight = async (folders: string[]) => {
   const file = agentsFile(home().dir);
   const active = activeProject(home(), { flag: values.project, cwd: process.cwd() });
   // Made here so serve's T3 runs find it at 0700 too; the compiled walker leaves a missing root to git and the umask (#134).
@@ -205,14 +206,13 @@ const preflight = (folders: string[]) => {
     here = project() ?? undefined;
     declared = declaredSkills(library().values());
   } catch {}
-  return doctor({
+  const findings = doctor({
     env: process.env,
     node: process.versions.node,
     packageDir,
     agents,
     // limitAgents keeps exactly the ids --agents names, so with the flag those are the configured ones.
     configuredAgents: configured,
-    skills: declared.length ? { declared, installed: installedSkills(agents, { userHome: homedir(), project: here }), command: commandCache(agents) } : undefined,
     folders: [{ path: worktrees, kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
     tickets: active ? readProject(active)?.tickets?.kind : undefined,
     ownerOnlyFolders: [
@@ -221,6 +221,13 @@ const preflight = (folders: string[]) => {
       { name: "worktrees root", path: worktrees },
     ],
   });
+  // Each agent that can start, against the declared skills; its plugin CLIs run only when some flow declares a skill.
+  const ready = declared.length ? startable(findings) : [];
+  if (!ready.length) return findings;
+  const skills = await detectSkills(agents, new Map(ready.map((id) => [id, declared])), { userHome: homedir(), project: here });
+  const after = findings.findLastIndex((f) => f.check.startsWith("agent"));
+  findings.splice(after + 1, 0, ...checkSkillsInstalled(declared, skills, ready));
+  return findings;
 };
 /** The override warnings for the broken files of `id` (#260): `check` prints them in its report on stdout; the other
  * commands put them on stderr, since `compile` writes the workflow source to stdout. */
@@ -327,16 +334,16 @@ try {
         const subs = pick.agent ? NO_SUBSTITUTIONS : substitutionStore(home().dir);
         for (const key of unusedSubstitutions(lib, subs.map)) console.log(`warning runner substitution_unused: "${key}" in ${subs.file} matches no step of any flow here; check it for a typo.`);
         const detected = await interruptible((signal) => detectForCheck(flows.map((f) => f.id), lib, config, pick, subs.map, signal));
-        const skills = installedSkills(config, { userHome: homedir(), project: project() ?? undefined });
-        const command = commandCache(config);
+        // Every agent is read, since the decision-9 note compares them; install commands only for the ones that lack a skill.
+        const skills = await detectSkills(config, skillNeeds(flows.map((f) => f.id), lib, config, pick, subs.map), { userHome: homedir(), project: project() ?? undefined }, Object.keys(config));
         const tag = (issues: Issue[]) => issues.map((i) => ({ ...i, code: `runner ${i.code}` }));
         runner = (flow) => {
           const r = checkRunner(flow.id, lib, config, detected, runtimeModeOf(home()), pick, subs);
-          return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkDeclaredSkills(flow.id, lib, config, skills, command, pick, subs.map)]) };
+          return { errors: tag(r.errors), warnings: tag([...r.warnings, ...checkDeclaredSkills(flow.id, lib, config, skills, pick, subs.map)]) };
         };
       }
       // Without --runner, a step's agent is the one its model's instance id names in agents.json, or a substitution maps it
-      // to, read from files only (#45). A broken agents.json or substitutions file leaves this out; check --runner reports it.
+      // to, with no session opened (#45). A broken agents.json or substitutions file leaves this out; check --runner reports it.
       let declared: ((flow: (typeof flows)[number]) => Issue[]) | undefined;
       if (!values.runner && flows.length) {
         let config: ReturnType<typeof agentConfig> | undefined;
@@ -347,10 +354,11 @@ try {
         } catch {
           config = undefined;
         }
-        if (config) {
-          const skills = installedSkills(config, { userHome: homedir(), project: project() ?? undefined });
-          const command = commandCache(config);
-          declared = (flow) => checkDeclaredSkills(flow.id, lib, config, skills, command, {}, subs, false);
+        // Only the agents that steps declaring skills resolve to are read; with none, no plugin CLI runs.
+        const needs = config ? skillNeeds(flows.map((f) => f.id), lib, config, {}, subs) : new Map();
+        if (config && needs.size) {
+          const skills = await detectSkills(config, needs, { userHome: homedir(), project: project() ?? undefined });
+          declared = (flow) => checkDeclaredSkills(flow.id, lib, config, skills, {}, subs, false);
         }
       }
       let bad = 0;
@@ -520,14 +528,14 @@ try {
       answerQuestion(home().runsDir, rest[0], rest[1], rest[2], rest[3]);
       break;
     case "doctor": {
-      const findings = preflight(rest);
+      const findings = await preflight(rest);
       console.log(report(findings));
       if (failed(findings)) process.exitCode = 1;
       break;
     }
     case "serve": {
       if (!values["skip-doctor"]) {
-        const findings = preflight([]);
+        const findings = await preflight([]);
         if (failed(findings)) {
           console.error(`${report(findings)}\n\nagentflows: serve did not start; fix the FAIL lines above, or start it with --skip-doctor (in a checkout: npm run serve -- --skip-doctor).`);
           process.exit(1);

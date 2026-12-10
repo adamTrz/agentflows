@@ -2,14 +2,14 @@
 // warnings `check --runner` and `doctor` give with the install command. Every test uses a fake HOME and fake CLIs.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { checkSkillsInstalled, type Finding } from "../src/doctor.ts";
+import { checkSkillsInstalled } from "../src/doctor.ts";
 import type { Flow } from "../src/model/flow.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
-import { checkDeclaredSkills, declaredSkills, hasSkill, installCommand, installedSkills, pluginSkillNames, type RunCli } from "../src/skills.ts";
+import { checkDeclaredSkills, declaredSkills, detectSkills, hasSkill, installCommand, installedSkills, MATTPOCOCK_SKILLS, pluginSkillNames, skillNeeds, type RunCli, type SkillsHere } from "../src/skills.ts";
 
 const CLAUDE_CMD = "claude plugin install mattpocock-skills@claude-plugins-official --scope user";
 const COPILOT_CMD = "copilot plugin marketplace add mattpocock/skills && copilot plugin install mattpocock-skills@mattpocock";
@@ -26,12 +26,13 @@ const write = (file: string, text: string) => {
   writeFileSync(file, text);
 };
 const skill = (dir: string) => write(join(dir, "SKILL.md"), "# skill\n");
-/** A fake CLI on PATH that prints a canned answer per `plugin ...` subcommand and fails on anything else. */
+/** A fake CLI on PATH that logs each call to `<bin>/<name>.log`, prints a canned answer per `plugin ...` subcommand and fails on anything else. */
 function fakeCli(bin: string, name: string, answers: Record<string, unknown>) {
   const cases = Object.entries(answers).map(([args, out]) => `  "${args}") /bin/cat <<'JSON'\n${JSON.stringify(out)}\nJSON\n  ;;`);
-  write(join(bin, name), `#!/bin/sh\ncase "$*" in\n${cases.join("\n")}\n  *) exit 2 ;;\nesac\n`);
+  write(join(bin, name), `#!/bin/sh\necho "$*" >> "${join(bin, `${name}.log`)}"\ncase "$*" in\n${cases.join("\n")}\n  *) exit 2 ;;\nesac\n`);
   chmodSync(join(bin, name), 0o755);
 }
+const calls = (bin: string, name: string) => (existsSync(join(bin, `${name}.log`)) ? readFileSync(join(bin, `${name}.log`), "utf8").trim().split("\n") : []);
 /** A plugin laid out like mattpocock-skills 1.3.1: skills nested a level down, listed in the manifest; `misc/` isn't listed. */
 function nestedPlugin(root: string) {
   write(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "mattpocock-skills", skills: ["./skills/engineering/pr", "./skills/productivity/grilling"] }));
@@ -40,7 +41,7 @@ function nestedPlugin(root: string) {
   skill(join(root, "skills", "misc", "unlisted"));
 }
 
-test("Claude's enabled plugin skills count as installed, as plugin:skill and skill, honoring the manifest's nested paths", (t) => {
+test("Claude's enabled plugin skills count as installed, as plugin:skill and skill, honoring the manifest's nested paths", async (t) => {
   const f = tmp(t);
   const live = join(f.home, ".claude", "plugins", "cache", "claude-plugins-official", "mattpocock-skills", "1.3.1");
   nestedPlugin(live);
@@ -52,7 +53,7 @@ test("Claude's enabled plugin skills count as installed, as plugin:skill and ski
       { id: "off@other", enabled: false, installPath: off, scope: "user" },
     ],
   });
-  const skills = installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } });
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } });
   assert.deepEqual([...skills.claude.keys()].sort(), ["grilling", "mattpocock-skills:grilling", "mattpocock-skills:pr", "pr"]);
   assert.equal(skills.claude.get("pr"), "plugin mattpocock-skills");
   assert.ok(hasSkill(skills.claude, "pr") && hasSkill(skills.claude, "mattpocock-skills:pr"));
@@ -61,7 +62,7 @@ test("Claude's enabled plugin skills count as installed, as plugin:skill and ski
   assert.deepEqual([...skills.copilot.keys()], [], "the Claude plugin is not Copilot's");
 });
 
-test("Copilot's enabled plugin skills count as installed, read from installed-plugins/<marketplace>/<plugin>", (t) => {
+test("Copilot's enabled plugin skills count as installed, read from installed-plugins/<marketplace>/<plugin>", async (t) => {
   const f = tmp(t);
   const base = join(f.home, ".copilot", "installed-plugins");
   skill(join(base, "mattpocock", "mattpocock-skills", "skills", "pr"));
@@ -73,11 +74,11 @@ test("Copilot's enabled plugin skills count as installed, read from installed-pl
       { name: "disabled-one", enabled: false, source: "marketplace", marketplace: "awesome-copilot", version: "1.0.0" },
     ],
   });
-  const skills = installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } });
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } });
   assert.deepEqual([...skills.copilot.keys()].sort(), ["mattpocock-skills:pr", "pr"]);
 });
 
-test("with no plugin CLI on PATH, detection falls back to the plugin folders", (t) => {
+test("with no plugin CLI on PATH, detection falls back to the plugin folders", async (t) => {
   const f = tmp(t);
   const plugins = join(f.home, ".claude", "plugins");
   const live = join(plugins, "cache", "claude-plugins-official", "mattpocock-skills", "1.3.1");
@@ -87,15 +88,15 @@ test("with no plugin CLI on PATH, detection falls back to the plugin folders", (
   write(join(plugins, "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "mattpocock-skills@claude-plugins-official": [{ installPath: live }], "mattpocock-skills@mattpocock": [{ installPath: off }] } }));
   write(join(f.home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "mattpocock-skills@claude-plugins-official": true, "mattpocock-skills@mattpocock": false } }));
   skill(join(f.home, ".copilot", "installed-plugins", "mattpocock", "mattpocock-skills", "skills", "tdd"));
-  const skills = installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } });
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } });
   assert.deepEqual([...skills.claude.keys()].sort(), ["grilling", "mattpocock-skills:grilling", "mattpocock-skills:pr", "pr"], "settings.json disables the old install");
   assert.deepEqual([...skills.copilot.keys()].sort(), ["mattpocock-skills:tdd", "tdd"]);
   // With no installed_plugins.json either, the newest cached version of each enabled plugin counts.
   rmSync(join(plugins, "installed_plugins.json"));
-  assert.ok(installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } }).claude.has("mattpocock-skills:pr"));
+  assert.ok((await installedSkills(DEFAULT_AGENTS, { userHome: f.home, env: { PATH: f.bin } })).claude.has("mattpocock-skills:pr"));
 });
 
-test("a plugin's skills: the manifest's paths plus skills/<name>, and a root SKILL.md when it has no skills folder", (t) => {
+test("a plugin's skills: the manifest's paths plus skills/<name>, and a root SKILL.md when it has no skills folder", async (t) => {
   const f = tmp(t);
   const root = join(f.dir, "p");
   write(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ skills: "./extra", name: "p" }));
@@ -110,17 +111,17 @@ test("a plugin's skills: the manifest's paths plus skills/<name>, and a root SKI
   assert.deepEqual(pluginSkillNames(escape, "claude", "escape"), [], "a path out of the plugin isn't followed");
 });
 
-test("install commands: the marketplace add only when the CLI doesn't know it; other agents get npx, printed", (t) => {
+test("install commands: the marketplace add only when the CLI doesn't know it; other agents get npx, printed", async (t) => {
   const f = tmp(t);
   fakeCli(f.bin, "claude", { "plugin marketplace list --json": [{ name: "claude-plugins-official" }] });
   fakeCli(f.bin, "copilot", { "plugin marketplace list --json": [{ name: "awesome-copilot", isDefault: true }] });
   const env = { PATH: f.bin };
-  assert.equal(installCommand("claude", DEFAULT_AGENTS.claude, { env }), CLAUDE_CMD);
-  assert.equal(installCommand("copilot", DEFAULT_AGENTS.copilot, { env }), COPILOT_CMD);
-  assert.equal(installCommand("codex", DEFAULT_AGENTS.codex, { env }), "npx skills@latest add mattpocock/skills -a codex");
-  assert.equal(installCommand("claude", DEFAULT_AGENTS.claude, { env: { PATH: join(f.dir, "none") } }), `claude plugin marketplace add anthropics/claude-plugins-official && ${CLAUDE_CMD}`);
+  assert.equal(await installCommand("claude", DEFAULT_AGENTS.claude, { env }), CLAUDE_CMD);
+  assert.equal(await installCommand("copilot", DEFAULT_AGENTS.copilot, { env }), COPILOT_CMD);
+  assert.equal(await installCommand("codex", DEFAULT_AGENTS.codex, { env }), "npx skills@latest add mattpocock/skills -a codex");
+  assert.equal(await installCommand("claude", DEFAULT_AGENTS.claude, { env: { PATH: join(f.dir, "none") } }), `claude plugin marketplace add anthropics/claude-plugins-official && ${CLAUDE_CMD}`);
   // An agents.json entry that starts Claude's adapter under another id still uses Claude's CLI.
-  assert.match(installCommand("work", { command: ["/opt/bin/claude-agent-acp"] }, { env }), /^claude plugin install/);
+  assert.match(await installCommand("work", { command: ["/opt/bin/claude-agent-acp"] }, { env }), /^claude plugin install/);
 });
 
 const end = { id: "end", kind: "end" as const, name: "End" };
@@ -131,13 +132,15 @@ const flowWith = (skills: string[] | undefined, nodeSkills: string[] | undefined
   nodes: [{ id: "a", kind: "agent", name: "Draft", prompt, exits: [{ id: "done", name: "Done" }], ...(nodeSkills ? { skills: nodeSkills } : {}) }, end],
   edges: [{ from: "a", exit: "done", to: "end" }],
 });
-const noPlugins: RunCli = () => undefined;
+const noPlugins: RunCli = async () => undefined;
+/** Detection with no plugin CLIs, and fixed install commands. */
+const here = (installed: SkillsHere["installed"], command: (id: string) => string | undefined = () => CLAUDE_CMD): SkillsHere => ({ installed, provided: new Set(MATTPOCOCK_SKILLS), command });
 
-test("check warns on each declared skill the step's agent lacks, naming the skill, the agent and the install command", (t) => {
+test("check warns on each declared skill the step's agent lacks, naming the skill, the agent and the install command", async (t) => {
   const f = tmp(t);
   const lib = new Map([["one", flowWith(["grilling"], ["pr", "house-style"])]]);
-  const skills = installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
-  const warnings = checkDeclaredSkills("one", lib, DEFAULT_AGENTS, skills, () => CLAUDE_CMD);
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
+  const warnings = checkDeclaredSkills("one", lib, DEFAULT_AGENTS, here(skills));
   assert.deepEqual(warnings.map((w) => [w.code, w.path]), [["skill_not_installed", "skills"], ["skill_not_installed", "nodes[0].skills"], ["skill_not_installed", "nodes[0].skills"]]);
   assert.equal(
     warnings[1].message,
@@ -146,38 +149,34 @@ test("check warns on each declared skill the step's agent lacks, naming the skil
   assert.match(warnings[2].message, /house-style skill, .* agentflows knows no install command for it\. The step still runs without it/);
   // Installed as a plugin skill, the declared bare name is met.
   skills.claude.set("mattpocock-skills:pr", "plugin mattpocock-skills").set("pr", "plugin mattpocock-skills");
-  assert.deepEqual(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, skills, () => CLAUDE_CMD).map((w) => w.message.match(/the (\S+) skill/)?.[1]), ["grilling", "house-style"]);
+  assert.deepEqual(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, here(skills)).map((w) => w.message.match(/the (\S+) skill/)?.[1]), ["grilling", "house-style"]);
   // --agent moves every step onto that agent.
-  assert.match(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, skills, (id) => `install for ${id}`, { agent: "copilot" })[0].message, /which copilot does not .* install for copilot/);
+  assert.match(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, here(skills, (id) => `install for ${id}`), { agent: "copilot" })[0].message, /which copilot does not .* install for copilot/);
 });
 
-test("a step whose prompt names a declared skill gets one warning, not the decision-9 note as well", (t) => {
+test("a step whose prompt names a declared skill gets one warning, not the decision-9 note as well", async (t) => {
   const f = tmp(t);
   skill(join(f.home, ".copilot", "skills", "pr"));
-  const skills = installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
-  const undeclared = checkDeclaredSkills("one", new Map([["one", flowWith(undefined, undefined, "Write it with the pr skill.")]]), DEFAULT_AGENTS, skills, () => CLAUDE_CMD);
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
+  const undeclared = checkDeclaredSkills("one", new Map([["one", flowWith(undefined, undefined, "Write it with the pr skill.")]]), DEFAULT_AGENTS, here(skills));
   assert.deepEqual(undeclared.map((w) => w.code), ["skill_missing"], "the decision-9 note stays for an undeclared skill");
-  const declared = checkDeclaredSkills("one", new Map([["one", flowWith(undefined, ["mattpocock-skills:pr"], "Write it with the pr skill.")]]), DEFAULT_AGENTS, skills, () => CLAUDE_CMD);
+  const declared = checkDeclaredSkills("one", new Map([["one", flowWith(undefined, ["mattpocock-skills:pr"], "Write it with the pr skill.")]]), DEFAULT_AGENTS, here(skills));
   assert.deepEqual(declared.map((w) => w.code), ["skill_not_installed"]);
 });
 
-test("doctor warns per agent that can start on the declared skills it lacks, with the install command as the fix", (t) => {
+test("doctor warns per agent on the declared skills it lacks, with the install command as the fix", async (t) => {
   const f = tmp(t);
   skill(join(f.home, ".claude", "skills", "pr"));
-  const skills = installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
-  const agents: Finding[] = [
-    { check: "agent claude", status: "ok", message: "found" },
-    { check: "agent copilot", status: "ok", message: "found" },
-    { check: "agent codex", status: "warn", message: "codex-acp is not on PATH" },
-  ];
-  const declared = declaredSkills([flowWith(["grilling"], ["pr", "house-style"])]);
-  assert.deepEqual(declared, ["grilling", "pr", "house-style"]);
-  const findings = checkSkillsInstalled({ declared, installed: skills, command: (id) => (id === "claude" ? CLAUDE_CMD : COPILOT_CMD) }, agents);
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
+  // `mattpocock-skills:pr` and `pr` are one skill: copilot lacks it once.
+  const declared = declaredSkills([flowWith(["grilling"], ["pr", "house-style", "mattpocock-skills:pr"])]);
+  assert.deepEqual(declared, ["grilling", "pr", "house-style", "mattpocock-skills:pr"]);
+  const findings = checkSkillsInstalled(declared, here(skills, (id) => (id === "claude" ? CLAUDE_CMD : COPILOT_CMD)), ["claude", "copilot"]);
   assert.deepEqual(findings, [
     {
       check: "skills claude",
       status: "warn",
-      message: "claude lacks grilling, house-style, which the flows here declare; steps on claude that rely on them run without them and follow their built-in steps",
+      message: "claude lacks grilling, house-style, mattpocock-skills:pr, which the flows here declare; steps on claude that rely on them run without them and follow their built-in steps",
       fix: `${CLAUDE_CMD}; no install command is known for house-style; install them for claude yourself`,
     },
     {
@@ -187,11 +186,11 @@ test("doctor warns per agent that can start on the declared skills it lacks, wit
       fix: `${COPILOT_CMD}; no install command is known for house-style; install them for copilot yourself`,
     },
   ]);
-  skills.claude.set("grilling", "plugin mattpocock-skills").set("house-style", "~/.claude/skills");
-  assert.deepEqual(checkSkillsInstalled({ declared, installed: skills, command: () => CLAUDE_CMD }, agents.slice(0, 1)), [{ check: "skills claude", status: "ok", message: "has the 3 skills the flows here declare" }]);
+  skills.claude.set("grilling", "plugin mattpocock-skills").set("house-style", "~/.claude/skills").set("mattpocock-skills:pr", "plugin mattpocock-skills");
+  assert.deepEqual(checkSkillsInstalled(declared, here(skills), ["claude"]), [{ check: "skills claude", status: "ok", message: "has the 4 skills the flows here declare" }]);
 });
 
-test("plain check (no --runner) warns on a declared skill the step's agent lacks, read from files only, and skips a step no agent answers to", async (t) => {
+test("plain check (no --runner) warns on a declared skill the step's agent lacks, with no session opened, and skips a step no agent answers to", async (t) => {
   const f = tmp(t);
   const data = join(f.dir, "data");
   // Claude has every mattpocock skill as a plugin; Copilot has none, and already knows the mattpocock marketplace.
@@ -220,4 +219,51 @@ test("plain check (no --runner) warns on a declared skill the step's agent lacks
   assert.doesNotMatch(chain.out, /skill_missing/, "plain check gives no decision-9 note");
   const skipped = await run("nobody");
   assert.doesNotMatch(skipped.out, /skill_not_installed/, skipped.out);
+  // A flow that declares no skills runs no plugin CLI at all.
+  write(join(data, "flows", "bare.flow.json"), JSON.stringify({ ...flowWith(undefined, undefined), id: "bare" }));
+  const before = [calls(f.bin, "claude").length, calls(f.bin, "copilot").length];
+  assert.match((await run("bare")).out, / bare v1 \(personal\)/);
+  assert.deepEqual([calls(f.bin, "claude").length, calls(f.bin, "copilot").length], before);
+});
+
+test("detection reads only the agents that need skills, and lists marketplaces only for an agent that needs an install command", async (t) => {
+  const f = tmp(t);
+  const live = join(f.home, ".claude", "plugins", "cache", "claude-plugins-official", "mattpocock-skills", "1.3.1");
+  nestedPlugin(live);
+  fakeCli(f.bin, "claude", { "plugin list --json": [{ id: "mattpocock-skills@claude-plugins-official", enabled: true, installPath: live }], "plugin marketplace list --json": [] });
+  fakeCli(f.bin, "copilot", { "plugin list --json": [], "plugin marketplace list --json": [{ name: "mattpocock" }] });
+  const flow = { ...flowWith(undefined, ["pr"]), id: "two", nodes: [...flowWith(undefined, ["pr"]).nodes.slice(0, 1), { ...flowWith(undefined, ["pr"]).nodes[0], id: "b", name: "Other", model: { instanceId: "acpRegistry_github_copilot", model: "gpt" } }, end] } as Flow;
+  const lib = new Map([["two", flow]]);
+  const needs = skillNeeds(["two"], lib, DEFAULT_AGENTS);
+  assert.deepEqual([...needs], [["claude", ["pr"]], ["copilot", ["pr"]]]);
+  const skills = await detectSkills(DEFAULT_AGENTS, needs, { userHome: f.home, env: { PATH: f.bin } });
+  assert.deepEqual(calls(f.bin, "claude"), ["plugin list --json"], "claude has pr, so no install command and no marketplace list");
+  assert.deepEqual(calls(f.bin, "copilot"), ["plugin list --json", "plugin marketplace list --json"]);
+  assert.equal(skills.command("copilot"), "copilot plugin install mattpocock-skills@mattpocock");
+  assert.deepEqual(Object.keys(skills.installed), ["claude", "copilot"], "codex isn't read");
+  // The installed copy's manifest is the source list: it lists pr and grilling, so a skill the 1.3.1 table has isn't known.
+  assert.deepEqual([...skills.provided].sort(), ["grilling", "pr"]);
+  assert.deepEqual(skillNeeds(["one"], new Map([["one", flowWith(undefined, undefined)]]), DEFAULT_AGENTS), new Map());
+});
+
+test("the skills mattpocock-skills provides come from Claude's marketplace clone when no copy is installed, else the table", async (t) => {
+  const f = tmp(t);
+  const none = await detectSkills(DEFAULT_AGENTS, new Map([["codex", ["brand-new"]]]), { userHome: f.home, run: noPlugins });
+  assert.equal(none.provided.size, MATTPOCOCK_SKILLS.length);
+  assert.equal(none.command("codex"), undefined, "brand-new is not in the table, so no command is built");
+  const clone = join(f.home, ".claude", "plugins", "marketplaces", "mattpocock");
+  write(join(clone, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "mattpocock-skills", skills: ["./skills/engineering/brand-new"] }));
+  skill(join(clone, "skills", "engineering", "brand-new"));
+  const cloned = await detectSkills(DEFAULT_AGENTS, new Map([["codex", ["brand-new"]]]), { userHome: f.home, run: noPlugins });
+  assert.deepEqual([...cloned.provided], ["brand-new"]);
+  assert.equal(cloned.command("codex"), "npx skills@latest add mattpocock/skills -a codex");
+  const lib = new Map([["one", { ...flowWith(undefined, ["brand-new"]), model: { instanceId: "codex", model: "m" } }]]);
+  assert.match(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, cloned)[0].message, /Install it with: npx skills@latest add mattpocock\/skills -a codex/);
+});
+
+test("a step declaring both pr and mattpocock-skills:pr gets one warning for the skill", async (t) => {
+  const f = tmp(t);
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
+  const lib = new Map([["one", flowWith(["pr"], ["mattpocock-skills:pr"])]]);
+  assert.deepEqual(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, here(skills)).map((w) => [w.path, w.message.match(/the (\S+) skill/)?.[1]]), [["skills", "pr"]]);
 });

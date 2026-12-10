@@ -1,7 +1,7 @@
 // Declared skills (#45): which skills each agent has installed, its skill folders plus its enabled plugins' skills, and
 // the warnings `check` and `doctor` give for a declared skill a step's agent lacks, with the command that installs it.
 // Nothing here installs anything: it only reads, and builds the command for a person to run.
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { stepSkills, type AgentNode, type Flow, type ModelSelection } from "./model/flow.ts";
@@ -12,19 +12,20 @@ import type { Substitutions } from "./runner/substitutions.ts";
 /** Each agent's installed skills: name to where it is. A plugin skill is listed as `<plugin>:<skill>` and as `<skill>`. */
 export type InstalledSkills = Record<string, Map<string, string>>;
 
-/** Runs a plugin CLI and returns its stdout, or undefined when the command is missing, fails or times out. */
-export type RunCli = (command: string, args: string[], env: NodeJS.ProcessEnv) => string | undefined;
+/** Runs a plugin CLI and resolves to its stdout, or undefined when the command is missing, fails or times out. */
+export type RunCli = (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string | undefined>;
 
-/** `claude plugin list` answers in about half a second, Copilot's in about one; ten seconds means it is stuck. */
+/**
+ * `claude plugin list` answers in about half a second, Copilot's in about one; ten seconds means it is stuck. The calls
+ * run concurrently, the plugin lists first and then any marketplace lists, so a check waits 20 seconds at worst.
+ */
 const CLI_TIMEOUT_MS = 10_000;
 
-export const runCli: RunCli = (command, args, env) => {
-  try {
-    return execFileSync(command, args, { encoding: "utf8", timeout: CLI_TIMEOUT_MS, env, stdio: ["ignore", "pipe", "ignore"] });
-  } catch {
-    return undefined;
-  }
-};
+export const runCli: RunCli = (command, args, env) =>
+  new Promise((done) => {
+    const child = execFile(command, args, { encoding: "utf8", timeout: CLI_TIMEOUT_MS, env }, (err, stdout) => done(err ? undefined : stdout));
+    child.stdin?.end();
+  });
 
 /** The plugin CLI an agent's skills come through: by id, else by the command that starts it. Other agents have no plugins here. */
 export function pluginCli(id: string, entry: AgentEntry): "claude" | "copilot" | undefined {
@@ -100,8 +101,8 @@ export function pluginSkillNames(root: string, kind: "claude" | "copilot", plugi
 type Plugin = { name: string; root: string };
 
 /** Claude's enabled plugins: `claude plugin list --json`, else its plugin files (installed_plugins.json and settings.json). */
-function claudePlugins(userHome: string, env: NodeJS.ProcessEnv, run: RunCli): Plugin[] {
-  const listed = parse(run("claude", ["plugin", "list", "--json"], env));
+async function claudePlugins(userHome: string, env: NodeJS.ProcessEnv, run: RunCli): Promise<Plugin[]> {
+  const listed = parse(await run("claude", ["plugin", "list", "--json"], env));
   if (listed)
     return listed.flatMap((p) => (isObj(p) && p.enabled === true && typeof p.id === "string" && typeof p.installPath === "string" ? [{ name: p.id.split("@")[0], root: p.installPath }] : []));
   // No CLI: a plugin counts unless settings.json is readable and doesn't enable it.
@@ -130,10 +131,10 @@ function claudePlugins(userHome: string, env: NodeJS.ProcessEnv, run: RunCli): P
  * Copilot's enabled plugins: `copilot plugin list --json` (which gives no path; a marketplace plugin lives in
  * `~/.copilot/installed-plugins/<marketplace>/<plugin>`, a direct install under `_direct/`), else every plugin folder there.
  */
-function copilotPlugins(userHome: string, env: NodeJS.ProcessEnv, run: RunCli): Plugin[] {
+async function copilotPlugins(userHome: string, env: NodeJS.ProcessEnv, run: RunCli): Promise<Plugin[]> {
+  const listed = parse(await run("copilot", ["plugin", "list", "--json"], env));
   const base = join(userHome, ".copilot", "installed-plugins");
   const all = dirs(base).flatMap((market) => dirs(join(base, market)).map((name) => ({ market, name, root: join(base, market, name) })));
-  const listed = parse(run("copilot", ["plugin", "list", "--json"], env));
   if (!listed) return all.map(({ market, name, root }) => ({ name: market === "_direct" ? pluginName(root, name) : name, root }));
   return listed.flatMap((p) => {
     if (!isObj(p) || p.enabled !== true || typeof p.name !== "string" || p.source === "builtin") return [];
@@ -152,26 +153,30 @@ const pluginName = (root: string, fallback: string) => {
 export type DetectOptions = { userHome: string; project?: string; env?: NodeJS.ProcessEnv; run?: RunCli };
 
 /**
- * Each agent's installed skills: the skill folders agents.json lists (`skillsHere`) and the skills of its enabled plugins.
- * Each agent's plugin CLI runs once, with the agent's own env over `env`; a missing or failing CLI falls back to its plugin folders.
+ * The installed skills of the agents `ids` names (all by default): the skill folders agents.json lists (`skillsHere`)
+ * and the skills of their enabled plugins. Each plugin CLI runs once, concurrently, with the agent's own env over `env`;
+ * a missing or failing CLI falls back to its plugin folders.
  */
-export function installedSkills(config: AgentConfig, opts: DetectOptions): InstalledSkills {
+export async function installedSkills(config: AgentConfig, opts: DetectOptions, ids: string[] = Object.keys(config)): Promise<InstalledSkills> {
   const run = opts.run ?? runCli;
-  const out = skillsHere(config, opts.userHome, opts.project);
-  const byCli = new Map<string, Plugin[]>();
-  for (const [id, entry] of Object.entries(config)) {
+  const only = Object.fromEntries(ids.filter((id) => Object.hasOwn(config, id)).map((id) => [id, config[id]]));
+  const out = skillsHere(only, opts.userHome, opts.project);
+  const byCli = new Map<string, Promise<Plugin[]>>();
+  const lists = Object.entries(only).flatMap(([id, entry]) => {
     const kind = pluginCli(id, entry);
-    if (!kind) continue;
+    if (!kind) return [];
     const env = { ...(opts.env ?? process.env), ...entry.env };
     const key = `${kind}\0${env.PATH ?? ""}`;
     if (!byCli.has(key)) byCli.set(key, kind === "claude" ? claudePlugins(opts.userHome, env, run) : copilotPlugins(opts.userHome, env, run));
-    for (const plugin of byCli.get(key)!)
+    return [{ id, kind, plugins: byCli.get(key)! }];
+  });
+  for (const { id, kind, plugins } of lists)
+    for (const plugin of await plugins)
       for (const skill of pluginSkillNames(plugin.root, kind, plugin.name)) {
         const where = `plugin ${plugin.name}`;
         out[id].set(`${plugin.name}:${skill}`, where);
         if (!out[id].has(skill)) out[id].set(skill, where);
       }
-  }
   return out;
 }
 
@@ -182,55 +187,89 @@ export const plainNames = (skills: InstalledSkills): InstalledSkills =>
 /** A declared `pr` matches `pr` in a skill folder or any plugin's `pr`; a declared `mattpocock-skills:pr` matches only that plugin's. */
 export const hasSkill = (found: Map<string, string> | undefined, declared: string) => !!found?.has(declared);
 
-/** The plugin that provides a skill, so a missing one has an install command. */
+/** The plugin agentflows can install a skill from. */
 export const MATTPOCOCK_PLUGIN = "mattpocock-skills";
-/** The skills plugin mattpocock-skills 1.3.1 lists in its manifest. */
-export const MATTPOCOCK_SKILLS = new Set([
+/** The skills mattpocock-skills 1.3.1 lists in its manifest: the fallback when no copy of the plugin is on disk. */
+export const MATTPOCOCK_SKILLS = [
   "ask-matt", "code-review", "codebase-design", "diagnosing-bugs", "domain-modeling", "grill-me", "grill-with-docs", "grilling", "handoff", "implement",
   "implement-spec", "improve-codebase-architecture", "pr", "prototype", "research", "retro", "setup-matt-pocock-skills", "tdd", "teach", "to-questionnaire",
   "to-spec", "to-tickets", "triage", "wait-what", "wayfinder", "wizard", "writing-for-agents",
-]);
+];
 
-/** Whether agentflows knows where a declared skill comes from. */
-export const knownSource = (skill: string) => {
+/**
+ * The skills mattpocock-skills provides, from its own manifest when a copy is on disk: an installed copy (any agent's
+ * `mattpocock-skills:` skills), else Claude's clone of the mattpocock marketplace; else the 1.3.1 table.
+ */
+export function mattpocockSkills(installed: InstalledSkills, userHome: string): Set<string> {
+  const prefix = `${MATTPOCOCK_PLUGIN}:`;
+  const fromInstalled = Object.values(installed).flatMap((found) => [...found.keys()].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
+  if (fromInstalled.length) return new Set(fromInstalled);
+  const clone = pluginSkillNames(join(userHome, ".claude", "plugins", "marketplaces", "mattpocock"), "claude", MATTPOCOCK_PLUGIN);
+  return new Set(clone.length ? clone : MATTPOCOCK_SKILLS);
+}
+
+/** Whether a declared skill comes from mattpocock-skills, given the skills it provides. */
+export const knownSource = (skill: string, provided: Set<string>) => {
   const at = skill.indexOf(":");
-  return at < 0 ? MATTPOCOCK_SKILLS.has(skill) : skill.slice(0, at) === MATTPOCOCK_PLUGIN && MATTPOCOCK_SKILLS.has(skill.slice(at + 1));
+  return provided.has(skill.slice(at + 1)) && (at < 0 || skill.slice(0, at) === MATTPOCOCK_PLUGIN);
 };
 
 const CLAUDE_MARKETPLACE = "claude-plugins-official";
 const COPILOT_MARKETPLACE = "mattpocock";
 
-/** The marketplaces an agent's plugin CLI knows, or undefined when it can't tell. */
-function knownMarketplaces(kind: "claude" | "copilot", env: NodeJS.ProcessEnv, run: RunCli): Set<string> | undefined {
-  const listed = parse(run(kind, ["plugin", "marketplace", "list", "--json"], env));
-  return listed && new Set(listed.flatMap((m) => (isObj(m) && typeof m.name === "string" ? [m.name] : [])));
-}
-
 /**
  * The shell command that installs the mattpocock-skills plugin for an agent: Claude and Copilot through their plugin
- * marketplace (adding the marketplace first when the CLI doesn't know it, or can't say), any other agent through `npx skills`.
+ * marketplace (adding the marketplace first when `plugin marketplace list` doesn't list it, or can't say), any other
+ * agent through `npx skills`, which is only printed.
  */
-export function installCommand(id: string, entry: AgentEntry, opts: { env?: NodeJS.ProcessEnv; run?: RunCli } = {}): string {
+export async function installCommand(id: string, entry: AgentEntry, opts: { env?: NodeJS.ProcessEnv; run?: RunCli } = {}): Promise<string> {
   const kind = pluginCli(id, entry);
   if (!kind) return `npx skills@latest add mattpocock/skills -a ${id}`;
   const env = { ...(opts.env ?? process.env), ...entry.env };
-  const known = knownMarketplaces(kind, env, opts.run ?? runCli);
+  const listed = parse(await (opts.run ?? runCli)(kind, ["plugin", "marketplace", "list", "--json"], env));
+  const known = new Set((listed ?? []).flatMap((m) => (isObj(m) && typeof m.name === "string" ? [m.name] : [])));
   if (kind === "claude") {
     const install = `claude plugin install ${MATTPOCOCK_PLUGIN}@${CLAUDE_MARKETPLACE} --scope user`;
-    return known?.has(CLAUDE_MARKETPLACE) ? install : `claude plugin marketplace add anthropics/claude-plugins-official && ${install}`;
+    return known.has(CLAUDE_MARKETPLACE) ? install : `claude plugin marketplace add anthropics/claude-plugins-official && ${install}`;
   }
   const install = `copilot plugin install ${MATTPOCOCK_PLUGIN}@${COPILOT_MARKETPLACE}`;
-  return known?.has(COPILOT_MARKETPLACE) ? install : `copilot plugin marketplace add mattpocock/skills && ${install}`;
+  return known.has(COPILOT_MARKETPLACE) ? install : `copilot plugin marketplace add mattpocock/skills && ${install}`;
 }
 
-/** Install commands by agent, each built (and its marketplace list read) once. */
-export const commandCache = (config: AgentConfig, opts: { env?: NodeJS.ProcessEnv; run?: RunCli } = {}) => {
-  const cache = new Map<string, string>();
-  return (id: string) => {
-    if (!cache.has(id)) cache.set(id, installCommand(id, config[id], opts));
-    return cache.get(id)!;
-  };
+/** The plain name of a skill: `pr` for `mattpocock-skills:pr`. */
+const plain = (skill: string) => skill.slice(skill.indexOf(":") + 1);
+
+/** The skills of `declared` an agent lacks, one per plain name: `pr` and `mattpocock-skills:pr` both missing are one skill. */
+export function missingSkills(found: Map<string, string> | undefined, declared: Iterable<string>): string[] {
+  const seen = new Set<string>();
+  return [...declared].filter((skill) => {
+    if (hasSkill(found, skill) || seen.has(plain(skill))) return false;
+    seen.add(plain(skill));
+    return true;
+  });
+}
+
+/** What `check` and `doctor` know about skills here: each detected agent's installed skills, and the commands. */
+export type SkillsHere = {
+  installed: InstalledSkills;
+  /** The skills mattpocock-skills provides (`mattpocockSkills`). */
+  provided: Set<string>;
+  /** The install command for an agent that lacks a skill with a known source. */
+  command: (agent: string) => string | undefined;
 };
+
+/**
+ * Detects the installed skills of the agents `needs` names, then builds the install command (reading the marketplace
+ * list) only for the agents that lack a skill agentflows can install. `detect` adds agents to read without needing
+ * anything, for the decision-9 note, which compares agents.
+ */
+export async function detectSkills(config: AgentConfig, needs: Map<string, string[]>, opts: DetectOptions, detect: string[] = []): Promise<SkillsHere> {
+  const installed = await installedSkills(config, opts, [...new Set([...needs.keys(), ...detect])]);
+  const provided = mattpocockSkills(installed, opts.userHome);
+  const ids = [...needs].filter(([id, skills]) => missingSkills(installed[id], skills).some((s) => knownSource(s, provided))).map(([id]) => id);
+  const commands = new Map(await Promise.all(ids.map(async (id) => [id, await installCommand(id, config[id], opts)] as const)));
+  return { installed, provided, command: (id) => commands.get(id) };
+}
 
 /** The agent steps of a flow and the subflows it runs, each with its flow and model selection. */
 function agentSteps(flowId: string, library: Map<string, Flow>, seen = new Set<string>()): { flow: Flow; node: AgentNode; sel: ModelSelection | undefined }[] {
@@ -240,25 +279,34 @@ function agentSteps(flowId: string, library: Map<string, Flow>, seen = new Set<s
   return flow.nodes.flatMap((n) => (n.kind === "agent" ? [{ flow, node: n, sel: n.model ?? flow.model }] : n.kind === "subflow" ? agentSteps(n.flow, library, seen) : []));
 }
 
+/** The skills declared by the steps of `flowIds`, by the agent each step resolves to; a step no agent answers to is left out. */
+export function skillNeeds(flowIds: string[], library: Map<string, Flow>, config: AgentConfig, pick: Pick = {}, subs: Substitutions = {}): Map<string, string[]> {
+  const needs = new Map<string, Set<string>>();
+  for (const flowId of flowIds)
+    for (const { flow, node, sel } of agentSteps(flowId, library)) {
+      const skills = stepSkills(flow, node);
+      const agent = skills.length ? resolveOne(config, sel, pick, subs)?.agent : undefined;
+      if (!agent || !Object.hasOwn(config, agent)) continue;
+      for (const skill of skills) needs.set(agent, (needs.get(agent) ?? new Set()).add(skill));
+    }
+  return new Map([...needs].map(([id, skills]) => [id, [...skills]]));
+}
+
 /** What the step does without a missing skill (#45, Adam 2026-12-07: no silent degradation). */
 const RUNS_WITHOUT = "The step still runs without it and follows its built-in steps.";
 
-/** The plain name of a skill: `pr` for `mattpocock-skills:pr`. */
-const plain = (skill: string) => skill.slice(skill.indexOf(":") + 1);
-
 /**
- * The skill warnings for a flow on the runner, never errors: for each declared skill (`stepSkills`) an agent step's
- * resolved agent doesn't have, a `skill_not_installed` warning with the command that installs it when agentflows knows
- * its source, whether or not another agent has the skill; and the decision-9 note (`checkSkills`'s `skill_missing`)
- * for each skill a prompt names, unless a declared warning already covers that step and skill. A step that resolves to
- * no agent is left to the model checks.
+ * The skill warnings for a flow, never errors: for each declared skill (`stepSkills`) an agent step's resolved agent
+ * doesn't have, a `skill_not_installed` warning with the command that installs it when agentflows knows its source,
+ * whether or not another agent has the skill (`pr` and `mattpocock-skills:pr` warn once); and, with `notes`, the
+ * decision-9 note (`checkSkills`'s `skill_missing`) for each skill a prompt names, unless a declared warning already
+ * covers that step and skill. A step that resolves to no agent is left to the model checks.
  */
 export function checkDeclaredSkills(
   flowId: string,
   library: Map<string, Flow>,
   config: AgentConfig,
-  skills: InstalledSkills,
-  command: (agent: string) => string,
+  here: SkillsHere,
   pick: Pick = {},
   subs: Substitutions = {},
   /** Also give the decision-9 notes; plain `check` (no `--runner`) gives only the declared-skill warnings. */
@@ -271,20 +319,20 @@ export function checkDeclaredSkills(
     if (!agent || !Object.hasOwn(config, agent)) continue;
     const owner = flow.id === flowId ? "" : `${flow.id}: `;
     const at = `${owner}nodes[${flow.nodes.indexOf(node)}]`;
-    for (const skill of stepSkills(flow, node)) {
-      if (hasSkill(skills[agent], skill)) continue;
+    for (const skill of missingSkills(here.installed[agent], stepSkills(flow, node))) {
       covered.add(`${at} ${plain(skill)}`);
+      const command = knownSource(skill, here.provided) && here.command(agent);
       warnings.push({
         code: "skill_not_installed",
         path: node.skills?.includes(skill) ? `${at}.skills` : `${owner}skills`,
         message: `Step "${node.name}" relies on the ${skill} skill, which ${agent} does not have installed. ${
-          knownSource(skill) ? `Install it with: ${command(agent)}` : "agentflows knows no install command for it."
+          command ? `Install it with: ${command}` : "agentflows knows no install command for it."
         } ${RUNS_WITHOUT}`,
       });
     }
   }
   if (!notes) return warnings;
-  const prompts = checkSkills(flowId, library, config, plainNames(skills), pick, subs).filter((n) => {
+  const prompts = checkSkills(flowId, library, config, plainNames(here.installed), pick, subs).filter((n) => {
     const name = n.message.match(/ names the (\S+) skill/)?.[1];
     return !(name && covered.has(`${n.path.replace(/\.prompt$/, "")} ${name}`));
   });
