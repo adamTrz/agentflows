@@ -279,14 +279,14 @@ const refused = (status: 400 | 409, message: string) => Object.assign(new Error(
  *
  * - T3 Code (#319): `open t3code://new?prompt=<brief>&repo=<owner/name>` opens a new, unsent draft in the project whose
  *   GitHub remote is that repo (Adam chose this on 2026-12-10, in chat with the chief of staff). The link returns no thread
- *   id, so none is recorded. A brief over `T3_PROMPT_LIMIT` goes to a file (`saveBrief`) and the draft points to it. With
- *   `AGENTFLOWS_T3_CLI` set, the project is checked first. When no app opens t3code:// links or the project has no
- *   github.com origin, it falls back to #303's paused path through the CLI: the brief goes to the clipboard and
+ *   id, so none is recorded. A brief over `T3_PROMPT_LIMIT` goes to a file (`deps.saveBrief`, which returns its path;
+ *   `launchAndRecord` passes one that writes to the run folder) and the draft points to it. With
+ *   `AGENTFLOWS_T3_CLI` set, the project is checked first. When no app opens t3code:// links, the project has no
+ *   github.com origin, or `open` fails, it falls back to #303's paused path through the CLI: the brief goes to the clipboard and
  *   `t3 app <project>` opens the project. `t3 thread start` sends its message at once, so it can't make the draft.
  * - Claude: `open claude://code/new?folder=<project>&q=<brief>` opens a draft the person sends.
  * - GitHub Copilot: no prompt link, so the brief goes to the clipboard and `copilot app` runs in the project folder (it takes no path).
  */
-/** `saveBrief` saves a brief too long for T3's link and returns the file's path; `launchAndRecord` gives the run folder's. */
 export async function launchHandoff(target: HandoffTarget, brief: string, project: string, deps: LaunchDeps & { saveBrief: (brief: string) => string }): Promise<Launched> {
   if (!project.startsWith("/")) throw refused(409, `The run's project must be an absolute path, not ${JSON.stringify(project)}.`);
   const clipboard = () => deps.run("pbcopy", [], { input: brief });
