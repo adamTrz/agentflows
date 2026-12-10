@@ -218,6 +218,19 @@ test("starting a run without a required input that has a default runs on the def
   assert.deepEqual(await inputOf({ verify: "bye" }), { verify: "bye" });
 });
 
+test("starting a run with an input that isn't text is refused, naming it, instead of taking the default (#282)", async (t) => {
+  const flow = { format: "agentflows/v1", id: "defaulted", name: "Defaulted", version: 1, inputs: [{ id: "verify", required: true, default: "hello" }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.verify|sh}}" }, { id: "e", kind: "end", name: "E" }], edges: [{ from: "c", exit: "pass", to: "e" }] };
+  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(flow) } });
+  const start = (input: unknown) => call<{ error?: string; runId?: string }>("POST", "/api/flows/defaulted/runs", { mode: "sim", input });
+  assert.deepEqual(await start({ verify: false }), { status: 400, data: { error: 'The input "verify" must be text, not false.' } });
+  assert.deepEqual(await start({ verify: 3 }), { status: 400, data: { error: 'The input "verify" must be text, not 3.' } });
+  assert.deepEqual(await start({ verify: { a: 1 } }), { status: 400, data: { error: 'The input "verify" must be text, not {"a":1}.' } });
+  assert.deepEqual(await start(["x"]), { status: 400, data: { error: "The run's input must be an object of input ids to text values." } });
+  const ok = await start({ verify: "bye" });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.ok(ok.data.runId);
+});
+
 test("installing a changed flow while the T3 CLI does not answer fails, since its open runs cannot be checked", async (t) => {
   const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
   const { call, root } = await serve(t, [memoryRuns("t3", []).adapter], { workflowsDir, t3Cli: ["false"] });
