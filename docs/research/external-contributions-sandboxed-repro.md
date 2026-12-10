@@ -54,7 +54,7 @@ Results:
 
 ## Outcome
 
-On 2026-12-10, in chat with the chief of staff, Adam chose option 1, triggered only by a `needs-repro` label, and parked option 3. #315 builds it. Running the job through Sandcastle's `docker()` was tried in the playground and turned down; the reasons are on #223.
+On 2026-12-10, in chat with the chief of staff, Adam chose option 1, triggered only by a `needs-repro` label, and parked option 3. #315 builds it. With the label as the trigger, the job doesn't check the triage verdict or kind: the prompt asks for a script only for a bug, and Adam's label is the check. Running the job through Sandcastle's `docker()` was tried in the playground and turned down; the reasons are on #223.
 
 ## Needs Adam (answered above)
 
