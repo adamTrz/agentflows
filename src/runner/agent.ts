@@ -2,6 +2,7 @@
 // The correction loop and the step timeout live here once, for every backend.
 import { Duration, Effect } from "effect";
 import { APPROVING_MODES, type RuntimeMode } from "../model/flow.ts";
+import { BY_PERSON } from "../model/permission.ts";
 import type { Usage } from "../model/run.ts";
 
 export type { Usage };
@@ -211,7 +212,7 @@ async function drive(
     clock.pause();
     try {
       const allowed = await on.ask(request, signal);
-      update({ kind: "permission_answered", ...request, allowed, by: "person" });
+      update({ kind: "permission_answered", ...request, allowed, by: BY_PERSON });
       return allowed;
     } finally {
       clock.resume();

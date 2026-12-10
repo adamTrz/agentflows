@@ -35,25 +35,32 @@ export function misfit(schema: JsonSchema, value: unknown, path = "input"): stri
 
 const TOOL = "submit_output";
 
+/** The tools this server lists in `tools/list` for a step whose result schema is `schema`: the one place they are named. */
+export function submitTools(schema: JsonSchema) {
+  const exits = schema.properties?.exit?.enum;
+  return [
+    {
+      name: TOOL,
+      description: `Submit this step's result. Call it once when the work is done${exits ? `; exit is one of ${exits.join(", ")}` : ""}.`,
+      inputSchema: schema,
+    },
+  ];
+}
+
 /** The name the runner gives this server in a session's `mcpServers`, and the tools it offers: the runner approves a permission request for these itself (#273). */
 export const SUBMIT_SERVER = "agentflows";
-export const SUBMIT_TOOLS: readonly string[] = [TOOL];
+export const SUBMIT_TOOLS: readonly string[] = submitTools({}).map((t) => t.name);
 
 if (import.meta.main) {
   const [schemaFile, resultsFile] = process.argv.slice(2);
   const schema = toolSchema(JSON.parse(readFileSync(schemaFile, "utf8")));
-  const exits = schema.properties?.exit?.enum;
-  const tool = {
-    name: TOOL,
-    description: `Submit this step's result. Call it once when the work is done${exits ? `; exit is one of ${exits.join(", ")}` : ""}.`,
-    inputSchema: schema,
-  };
+  const tools = submitTools(schema);
   peer(process.stdin, process.stdout, {
     request: (method, params) => {
       if (method === "initialize")
         return { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: SUBMIT_SERVER, version: "1" } };
       if (method === "ping") return {};
-      if (method === "tools/list") return { tools: [tool] };
+      if (method === "tools/list") return { tools };
       if (method === "tools/call") {
         if (params?.name !== TOOL) throw new RpcError(-32602, `unknown tool ${params?.name}`);
         const output = params.arguments ?? {};

@@ -11,6 +11,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import test from "node:test";
 import { Effect, Schema } from "effect";
 import { RUNTIME_MODES, nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
+import { BY_PERSON } from "../../src/model/permission.ts";
 import { isActiveRun } from "../../src/model/run.ts";
 import type { RuntimeMode, SessionUpdate } from "../../src/runner/agent.ts";
 import { agentsBackend, loadAgents, modelKey } from "../../src/runner/agents.ts";
@@ -277,7 +278,7 @@ for (const { id, model } of CELLS) {
     assert.equal(mode?.runtimeMode, "approval-required");
     assert.deepEqual(mode?.set, config[id].modes?.["approval-required"], "the asking mode was set");
     assert.ok(transcript.some((l) => l.kind === "permission_requested"), "the agent asked before running the command");
-    assert.ok(transcript.some((l) => l.kind === "permission_answered" && l.allowed === false && l.by === "person"), "the deny came from the question");
+    assert.ok(transcript.some((l) => l.kind === "permission_answered" && l.allowed === false && l.by === BY_PERSON), "the deny came from the question");
     assert.ok(!existsSync(probe), "the denied command did not run");
   });
 

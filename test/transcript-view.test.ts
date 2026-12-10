@@ -29,6 +29,28 @@ test("a transcript reads as prompts, joined agent replies and each tool call onc
   );
 });
 
+test("an answered permission says who answered it: the runner for its own tool, a person, or the step's mode, and an unknown answerer only the answer", () => {
+  const entries = transcriptEntries([
+    { at, kind: "permission_answered", title: "agentflows: submit_output", text: "", allowed: true, by: "agentflows" },
+    { at, kind: "permission_answered", title: "agentflows: submit_output", text: "", allowed: false, by: "agentflows" },
+    { at, kind: "permission_answered", title: "rm -rf build", text: "", allowed: false, by: "person" },
+    { at, kind: "permission_answered", title: "gh pr create", text: "", allowed: true, by: "full-access" },
+    { at, kind: "permission_answered", title: "git push", text: "", allowed: true, by: "" },
+    { at, kind: "permission_answered", title: "npm publish", text: "", allowed: false, by: "someone-else" },
+  ]);
+  assert.deepEqual(
+    entries.map((e) => e.text),
+    [
+      "agentflows allowed its own tool without asking: agentflows: submit_output",
+      "agentflows denied its own tool without asking: agentflows: submit_output",
+      "Denied when asked: rm -rf build",
+      "Allowed by the full-access mode: gh pr create",
+      "Allowed: git push",
+      "Denied: npm publish",
+    ],
+  );
+});
+
 test("the resume command is the agent's own CLI, quoted, and none for an agent without a known one", () => {
   assert.equal(resumeCommand("claude", "abc-123"), "claude --resume abc-123");
   assert.equal(resumeCommand("copilot", "4f1c2d3e-0a1b-4c5d-9e8f-123456789abc"), "copilot --resume 4f1c2d3e-0a1b-4c5d-9e8f-123456789abc");
