@@ -652,7 +652,9 @@ jobs:
           # shellcheck disable=SC2024 # the log is meant to stay the runner's; the proxy logs only errors
           printf '%s' "$KEY" | sudo -n "$(command -v node)" -e "$PROXY_JS" "$upstream" > "$RUNNER_TEMP/proxy.log" 2>&1 &
           bin=/opt/agent-review/bin
-          sudo install -d -o root -g root -m 755 "$bin"
+          # install -d sets the owner and mode on the directories it names, not on parents it creates, so name
+          # /opt/agent-review too: the budget step checks it, since a writable parent could swap bin or the hook (#310).
+          sudo install -d -o root -g root -m 755 /opt/agent-review "$bin"
           [[ "$PR" =~ ^[0-9]+$ && "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$RUNNER_TEMP" =~ ^[A-Za-z0-9_./-]+$ ]] || { echo "::error::Unexpected PR, repo or RUNNER_TEMP."; exit 1; }
           log=$RUNNER_TEMP/agent-review-shims.log
           : > "$log"
@@ -700,7 +702,8 @@ jobs:
           printf '%s' "${hook//@MARK@/$mark}" | sudo tee /opt/agent-review/budget-hook >/dev/null
           sudo chmod 755 /opt/agent-review/budget-hook
           for path in /opt/agent-review /opt/agent-review/budget-hook; do
-            [ "$(stat -c '%U %a' "$path")" = "root 755" ] || { echo "::error::$path isn't root-owned 755."; exit 1; }
+            got=$(stat -c '%U %a' "$path")
+            [ "$got" = "root 755" ] || { echo "::error::$path isn't root-owned 755 (it is $got)."; exit 1; }
           done
           echo "Wrap-up note from $(date -u -d "@$wrap_up" +%H:%M:%S), tool calls refused from $(date -u -d "@$stop" +%H:%M:%S) UTC."
 
