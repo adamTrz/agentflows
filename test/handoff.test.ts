@@ -294,6 +294,16 @@ test("a project with no github.com origin falls back to the clipboard path throu
   assert.equal(calls.length, 0);
 });
 
+test("a draft link that open can't hand to T3 falls back to the clipboard path with the CLI, and fails without it", async () => {
+  const failOpen = (cmd: string) => cmd === "open" && new Error("open: LSOpenURLsWithRole() failed with error -1712.\nmore");
+  const r = recorder(failOpen);
+  const deps = { ...r.deps, schemeHandler: async () => "/Applications/T3 Code.app", origin: () => "https://github.com/acme/app" };
+  const out = await launchHandoff("t3", "the brief", "/repo/app", deps);
+  assert.deepEqual(r.calls.map((c) => c.cmd), ["node", "open", "pbcopy", "node"]);
+  assert.deepEqual([out.clipboard, out.notice], [true, "T3 Code couldn't open a draft: open failed (open: LSOpenURLsWithRole() failed with error -1712.). Flows opened the project instead."]);
+  await assert.rejects(launchHandoff("t3", "the brief", "/repo/app", { ...deps, t3Cli: null }), /-1712/);
+});
+
 test("T3's repo is the origin's owner/name on github.com only", () => {
   assert.equal(t3RepoOf("https://github.com/adamTrz/agentflows"), "adamTrz/agentflows");
   assert.equal(t3RepoOf("https://github.com/adamTrz/agentflows.git"), "adamTrz/agentflows");

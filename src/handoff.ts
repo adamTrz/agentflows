@@ -323,7 +323,8 @@ export async function launchHandoff(target: HandoffTarget, brief: string, projec
       throw new Error(`T3 Code couldn't check ${project}: ${e.message.split("\n")[0]}`);
     });
   }
-  if (!noDraft && repo) {
+  let why = noDraft;
+  if (!why && repo) {
     let prompt = brief;
     let notice: string | undefined;
     if (brief.length > T3_PROMPT_LIMIT) {
@@ -332,13 +333,21 @@ export async function launchHandoff(target: HandoffTarget, brief: string, projec
       prompt = t3BriefPointer(file);
       notice = `The brief is ${brief.length} characters, more than T3 Code's draft takes (${T3_PROMPT_LIMIT}), so it is in ${file} and the draft points to it.`;
     }
-    await deps.run("open", [t3DraftLink(prompt, repo)]);
-    return { threadId: null, clipboard: false, ...(notice ? { notice } : {}) };
+    // A link `open` can't hand to T3 falls back too when the CLI is there; without it, the failure is the answer.
+    const opened = await deps.run("open", [t3DraftLink(prompt, repo)]).then(
+      () => true,
+      (e: Error) => {
+        if (!cli) throw e;
+        why = `open failed (${e.message.split("\n")[0]})`;
+        return false;
+      },
+    );
+    if (opened) return { threadId: null, clipboard: false, ...(notice ? { notice } : {}) };
   }
   // The fallback (#303): T3 opens on the project, paused, with the brief on the clipboard.
   await clipboard();
   await openApp(cli![0], [...cli!.slice(1), "app", project]);
-  return { threadId: null, clipboard: true, notice: `T3 Code couldn't open a draft: ${noDraft}. Flows opened the project instead.` };
+  return { threadId: null, clipboard: true, notice: `T3 Code couldn't open a draft: ${why}. Flows opened the project instead.` };
 }
 
 /** What the confirm step says before anything opens: what happens, and with whose permissions. */
