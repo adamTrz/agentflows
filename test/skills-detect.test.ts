@@ -294,3 +294,16 @@ test("a declared warning drops only that step's note for that skill: the prompt'
     ["skill_not_installed", "nodes[0].skills", "pr"],
   ]);
 });
+
+test("a subflow reached from two nodes, or shared by two root flows, still warns on each of its steps, once per root", async (t) => {
+  const f = tmp(t);
+  const skills = await installedSkills(DEFAULT_AGENTS, { userHome: f.home, run: noPlugins });
+  const sub = { ...flowWith(undefined, ["pr"]), id: "sub" } as Flow;
+  const call = (id: string) => ({ id, kind: "subflow" as const, name: id, flow: "sub", exits: [{ id: "done", name: "Done" }] });
+  const root = (id: string) => ({ ...flowWith(undefined, undefined), id, start: ["x"], nodes: [call("x"), call("y"), end], edges: [{ from: "x", exit: "done", to: "y" }, { from: "y", exit: "done", to: "end" }] }) as Flow;
+  const lib = new Map([["sub", sub], ["r1", root("r1")], ["r2", root("r2")]]);
+  for (const id of ["r1", "r2"])
+    assert.deepEqual(checkDeclaredSkills(id, lib, DEFAULT_AGENTS, here(skills)).map((w) => [w.code, w.path]), [["skill_not_installed", "sub: nodes[0].skills"]], id);
+  assert.deepEqual([...skillNeeds(["r1", "r2"], lib, DEFAULT_AGENTS)], [["claude", ["pr"]]]);
+  assert.deepEqual(declaredSkills(lib.values()), ["pr"], "doctor reads declarations off every flow, not by walking");
+});
