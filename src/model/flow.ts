@@ -29,6 +29,8 @@ export type AgentNode = NodeBase & {
   /** Continue the thread an earlier agent node used, instead of opening a new one. */
   continueThreadOf?: string;
   timeout?: string;
+  /** Skills this step's prompt relies on, on top of the flow's `skills` (#45). */
+  skills?: string[];
 } & Retrying;
 
 export type HumanNode = NodeBase & {
@@ -88,6 +90,8 @@ export type Flow = {
   /** Runs in a fresh git worktree of `project`; subflows share it. */
   worktree?: boolean;
   model?: ModelSelection;
+  /** Skills every agent step of this flow relies on; a node adds its own (#45). A name is `skill` or `plugin:skill`. */
+  skills?: string[];
   start: string[];
   /** Editor-only: where the flow input pin sits. */
   startPosition?: Position;
@@ -224,6 +228,9 @@ export function isPermissionStep(stepName: string): boolean {
 export function isLaunchStep(stepName: string): boolean {
   return stepName.includes("/") && !isPermissionStep(stepName) && !isAttemptStep(stepName);
 }
+
+/** The skills an agent step relies on: its flow's, then its own, each name once (#45). */
+export const stepSkills = (flow: Flow, node: AgentNode): string[] => [...new Set([...(flow.skills ?? []), ...(node.skills ?? [])])];
 
 /** Which layer of the flow library a flow comes from: the package's examples, the user's data folder, or the active project's `.agentflows/flows`. */
 export type FlowSource = "built-in" | "personal" | "project";

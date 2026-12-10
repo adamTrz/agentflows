@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Flow } from "../src/model/flow.ts";
+import { stepSkills, type Flow } from "../src/model/flow.ts";
 import { checkModels, t3SetUp } from "../src/model/models.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
 import { simulate } from "../src/sim/run.ts";
@@ -40,6 +40,53 @@ test("an agent node's runtimeMode is one of the four modes, so a typo cannot pas
   const withMode = (runtimeMode: string) => base({ nodes: [{ ...agent("a"), runtimeMode } as never] });
   assert.deepEqual(validateFlow(withMode("approval-required")), []);
   assert.deepEqual(validateFlow(withMode("approval_required")).map((i) => [i.code, i.path]), [["invalid_runtime_mode", "nodes[0].runtimeMode"]]);
+});
+
+test("a flow and its agent nodes declare skills: names, optionally after their plugin, each once (#45)", () => {
+  const ok = base({ skills: ["grilling", "mattpocock-skills:pr"], nodes: [{ ...agent("a"), skills: ["diagnosing-bugs", "to-spec"] }] });
+  assert.deepEqual(validateFlow(ok), []);
+  assert.deepEqual(validateFlow(base({ skills: [], nodes: [agent("a")] })), [], "an empty list is allowed");
+  const bad = (flowSkills: unknown, nodeSkills?: unknown) =>
+    validateFlow(base({ skills: flowSkills, nodes: [{ ...agent("a"), ...(nodeSkills !== undefined && { skills: nodeSkills }) }] } as never)).map((i) => [i.code, i.path]);
+  assert.deepEqual(bad("grilling"), [["invalid_skills", "skills"]]);
+  assert.deepEqual(bad(["grilling", "grilling"]), [["duplicate_skill", "skills[1]"]]);
+  assert.deepEqual(bad(["Grilling", "", "a:b:c", ":pr", "pr:", "has space", 3]), [0, 1, 2, 3, 4, 5, 6].map((i) => ["invalid_skill", `skills[${i}]`]));
+  assert.deepEqual(bad(undefined, { pr: true }), [["invalid_skills", "nodes[0].skills"]]);
+  assert.deepEqual(bad(undefined, ["pr", "../pr"]), [["invalid_skill", "nodes[0].skills[1]"]]);
+  assert.deepEqual(bad(undefined, ["pr", "pr"]), [["duplicate_skill", "nodes[0].skills[1]"]]);
+  assert.deepEqual(bad(["pr"], ["pr"]), [], "a node may repeat a flow skill");
+  const onKind = (node: object) => validateFlow(base({ nodes: [agent("a"), { ...node, skills: ["pr"] } as never] })).map((i) => [i.code, i.path]);
+  for (const node of [
+    { id: "h", kind: "human", name: "h", title: "t", choices: [] },
+    { id: "c", kind: "command", name: "c", command: "true" },
+    { id: "e", kind: "end", name: "e" },
+  ])
+    assert.deepEqual(onKind(node), [["invalid_skills", "nodes[1].skills"]], `a ${node.kind} node takes no skills`);
+  assert.deepEqual(onKind({ id: "x", kind: "agentt", name: "x" }), [["invalid_kind", "nodes[1].kind"]], "a misspelled kind reports the kind, not the skills");
+});
+
+test("a step relies on its flow's skills plus its own, each once (#45)", () => {
+  const node = { ...agent("a"), skills: ["pr", "grilling"] };
+  assert.deepEqual(stepSkills(base({ skills: ["grilling", "diagnosing-bugs"], nodes: [node] }), node), ["grilling", "diagnosing-bugs", "pr"]);
+  assert.deepEqual(stepSkills(base({ nodes: [agent("b")] }), agent("b")), []);
+  // A flow's skills reach the agent steps in its own file only; a subflow's steps take their own flow's skills.
+  const child = base({ id: "child", skills: ["pr"], nodes: [agent("c")] });
+  const parent = base({ id: "parent", skills: ["grilling"], start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "s", flow: "child" }] });
+  assert.deepEqual(validateFlow(parent), []);
+  assert.deepEqual(stepSkills(child, child.nodes[0] as never), ["pr"], "the parent's grilling does not reach the subflow's step");
+});
+
+test("the implement chain and investigate-and-decide declare the skills their prompts name, and the chain no longer names pr-body (#45)", () => {
+  const read = (id: string) => JSON.parse(readFileSync(join(import.meta.dirname, "..", "flows", `${id}.flow.json`), "utf8")) as Flow;
+  const declared = (flow: Flow) => Object.fromEntries(flow.nodes.flatMap((n) => (n.kind === "agent" && n.skills ? [[n.id, n.skills]] : [])));
+  const chain = read("implement-chain");
+  const investigate = read("investigate-and-decide");
+  assert.deepEqual(validateFlow(chain), []);
+  assert.deepEqual(validateFlow(investigate), []);
+  assert.deepEqual(declared(chain), { "pr-draft": ["pr"] });
+  assert.deepEqual(declared(investigate), { investigate: ["diagnosing-bugs"], grill: ["grilling"] });
+  assert.doesNotMatch(JSON.stringify(chain), /pr-body/);
+  assert.doesNotMatch(JSON.stringify(investigate), /investigate-first/);
 });
 
 test("readiness catches unbounded loops, lonely joins, unknown exits and unreachable nodes", () => {
