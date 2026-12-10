@@ -601,6 +601,16 @@ test("Start notes detect skills without blocking the server, and requests for th
   assert.equal(post.calls.filter((c) => c.includes("plugin list")).length, 2, "a third request within SKILLS_TTL_MS reuses the detection");
 });
 
+test("Start notes show none, and log why, when skill detection fails (#45)", async (t) => {
+  const { s, userHome } = grillingSetup(t);
+  const logged = t.mock.method(console, "error", () => {});
+  const failed = Promise.reject(new Error("plugin folder vanished"));
+  failed.catch(() => {});
+  const post = await notesServer(t, s, userHome, failed);
+  assert.deepEqual((await post({})).notes, []);
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /Start notes for one: could not read the agents' skills: plugin folder vanished/);
+});
+
 test("Start notes for another project reuse the plugin lists read for the last one (#45)", async (t) => {
   const { s, userHome } = grillingSetup(t);
   const post = await notesServer(t, s, userHome);

@@ -167,7 +167,12 @@ export async function installedSkills(config: AgentConfig, opts: DetectOptions, 
     if (!kind) return [];
     const env = { ...(opts.env ?? process.env), ...entry.env };
     const key = `${kind}\0${env.PATH ?? ""}`;
-    if (!byCli.has(key)) byCli.set(key, kind === "claude" ? claudePlugins(opts.userHome, env, run) : copilotPlugins(opts.userHome, env, run));
+    if (!byCli.has(key)) {
+      const plugins = kind === "claude" ? claudePlugins(opts.userHome, env, run) : copilotPlugins(opts.userHome, env, run);
+      // The lists are awaited one by one below, so a second rejection would go unhandled while the first one throws.
+      plugins.catch(() => {});
+      byCli.set(key, plugins);
+    }
     return [{ id, kind, plugins: byCli.get(key)! }];
   });
   for (const { id, kind, plugins } of lists)

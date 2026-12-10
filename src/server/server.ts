@@ -738,7 +738,14 @@ export function startServer(opts: ServerOptions) {
         const project = typeof body.project === "string" && body.project.startsWith("/") ? body.project : (active ?? undefined);
         const pick = agent ? { agent } : {};
         // The decision-9 note compares agents, so the runner reads every agent's skills; T3 needs only the declared ones.
-        const here = await skillsFor(config, project, skillNeeds([m[1]], lib, config, pick, subs), t3 ? [] : Object.keys(config));
+        let here: SkillsHere;
+        try {
+          here = await skillsFor(config, project, skillNeeds([m[1]], lib, config, pick, subs), t3 ? [] : Object.keys(config));
+        } catch (e) {
+          // The notes never block a start, so a failed detection (say, a plugin folder removed mid-read) shows none.
+          console.error(`Start notes for ${m[1]}: could not read the agents' skills: ${e instanceof Error ? e.message : e}`);
+          return { notes: [] };
+        }
         return { notes: checkDeclaredSkills(m[1], lib, config, here, pick, subs, !t3) };
       },
     ],
