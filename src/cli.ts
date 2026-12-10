@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-import type { ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compileFlow, FlowIssues, loadLibrary, type InvalidFlow, type Library } from "./compiler/compile.ts";
+import { compileFlow, FlowIssues, flowIdOf, loadLibrary, type InvalidFlow, type Library } from "./compiler/compile.ts";
 import { missingInputs } from "./model/inputs.ts";
 import { overrideWarning } from "./model/override.ts";
-import { isActiveRun, type RunSummary } from "./model/run.ts";
+import { isActiveRun, type RunDetail, type RunSummary } from "./model/run.ts";
 import { checkModels, t3SetUp } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
@@ -18,8 +18,9 @@ import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
 import { simFromRun, writeSimScript } from "./sim/save.ts";
-import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
+import { liveT3Home, producedIn, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
+import { briefFromRun, escapeBrief, execNoShell, handOff, handoffRefusal, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf, t3RunFacts } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
@@ -83,6 +84,15 @@ const USAGE = `agentflows <command>
   install <flow> [--force] [--trust] [--port 4747]   install a flow into T3 through the running server; refuses while
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
+  handoff <run> [--to t3|claude|copilot] [--edit] [--yes]   continue a finished top-level run in a new
+                                  conversation in T3 Code, Claude or the GitHub Copilot app (macOS only). Prints
+                                  the brief (a short summary, the files and links the run produced, the project
+                                  and the run's id and folder) and asks y/N; --edit opens it in $VISUAL or
+                                  $EDITOR first, and needs a terminal. With no terminal, or CI set, it stops
+                                  unless --yes. Claude opens a draft you send; T3 and Copilot get the brief on
+                                  the clipboard (replacing what is there) and open on the project, for you to
+                                  paste. Without --to: T3 for a T3 run, else the first app
+                                  that is available. Each hand-off is added to <data>/runs/<run>/handoffs.json.
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
   checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
                                   GitHub, now, without waiting or writing anything. Prints "checks: passing",
@@ -123,7 +133,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -220,6 +230,41 @@ async function gateTrust(lib: Library, flowId: string) {
   }
   trustProject(home(), proj, hashesOf(ask));
   console.error(`Trusted. ${ask.files.length} file(s) recorded in ${home().configFile}; a change to any of them asks again.`);
+}
+/** A run to hand off: a runner run from the runs folder, else a T3 run through the T3 CLI, with what T3's database adds. */
+async function handoffRun(runId: string): Promise<{ detail: RunDetail; source: "runner" | "t3"; linked: { step: string; url: string }[] }> {
+  const { runsDir } = home();
+  // The id names the folder handoffs.json goes in, so one that can't is refused before anything is shown or opened.
+  if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can hand off: ${JSON.stringify(runId)}`);
+  const local = existsSync(join(runsDir, runId, "run.json")) ? readRun(join(runsDir, runId)) : undefined;
+  if (local) return { detail: local, source: "runner", linked: [] };
+  const t3Cli = t3CliOf();
+  if (!t3Cli) throw new Error(`No run ${runId} in ${runsDir}, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read.`);
+  const adapter = t3Runs({ cli: t3Command(t3Cli), connected: () => true, runInputs: () => new Map(), logDir: join(runsDir, "t3") });
+  const shown = await adapter.detail(runId).catch((e) => {
+    throw new Error(`No run ${runId} in ${runsDir}, and T3 can't show it: ${(e as Error).message.split("\n")[0]}`);
+  });
+  // Warned at once: a run whose input only the database holds is refused next for naming no project folder, and this says why.
+  const facts = t3RunFacts(t3Home(), runId, shown.steps, (e) =>
+    console.error(`warning: T3's database could not be read, so the run's input and linked PRs may be missing: ${e.message.split("\n")[0]}`),
+  );
+  return { detail: { ...shown, run: { ...shown.run, input: shown.run.input ?? facts.input } }, source: "t3", linked: facts.linked };
+}
+/** Opens the brief in $VISUAL or $EDITOR (vi when neither is set) and returns what was saved, escaped again (#288). */
+function editBrief(brief: string) {
+  const dir = mkdtempSync(join(tmpdir(), "flows-handoff-"));
+  const file = join(dir, "brief.md");
+  try {
+    writeFileSync(file, brief, { mode: 0o600 });
+    const [cmd, ...args] = (process.env.VISUAL || process.env.EDITOR || "vi").split(" ").filter(Boolean);
+    const r = spawnSync(cmd, [...args, file], { stdio: "inherit" });
+    if (r.error || r.status !== 0) throw new Error(`The editor (${cmd}) did not finish cleanly, so nothing was handed off.`);
+    const edited = escapeBrief(readFileSync(file, "utf8")).trim();
+    if (!edited) throw new Error("The brief is empty, so nothing was handed off.");
+    return edited;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 const input = Object.fromEntries((values.input ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
 
@@ -481,6 +526,50 @@ try {
         throw e;
       });
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
+      break;
+    }
+    case "handoff": {
+      if (!rest[0]) throw new Error("Which run? agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]");
+      const to = values.to;
+      if (to !== undefined && !isHandoffTarget(to)) throw new Error(`Unknown target "${to}". Pick one of ${HANDOFF_TARGETS.join(", ")}.`);
+      const { detail, source, linked } = await handoffRun(rest[0]);
+      const refusal = handoffRefusal(detail.run);
+      if (refusal) throw new Error(refusal);
+      const input = (detail.run.input ?? {}) as Record<string, unknown>;
+      const folder = typeof input.project === "string" && input.project.startsWith("/") ? input.project : null;
+      if (!folder) throw new Error(`Run ${rest[0]} names no project folder, so there is no project to open the app on.`);
+      if (!existsSync(folder)) throw new Error(`The run's project folder ${folder} no longer exists, so there is no project to open the app on.`);
+      const lib = loadLibrary(flowLayers(home(), folder));
+      const flowId = flowIdOf(detail.run.workflow);
+      const flow = lib.get(flowId);
+      // With no flow for this id the brief shows the run's raw ids; when a file for it did not load, say which and why.
+      const flowWarnings = flow
+        ? []
+        : lib.invalid.filter((f) => f.id === flowId).map((f) => `${f.file} did not load, so the brief shows the run's ids instead of its names: ${f.issues.map((i) => i.message).join("; ")}`);
+      const built = briefFromRun(detail, {
+        flow,
+        produced: producedIn(detail.steps, detail.run.startedAt, source === "t3" ? linked : undefined),
+        repo: originOf(folder),
+        runFolder: source === "runner" ? join(home().runsDir, rest[0]) : null,
+      });
+      const { brief } = built;
+      const warnings = [...flowWarnings, ...built.warnings];
+      const terminal = Boolean(process.stdin.isTTY) && !isCI();
+      await handOff(
+        { runId: rest[0], runsDir: home().runsDir, source, folder, brief, warnings, to, edit: values.edit, yes: values.yes },
+        {
+          probes: realProbes(),
+          launch: { run: execNoShell, detach: launchDetached },
+          terminal,
+          ask: async (question) => {
+            const asker = lineAsker(process.stdin, process.stderr);
+            return asker.ask(question, "").finally(() => asker.close());
+          },
+          edit: editBrief,
+          show: (text) => console.log(text),
+          note: (text) => console.error(text),
+        },
+      );
       break;
     }
     case "wait": {

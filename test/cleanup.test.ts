@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { openRunFolders, sweepKeepingOpenRuns, sweepWorktrees } from "../src/server/cleanup.ts";
 import { openT3RunFolders } from "../src/server/t3-runs.ts";
+import { readHandoffs, recordHandoff } from "../src/handoff.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -167,4 +168,13 @@ test("sweep keeps every worktree, .env copies included, when T3's runs can't be 
   // With no T3 CLI configured there are no T3 runs, so the idle worktree goes.
   const { report } = await sweepKeepingOpenRuns(runs, null, wts, { cleanDays: 0, dirtyDays: 0 });
   assert.deepEqual(report.map((r) => r.action), ["removed"]);
+});
+
+test("the sweep keeps hand-off records: a T3 run's folder with only handoffs.json counts as no open run and is left in place", async () => {
+  const runs = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const wts = mkdtempSync(join(tmpdir(), "t3f-wt-"));
+  recordHandoff(runs, "wr_t3run", { target: "t3", threadId: null, brief: "b" });
+  assert.deepEqual([...openRunFolders(runs)], []);
+  await sweepKeepingOpenRuns(runs, null, wts, { cleanDays: 0, dirtyDays: 0 });
+  assert.equal(readHandoffs(runs, "wr_t3run").records.length, 1);
 });

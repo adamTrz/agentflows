@@ -1,6 +1,8 @@
 // Local files a step points to: screenshots, recordings, documents. The server only serves these types from the run's folders.
 const OUTPUT = /(?<![\w:/)])\/(?:[^\s`'"()<>[\]*]+\/)*[^\s`'"()<>[\]*]+\.(?:png|jpe?g|gif|webp|mp4|mov|webm|pdf|md|txt)\b/gi;
 export const outputsIn = (text: string) => [...new Set(text.replace(/file:\/\//g, "").match(OUTPUT) ?? [])];
+/** An agent's "Produced: <path or URL>" line; the item is group 1. Global, so use it with `matchAll`. */
+export const PRODUCED_LINE = /^[\s>*-]*Produced:\s*<?([^\s<>]+?)>?[.,;)]?(?=\s|$)/gim;
 export const fileUrl = (path: string) => `/api/file?path=${encodeURIComponent(path)}`;
 export const decodeSafe = (href: string) => {
   try {
