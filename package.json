@@ -1,6 +1,6 @@
 {
   "name": "agentflows-studio",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "type": "module",
   "description": "Visual Flows for T3 Code, compiled to T3's native Workflows engine",
   "license": "MIT",
