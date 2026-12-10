@@ -241,8 +241,7 @@ export async function installPlan(id: string, entry: AgentEntry, opts: { env?: N
   return { steps: known.has(COPILOT_MARKETPLACE) ? [install] : [["copilot", "plugin", "marketplace", "add", MATTPOCOCK_REPO], install], runnable: true };
 }
 
-/** A word as a shell reads it: single-quoted when it holds anything a shell treats specially, such as an agent id from agents.json. */
-/** A word as a POSIX shell reads it back: as is when it is plain, else single-quoted. Doctor's fix lines use it too. */
+/** A word as a POSIX shell reads it back: bare when it holds only safe characters, else single-quoted (an agent id from agents.json, a path). Doctor's fix lines use it too. */
 export const shellWord = (w: string) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`);
 
 /** One step as a shell line that runs exactly its argv. */

@@ -140,8 +140,6 @@ export type OwnerOnlyFolder = { name: string; path: string };
 /** Permission bits as the four-digit octal a person reads and passes to chmod, such as `0755`. */
 export const octalMode = (mode: number) => (mode & 0o777).toString(8).padStart(4, "0");
 
-/** The path as one shell word: bare when it is only safe characters, else single-quoted. */
-
 /**
  * Folders made before #201 keep their old mode, so a group or other bit may still let others in. Each such folder
  * warns and names the chmod; doctor never changes a mode itself (#237). A folder that doesn't exist yet (ENOENT) is
@@ -177,14 +175,14 @@ export const askAgainNote = (id: string, configFile: string) => `remove "${id}" 
 /** The agents config.json says not to offer installs for (`skills.declined`), and that file, which their warning names. */
 export type Declined = { agents: string[]; configFile: string };
 
+/** The check name prefix of checkSkillsInstalled's findings: `skills <agent id>`. */
+export const SKILLS_CHECK = "skills ";
+
 /**
  * For each agent in `agents`, the declared skills it lacks (#45), each skill once, as `missingSkills` counts them.
  * Only warns: a step whose agent lacks a skill still runs, following its built-in steps. `fix` is the install command;
  * the offer to run it is skills-install.ts's, which `doctor` and `init` make after these findings (serve's doctor never offers).
  */
-/** The check name prefix of checkSkillsInstalled's findings: `skills <agent id>`. */
-export const SKILLS_CHECK = "skills ";
-
 export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[], declined?: Declined): Finding[] {
   return agents.map((id): Finding => {
     const check = `${SKILLS_CHECK}${id}`;
