@@ -38,6 +38,7 @@
     "verify": "npm run typecheck && npm test && npm run build:web && npm run test:package",
     "prepare": "[ -d .githooks ] && git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "docs:capture": "npm run build:web && node scripts/docs-capture.ts",
+    "images:brand": "node scripts/brand-images.ts",
     "site:dev": "vitepress dev docs",
     "site:build": "vitepress build docs"
   },

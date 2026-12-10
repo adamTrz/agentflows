@@ -9,11 +9,14 @@ import { defineConfig } from "vitepress";
 const docs = fileURLToPath(new URL("..", import.meta.url));
 const PAGES = new Set(["index.md", "changelog.md", "guide"]);
 const REPO = "https://github.com/adamTrz/agentflows";
+const SITE = "https://adamtrz.github.io/agentflows/";
+const TITLE = "Flows";
+const DESCRIPTION = "Draw agent workflows. Run them on Claude, Copilot or Codex, and watch every run live.";
 const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 
 export default defineConfig({
-  title: "Flows",
-  description: "Draw agent workflows. Run them on Claude, Copilot or Codex, and watch every run live.",
+  title: TITLE,
+  description: DESCRIPTION,
   base: "/agentflows/",
   cleanUrls: true,
   srcExclude: readdirSync(docs).filter((f) => !f.startsWith(".") && !PAGES.has(f)).map((f) => (f.endsWith(".md") ? f : `${f}/**`)),
@@ -32,7 +35,19 @@ export default defineConfig({
     mkdirSync(to, { recursive: true });
     for (const f of readdirSync(from)) if (f.endsWith(".mp4")) copyFileSync(join(from, f), join(to, f));
   },
-  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/agentflows/logo.svg" }]],
+  // The link preview card (#326). Unfurlers such as Slack take neither SVG nor a relative og:image, so the card is a PNG
+  // at an absolute URL; `npm run images:brand` regenerates it from the logo and DESCRIPTION.
+  head: [
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/agentflows/logo.svg" }],
+    ["meta", { property: "og:type", content: "website" }],
+    ["meta", { property: "og:title", content: TITLE }],
+    ["meta", { property: "og:description", content: DESCRIPTION }],
+    ["meta", { property: "og:url", content: SITE }],
+    ["meta", { property: "og:image", content: `${SITE}social-card.png` }],
+    ["meta", { property: "og:image:width", content: "1200" }],
+    ["meta", { property: "og:image:height", content: "630" }],
+    ["meta", { name: "twitter:card", content: "summary_large_image" }],
+  ],
   themeConfig: {
     logo: "/logo.svg",
     nav: [
