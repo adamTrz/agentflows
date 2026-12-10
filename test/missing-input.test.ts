@@ -171,3 +171,33 @@ test("a subflow's required input with a default needs nothing from its caller, a
   assert.match((await cli(["sim", "parent"], data)).out, /\\nfallback\\n/);
   assert.match((await cli(["sim", "parent", "--input", "need=given"], data)).out, /\\ngiven\\n/);
 });
+
+// The interpreter's subflow call repeats withDefaults' rule inline, since it can't import (#282). Each case runs a subflow
+// call through sim and checks that the child gets what withDefaults gives for the same input.
+test("a subflow call fills defaults by the same rule as withDefaults, case by case (#282)", async () => {
+  const childInputs: Record<string, { required?: boolean; default?: string }> = { "required, with a default": { required: true, default: "fallback" }, "required, no default": { required: true }, "required, empty default": { required: true, default: "" }, "optional, with a default": { default: "fallback" } };
+  const callerValues: Record<string, string | undefined> = { missing: undefined, empty: "", given: "given" };
+  let ran = 0;
+  for (const [kind, field] of Object.entries(childInputs))
+    for (const [how, value] of Object.entries(callerValues)) {
+      const data = mkdtempSync(join(tmpdir(), "flows-home-"));
+      mkdirSync(join(data, "flows"), { recursive: true });
+      const callee = { ...child, inputs: [{ id: "need", ...field }] };
+      writeFileSync(join(data, "flows", "child.flow.json"), JSON.stringify({ ...callee, nodes: [{ ...child.nodes[0], command: "echo [{{input.need|sh}}]" }, child.nodes[1]] }));
+      // "missing": the caller doesn't declare the input; otherwise it declares it, and --input gives it the value.
+      writeFileSync(join(data, "flows", "parent.flow.json"), JSON.stringify(parent(value === undefined ? [] : [{ id: "need" }])));
+      const done = await cli(["sim", "parent", ...(value ? ["--input", `need=${value}`] : [])], data);
+      const expected = withDefaults(callee, value === undefined ? {} : { need: value }).need;
+      // A required input with no default and no declaration is refused before the run (#283), so there's nothing to compare.
+      if (expected === undefined && field.required) {
+        assert.match(done.out, /subflow_input_missing/, `${kind}, ${how}`);
+        continue;
+      }
+      assert.equal(done.code, 0, `${kind}, ${how}: ${done.out}`);
+      // The interpreter reads an optional input that is missing from the payload as its default.
+      const got = done.out.match(/\\n\[([^\]]*)\]\\n/)?.[1];
+      assert.equal(got, expected ?? (field.required ? "" : (field.default ?? "")), `${kind}, ${how}: ${done.out}`);
+      ran++;
+    }
+  assert.ok(ran >= 9, `compared ${ran} cases`);
+});

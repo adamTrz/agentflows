@@ -269,6 +269,8 @@ const makeBody = (flow, defs) =>
           }
           case "subflow": {
             // A required input the caller has no value for takes the subflow's default, as a run's start does (#282).
+            // The same rule as withDefaults in src/model/inputs.ts, which this file can't import; keep the two in step.
+            // test/missing-input.test.ts runs both over the same cases.
             const passed = { ...ctx.input };
             for (const field of FLOWS[node.flow].inputs) if (field.required && !passed[field.id] && field.default) passed[field.id] = field.default;
             const ended = yield* invoke(name, defs[node.flow], { ...passed, message, ...(ctx.worktree ? { worktree: ctx.worktree } : {}) });

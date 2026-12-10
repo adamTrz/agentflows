@@ -7,7 +7,9 @@ import type { Flow } from "./flow.ts";
  * `input` with each required input that has no value (missing or empty) set to its default, so that `required` with a
  * `default` means required, with a fallback (#282). The run's payload schema decodes a required input before the
  * interpreter reads its default, so the default goes into the payload before the run starts. Optional inputs are left
- * out: the interpreter already falls back to their defaults.
+ * out: the interpreter already falls back to their defaults. The interpreter's subflow call (src/runtime/interpreter.ts,
+ * `case "subflow"`) repeats this rule, since it can't import; keep the two in step. test/missing-input.test.ts runs both
+ * over the same cases.
  */
 export function withDefaults(flow: Pick<Flow, "inputs">, input: Record<string, string>): Record<string, string> {
   const filled = { ...input };
