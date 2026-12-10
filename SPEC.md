@@ -44,6 +44,7 @@ type Flow = {
   project?: string;        // agent project folder; templates allowed ("{{input.project}}")
   worktree?: boolean;      // run in a fresh git worktree of project; subflows share it
   model?: { instanceId: string; model: string; options?: { id: string; value: string | boolean }[] };
+  skills?: string[];       // skills every agent step relies on (3.1)
   start: string[];         // node ids that receive the flow input (several = parallel start)
   startPosition?: {x,y};   // editor only
   nodes: FlowNode[];       // every node may carry notes?
@@ -55,7 +56,7 @@ type Flow = {
 
 | Kind | Fields | Exits | Does |
 | --- | --- | --- | --- |
-| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef`), `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?` | its `exits`, plus `failed` (taken only when wired) | runs one agent turn that must finish with `{exit, message}` |
+| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef`), `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?`, `skills?` | its `exits`, plus `failed` (taken only when wired) | runs one agent turn that must finish with `{exit, message}` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | asks a person; the run waits |
 | `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?` | `pass`, `fail` | runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | picks an exit by visit count or message regex |
@@ -66,6 +67,8 @@ type Flow = {
 Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. A node without one takes `runtimeMode` from `config.json` (when the run starts on the runner, when the flow is installed on T3), else `approval-required` (D14). A value outside the four is an error, never an approval. The Start dialog lists each agent step's mode and where it comes from.
 
 `continueThreadOf: <node>` continues that node's latest thread or session. Pointing a node at itself keeps context across loop visits (the implement chain's Build does this, so fixes land in the same conversation); such a node may set its own model, modes and workspace, which apply on the first visit. A node that continues another node's thread may not.
+
+**Skills (#45):** a flow's `skills` and an agent node's `skills` list the skills their prompts rely on. An agent step relies on its flow's skills plus its own node's (`stepSkills` in `src/model/flow.ts`); a node may repeat a flow skill. A name is a skill's name (lowercase letters, digits and dashes, up to 64), optionally after its plugin and a colon, as Claude names plugin skills (`pr`, `mattpocock-skills:pr`). A list names each skill once. The declaration changes nothing about how a step runs: a prompt still says what to do without its skill (#160), and a missing skill never blocks a run.
 
 **Retries (#74):** `retries` (a whole number, 0 to 10) gives an agent or command node that many more attempts after the first, `retryDelay` (a duration, such as `"30 seconds"`) apart. An agent attempt fails when its step fails: an error, a timeout, or no valid result after the correction prompts. A command attempt fails on a non-zero exit code, and the last attempt's code picks `pass` or `fail`. An agent node's `failed` exit is taken after its last attempt fails, only when it is wired; its message is `"<name>" failed after <n> attempts: <error>`, a `---` line and the incoming message. Unwired, the last failure pauses the run as before. A node that lists its own `failed` exit keeps it for its agent to choose and has no failure exit. Retries and the failed exit run on the Flows runner, the simulator and T3. On T3 an attempt that may fail runs as `agent.try`, since a failed `agent` pauses the run even when the walker catches it; either engine journals how it ended as an `<attempt>/outcome` step (#210). A T3 without `agent.try` still pauses the run when such an attempt fails, so there an agent's retries and failed exit do not take effect; command retries are unaffected.
 
@@ -90,7 +93,7 @@ Names are a pure function of the graph and the journaled results, so a replay af
 
 `src/model/validate.ts`. Each issue is `{ code, path, message }`; `path` points into the document (`nodes[3].prompt`) so the editor can focus the node.
 
-**Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_duration`, `invalid_retries`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
+**Structural (save refused):** `not_object`, `format`, `invalid_id`, `name_required`, `invalid_version`, `inputs_required`, `nodes_required`, `edges_required`, `start_required`, `invalid_input`, `duplicate_input`, `invalid_node`, `invalid_node_id`, `duplicate_node_id`, `invalid_kind`, `invalid_position`, `invalid_prompt`, `exits_required`, `invalid_exit`, `duplicate_exit`, `invalid_mode`, `invalid_runtime_mode`, `invalid_model`, `invalid_skills`, `invalid_skill`, `duplicate_skill`, `invalid_duration`, `invalid_retries`, `invalid_title`, `invalid_command`, `rules_required`, `invalid_rule_exit`, `invalid_rule_visit`, `invalid_rule_regex`, `invalid_subflow`, `unknown_start`, `invalid_edge`, `unknown_edge_source`, `unknown_edge_target`, `duplicate_edge`.
 
 **Readiness (save allowed, run refused):** `start_required`, `invalid_start` (join or end as start), `name_required`, `unknown_exit` (edge from an exit the node does not have), `prompt_required`, `exit_required`, `project_required`, `invalid_thread_source`, `thread_options_conflict`, `title_required`, `choices_required` (fewer than 2), `command_required`, `bare_placeholder` (bare `{{message}}`, `{{input.*}}` or `{{nodes.*}}` in `command` or `cwd`), `rule_empty`, `condition_output_unconnected`, `join_sources_required` (fewer than 2 source nodes), `join_output_unconnected`, `subflow_missing`, `subflow_cycle`, `subflow_ending_required`, `unreachable`, `empty_cycle` (a loop of only conditions and joins), `unbounded_loop` (a loop with no condition and no human step).
 

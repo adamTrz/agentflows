@@ -30,10 +30,10 @@ function fixture(t: test.TestContext, home: Record<string, string[]>, project: R
   return { home: join(dir, "home"), project: join(dir, "project") };
 }
 
-test("the skill note fires on the implement chain's Copilot PR draft step when only Claude has pr-body", (t) => {
-  const f = fixture(t, { ".claude/skills": ["pr-body", "grilling"], ".agents/skills": ["grilling", "code-review"] });
+test("the skill note fires on the implement chain's Copilot PR draft step when only Claude has pr", (t) => {
+  const f = fixture(t, { ".claude/skills": ["pr", "grilling"], ".agents/skills": ["grilling", "code-review"] });
   const skills = skillsHere(DEFAULT_AGENTS, f.home, f.project);
-  assert.deepEqual([...skills.claude.keys()].sort(), ["grilling", "pr-body"]);
+  assert.deepEqual([...skills.claude.keys()].sort(), ["grilling", "pr"]);
   assert.deepEqual([...skills.copilot.keys()].sort(), ["code-review", "grilling"]);
   const chain = shipped.get("implement-chain")!;
   const draft = chain.nodes.findIndex((n) => n.id === "pr-draft");
@@ -42,19 +42,19 @@ test("the skill note fires on the implement chain's Copilot PR draft step when o
     notes.map((n) => [n.code, n.path]),
     [["skill_missing", `nodes[${draft}].prompt`]],
   );
-  assert.match(notes[0].message, /^Step "[^"]+" names the pr-body skill, which claude \(~\/\.claude\/skills\) has but copilot does not \(it reads ~\/\.copilot\/skills, ~\/\.agents\/skills, \.github\/skills, \.agents\/skills, \.claude\/skills\)\. The step still runs\.$/);
+  assert.match(notes[0].message, /^Step "[^"]+" names the pr skill, which claude \(~\/\.claude\/skills\) has but copilot does not \(it reads ~\/\.copilot\/skills, ~\/\.agents\/skills, \.github\/skills, \.agents\/skills, \.claude\/skills\)\. The step still runs\.$/);
 });
 
 test("the skill note stays quiet when the step's agent has the skill, when no agent has it, and for a step on another agent", (t) => {
-  const both = fixture(t, { ".claude/skills": ["pr-body"], ".copilot/skills": ["pr-body"] });
+  const both = fixture(t, { ".claude/skills": ["pr"], ".copilot/skills": ["pr"] });
   assert.deepEqual(checkSkills("implement-chain", shipped, DEFAULT_AGENTS, skillsHere(DEFAULT_AGENTS, both.home, both.project)), []);
   const none = fixture(t, { ".claude/skills": ["review"] });
   assert.deepEqual(checkSkills("implement-chain", shipped, DEFAULT_AGENTS, skillsHere(DEFAULT_AGENTS, none.home, none.project)), [], "\"review\" is an ordinary word in prompts, not a skill they name");
   // Copilot reads a project's .claude/skills, so a project skill counts for it.
-  const project = fixture(t, { ".claude/skills": ["pr-body"] }, { ".claude/skills": ["pr-body"] });
+  const project = fixture(t, { ".claude/skills": ["pr"] }, { ".claude/skills": ["pr"] });
   assert.deepEqual(checkSkills("implement-chain", shipped, DEFAULT_AGENTS, skillsHere(DEFAULT_AGENTS, project.home, project.project)), []);
   // Every step on claude: claude has it, so nothing to note.
-  const f = fixture(t, { ".claude/skills": ["pr-body"] });
+  const f = fixture(t, { ".claude/skills": ["pr"] });
   assert.deepEqual(checkSkills("implement-chain", shipped, DEFAULT_AGENTS, skillsHere(DEFAULT_AGENTS, f.home, f.project), { agent: "claude" }), []);
 });
 

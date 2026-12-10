@@ -827,8 +827,8 @@ test("agents exits non-zero only when none of the agents can run here", async ()
 test("check --runner prints the skill note for the implement chain's PR draft step, as a warning that keeps the flow ready", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flows-skill-check-"));
   const data = join(dir, "data");
-  mkdirSync(join(data, "home", ".claude", "skills", "pr-body"), { recursive: true });
-  writeFileSync(join(data, "home", ".claude", "skills", "pr-body", "SKILL.md"), "# pr-body\n");
+  mkdirSync(join(data, "home", ".claude", "skills", "pr"), { recursive: true });
+  writeFileSync(join(data, "home", ".claude", "skills", "pr", "SKILL.md"), "# pr\n");
   const scenario = join(dir, "scenario.json");
   writeFileSync(scenario, JSON.stringify({ log: join(dir, "log.jsonl"), models: ["default", "claude-opus-5-5", "claude-fable-5-2"], sessions: [] } satisfies Scenario));
   // Both agents are the fake, so no real agent starts.
@@ -839,7 +839,7 @@ test("check --runner prints the skill note for the implement chain's PR draft st
     const out = await cli(["check", "implement-chain", "--runner"], data, dir);
     assert.equal(out.code, 0, out.out);
     assert.match(out.out, /^ready +implement-chain/m);
-    assert.match(out.out, /warning runner skill_missing at nodes\[\d+\]\.prompt: Step "[^"]+" names the pr-body skill, which claude \(~\/\.claude\/skills\) has but copilot does not/);
+    assert.match(out.out, /warning runner skill_missing at nodes\[\d+\]\.prompt: Step "[^"]+" names the pr skill, which claude \(~\/\.claude\/skills\) has but copilot does not/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

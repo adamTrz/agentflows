@@ -4,12 +4,27 @@ export type Issue = { code: string; path: string; message: string };
 
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
 const KINDS = ["agent", "human", "command", "condition", "join", "subflow", "end"];
+/** A skill name as the agents write it (lowercase letters, digits and dashes), optionally with its plugin: `pr`, `mattpocock-skills:pr`. */
+const SKILL = /^(?:[a-z0-9][a-z0-9-]{0,63}:)?[a-z0-9][a-z0-9-]{0,63}$/;
 const DURATION = /^\d+ (second|minute|hour|day|week)s?$/;
 /** Each attempt of an agent step can take its whole timeout, so a few retries are already hours. */
 export const MAX_RETRIES = 10;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** A `skills` list (#45): skill names, each once. */
+function checkSkillList(list: unknown, path: string, add: (c: string, p: string, m: string) => void) {
+  if (list === undefined) return;
+  if (!Array.isArray(list)) return add("invalid_skills", path, "skills is a list of skill names.");
+  const seen = new Set<string>();
+  list.forEach((name, i) => {
+    if (!isStr(name) || !SKILL.test(name))
+      return add("invalid_skill", `${path}[${i}]`, 'a skill name is lowercase letters, digits and dashes, optionally after its plugin: "pr" or "mattpocock-skills:pr".');
+    if (seen.has(name)) add("duplicate_skill", `${path}[${i}]`, `skill "${name}" is listed twice.`);
+    seen.add(name);
+  });
+}
 
 /**
  * Structural validation: the document is well formed and every reference resolves inside it.
@@ -30,6 +45,7 @@ export function validateFlow(doc: unknown): Issue[] {
   if (!Array.isArray(flow.edges)) add("edges_required", "edges", "edges is a list.");
   if (!Array.isArray(flow.start)) add("start_required", "start", "start is a list of node ids.");
   if (issues.length) return issues;
+  checkSkillList(flow.skills, "skills", add);
 
   const inputIds = new Set<string>();
   flow.inputs.forEach((input, i) => {
@@ -103,6 +119,7 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       if (node.model !== undefined && !(isObj(node.model) && isStr(node.model.instanceId) && isStr(node.model.model)))
         add("invalid_model", `${at}.model`, "model is { instanceId, model, options? }.");
       duration(node.timeout, "timeout");
+      checkSkillList(node.skills, `${at}.skills`, add);
       break;
     case "human":
       if (!isStr(node.title)) add("invalid_title", `${at}.title`, "title is text.");
