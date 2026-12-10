@@ -21,6 +21,8 @@ wrote /private/tmp/flows-demo/my-app/.agentflows/project.json
 /private/tmp/flows-demo/my-app is a known project in /tmp/flows-demo/data
 ```
 
+Then, for each agent that can start, it lists the skills the flows declare that the agent lacks, shows the commands that install them, and runs them only on a `y`. With `--yes` it prints them and installs nothing. See [Skills a flow relies on](readiness.md#skills-a-flow-relies-on).
+
 Run it again to change the values. It shows the current ones, and a blank answer keeps each. The editor's **Defaults** button edits the same file.
 
 ```text

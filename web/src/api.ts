@@ -109,7 +109,7 @@ export const api = {
   /** `create` refuses an id a flow file already has, instead of overwriting it (#206). */
   save: (flow: Flow, to: SaveTarget, opts: { create?: boolean } = {}) =>
     call<{ flow: Flow; source: FlowSource; file: string; issues: Issue[] }>("PUT", `/api/flows/${flow.id}?to=${to}${opts.create ? "&new=1" : ""}`, flow),
-  runnerNotes: (id: string, body: { agent?: string; project?: string }) => call<{ notes: Issue[] }>("POST", `/api/flows/${id}/runner-notes`, body),
+  runnerNotes: (id: string, body: { mode?: "runner" | "t3"; agent?: string; project?: string }) => call<{ notes: Issue[] }>("POST", `/api/flows/${id}/runner-notes`, body),
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),

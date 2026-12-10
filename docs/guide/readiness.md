@@ -44,6 +44,32 @@ agentflows check implement-chain --runner
 
 `--agent claude` checks as if every step ran on Claude, and `--agents claude,copilot` leaves the other agents out.
 
+## Skills a flow relies on
+
+A flow, or one of its agent blocks, can list the skills its prompts rely on: `"skills": ["pr", "diagnosing-bugs"]`. A skill on the flow applies to every agent step in it. `implement-chain` and `investigate-and-decide` declare theirs. A declared `pr` counts as installed when the step's agent has `pr` in one of its skill folders or in an enabled plugin, such as Claude's `mattpocock-skills:pr`.
+
+A missing skill never stops a run: the step runs without it, on what its prompt says. Flows says so in three places:
+
+- **`agentflows check`**, with or without `--runner`, prints a `skill_not_installed` warning for each step whose agent lacks a declared skill, with the command that installs it. Without `--runner`, the agent is the one `agents.json` or `substitutions.json` names for the step's model.
+- **The Start dialog** shows the same note under **Run on the Flows runner** and **Run in T3**. For T3, the agent is the one `agents.json` maps the step's `instanceId` to.
+- **`agentflows init` and `agentflows doctor`** list, for each agent that can start, the declared skills it lacks; `--agents id,...` limits that to those agents.
+
+The skills come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin, installed through each agent's plugin marketplace. Flows ships no copies. After the list, `init` and `doctor` show the exact commands and ask `y/N` before running them:
+
+```text
+claude lacks pr, which the flows here declare. These commands install the mattpocock-skills plugin for it:
+  claude plugin marketplace add anthropics/claude-plugins-official
+  claude plugin install mattpocock-skills@claude-plugins-official --scope user
+Install mattpocock-skills for claude by running these commands? (y/N)
+```
+
+- **Copilot** gets `copilot plugin marketplace add mattpocock/skills` and `copilot plugin install mattpocock-skills@mattpocock`. After a Copilot install, Flows also offers to turn on auto-update in Copilot's `settings.json`, and asks first.
+- **Other agents**, such as Codex, have no plugin marketplace. Flows prints `npx skills@latest add mattpocock/skills -a <agent>`, which copies the files, and never runs it.
+- **A no** is a setting: Flows records the agent in `skills.declined` in `config.json` in the data folder, and `init` and `doctor` stop asking. The warnings stay. To be asked again, remove the agent's id from `skills.declined`.
+- **Unattended**: with `--yes`, a set `CI`, or no terminal, `init` and `doctor` print the commands and change nothing. `serve`'s doctor never asks.
+
+`verify-ticket` is an example that needs setup: its device step uses the `isolated-device` skill and the `simlock` command, and Flows has no install command for either. Install them yourself to run it; without the skill, the step follows the lease steps in its prompt.
+
 ## A model you don't have: substitutions
 
 Flows name exact models. `implement-chain`'s Plan step names Claude's `claude-fable-5-2`, and its Draft PR text step names Copilot's `gpt-6.1-terra`. When your agent doesn't offer that model, or you don't have that agent at all, the run needs a **substitution**: which agent and model to use instead.

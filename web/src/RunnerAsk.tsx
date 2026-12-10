@@ -1,4 +1,4 @@
-// The Start dialog's parts for a run on the Flows runner: the substitution question and the skill note.
+// The Start dialog's parts for a run on the Flows runner, the substitution question, and the skill notes (runner and T3).
 import { useEffect, useState } from "react";
 import type { Issue } from "../../src/model/validate.ts";
 import { api } from "./api.ts";
@@ -45,15 +45,18 @@ export function SubstitutionQuestion({ question, picks, onPicks }: { question: Q
   );
 }
 
-/** Non-blocking notes for a start on the runner, such as a prompt naming a skill the step's agent lacks (decision 9). */
-export function SkillNotes({ flowId, agent, project, refresh }: { flowId: string; agent: string; project: string | null; refresh: unknown }) {
+/**
+ * Non-blocking notes for a start: each declared skill a step's agent lacks (#45), and on the runner a prompt naming a
+ * skill the step's agent lacks (decision 9).
+ */
+export function SkillNotes({ flowId, mode, agent, project, refresh }: { flowId: string; mode: "runner" | "t3"; agent: string; project: string | null; refresh: unknown }) {
   const [notes, setNotes] = useState<Issue[]>([]);
   useEffect(() => {
     let live = true;
     // Waits for typing in the project field to stop.
     const timer = setTimeout(
       () =>
-        api.runnerNotes(flowId, { ...(agent ? { agent } : {}), ...(project ? { project } : {}) }).then(
+        api.runnerNotes(flowId, { mode, ...(agent ? { agent } : {}), ...(project ? { project } : {}) }).then(
           (r) => live && setNotes(r.notes),
           () => live && setNotes([]),
         ),
@@ -63,7 +66,7 @@ export function SkillNotes({ flowId, agent, project, refresh }: { flowId: string
       live = false;
       clearTimeout(timer);
     };
-  }, [flowId, agent, project, refresh]);
+  }, [flowId, mode, agent, project, refresh]);
   if (!notes.length) return null;
   return (
     <ul className="issues notes small" aria-label="Readiness notes">
