@@ -8,6 +8,8 @@ import type { Question } from "./substitution.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
 import type { TrustAsk } from "../../src/model/trust.ts";
 import { refusal, unreachable, unreadable } from "./request-error.ts";
+import type { HandoffPreview, HandoffSent } from "./handoff.ts";
+import type { HandoffTarget } from "../../src/handoff.ts";
 
 export type Usage = {
   available: boolean;
@@ -121,6 +123,9 @@ export const api = {
     call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/answer`, { step, choice, reason }),
   transcript: (id: string, step: string) => call<Transcript>("GET", `/api/runs/${encodeURIComponent(id)}/transcript/${encodeURIComponent(step)}`),
   cancel: (id: string, reason: string) => call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/cancel`, { reason }),
+  /** "Continue in <App>" (#303): the brief and each app's state; then serve launches the app with the brief as edited. */
+  handoffPreview: (id: string) => call<HandoffPreview>("GET", `/api/runs/${encodeURIComponent(id)}/handoff`),
+  handoff: (id: string, target: HandoffTarget, brief: string) => call<HandoffSent>("POST", `/api/runs/${encodeURIComponent(id)}/handoff`, { target, brief }),
 };
 
 export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {

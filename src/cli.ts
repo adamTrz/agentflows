@@ -21,6 +21,7 @@ import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { liveT3Home, producedIn, refuseOtherProject, refuseOverOpenRuns, replacesChanged, startServer, t3Home } from "./server/server.ts";
 import { t3Command, t3Runs } from "./server/t3-runs.ts";
 import { briefFromRun, escapeBrief, execNoShell, handOff, handoffRefusal, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf, t3RunFacts } from "./handoff.ts";
+import { startedFromOf } from "./server/started-from.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
@@ -91,8 +92,9 @@ const USAGE = `agentflows <command>
                                   $EDITOR first, and needs a terminal. With no terminal, or CI set, it stops
                                   unless --yes. Claude opens a draft you send; T3 and Copilot get the brief on
                                   the clipboard (replacing what is there) and open on the project, for you to
-                                  paste. Without --to: T3 for a T3 run, else the first app
-                                  that is available. Each hand-off is added to <data>/runs/<run>/handoffs.json.
+                                  paste. Without --to: the app the run was started from (T3 for a T3 run,
+                                  Copilot for a Copilot start) when it is available, else the first app that
+                                  is. Each hand-off is added to <data>/runs/<run>/handoffs.json.
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
   checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
                                   GitHub, now, without waiting or writing anything. Prints "checks: passing",
@@ -556,7 +558,7 @@ try {
       const warnings = [...flowWarnings, ...built.warnings];
       const terminal = Boolean(process.stdin.isTTY) && !isCI();
       await handOff(
-        { runId: rest[0], runsDir: home().runsDir, source, folder, brief, warnings, to, edit: values.edit, yes: values.yes },
+        { runId: rest[0], runsDir: home().runsDir, source, startedFrom: startedFromOf(home().runsDir, rest[0], source), folder, brief, warnings, to, edit: values.edit, yes: values.yes },
         {
           probes: realProbes(),
           launch: { run: execNoShell, detach: launchDetached },

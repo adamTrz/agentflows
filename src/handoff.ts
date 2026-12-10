@@ -5,9 +5,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { visible } from "./model/trust.ts";
-import type { Produced, RunDetail } from "./model/run.ts";
+import type { Produced, RunDetail, StartedFrom } from "./model/run.ts";
 import { PRIVATE_DIR } from "./home.ts";
 import { PRODUCED_LINE } from "../web/src/outputs.ts";
+import { APP_NAMES, escapeBrief, preselect } from "../web/src/handoff.ts";
 import { isT3RunId } from "./server/t3-runs.ts";
 import { readT3Db, t3LinkedPrs, t3RunInputs } from "./server/t3-db.ts";
 import { which as onPath } from "./which.ts";
@@ -16,7 +17,8 @@ export const HANDOFF_TARGETS = ["t3", "claude", "copilot"] as const;
 export type HandoffTarget = (typeof HANDOFF_TARGETS)[number];
 export const isHandoffTarget = (v: unknown): v is HandoffTarget => HANDOFF_TARGETS.includes(v as HandoffTarget);
 
-export const APP_NAMES: Record<HandoffTarget, string> = { t3: "T3 Code", claude: "Claude", copilot: "GitHub Copilot" };
+/** Lives with the run view's dialog (web/src/handoff.ts), which names the apps too. */
+export { APP_NAMES };
 
 /**
  * Claude's `claude://code/new` handler cuts the prompt (`q`) at this many characters (verified on Claude.app 18.57950.1, macOS).
@@ -26,21 +28,8 @@ export const CLAUDE_PROMPT_LIMIT = 14336;
 /** The summary's length in the brief: the run's own files carry the detail. */
 const SUMMARY_LIMIT = 500;
 
-// Lone surrogates (from a cut or a paste) can't be URL-encoded for Claude, and U+2028/U+2029 would start a new line in the
-// receiving app, so both are written out like the trust prompt's hidden characters.
-const BRIEF_HIDDEN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\u2028\u2029]/g;
-
-/**
- * The brief as it is shown and sent: control and text-reordering characters written out as the trust prompt does (#288),
- * except newlines and tabs. A `\r\n` from an editor becomes `\n`. Applied when the brief is built and again to edited text on send.
- */
-export const escapeBrief = (text: string) =>
-  text
-    .replace(/\r\n/g, "\n")
-    .replace(BRIEF_HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16)}`)
-    .split(/([\n\t])/)
-    .map((part) => (part === "\n" || part === "\t" ? part : visible(part)))
-    .join("");
+/** Lives with the run view's dialog (web/src/handoff.ts), which escapes edited text the same way. */
+export { escapeBrief };
 
 /** Why a run can't be handed off, or null: only a top-level run that completed at one of its endings can. */
 export function handoffRefusal(run: RunDetail["run"]): string | null {
@@ -247,6 +236,12 @@ export type LaunchDeps = {
 export type Launched = { threadId: string | null; clipboard: boolean };
 
 /**
+ * A refusal launchHandoff raises itself, before or instead of starting anything, with the HTTP status serve answers it with
+ * (400 for a request it can't take, 409 for a state of the machine or project). Any other throw is a launcher that failed.
+ */
+const refused = (status: 400 | 409, message: string) => Object.assign(new Error(message), { status });
+
+/**
  * Opens the target app on the project with the brief; nothing is passed for workspace, mode or model, so the app's own
  * defaults apply. The project must be an absolute path, so it can't read as an option.
  *
@@ -258,30 +253,36 @@ export type Launched = { threadId: string | null; clipboard: boolean };
  * - GitHub Copilot: no prompt link, so the brief goes to the clipboard and `copilot app` runs in the project folder (it takes no path).
  */
 export async function launchHandoff(target: HandoffTarget, brief: string, project: string, deps: LaunchDeps): Promise<Launched> {
-  if (!project.startsWith("/")) throw new Error(`The run's project must be an absolute path, not ${JSON.stringify(project)}.`);
+  if (!project.startsWith("/")) throw refused(409, `The run's project must be an absolute path, not ${JSON.stringify(project)}.`);
   const clipboard = () => deps.run("pbcopy", [], { input: brief });
+  // The brief is already on the clipboard when the app fails to open, so the error says so.
+  const openApp = (cmd: string, args: string[], opts?: { cwd?: string }) =>
+    deps.detach(cmd, args, opts).catch((e: Error & { status?: number }) => {
+      throw Object.assign(new Error(`${e.message} The brief is on the clipboard, replacing what was there.`), { status: e.status });
+    });
   if (target === "claude") {
-    if (brief.length > CLAUDE_PROMPT_LIMIT) throw new Error(`The brief is ${brief.length} characters, too long for Claude, which keeps the first ${CLAUDE_PROMPT_LIMIT}. Shorten it and try again.`);
+    if (brief.length > CLAUDE_PROMPT_LIMIT) throw refused(400, `The brief is ${brief.length} characters, too long for Claude, which keeps the first ${CLAUDE_PROMPT_LIMIT}. Shorten it and try again.`);
     await deps.run("open", [`claude://code/new?folder=${encodeURIComponent(project)}&q=${encodeURIComponent(brief)}`]);
     return { threadId: null, clipboard: false };
   }
   if (target === "copilot") {
     await clipboard();
-    await deps.detach("copilot", ["app"], { cwd: project });
+    await openApp("copilot", ["app"], { cwd: project });
     return { threadId: null, clipboard: true };
   }
   const cli = deps.t3Cli;
-  if (!cli) throw new Error("AGENTFLOWS_T3_CLI is not set, so Flows can't reach T3 Code.");
+  if (!cli) throw refused(409, "AGENTFLOWS_T3_CLI is not set, so Flows can't reach T3 Code.");
   const t3 = (...args: string[]) => deps.run(cli[0], [...cli.slice(1), ...args]);
   // `thread list --project` resolves the project the way `app` does; T3 has no `project list`. Only T3's own "No T3 Code
   // project matches" (verified on t3 v0.1.14-nightly.20261201.5550) means the project is unknown; other failures are passed on.
   await t3("thread", "list", "--project", project, "--json").catch((e: NodeJS.ErrnoException) => {
-    if (e.code === "ENOENT") throw new Error(`AGENTFLOWS_T3_CLI (${cli[0]}) could not be started: ${e.message}`);
-    if (/No T3 Code project matches/i.test(e.message)) throw new Error(`${project} is not a T3 Code project. Add it with  t3 project add ${project}  and try again.`);
+    // A T3 CLI that can't start is a setup problem (409), not a failed launch; T3 itself failing stays a 502.
+    if (e.code === "ENOENT") throw refused(409, `AGENTFLOWS_T3_CLI (${cli[0]}) could not be started: ${e.message}`);
+    if (/No T3 Code project matches/i.test(e.message)) throw refused(409, `${project} is not a T3 Code project. Add it with  t3 project add ${project}  and try again.`);
     throw new Error(`T3 Code couldn't check ${project}: ${e.message.split("\n")[0]}`);
   });
   await clipboard();
-  await deps.detach(cli[0], [...cli.slice(1), "app", project]);
+  await openApp(cli[0], [...cli.slice(1), "app", project]);
   return { threadId: null, clipboard: true };
 }
 
@@ -312,18 +313,18 @@ export type HandoffIo = {
 };
 
 /**
- * The CLI's hand-off once the run is loaded and its brief built: pick the target (`to`, else T3 for a T3 run, else the
- * first available app), refuse one that isn't available before anything is printed, show the brief and the disclaimer,
+ * The CLI's hand-off once the run is loaded and its brief built: pick the target (`to`, else the dialog's `preselect`: the
+ * app the run was started from, which is T3 for a T3 run, when it is available, else the first available app), refuse one that isn't available before anything is printed, show the brief and the disclaimer,
  * stop with no terminal unless `yes`, ask y/N, launch, and record the hand-off. It throws when nothing was handed off.
  */
 export async function handOff(
-  o: { runId: string; runsDir: string; source: "runner" | "t3"; folder: string; brief: string; warnings: string[]; to?: HandoffTarget; edit?: boolean; yes?: boolean },
+  o: { runId: string; runsDir: string; source: "runner" | "t3"; startedFrom?: StartedFrom | null; folder: string; brief: string; warnings: string[]; to?: HandoffTarget; edit?: boolean; yes?: boolean },
   io: HandoffIo,
 ) {
   // First, so --edit needs a terminal whatever else is passed, --yes included.
   if (o.edit && !io.terminal) throw new Error("--edit needs a terminal to open the editor in.");
   const targets = await handoffTargets(io.probes);
-  const target = o.to ?? (o.source === "t3" ? "t3" : targets.find((t) => t.available)?.target);
+  const target = o.to ?? preselect(targets, o.startedFrom ?? (o.source === "t3" ? "t3" : null));
   if (!target) throw new Error(`No app to continue in:\n${targets.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
   const state = targets.find((t) => t.target === target)!;
   if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
@@ -335,19 +336,28 @@ export async function handOff(
   io.note(`\n${handoffDisclaimer(target)}`);
   if (!o.yes && !io.terminal) throw new Error("Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
   if (!o.yes && !/^y(es)?$/i.test(await io.ask(`Continue in ${APP_NAMES[target]}? (y/N)`))) throw new Error("Not handed off.");
-  const launched = await launchHandoff(target, brief, o.folder, { ...io.launch, t3Cli: io.probes.t3Cli });
-  // The app is open by now, so a failed record is a warning, not a failed hand-off.
-  try {
-    const { warning } = recordHandoff(o.runsDir, o.runId, { target, threadId: launched.threadId, brief });
-    if (warning) io.note(`warning: ${warning}`);
-  } catch (e) {
-    io.note(`warning: the hand-off happened, but it could not be recorded in handoffs.json: ${(e as Error).message}`);
-  }
+  const { launched, warning } = await launchAndRecord(o.runsDir, o.runId, target, brief, o.folder, { ...io.launch, t3Cli: io.probes.t3Cli });
+  if (warning) io.note(`warning: ${warning}`);
   io.note(
     launched.clipboard
       ? `Opened ${APP_NAMES[target]} on ${o.folder}. The brief is on the clipboard: paste it into a new conversation and send it.`
       : `Opened ${APP_NAMES[target]} with the brief drafted in a new conversation; send it there.`,
   );
+}
+
+/**
+ * Launches the hand-off, then records it. The app is open once the launch returns, so a record that can't be written is a
+ * `warning` (with `record` null), not a failed hand-off; recordHandoff's moved-aside note comes back the same way. Used
+ * by the CLI's `handOff` and by serve's POST /api/runs/<id>/handoff. It throws only when the launch fails.
+ */
+export async function launchAndRecord(runsDir: string, runId: string, target: HandoffTarget, brief: string, folder: string, deps: LaunchDeps) {
+  const launched = await launchHandoff(target, brief, folder, deps);
+  try {
+    const { record, warning } = recordHandoff(runsDir, runId, { target, threadId: launched.threadId, brief });
+    return { launched, record: record as HandoffRecord | null, warning };
+  } catch (e) {
+    return { launched, record: null, warning: `the hand-off happened, but it could not be recorded in handoffs.json: ${(e as Error).message}` };
+  }
 }
 
 /** One hand-off in `<data>/runs/<runId>/handoffs.json`. */

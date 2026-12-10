@@ -2,6 +2,7 @@
 // `t3 workflow show --json` uses, so the canvas reads runner runs and T3 runs the same way.
 
 import type { Flow, ModelSelection, RuntimeMode } from "./flow.ts";
+import type { HandoffTarget } from "../handoff.ts";
 
 /** Who runs it: the Flows runner on simulated agents (`sim`) or real ones (`runner`), or T3's Workflows engine. */
 export type RunSource = "sim" | "runner" | "t3";
@@ -87,6 +88,17 @@ export type RunDetail = {
   steps: RunStep[];
 };
 
+/**
+ * The app a run was started from, for the run view's "Continue in <App>" dialog (#303): "copilot" when the Copilot
+ * extension started it, "t3" for every run on T3's engine. A start from the browser or the CLI has none.
+ */
+export type StartedFrom = "copilot" | "t3";
+/** What a start request may name as its origin; a T3 run is tagged by its engine, not by the request. */
+export const STARTS_FROM_REQUEST: readonly StartedFrom[] = ["copilot"];
+
+/** One hand-off of a run, as the run view lists it (src/handoff.ts keeps them in handoffs.json). */
+export type HandoffEntry = { target: HandoffTarget; threadId: string | null; at: string };
+
 /** A file, PR or work item an agent made during a run. */
 export type Produced = { target: string; step: string; how: string };
 
@@ -105,6 +117,12 @@ export type RunView = RunDetail & RunTags & {
   retry?: { childRunId: string; input: Record<string, string>; worktree: string | null } | null;
   retryOf?: string | null;
   retries?: string[];
+  /** Where the run was started from (#303); null for a browser or CLI start. */
+  startedFrom?: StartedFrom | null;
+  /** The run's hand-offs to another app, oldest first. */
+  handoffs?: HandoffEntry[];
+  /** Why the run's handoffs.json couldn't be read, when it couldn't; its hand-offs are then not listed. */
+  handoffsProblem?: string | null;
 };
 
 export type PullRequest = { number: string; url: string | null };

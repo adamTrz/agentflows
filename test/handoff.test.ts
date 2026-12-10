@@ -188,6 +188,16 @@ const recorder = (fail: (cmd: string, args: string[]) => Error | false = () => f
   return { calls, deps };
 };
 
+test("an app that fails to open after the brief went to the clipboard says the clipboard was replaced", async () => {
+  const { deps } = recorder(() => false);
+  deps.detach = async () => {
+    throw new Error("copilot app exited with code 1.");
+  };
+  await assert.rejects(launchHandoff("copilot", "b", "/repo/app", deps), {
+    message: "copilot app exited with code 1. The brief is on the clipboard, replacing what was there.",
+  });
+});
+
 test("Claude opens a draft through a claude://code/new link with the folder and the brief", async () => {
   const { calls, deps } = recorder();
   const out = await launchHandoff("claude", "Brief & more\nline 2", "/repo/my app", deps);
@@ -239,7 +249,11 @@ test("any other failure of the T3 project check is reported as T3's error, not a
 
 test("a T3 CLI that can't start is reported as that, not as an unknown project", async () => {
   const { deps } = recorder(() => Object.assign(new Error("spawn node ENOENT"), { code: "ENOENT" }));
-  await assert.rejects(launchHandoff("t3", "b", "/repo/app", deps), /^Error: AGENTFLOWS_T3_CLI \(node\) could not be started: spawn node ENOENT$/);
+  await assert.rejects(launchHandoff("t3", "b", "/repo/app", deps), (e: Error & { status?: number }) => {
+    assert.equal(e.message, "AGENTFLOWS_T3_CLI (node) could not be started: spawn node ENOENT");
+    assert.equal(e.status, 409);
+    return true;
+  });
 });
 
 test("an app launch that keeps running is launched; one that fails to start or exits non-zero at once is an error", async () => {

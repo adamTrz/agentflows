@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { briefFromRun, handOff, type HandoffIo } from "../src/handoff.ts";
 import { readRun } from "../src/runner/host.ts";
+import { noteStartedFrom, startedFromOf } from "../src/server/started-from.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 
@@ -63,9 +64,11 @@ function dataWithRun() {
  * OS. It does not go through `agentflows handoff`: the brief here is built in the test, without the run's flow, so the
  * CLI's own run loading, flow lookup and warnings are covered only by the CLI tests further down (refusals) and by hand.
  */
-async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: string; edit?: boolean; warnings?: string[] } = {}) {
+async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: string; edit?: boolean; warnings?: string[]; to?: "t3" | "claude" | "copilot" | null; noted?: "copilot" } = {}) {
   const home = dataWithRun();
   const runsDir = join(home, "runs");
+  // What a tagged start leaves in started-from.json, read back the way `agentflows handoff` reads it.
+  if (o.noted) noteStartedFrom(runsDir, "run-done", o.noted);
   const detail = readRun(join(runsDir, "run-done"))!;
   const folder = (detail.run.input as { project: string }).project;
   const { brief, warnings } = briefFromRun(detail, { produced: [], repo: null, runFolder: join(runsDir, "run-done") });
@@ -87,7 +90,7 @@ async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: s
     show: (t) => void shown.push(t),
     note: (t) => void (notes.push(t), order.push(t)),
   };
-  const error = await handOff({ runId: "run-done", runsDir, source: "runner", folder, brief, warnings: o.warnings ?? warnings, to: "t3", yes: o.yes, edit: o.edit }, io).then(
+  const error = await handOff({ runId: "run-done", runsDir, source: "runner", startedFrom: startedFromOf(runsDir, "run-done", "runner"), folder, brief, warnings: o.warnings ?? warnings, to: o.to === null ? undefined : (o.to ?? "t3"), yes: o.yes, edit: o.edit }, io).then(
     () => null,
     (e: Error) => e.message,
   );
@@ -142,6 +145,14 @@ test("handOff with --yes opens the app and records the hand-off", async () => {
   assert.equal(records.length, 1);
   assert.equal(records[0].target, "t3");
   assert.match(r.notes, /The brief is on the clipboard: paste it into a new conversation and send it\.$/);
+});
+
+test("without --to, handoff picks the app started-from.json names for the run, as the dialog does", async () => {
+  const r = await handOffRunDone({ yes: true, to: null, noted: "copilot" });
+  assert.equal(r.error, null);
+  assert.deepEqual(r.ran.map((c) => c.slice(0, 2)), [["pbcopy"], ["copilot", "app"]]);
+  const plain = await handOffRunDone({ yes: true, to: null });
+  assert.equal(plain.ran[0][0], "t3", "with no noted start, the first available app");
 });
 
 test("handoff refuses a target that isn't available before it prints the brief", async () => {

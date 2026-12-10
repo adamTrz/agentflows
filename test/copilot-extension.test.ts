@@ -91,14 +91,14 @@ test("launch_flow starts on serve's runner on real agents by default, and cancel
   const base = `http://127.0.0.1:${config.port}`;
   const launched = await action(actions, "launch_flow").run({ flowId: "demo", input: { topic: "flaky test" } });
   assert.deepEqual(launched, { runId: "run-demo-1", mode: "runner", canvasUrl: `${base}/#/run/run-demo-1` });
-  assert.deepEqual(log().find((l) => l.method === "POST" && l.path === "/api/flows/demo/runs")?.body, { mode: "runner", input: { topic: "flaky test" } });
+  assert.deepEqual(log().find((l) => l.method === "POST" && l.path === "/api/flows/demo/runs")?.body, { mode: "runner", input: { topic: "flaky test" }, startedFrom: "copilot" });
   const run = await action(actions, "get_run").run({ runId: "run-demo-1" });
   assert.deepEqual([run.status, run.source, run.agents], ["waiting", "runner", ["claude"]]);
 
   // A named agent runs every step; a model is passed on as given.
   const named = await action(actions, "launch_flow").run({ flowId: "demo", input: { topic: "x" }, agent: "copilot", model: "gpt-5" });
   assert.equal(named.runId, "run-demo-2");
-  assert.deepEqual(log().filter((l) => l.path === "/api/flows/demo/runs")[1].body, { mode: "runner", input: { topic: "x" }, agent: "copilot", model: "gpt-5" });
+  assert.deepEqual(log().filter((l) => l.path === "/api/flows/demo/runs")[1].body, { mode: "runner", input: { topic: "x" }, agent: "copilot", model: "gpt-5", startedFrom: "copilot" });
   assert.deepEqual((await action(actions, "get_run").run({ runId: named.runId })).agents, ["copilot"]);
   await assert.rejects(action(actions, "launch_flow").run({ flowId: "demo", input: { topic: "x" }, agent: "nobody" }), (e: ActionError) => e.code === "rejected" && /--agent nobody is not in the agent config \(claude, copilot, codex\)/.test(e.message));
 
@@ -128,7 +128,7 @@ test("launch_flow, get_run and answer_human take a sim run through its Human ste
   const base = `http://127.0.0.1:${config.port}`;
   const launched = await action(actions, "launch_flow").run({ flowId: "demo", input: { topic: "flaky test" }, mode: "sim" });
   assert.deepEqual(launched, { runId: "sim-demo-1", mode: "sim", canvasUrl: `${base}/#/run/sim-demo-1` });
-  assert.deepEqual(log().find((l) => l.method === "POST" && l.path === "/api/flows/demo/runs")?.body, { mode: "sim", input: { topic: "flaky test" } });
+  assert.deepEqual(log().find((l) => l.method === "POST" && l.path === "/api/flows/demo/runs")?.body, { mode: "sim", input: { topic: "flaky test" }, startedFrom: "copilot" });
 
   const run = await action(actions, "get_run").run({ runId: "sim-demo-1" });
   assert.deepEqual([run.status, run.source, run.agents], ["waiting", "sim", ["sim"]]);
