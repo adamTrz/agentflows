@@ -814,7 +814,7 @@ test("a repro with no script, a failed job or odd values gets a fixed comment wi
   assert.match(result({ reason: "no-script", code: "", tail: "x" }), /^<!-- issue-repro result=none -->\n[\s\S]*has no repro script\./);
   assert.match(result({ reason: "no-triage-comment" }), /no automated triage comment came before/);
   assert.match(result({ reason: "`weird`" }), /the script couldn't be found\./);
-  for (const over of [{ job: "failure" }, { job: "cancelled" }, { code: "" }, { code: "1; rm" }, { took: "x" }]) {
+  for (const over of [{ job: "failure" }, { job: "cancelled" }, { code: "" }, { code: "1; rm" }, { took: "x" }] as Record<string, string>[]) {
     const body = result({ ...over, tail: "SECRET-LOOKING OUTPUT" });
     assert.match(body, /^<!-- issue-repro result=failed -->\n/, JSON.stringify(over));
     assert.doesNotMatch(body, /SECRET-LOOKING/);
