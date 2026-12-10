@@ -189,6 +189,8 @@ export const hasSkill = (found: Map<string, string> | undefined, declared: strin
 
 /** The plugin agentflows can install a skill from. */
 export const MATTPOCOCK_PLUGIN = "mattpocock-skills";
+/** The GitHub repo the plugin and its Copilot marketplace come from. */
+export const MATTPOCOCK_REPO = "mattpocock/skills";
 /** The skills mattpocock-skills 1.3.1 lists in its manifest: the fallback when no copy of the plugin is on disk. */
 export const MATTPOCOCK_SKILLS = [
   "ask-matt", "code-review", "codebase-design", "diagnosing-bugs", "domain-modeling", "grill-me", "grill-with-docs", "grilling", "handoff", "implement",
@@ -218,23 +220,35 @@ const CLAUDE_MARKETPLACE = "claude-plugins-official";
 const COPILOT_MARKETPLACE = "mattpocock";
 
 /**
- * The shell command that installs the mattpocock-skills plugin for an agent: Claude and Copilot through their plugin
- * marketplace (adding the marketplace first when `plugin marketplace list` doesn't list it, or can't say), any other
- * agent through `npx skills`, which is only printed.
+ * How the mattpocock-skills plugin installs for an agent: each command as argv, run in order. Claude and Copilot go
+ * through their plugin marketplace (adding the marketplace first when `plugin marketplace list` doesn't list it, or
+ * can't say), so agentflows may run them with consent; any other agent gets the `npx skills` fallback, which copies
+ * files and is only printed.
  */
-export async function installCommand(id: string, entry: AgentEntry, opts: { env?: NodeJS.ProcessEnv; run?: RunCli } = {}): Promise<string> {
+export type InstallPlan = { steps: string[][]; runnable: boolean };
+
+export async function installPlan(id: string, entry: AgentEntry, opts: { env?: NodeJS.ProcessEnv; run?: RunCli } = {}): Promise<InstallPlan> {
   const kind = pluginCli(id, entry);
-  if (!kind) return `npx skills@latest add mattpocock/skills -a ${id}`;
+  if (!kind) return { steps: [["npx", "skills@latest", "add", MATTPOCOCK_REPO, "-a", id]], runnable: false };
   const env = { ...(opts.env ?? process.env), ...entry.env };
   const listed = parse(await (opts.run ?? runCli)(kind, ["plugin", "marketplace", "list", "--json"], env));
   const known = new Set((listed ?? []).flatMap((m) => (isObj(m) && typeof m.name === "string" ? [m.name] : [])));
   if (kind === "claude") {
-    const install = `claude plugin install ${MATTPOCOCK_PLUGIN}@${CLAUDE_MARKETPLACE} --scope user`;
-    return known.has(CLAUDE_MARKETPLACE) ? install : `claude plugin marketplace add anthropics/claude-plugins-official && ${install}`;
+    const install = ["claude", "plugin", "install", `${MATTPOCOCK_PLUGIN}@${CLAUDE_MARKETPLACE}`, "--scope", "user"];
+    return { steps: known.has(CLAUDE_MARKETPLACE) ? [install] : [["claude", "plugin", "marketplace", "add", "anthropics/claude-plugins-official"], install], runnable: true };
   }
-  const install = `copilot plugin install ${MATTPOCOCK_PLUGIN}@${COPILOT_MARKETPLACE}`;
-  return known.has(COPILOT_MARKETPLACE) ? install : `copilot plugin marketplace add mattpocock/skills && ${install}`;
+  const install = ["copilot", "plugin", "install", `${MATTPOCOCK_PLUGIN}@${COPILOT_MARKETPLACE}`];
+  return { steps: known.has(COPILOT_MARKETPLACE) ? [install] : [["copilot", "plugin", "marketplace", "add", MATTPOCOCK_REPO], install], runnable: true };
 }
+
+/** A word as a POSIX shell reads it back: bare when it holds only safe characters, else single-quoted (an agent id from agents.json, a path). Doctor's fix lines use it too. */
+export const shellWord = (w: string) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`);
+
+/** One step as a shell line that runs exactly its argv. */
+export const shellStep = (step: string[]) => step.map(shellWord).join(" ");
+
+/** A plan as one shell line. */
+export const shellLine = (plan: InstallPlan) => plan.steps.map(shellStep).join(" && ");
 
 /** The plain name of a skill: `pr` for `mattpocock-skills:pr`. */
 const plain = (skill: string) => skill.slice(skill.indexOf(":") + 1);
@@ -263,6 +277,8 @@ export type SkillsHere = {
   provided: Set<string>;
   /** The install command for an agent that lacks a skill with a known source. */
   command: (agent: string) => string | undefined;
+  /** That command's steps, for init and doctor's offer to run them. */
+  plan: (agent: string) => InstallPlan | undefined;
 };
 
 /**
@@ -274,8 +290,8 @@ export async function detectSkills(config: AgentConfig, needs: Map<string, strin
   const installed = await installedSkills(config, opts, [...new Set([...needs.keys(), ...detect])]);
   const provided = mattpocockSkills(installed, opts.userHome);
   const ids = [...needs].filter(([id, skills]) => missingSkills(installed[id], skills).some((s) => knownSource(s, provided))).map(([id]) => id);
-  const commands = new Map(await Promise.all(ids.map(async (id) => [id, await installCommand(id, config[id], opts)] as const)));
-  return { installed, provided, command: (id) => commands.get(id) };
+  const plans = new Map(await Promise.all(ids.map(async (id) => [id, await installPlan(id, config[id], opts)] as const)));
+  return { installed, provided, command: (id) => (plans.has(id) ? shellLine(plans.get(id)!) : undefined), plan: (id) => plans.get(id) };
 }
 
 /** The agent steps of a flow and the subflows it runs, each with its flow and model selection. */
