@@ -162,6 +162,17 @@ test("a hand-off needs the API token, a known and available target, a finished t
   assert.deepEqual(ran, []);
 });
 
+test("a T3 hand-off that couldn't draft tells the page why, with the brief on the clipboard", async (t) => {
+  const project = temp("project");
+  const { handoff, ran } = standIns({ schemeHandler: async (scheme) => (scheme === "t3code" ? "/Applications/T3 Code.app" : null) });
+  const { call } = await serve(t, { runAdapters: [memoryRuns("runner", [finishedRun(project)]).adapter], handoff });
+  const sent = await call<{ clipboard: boolean; notice: string | null }>("POST", "/api/runs/run-done-1/handoff", { target: "t3", brief: "x" });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.data.clipboard, true);
+  assert.match(sent.data.notice ?? "", /^T3 Code couldn't open a draft: .* has no github\.com origin/);
+  assert.deepEqual(ran.map((r) => r.cmd), ["t3", "pbcopy", "t3"]);
+});
+
 test("a handoffs.json that can't be read is shown on the run view, not taken for no hand-offs", async (t) => {
   const project = temp("project");
   const { handoff } = standIns();

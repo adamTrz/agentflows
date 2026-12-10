@@ -884,11 +884,11 @@ export function startServer(opts: ServerOptions) {
         const state = (await handoffTargets(p)).find((s) => s.target === body.target)!;
         if (!state.available) throw Object.assign(new Error(`${state.app} isn't available: ${state.reason}`), { status: 409 });
         // The CLI's launch-then-record step: a record that can't be written after the app opened is a warning for the page.
-        const done = await launchAndRecord(runsDir, runId, body.target, brief, folder, { t3Cli: p.t3Cli, run: opts.handoff?.run ?? execNoShell, detach: opts.handoff?.detach ?? launchDetached }).catch((e: Error) => {
+        const done = await launchAndRecord(runsDir, runId, body.target, brief, folder, { t3Cli: p.t3Cli, schemeHandler: p.schemeHandler, run: opts.handoff?.run ?? execNoShell, detach: opts.handoff?.detach ?? launchDetached }).catch((e: Error) => {
           // launchHandoff's own refusals carry their status (400 or 409); anything else is a launcher that failed: a bad gateway.
           throw Object.assign(new Error(e.message), { status: (e as { status?: number }).status ?? 502 });
         });
-        return { handoff: done.record, clipboard: done.launched.clipboard, warning: done.warning };
+        return { handoff: done.record, clipboard: done.launched.clipboard, notice: done.launched.notice ?? null, warning: done.warning };
       },
     ],
     ["GET", /^\/api\/runs\/([^/]+)\/transcript\/(.+)$/, (m) => runs.transcript(decodeURIComponent(m[1]), decodeURIComponent(m[2]))],

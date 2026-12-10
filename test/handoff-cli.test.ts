@@ -105,7 +105,7 @@ test("handOff prints the brief and, with no terminal to ask on, stops without --
   assert.equal(r.out.split("\n").find((l) => l.startsWith("Run: ")), `Run: run-done (its record: ${join(r.home, "runs", "run-done")})`);
   assert.doesNotMatch(r.out, /token|http:\/\/127\.0\.0\.1/);
   assert.match(r.out, /^Start by reading the files; confirm the plan before changing code\.$/m);
-  assert.match(r.notes, /This copies the brief to the clipboard, replacing what is on it, and opens T3 Code/);
+  assert.match(r.notes, /This opens T3 Code with a new conversation drafted from the brief in the project; you send it there\. If T3 Code can't draft it, Flows copies the brief to the clipboard, replacing what is on it/);
   assert.deepEqual(r.ran, []);
   assert.equal(existsSync(join(r.home, "runs", "run-done", "handoffs.json")), false);
 });
@@ -156,7 +156,8 @@ test("without --to, handoff picks the app started-from.json names for the run, a
 });
 
 test("handoff refuses a target that isn't available before it prints the brief", async () => {
-  const r = await cli(dataWithRun(), ["handoff", "run-done", "--to", "t3", "--yes"], { AGENTFLOWS_T3_CLI: "" });
+  // No PATH, so the probe for a t3code:// app (osascript) can't find this machine's T3 Code either, and nothing opens.
+  const r = await cli(dataWithRun(), ["handoff", "run-done", "--to", "t3", "--yes"], { AGENTFLOWS_T3_CLI: "", PATH: "/nonexistent" });
   assert.equal(r.code, 1);
   assert.match(r.out, /^T3 Code isn't available: /m);
   assert.equal(r.stdout, "");

@@ -90,9 +90,10 @@ const USAGE = `agentflows <command>
                                   the brief (a short summary, the files and links the run produced, the project
                                   and the run's id and folder) and asks y/N; --edit opens it in $VISUAL or
                                   $EDITOR first, and needs a terminal. With no terminal, or CI set, it stops
-                                  unless --yes. Claude opens a draft you send; T3 and Copilot get the brief on
-                                  the clipboard (replacing what is there) and open on the project, for you to
-                                  paste. Without --to: the app the run was started from (T3 for a T3 run,
+                                  unless --yes. Claude and T3 open a draft you send (T3 falls back to the
+                                  clipboard and opens the project when it can't draft); Copilot gets the brief
+                                  on the clipboard (replacing what is there) and opens on the project, for you
+                                  to paste. Without --to: the app the run was started from (T3 for a T3 run,
                                   Copilot for a Copilot start) when it is available, else the first app that
                                   is. Each hand-off is added to <data>/runs/<run>/handoffs.json.
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary

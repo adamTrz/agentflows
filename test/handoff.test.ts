@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, t3CliOf, handoffRefusal, handoffTargets, isRecordableRunId, launchDetached, launchHandoff, readHandoffs, recordHandoff, type LaunchDeps } from "../src/handoff.ts";
+import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, t3CliOf, handoffRefusal, handoffTargets, isRecordableRunId, launchAndRecord, launchDetached, launchHandoff, readHandoffs, recordHandoff, saveBrief, t3BriefPointer, t3DraftLink, t3RepoOf, T3_PROMPT_LIMIT, type LaunchDeps } from "../src/handoff.ts";
 import type { RunDetail } from "../src/model/run.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "flows-handoff-"));
@@ -163,11 +163,14 @@ test("each target is available only when it can work, and says why when it can't
   assert.deepEqual(
     none.map((t) => [t.target, t.available, t.reason]),
     [
-      ["t3", false, "AGENTFLOWS_T3_CLI is not set, so Flows can't reach T3 Code."],
+      ["t3", false, "No app opens t3code:// links here and AGENTFLOWS_T3_CLI is not set, so Flows can't reach T3 Code; install T3 Code."],
       ["claude", false, "No app opens claude:// links here; install the Claude desktop app."],
       ["copilot", false, "copilot is not on PATH; install the GitHub Copilot CLI."],
     ],
   );
+  // T3 needs only one of its two ways in: the draft link (an app for t3code://) or the CLI.
+  const linkOnly = await handoffTargets(probes({ t3Cli: null, schemeHandler: async (s) => (s === "t3code" ? "/Applications/T3 Code.app" : null) }));
+  assert.equal(linkOnly[0].available, true);
   const linux = await handoffTargets(probes({ platform: "linux" }));
   assert.ok(linux.every((t) => !t.available && t.reason === "Continuing in another app works only on macOS."));
 });
@@ -216,15 +219,101 @@ test("Copilot gets the brief on the clipboard and opens in the project folder", 
   ]);
 });
 
-test("T3 opens the project paused, with the brief on the clipboard, after checking it is a T3 project", async () => {
+test("with no app for t3code:// links, T3 falls back to opening the project paused, with the brief on the clipboard, and says why", async () => {
   const { calls, deps } = recorder();
-  const out = await launchHandoff("t3", "the brief", "/repo/app", deps);
-  assert.deepEqual(out, { threadId: null, clipboard: true });
+  const out = await launchHandoff("t3", "the brief", "/repo/app", { ...deps, origin: () => "https://github.com/acme/app" });
+  assert.deepEqual(out, { threadId: null, clipboard: true, notice: "T3 Code couldn't open a draft: no app opens t3code:// links here. Flows opened the project instead." });
   assert.deepEqual(calls, [
     { cmd: "node", args: ["t3.mjs", "thread", "list", "--project", "/repo/app", "--json"] },
     { cmd: "pbcopy", args: [], input: "the brief" },
     { cmd: "node", args: ["t3.mjs", "app", "/repo/app"], detached: true },
   ]);
+});
+
+/** A recorder whose machine has T3 Code for t3code:// links and a project on github.com/acme/app. */
+const t3Machine = (origin: string | null = "https://github.com/acme/app") => {
+  const r = recorder();
+  r.deps = { ...r.deps, schemeHandler: async (s) => (s === "t3code" ? "/Applications/T3 Code (Nightly).app" : null), origin: () => origin };
+  return r;
+};
+
+test("T3 opens a new, unsent draft through a t3code://new link with the brief and the project's GitHub repo, after checking the project", async () => {
+  const { calls, deps } = t3Machine();
+  const out = await launchHandoff("t3", "the brief", "/repo/app", deps);
+  assert.deepEqual(out, { threadId: null, clipboard: false });
+  assert.deepEqual(calls, [
+    { cmd: "node", args: ["t3.mjs", "thread", "list", "--project", "/repo/app", "--json"] },
+    { cmd: "open", args: ["t3code://new?prompt=the%20brief&repo=acme%2Fapp"] },
+  ]);
+});
+
+test("T3's draft link escapes every character the brief can hold, so T3 reads back the brief unchanged", async () => {
+  const brief = "Ending: planned & ready = yes? #1 100% \"quoted\" 'single'\n- /tmp/my plan+notes.md\n- https://github.com/acme/app/pull/7?x=1&y=2\n\tTabbed é 🙂 ‮";
+  const link = t3DraftLink(brief, "acme/app");
+  assert.doesNotMatch(link.slice("t3code://new?".length), /[\s&#?](?!repo=)/, "nothing in the prompt can end or split the query");
+  // T3 reads the link with URLSearchParams (its promptLinks module), as here.
+  const params = new URL(link).searchParams;
+  assert.deepEqual([params.get("prompt"), params.get("repo"), [...params.keys()]], [brief, "acme/app", ["prompt", "repo"]]);
+});
+
+test("without AGENTFLOWS_T3_CLI, T3 still opens the draft, with no project check", async () => {
+  const { calls, deps } = t3Machine();
+  await launchHandoff("t3", "b", "/repo/app", { ...deps, t3Cli: null });
+  assert.deepEqual(calls, [{ cmd: "open", args: ["t3code://new?prompt=b&repo=acme%2Fapp"] }]);
+});
+
+test("a brief over T3's prompt limit goes to a file in the run folder, and the draft points to it", async () => {
+  const { calls, deps } = t3Machine();
+  const saved: string[] = [];
+  const atLimit = "x".repeat(T3_PROMPT_LIMIT);
+  await launchHandoff("t3", atLimit, "/repo/app", { ...deps, saveBrief: (b) => (saved.push(b), "/data/runs/r/handoff-brief-1.md") });
+  assert.equal(new URL(calls.at(-1)!.args[0]).searchParams.get("prompt"), atLimit, "a brief at the limit goes in the link");
+  const long = atLimit + "y";
+  const out = await launchHandoff("t3", long, "/repo/app", { ...deps, saveBrief: (b) => (saved.push(b), "/data/runs/r/handoff-brief-1.md") });
+  assert.deepEqual(saved, [long]);
+  assert.equal(new URL(calls.at(-1)!.args[0]).searchParams.get("prompt"), t3BriefPointer("/data/runs/r/handoff-brief-1.md"));
+  assert.ok(t3BriefPointer("/data/runs/r/handoff-brief-1.md").length <= T3_PROMPT_LIMIT);
+  assert.match(out.notice ?? "", /^The brief is 8001 characters, more than T3 Code's draft takes \(8000\), so it is in \/data\/runs\/r\/handoff-brief-1\.md/);
+  const { deps: noSave } = t3Machine();
+  await assert.rejects(launchHandoff("t3", long, "/repo/app", noSave), (e: Error & { status?: number }) => e.status === 400 && /too long for T3 Code's draft link/.test(e.message));
+});
+
+test("a project with no github.com origin falls back to the clipboard path through the CLI, or is refused without it", async () => {
+  for (const origin of [null, "https://gitlab.com/acme/app", "https://acme.ghe.com/acme/app"]) {
+    const { calls, deps } = t3Machine(origin);
+    const out = await launchHandoff("t3", "the brief", "/repo/app", deps);
+    assert.deepEqual([out.clipboard, calls.map((c) => c.cmd)], [true, ["node", "pbcopy", "node"]]);
+    assert.match(out.notice ?? "", /^T3 Code couldn't open a draft: \/repo\/app has no github\.com origin/);
+  }
+  const { calls, deps } = t3Machine(null);
+  await assert.rejects(launchHandoff("t3", "b", "/repo/app", { ...deps, t3Cli: null }), (e: Error & { status?: number }) => {
+    assert.equal(e.status, 409);
+    assert.match(e.message, /^T3 Code can't open a draft: \/repo\/app has no github\.com origin.*, and AGENTFLOWS_T3_CLI is not set for the fallback\.$/);
+    return true;
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("T3's repo is the origin's owner/name on github.com only", () => {
+  assert.equal(t3RepoOf("https://github.com/adamTrz/agentflows"), "adamTrz/agentflows");
+  assert.equal(t3RepoOf("https://github.com/adamTrz/agentflows.git"), "adamTrz/agentflows");
+  assert.equal(t3RepoOf("https://acme.ghe.com/team/app"), null);
+  assert.equal(t3RepoOf("https://dev.azure.com/o/p/_git/r"), null);
+  assert.equal(t3RepoOf(null), null);
+});
+
+test("a long brief is saved privately in the run folder when the hand-off is launched and recorded", async () => {
+  const runsDir = dir();
+  const { calls, deps } = t3Machine();
+  const long = "z".repeat(T3_PROMPT_LIMIT + 10);
+  const { launched, record } = await launchAndRecord(runsDir, "run-long", "t3", long, "/repo/app", deps);
+  const file = /in (\S+handoff-brief-[0-9a-f]{12}\.md)/.exec(launched.notice ?? "")?.[1];
+  assert.ok(file?.startsWith(join(runsDir, "run-long") + "/"), launched.notice);
+  assert.equal(readFileSync(file!, "utf8"), long + "\n");
+  assert.equal(statSync(file!).mode & 0o777, 0o600);
+  assert.ok(new URL(calls.at(-1)!.args[0]).searchParams.get("prompt")!.includes(file!));
+  assert.deepEqual([record?.target, record?.threadId], ["t3", null], "the link returns no thread id, so none is recorded");
+  assert.throws(() => saveBrief(runsDir, "../x", "b"), /run id/);
 });
 
 test("T3 refuses a project T3 does not know, with the command that adds it, and runs nothing else", async () => {

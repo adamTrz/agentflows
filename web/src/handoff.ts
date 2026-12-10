@@ -41,9 +41,10 @@ export type HandoffPreview = {
 
 /**
  * `POST /api/runs/<id>/handoff`: the recorded hand-off (null when it could not be recorded), whether the brief went to the
- * clipboard, and a warning when the record could not be kept as it was.
+ * clipboard, a notice when the launch took another path (T3 couldn't draft, or a long brief went to a file), and a warning
+ * when the record could not be kept as it was.
  */
-export type HandoffSent = { handoff: (HandoffEntry & { briefSha256: string }) | null; clipboard: boolean; warning: string | null };
+export type HandoffSent = { handoff: (HandoffEntry & { briefSha256: string }) | null; clipboard: boolean; notice?: string | null; warning: string | null };
 
 /**
  * The app to preselect: the one the run was started from (a T3-engine run counts as T3), else the one used last, else
