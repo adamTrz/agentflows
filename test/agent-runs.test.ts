@@ -524,15 +524,45 @@ test("runner notes name a skill the step's agent lacks, read from the server's s
   const userHome = join(s.dir, "home");
   mkdirSync(join(userHome, ".claude", "skills", "pr-body"), { recursive: true });
   writeFileSync(join(userHome, ".claude", "skills", "pr-body", "SKILL.md"), "# pr-body\n");
-  const server = startServer({ home: openHome(s.data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, userHome, token: "test-token" });
-  await once(server, "listening");
-  t.after(() => server.close());
-  const post = async (body: object) => {
-    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/flows/one/runner-notes`, { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) });
-    return (await res.json()) as { notes: { code: string; message: string }[] };
-  };
+  const post = await notesServer(t, s, userHome);
   const notes = await post({});
   assert.deepEqual(notes.notes.map((n) => n.code), ["skill_missing"]);
   assert.match(notes.notes[0].message, /names the pr-body skill, which claude \(~\/\.claude\/skills\) has but fake does not/);
   assert.deepEqual((await post({ agent: "claude" })).notes, []);
+});
+
+/** A server whose plugin CLIs answer nothing (so detection reads the folders only), and a poster for flow one's Start notes; `calls` counts the CLI runs. */
+async function notesServer(t: test.TestContext, s: ReturnType<typeof setup>, userHome: string) {
+  const calls: string[] = [];
+  const server = startServer({ home: openHome(s.data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, userHome, token: "test-token", skillsCli: (cmd, args) => (calls.push(`${cmd} ${args.join(" ")}`), undefined) });
+  await once(server, "listening");
+  t.after(() => server.close());
+  return Object.assign(
+    async (body: object) => {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/flows/one/runner-notes`, { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) });
+      return (await res.json()) as { notes: { code: string; path: string; message: string }[] };
+    },
+    { calls },
+  );
+}
+
+test("Start notes name each declared skill a step's agent lacks, on the runner and on T3, once per step (#45)", async (t) => {
+  const s = setup(t);
+  const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+  // The prompt names the skill too, so the decision-9 note would repeat the declared one; it is left out.
+  writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify({ ...flow, nodes: flow.nodes.map((n: any) => (n.id === "a" ? { ...n, skills: ["grilling"], prompt: "Use the grilling skill." } : n)) }));
+  const userHome = join(s.dir, "home");
+  mkdirSync(join(userHome, ".claude", "skills", "grilling"), { recursive: true });
+  writeFileSync(join(userHome, ".claude", "skills", "grilling", "SKILL.md"), "# grilling\n");
+  const post = await notesServer(t, s, userHome);
+  const declared = /relies on the grilling skill, which fake does not have installed\. Install it with: npx skills@latest add mattpocock\/skills -a fake The step still runs without it and follows its built-in steps\./;
+  const runner = await post({});
+  assert.deepEqual(runner.notes.map((n) => n.code), ["skill_not_installed"]);
+  assert.match(runner.notes[0].message, declared);
+  const onT3 = await post({ mode: "t3", agent: "claude" });
+  assert.deepEqual(onT3.notes.map((n) => n.code), ["skill_not_installed"], "T3 runs the model as written, so a picked agent is ignored");
+  assert.match(onT3.notes[0].message, declared);
+  assert.deepEqual((await post({ agent: "claude" })).notes, [], "claude has it in its skill folder");
+  // The plugin lists are read once for the three requests, not per request.
+  assert.equal(post.calls.filter((c) => c.includes("plugin list")).length, 2, post.calls.join("\n"));
 });
