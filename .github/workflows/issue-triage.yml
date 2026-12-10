@@ -679,13 +679,17 @@ jobs:
       - name: Run the script in the sandbox
         id: run
         # No network, no capabilities, uid nobody, read-only root and checkout, /tmp the only writable place.
-        # `timeout` stops the docker CLI; `docker rm -f` then stops a container the CLI left behind. The log is
-        # public, so it shows the exit code and time only, never the output.
+        # `timeout` stops the docker CLI; `docker rm -f` then stops a container the CLI left behind. The output is
+        # kept to its first MiB (the rest is read and dropped, so the script doesn't die of SIGPIPE). This step
+        # echoes only the exit code and time, but the log is public and GitHub prints each step's env: values, so
+        # the script (SCRIPT here) and the output tail (TAIL in repro-finish) are in it as base64: the same text
+        # the issue comments show.
         env:
           SCRIPT: ${{ needs.repro-gate.outputs.script }}
         run: |
           set -euo pipefail
           dir=$RUNNER_TEMP/repro
+          out=$dir/out.txt
           mkdir -p "$dir/input"
           base64 -d <<<"$SCRIPT" > "$dir/input/repro.sh"
           start=$(date +%s)
@@ -695,13 +699,14 @@ jobs:
             --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
             --pids-limit 256 --memory 2g --cpus 2 \
             -v "$GITHUB_WORKSPACE:/repo:ro" -v "$dir/input:/input:ro" -w /repo \
-            "$REPRO_IMAGE" sh /input/repro.sh > "$dir/out.txt" 2>&1 || code=$?
+            "$REPRO_IMAGE" sh /input/repro.sh 2>&1 | { head -c 1048576 > "$out"; cat > /dev/null; } \
+            || code=${PIPESTATUS[0]}
           docker rm -f issue-repro >/dev/null 2>&1 || true
           took=$(( $(date +%s) - start ))
           {
             echo "code=$code"
             echo "took=$took"
-            echo "tail=$(tail -c 3000 "$dir/out.txt" | base64 -w0)"
+            echo "tail=$(tail -c 3000 "$out" | base64 -w0)"
           } >> "$GITHUB_OUTPUT"
           echo "The script exited $code after ${took}s."
 

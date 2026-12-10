@@ -848,8 +848,10 @@ test("the repro job runs the script with no network, no secrets and a read-only 
   assert.equal(workflow.match(/\n  REPRO_IMAGE: node:(\d+)-slim/)?.[1], readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim().split(".")[0]);
   assert.match(workflow, /\n  REPRO_SECONDS: "120"\n/);
   assert.match(envBlock("TRIAGE_PROMPT"), /a 2-minute limit/);
-  // The script reaches the job as base64 through env:, and the log shows only the exit code and time.
+  // The script reaches the job as base64 through env:, the step echoes only the exit code and time, and the
+  // captured output is capped.
   assert.match(repro, /SCRIPT: \$\{\{ needs\.repro-gate\.outputs\.script \}\}/);
   assert.match(repro, /base64 -d <<<"\$SCRIPT" > "\$dir\/input\/repro\.sh"/);
-  assert.doesNotMatch(repro, /cat "\$dir\/out\.txt"|head [^\n]*out\.txt/);
+  assert.doesNotMatch(repro, /cat "\$(?:dir\/out\.txt|out)"/);
+  assert.match(repro, /2>&1 \| \{ head -c \d+ > "\$out"; cat > \/dev\/null; \}/);
 });
