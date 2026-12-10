@@ -12,7 +12,7 @@ import { missingInputs } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type HandoffEntry, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, commandProblem, limitAgents, loadAgents, resolveOne, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
-import { checkDeclaredSkills, commandCache, installedSkills, type InstalledSkills, type RunCli } from "../skills.ts";
+import { checkDeclaredSkills, detectSkills, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
@@ -61,6 +61,8 @@ export type ServerOptions = {
 
 /** How long the Start dialog's skill notes reuse what the agents' plugin lists said; an install shows within this. */
 export const SKILLS_TTL_MS = 30_000;
+/** How many detections the Start dialog's notes keep at once (agents.json, project and needs pairs); the oldest goes first. */
+const SKILLS_CACHE_MAX = 16;
 
 /** The largest request body the API reads, in bytes. A bigger one is cut off while it streams in. */
 export const MAX_BODY = 2_000_000;
@@ -327,18 +329,22 @@ export function startServer(opts: ServerOptions) {
   };
   activate(activeProject(opts.home, { flag: opts.projectFlag, cwd: opts.cwd }));
 
-  // The Start dialog asks for notes when it opens and on each pause in typing; reading the plugin lists runs the agents'
-  // CLIs (about 1.5 s, blocking), so each agents.json and project pair keeps its answer for SKILLS_TTL_MS.
-  const skillsCache = new Map<string, { at: number; skills: InstalledSkills; command: (agent: string) => string }>();
-  const skillsFor = (config: AgentConfig, project: string | undefined) => {
-    const key = JSON.stringify([config, project ?? null]);
+  // The Start dialog asks for notes when it opens and on each pause in typing. Detection runs the agents' plugin CLIs
+  // (execFile, about 1.5 s), so each agents.json, project and needs key keeps the pending or settled detection for
+  // SKILLS_TTL_MS: requests that arrive meanwhile await the same promise, and none blocks the event loop.
+  const skillsCache = new Map<string, { at: number; here: Promise<SkillsHere> }>();
+  const skillsFor = (config: AgentConfig, project: string | undefined, needs: Map<string, string[]>, detect: string[]) => {
+    const key = JSON.stringify([config, project ?? null, [...needs].sort(), [...detect].sort()]);
+    const now = Date.now();
+    for (const [k, e] of skillsCache) if (now - e.at >= SKILLS_TTL_MS) skillsCache.delete(k);
     const hit = skillsCache.get(key);
-    if (hit && Date.now() - hit.at < SKILLS_TTL_MS) return hit;
+    if (hit) return hit.here;
     const run = opts.skillsCli;
-    const fresh = { at: Date.now(), skills: installedSkills(config, { userHome: opts.userHome ?? homedir(), project, ...(run ? { run } : {}) }), command: commandCache(config, run ? { run } : {}) };
-    skillsCache.clear();
-    skillsCache.set(key, fresh);
-    return fresh;
+    const here = detectSkills(config, needs, { userHome: opts.userHome ?? homedir(), project, ...(run ? { run } : {}) }, detect);
+    while (skillsCache.size >= SKILLS_CACHE_MAX) skillsCache.delete(skillsCache.keys().next().value!);
+    skillsCache.set(key, { at: now, here });
+    here.catch(() => skillsCache.get(key)?.here === here && skillsCache.delete(key));
+    return here;
   };
   const libraryFor = (project: string | null) => loadLibrary(flowLayers(opts.home, project));
   const library = () => libraryFor(active);
@@ -706,7 +712,7 @@ export function startServer(opts: ServerOptions) {
       // A T3 start (`mode: "t3"`) runs each model as written, so its agent is the one agents.json maps the instance id to.
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/runner-notes$/,
-      (m, body) => {
+      async (m, body) => {
         const lib = library();
         if (!lib.has(m[1])) throw Object.assign(new Error("No such flow."), { status: 404 });
         const t3 = body.mode === "t3";
@@ -715,8 +721,10 @@ export function startServer(opts: ServerOptions) {
         if (agent && !Object.hasOwn(config, agent)) return { notes: [] };
         const subs = agent || t3 ? {} : substitutionStore(opts.home.dir).map;
         const project = typeof body.project === "string" && body.project.startsWith("/") ? body.project : (active ?? undefined);
-        const { skills, command } = skillsFor(config, project);
-        return { notes: checkDeclaredSkills(m[1], lib, config, skills, command, agent ? { agent } : {}, subs, !t3) };
+        const pick = agent ? { agent } : {};
+        // The decision-9 note compares agents, so the runner reads every agent's skills; T3 needs only the declared ones.
+        const here = await skillsFor(config, project, skillNeeds([m[1]], lib, config, pick, subs), t3 ? [] : Object.keys(config));
+        return { notes: checkDeclaredSkills(m[1], lib, config, here, pick, subs, !t3) };
       },
     ],
     ["GET", /^\/api\/flows\/([a-z0-9-]+)\/compiled$/, (m) => compileFlow(m[1], library(), "t3", runtimeModeOf(opts.home))],

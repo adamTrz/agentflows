@@ -531,22 +531,32 @@ test("runner notes name a skill the step's agent lacks, read from the server's s
   assert.deepEqual((await post({ agent: "claude" })).notes, []);
 });
 
-/** A server whose plugin CLIs answer nothing (so detection reads the folders only), and a poster for flow one's Start notes; `calls` counts the CLI runs. */
-async function notesServer(t: test.TestContext, s: ReturnType<typeof setup>, userHome: string) {
+/**
+ * A server whose plugin CLIs answer nothing (so detection reads the folders only), once `gate` resolves, and a poster
+ * for flow one's Start notes; `calls` counts the CLI runs and `port` is the server's.
+ */
+async function notesServer(t: test.TestContext, s: ReturnType<typeof setup>, userHome: string, gate: Promise<unknown> = Promise.resolve()) {
   const calls: string[] = [];
-  const server = startServer({ home: openHome(s.data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, userHome, token: "test-token", skillsCli: (cmd, args) => (calls.push(`${cmd} ${args.join(" ")}`), undefined) });
+  const skillsCli = async (cmd: string, args: string[]) => {
+    calls.push(`${cmd} ${args.join(" ")}`);
+    await gate;
+    return undefined;
+  };
+  const server = startServer({ home: openHome(s.data), port: 0, workflowsDir: null, t3Cli: null, notify: () => {}, userHome, token: "test-token", skillsCli });
   await once(server, "listening");
   t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
   return Object.assign(
     async (body: object) => {
-      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/flows/one/runner-notes`, { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) });
+      const res = await fetch(`http://127.0.0.1:${port}/api/flows/one/runner-notes`, { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) });
       return (await res.json()) as { notes: { code: string; path: string; message: string }[] };
     },
-    { calls },
+    { calls, port },
   );
 }
 
-test("Start notes name each declared skill a step's agent lacks, on the runner and on T3, once per step (#45)", async (t) => {
+/** Flow one's step `a` declares and names the grilling skill, which only claude has (in its skill folder). */
+function grillingSetup(t: test.TestContext) {
   const s = setup(t);
   const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
   // The prompt names the skill too, so the decision-9 note would repeat the declared one; it is left out.
@@ -554,15 +564,39 @@ test("Start notes name each declared skill a step's agent lacks, on the runner a
   const userHome = join(s.dir, "home");
   mkdirSync(join(userHome, ".claude", "skills", "grilling"), { recursive: true });
   writeFileSync(join(userHome, ".claude", "skills", "grilling", "SKILL.md"), "# grilling\n");
+  return { s, userHome };
+}
+
+const DECLARED_NOTE = /relies on the grilling skill, which fake does not have installed\. Install it with: npx skills@latest add mattpocock\/skills -a fake The step still runs without it and follows its built-in steps\./;
+
+test("Start notes name each declared skill a step's agent lacks, on the runner and on T3, once per step (#45)", async (t) => {
+  const { s, userHome } = grillingSetup(t);
   const post = await notesServer(t, s, userHome);
-  const declared = /relies on the grilling skill, which fake does not have installed\. Install it with: npx skills@latest add mattpocock\/skills -a fake The step still runs without it and follows its built-in steps\./;
   const runner = await post({});
   assert.deepEqual(runner.notes.map((n) => n.code), ["skill_not_installed"]);
-  assert.match(runner.notes[0].message, declared);
+  assert.match(runner.notes[0].message, DECLARED_NOTE);
   const onT3 = await post({ mode: "t3", agent: "claude" });
   assert.deepEqual(onT3.notes.map((n) => n.code), ["skill_not_installed"], "T3 runs the model as written, so a picked agent is ignored");
-  assert.match(onT3.notes[0].message, declared);
+  assert.match(onT3.notes[0].message, DECLARED_NOTE);
   assert.deepEqual((await post({ agent: "claude" })).notes, [], "claude has it in its skill folder");
-  // The plugin lists are read once for the three requests, not per request.
-  assert.equal(post.calls.filter((c) => c.includes("plugin list")).length, 2, post.calls.join("\n"));
+});
+
+test("Start notes detect skills without blocking the server, and requests for the same notes share one detection (#45)", async (t) => {
+  const { s, userHome } = grillingSetup(t);
+  let open!: () => void;
+  const gate = new Promise<void>((done) => (open = done));
+  const post = await notesServer(t, s, userHome, gate);
+  const first = post({});
+  const second = post({});
+  // While the plugin CLIs hang, the server still answers other requests.
+  for (let i = 0; i < 100 && post.calls.length < 2; i++) await wait(10);
+  const flows = await fetch(`http://127.0.0.1:${post.port}/api/flows`, { headers: { authorization: "Bearer test-token" } });
+  assert.equal(flows.status, 200);
+  open();
+  const [a, b] = await Promise.all([first, second]);
+  assert.match(a.notes[0].message, DECLARED_NOTE);
+  assert.deepEqual(a, b);
+  assert.deepEqual(post.calls.filter((c) => c.includes("plugin list")).sort(), ["claude plugin list --json", "copilot plugin list --json"], "each plugin list read once for both requests");
+  await post({});
+  assert.equal(post.calls.filter((c) => c.includes("plugin list")).length, 2, "a third request within SKILLS_TTL_MS reuses the detection");
 });
