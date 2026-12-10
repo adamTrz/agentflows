@@ -242,7 +242,8 @@ export async function installPlan(id: string, entry: AgentEntry, opts: { env?: N
 }
 
 /** A word as a shell reads it: single-quoted when it holds anything a shell treats specially, such as an agent id from agents.json. */
-const shellWord = (w: string) => (/^[A-Za-z0-9_@./:=+-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
+/** A word as a POSIX shell reads it back: as is when it is plain, else single-quoted. Doctor's fix lines use it too. */
+export const shellWord = (w: string) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`);
 
 /** One step as a shell line that runs exactly its argv. */
 export const shellStep = (step: string[]) => step.map(shellWord).join(" ");

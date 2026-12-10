@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { commandProblem, type AgentConfig } from "./runner/agents.ts";
-import { knownSource, missingSkills, type SkillsHere } from "./skills.ts";
+import { knownSource, missingSkills, shellWord, type SkillsHere } from "./skills.ts";
 import { staleReason, webBuildState } from "./server/web-build.ts";
 import { which } from "./which.ts";
 
@@ -141,7 +141,6 @@ export type OwnerOnlyFolder = { name: string; path: string };
 export const octalMode = (mode: number) => (mode & 0o777).toString(8).padStart(4, "0");
 
 /** The path as one shell word: bare when it is only safe characters, else single-quoted. */
-const shellWord = (path: string) => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
 
 /**
  * Folders made before #201 keep their old mode, so a group or other bit may still let others in. Each such folder
@@ -183,9 +182,12 @@ export type Declined = { agents: string[]; configFile: string };
  * Only warns: a step whose agent lacks a skill still runs, following its built-in steps. `fix` is the install command;
  * the offer to run it is skills-install.ts's, which `doctor` and `init` make after these findings (serve's doctor never offers).
  */
+/** The check name prefix of checkSkillsInstalled's findings: `skills <agent id>`. */
+export const SKILLS_CHECK = "skills ";
+
 export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[], declined?: Declined): Finding[] {
   return agents.map((id): Finding => {
-    const check = `skills ${id}`;
+    const check = `${SKILLS_CHECK}${id}`;
     const missing = missingSkills(here.installed[id], declared);
     if (!missing.length) return { check, status: "ok", message: `has the ${missingSkills(undefined, declared).length} skills the flows here declare` };
     const unknown = missing.filter((s) => !knownSource(s, here.provided));

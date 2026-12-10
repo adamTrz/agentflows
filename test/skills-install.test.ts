@@ -177,6 +177,19 @@ test("after a Copilot install, the auto-update edit happens only on a yes and ke
   assert.equal(await offerCopilotAutoUpdate(file, async () => assert.fail("asked again"), () => {}), false, "already on: not offered");
 });
 
+test("a Copilot settings file whose extraKnownMarketplaces isn't an object is left alone", async (t) => {
+  const f = await setup(t);
+  for (const [i, value] of [["a list"], { mattpocock: "on" }].entries()) {
+    const file = join(f.dir, `odd-${i}.json`);
+    const text = JSON.stringify({ extraKnownMarketplaces: value, keep: 1 });
+    writeFileSync(file, text);
+    const lines: string[] = [];
+    assert.equal(await offerCopilotAutoUpdate(file, async () => assert.fail("asked"), (l) => lines.push(l)), false);
+    assert.equal(readFileSync(file, "utf8"), text);
+    assert.match(lines.join("\n"), /can't extend, so it leaves the file alone/);
+  }
+});
+
 test("a no to the Copilot edit isn't asked again for the next Copilot agent in the same run", async (t) => {
   const f = await setup(t);
   const asked: string[] = [];
@@ -229,14 +242,7 @@ test("doctor says a declined agent was declined once, in its warning, and offers
 
 test("doctor with no terminal prints the install command and changes nothing", async (t) => {
   const f = await setup(t);
-  const out = await new Promise<string>((done) =>
-    execFile(
-      process.execPath,
-      [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude", "--root", f.home.dir],
-      { env: { ...f.env, HOME: f.userHome, AGENTFLOWS_WORKTREES: join(f.dir, "worktrees"), CI: "" }, cwd: f.dir },
-      (_err, stdout, stderr) => done(stdout + stderr),
-    ),
-  );
+  const out = await doctorCli(f);
   assert.match(out, /skills claude/);
   assert.match(out, /^ {2}claude plugin install mattpocock-skills@claude-plugins-official --scope user$/m);
   assert.match(out, /Not asked \(--yes, CI or no terminal\), so nothing was installed/);

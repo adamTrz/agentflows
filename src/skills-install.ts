@@ -143,7 +143,8 @@ const MATTPOCOCK_MARKETPLACE = { source: { source: "github", repo: MATTPOCOCK_RE
 /**
  * After a Copilot install, offers the README's auto-update edit: `extraKnownMarketplaces.mattpocock` with `autoUpdate: true`
  * in Copilot's settings.json. `copilot plugin marketplace add` already writes that entry without `autoUpdate`, so the edit
- * keeps the entry's other fields, and every other key of the file. A file that isn't a JSON object is left alone.
+ * keeps the entry's other fields, and every other key of the file. A file that isn't a JSON object, or whose
+ * extraKnownMarketplaces or its mattpocock entry isn't one, is left alone.
  */
 export async function offerCopilotAutoUpdate(file: string, ask: (question: string) => Promise<string>, log: (line: string) => void) {
   let settings: Record<string, unknown> = {};
@@ -156,6 +157,12 @@ export async function offerCopilotAutoUpdate(file: string, ask: (question: strin
       log(`${file} isn't a JSON object, so agentflows leaves it alone. To have Copilot update ${MATTPOCOCK_PLUGIN} by itself, add "extraKnownMarketplaces": {"mattpocock": ${JSON.stringify(MATTPOCOCK_MARKETPLACE)}} to it.`);
       return false;
     }
+  }
+  // A value this edit would have to replace rather than extend is left alone too, with the same hand-edit hint.
+  const odd = (v: unknown) => v !== undefined && !isObj(v);
+  if (odd(settings.extraKnownMarketplaces) || (isObj(settings.extraKnownMarketplaces) && odd(settings.extraKnownMarketplaces.mattpocock))) {
+    log(`${file} has an extraKnownMarketplaces entry agentflows can't extend, so it leaves the file alone. To have Copilot update ${MATTPOCOCK_PLUGIN} by itself, set "extraKnownMarketplaces": {"mattpocock": ${JSON.stringify(MATTPOCOCK_MARKETPLACE)}} in it.`);
+    return false;
   }
   const markets = isObj(settings.extraKnownMarketplaces) ? settings.extraKnownMarketplaces : {};
   const current = isObj(markets.mattpocock) ? markets.mattpocock : undefined;

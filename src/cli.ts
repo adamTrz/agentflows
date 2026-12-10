@@ -27,7 +27,7 @@ import { startedFromOf } from "./server/started-from.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
-import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report } from "./doctor.ts";
+import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
@@ -35,7 +35,7 @@ import { hashesOf, trustNeeded, trustProject, trustText } from "./trust.ts";
 
 const USAGE = `agentflows <command>
 
-  init [--yes] [--tickets <kind>[=<url>]] [--code <url>]   set up the repo you run it in as a project: writes
+  init [--yes] [--tickets <kind>[=<url>]] [--code <url>] [--agents id,...]   set up the repo you run it in as a project: writes
                                   .agentflows/project.json (ticket tracker kind none, azure or github, and
                                   repo link) from the git remote and gh or az on PATH, asking only what it
                                   cannot tell, and adds the repo to the known projects. Run again, it shows
@@ -43,7 +43,8 @@ const USAGE = `agentflows <command>
                                   can start and lacks skills the flows here declare, shows the commands that
                                   install them and runs them only on a y; a no is kept in config.json
                                   (skills.declined) and not asked again. --yes, or CI set, asks nothing; then,
-                                  or with no terminal, the install commands are only printed
+                                  or with no terminal, the install commands are only printed. --agents id,...
+                                  limits the offer to those agents, as it limits doctor's checks
   check [flow] [--runner [--agents id,...] [--agent id [--model m]]]   structural validation, readiness
                                   and T3 models for one or all flows, with where each comes from: built-in,
                                   personal or project. --runner also checks each step, subflows included,
@@ -579,7 +580,7 @@ try {
       // Each agent whose skills finding warns gets the offer, except a declined one, whose warning above already says so;
       // serve's doctor only prints (#45).
       const declined = declinedAgents(home());
-      const lacking = findings.filter((f) => f.check.startsWith("skills ") && f.status === "warn").map((f) => f.check.slice("skills ".length)).filter((id) => !declined.includes(id));
+      const lacking = findings.filter((f) => f.check.startsWith(SKILLS_CHECK) && f.status === "warn").map((f) => f.check.slice(SKILLS_CHECK.length)).filter((id) => !declined.includes(id));
       if (lacking.length) console.log("");
       let asker: ReturnType<typeof lineAsker> | undefined;
       try {
