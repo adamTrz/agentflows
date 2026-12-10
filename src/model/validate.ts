@@ -305,9 +305,9 @@ const chain = (gap: InputGap) => gap.via.join("\0");
  * The required inputs a call from `caller` to `callee` leaves out, here or in any subflow `callee` calls in turn, with the
  * chain of flows from `callee` down to the one that needs it (#283). A subflow gets its direct caller's declared inputs and
  * `message` (see `suppliedTo`), so each call is checked against its own caller only. An input that every flow on the way
- * declares reaches
- * the bottom; a gap is reported against the flow just above the one that needs it (`via.at(-2)`, or the top-level flow when
- * `via` has one entry). A default doesn't supply a required input: the schema decodes before the default applies.
+ * declares reaches the bottom; a gap is reported against the flow just above the one that needs it (`via.at(-2)`, or the
+ * top-level flow when `via` has one entry). A default doesn't supply a required input: the schema decodes before the
+ * default applies.
  */
 function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>): InputGap[] {
   const declared = suppliedTo(caller);
