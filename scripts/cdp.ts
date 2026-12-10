@@ -63,7 +63,9 @@ export async function withChrome<T>(prefix: string, use: (send: Send) => Promise
 export async function painted(send: Send, title: string, timeoutMs = 10_000): Promise<void> {
   const until = Date.now() + timeoutMs;
   const check = `document.title === ${JSON.stringify(title)} && document.readyState === "complete"`;
-  while (!(await send("Runtime.evaluate", { expression: check, returnByValue: true })).result.value) {
+  // An evaluate that lands while the old document is torn down fails ("Cannot find context ..."); that is just not loaded yet.
+  const ready = () => send("Runtime.evaluate", { expression: check, returnByValue: true }).then((r) => r.result.value === true, () => false);
+  while (!(await ready())) {
     if (Date.now() > until) throw new Error(`the page titled ${title} did not load in ${timeoutMs / 1000}s`);
     await new Promise((r) => setTimeout(r, 50));
   }

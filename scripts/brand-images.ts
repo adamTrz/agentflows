@@ -6,9 +6,9 @@
 // Writes:
 // - web/public/favicon.svg: a copy of the logo, so the served app and the docs show the same icon
 // - web/public/favicon.png (48×48) and web/public/apple-touch-icon.png (180×180): for browsers that skip SVG icons
-// - docs/public/social-card.png (1200×630): the og:image link preview card for the docs site
+// - docs/public/social-card.png (CARD in docs/.vitepress/site.ts, 1200×630): the og:image link preview card for the docs site
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
-import { DESCRIPTION as description, TITLE as title } from "../docs/.vitepress/site.ts";
+import { CARD, DESCRIPTION as description, TITLE as title } from "../docs/.vitepress/site.ts";
 import { painted, withChrome } from "./cdp.ts";
 
 const logo = readFileSync("docs/public/logo.svg", "utf8");
@@ -25,9 +25,9 @@ const SHOTS: Shot[] = [
   // iOS fills a transparent touch icon with black, so it gets a white tile and room around the logo.
   { file: "web/public/apple-touch-icon.png", width: 180, height: 180, html: page(sized(140), "#ffffff") },
   {
-    file: "docs/public/social-card.png",
-    width: 1200,
-    height: 630,
+    file: `docs/public/${CARD.file}`,
+    width: CARD.width,
+    height: CARD.height,
     html: page(
       `<div style="display:flex;flex-direction:column;align-items:center;gap:36px;padding:0 96px;text-align:center;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;color:#1d1b2e;">
         <div style="display:flex;align-items:center;gap:36px;">${sized(160)}<span style="font-size:136px;font-weight:700;letter-spacing:-3px;">${esc(title)}</span></div>

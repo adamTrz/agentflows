@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { SITE } from "../docs/.vitepress/site.ts";
+import { CARD, SITE } from "../docs/.vitepress/site.ts";
 
 // The served app and the docs site show the same icon (#326); `npm run images:brand` keeps them in step.
 test("the served app's icon is the docs logo", () => {
@@ -17,10 +17,12 @@ test("every icon the page links to is in web/public, so the build serve ships ha
 
 test("the docs link card is an absolute PNG, as unfurlers need", () => {
   const config = readFileSync("docs/.vitepress/config.mts", "utf8");
-  assert.match(config, /property: "og:image", content: `\$\{SITE\}social-card\.png`/);
+  assert.match(config, /property: "og:image", content: `\$\{SITE\}\$\{CARD\.file\}`/);
+  assert.match(config, /property: "og:image:width", content: String\(CARD\.width\)/);
   assert.equal(SITE, "https://adamtrz.github.io/agentflows/");
   assert.match(config, /name: "twitter:card", content: "summary_large_image"/);
-  const png = readFileSync("docs/public/social-card.png");
-  assert.equal(png.readUInt32BE(16), 1200);
-  assert.equal(png.readUInt32BE(20), 630);
+  // The PNG's own size (IHDR) must match what og:image:width/height advertise.
+  const png = readFileSync(`docs/public/${CARD.file}`);
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [CARD.width, CARD.height]);
+  assert.deepEqual([CARD.width, CARD.height], [1200, 630]);
 });

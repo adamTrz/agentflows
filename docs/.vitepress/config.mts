@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
-import { DESCRIPTION, SITE, TITLE } from "./site.ts";
+import { CARD, DESCRIPTION, SITE, TITLE } from "./site.ts";
 
 const docs = fileURLToPath(new URL("..", import.meta.url));
 const PAGES = new Set(["index.md", "changelog.md", "guide"]);
@@ -41,9 +41,9 @@ export default defineConfig({
     ["meta", { property: "og:title", content: TITLE }],
     ["meta", { property: "og:description", content: DESCRIPTION }],
     ["meta", { property: "og:url", content: SITE }],
-    ["meta", { property: "og:image", content: `${SITE}social-card.png` }],
-    ["meta", { property: "og:image:width", content: "1200" }],
-    ["meta", { property: "og:image:height", content: "630" }],
+    ["meta", { property: "og:image", content: `${SITE}${CARD.file}` }],
+    ["meta", { property: "og:image:width", content: String(CARD.width) }],
+    ["meta", { property: "og:image:height", content: String(CARD.height) }],
     ["meta", { name: "twitter:card", content: "summary_large_image" }],
   ],
   themeConfig: {

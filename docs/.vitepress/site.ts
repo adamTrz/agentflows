@@ -3,3 +3,5 @@
 export const SITE = "https://adamtrz.github.io/agentflows/";
 export const TITLE = "Flows";
 export const DESCRIPTION = "Draw agent workflows. Run them on Claude, Copilot or Codex, and watch every run live.";
+/** The link card at docs/public/social-card.png; og:image:width/height advertise this size. */
+export const CARD = { file: "social-card.png", width: 1200, height: 630 };
