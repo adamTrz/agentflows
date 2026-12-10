@@ -38,9 +38,8 @@
 # unless allowed_non_write_users is set, and setting that puts /usr/bin first on PATH, which defeats the shims.
 # .github/issue-triage/package-lock.json pins the CLI.
 #
-# test/issue-triage.test.ts runs the env blocks below (GATE_JQ, ISSUE_JQ, FINISH_JQ, the REPRO_*_JQ blocks, the
-# shims) and checks the
-# rest of this file statically.
+# test/issue-triage.test.ts runs the env blocks below (GATE_JQ, ISSUE_JQ, FINISH_JQ, the REPRO_*_JQ blocks and the
+# shims) and checks the rest of this file statically.
 name: Issue triage
 
 on:
@@ -670,11 +669,11 @@ jobs:
           node-version-file: .node-version
 
       - name: Install dependencies and pull the image
-        # From the default branch's lockfile, as ci.yml does, before any outsider-steered code runs. The network
-        # is on for this step and off in the sandbox.
+        # From the default branch's lockfile, before any outsider-steered code runs. --ignore-scripts: no
+        # dependency's install script runs here, where the network is on. The sandbox has no network.
         run: |
           set -euo pipefail
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           docker pull -q "$REPRO_IMAGE"
 
       - name: Run the script in the sandbox

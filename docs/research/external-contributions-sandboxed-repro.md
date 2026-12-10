@@ -48,7 +48,7 @@ Results:
 
 - **The script's source**: the triage agent writes `repro_script` (a capped length, plain shell) into its structured output and never runs it. The new job reads it from a job output into a file, through `env:`, never `${{ }}` inside `run:`.
 - **The job**: it runs only when the triage verdict is `valid`, the kind is `bug` and a script is present. `permissions: contents: read`, no secrets, its own runner VM, so it never shares a machine with the key. The image is pinned by digest.
-- **Dependencies**: a step installs them from `main`'s lockfile before the network goes off (`npm ci --ignore-scripts` into a volume, then mounted read-only). The script can't install anything.
+- **Dependencies**: a step installs them from `main`'s lockfile before the network goes off (`npm ci --ignore-scripts`; #315 installs into the checkout, which the sandbox mounts read-only, instead of a volume). The script can't install anything.
 - **Output**: the exit code maps to `reproduced`, `not-reproduced` or `errored`. The finish job posts that word and a capped tail of the output, collapsed and defused like the agent's summary: the output is attacker-steered text.
 - **What it can't reproduce**: anything that needs the network, an agent CLI (T3, Claude, Copilot), a model or the reporter's OS. For agentflows that leaves pure-logic bugs (flow validation, the compiler, CLI parsing, the run-folder readers). A bug in a live agent run needs option 3.
 
