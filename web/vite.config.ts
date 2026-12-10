@@ -12,7 +12,7 @@ const sourceStamp = (): Plugin => ({
   name: "agentflows-source-stamp",
   apply: "build",
   writeBundle(options) {
-    writeStamp(root, options.dir ?? join(import.meta.dirname, "dist"), sourceFiles(root, [...this.getModuleIds(), ...readdirSync(publicDir).map((f) => join(publicDir, f))]));
+    writeStamp(root, options.dir ?? join(import.meta.dirname, "dist"), sourceFiles(root, [...this.getModuleIds(), ...readdirSync(publicDir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => join(d.parentPath, d.name))]));
   },
 });
 

@@ -1,5 +1,5 @@
 // Regenerates the icon files and the docs link card from docs/public/logo.svg: `npm run images:brand`.
-// Rerun it when the logo or DESCRIPTION in docs/.vitepress/config.mts changes. Needs Chrome: set CHROME
+// Rerun it when the logo, TITLE or DESCRIPTION in docs/.vitepress/config.mts changes. Needs Chrome: set CHROME
 // to its binary when it is not at the macOS default path. The card's text uses the system sans-serif font, so a
 // run on another OS can differ by a few pixels.
 //
@@ -14,12 +14,18 @@ import { join } from "node:path";
 import { chrome } from "./cdp.ts";
 
 const logo = readFileSync("docs/public/logo.svg", "utf8");
-const description = /^const DESCRIPTION = "([^"]+)"/m.exec(readFileSync("docs/.vitepress/config.mts", "utf8"))?.[1];
-if (!description) throw new Error("no DESCRIPTION in docs/.vitepress/config.mts");
+const config = readFileSync("docs/.vitepress/config.mts", "utf8");
+const constant = (name: string) => {
+  const value = new RegExp(`^const ${name} = "([^"]+)"`, "m").exec(config)?.[1];
+  if (!value) throw new Error(`no ${name} in docs/.vitepress/config.mts`);
+  return value;
+};
+const title = constant("TITLE"), description = constant("DESCRIPTION");
+if (!/<svg\b/.test(logo)) throw new Error("docs/public/logo.svg has no <svg> tag");
 
 const page = (body: string, background = "transparent") =>
   `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:${background};}body{width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;}svg{display:block;}</style></head><body>${body}</body></html>`;
-const sized = (px: number) => logo.replace("<svg ", `<svg width="${px}" height="${px}" `);
+const sized = (px: number) => logo.replace(/<svg\b/, `<svg width="${px}" height="${px}"`);
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
 type Shot = { file: string; width: number; height: number; html: string; transparent?: boolean };
@@ -33,7 +39,7 @@ const SHOTS: Shot[] = [
     height: 630,
     html: page(
       `<div style="display:flex;flex-direction:column;align-items:center;gap:36px;padding:0 96px;text-align:center;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;color:#1d1b2e;">
-        <div style="display:flex;align-items:center;gap:36px;">${sized(160)}<span style="font-size:136px;font-weight:700;letter-spacing:-3px;">Flows</span></div>
+        <div style="display:flex;align-items:center;gap:36px;">${sized(160)}<span style="font-size:136px;font-weight:700;letter-spacing:-3px;">${esc(title)}</span></div>
         <div style="font-size:44px;line-height:1.3;color:#4a475c;max-width:960px;">${esc(description)}</div>
       </div>`,
       "#f7f6fb",
