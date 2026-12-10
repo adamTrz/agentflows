@@ -343,9 +343,14 @@ try {
           log: (line) => console.log(line),
         });
         // The agents that can start here, as doctor finds them, get the offer for the skills the flows here declare (#45).
-        const { agents, configured } = doctorAgents();
-        const found = await declaredHere(agents, startable(checkAgents(agents, configured, process.env)));
-        await offerSkills(found, found.ready, (question) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
+        // init's own work is written by now, so a failure here (an unreadable agents.json) only skips the offer.
+        try {
+          const { agents, configured } = doctorAgents();
+          const found = await declaredHere(agents, startable(checkAgents(agents, configured, process.env)));
+          await offerSkills(found, found.ready, (question) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
+        } catch (e) {
+          console.log(`Skipped the skills offer: ${(e as Error).message}`);
+        }
       } finally {
         asker?.close();
       }

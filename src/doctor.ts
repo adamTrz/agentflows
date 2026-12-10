@@ -170,7 +170,10 @@ export const startable = (findings: Finding[]) => findings.filter((f) => f.statu
 
 /** What a declined agent's warning adds: why init and doctor don't offer the install, and how to be asked again. */
 export const declinedNote = (id: string, configFile = "config.json") =>
-  `you declined installing skills for ${id}, so init and doctor don't offer it; remove "${id}" from skills.declined in ${configFile} to be asked again`;
+  `you declined installing skills for ${id}, so init and doctor don't offer it; ${askAgainNote(id, configFile)}`;
+
+/** How to be offered a declined agent's install again, worded once for doctor's warning and the offer's reply. */
+export const askAgainNote = (id: string, configFile: string) => `remove "${id}" from skills.declined in ${configFile} to be asked again`;
 
 /** The agents config.json says not to offer installs for (`skills.declined`), and that file, which their warning names. */
 export type Declined = { agents: string[]; configFile: string };

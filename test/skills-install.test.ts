@@ -69,7 +69,7 @@ test("a no runs nothing and records the agent in config.json, keeping its other 
   assert.equal(asked.length, 1);
   assert.deepEqual(f.installs(), []);
   assert.deepEqual(config(f.home.configFile), { knownProjects: ["/x"], skills: { declined: ["claude"] } });
-  assert.match(f.lines.join("\n"), /won't ask again; remove "claude" from it to be asked again/);
+  assert.match(f.lines.join("\n"), /won't ask again; remove "claude" from skills\.declined in \S+config\.json to be asked again/);
 });
 
 test("a blank answer is the default no", async (t) => {

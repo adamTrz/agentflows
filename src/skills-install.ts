@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { declinedNote } from "./doctor.ts";
+import { askAgainNote, declinedNote } from "./doctor.ts";
 import { readConfig, writeConfig, type Config, type Home } from "./home.ts";
 import type { AgentConfig } from "./runner/agents.ts";
 import { knownSource, MATTPOCOCK_PLUGIN, MATTPOCOCK_REPO, missingSkills, shellStep, type SkillsHere } from "./skills.ts";
@@ -102,7 +102,7 @@ export async function offerSkillInstalls(input: OfferInput): Promise<Record<stri
     }
     if (!yes(await input.ask(`Install ${MATTPOCOCK_PLUGIN} for ${agent} by running ${plan.steps.length > 1 ? "these commands" : "this command"}? (y/N)`))) {
       recordDecline(input.home, agent);
-      log(`Not installed. Recorded in ${input.home.configFile} (skills.declined), so init and doctor won't ask again; remove "${agent}" from it to be asked again.`);
+      log(`Not installed. Recorded in ${input.home.configFile}, so init and doctor won't ask again; ${askAgainNote(agent, input.home.configFile)}.`);
       outcomes[agent] = "declined";
       continue;
     }
