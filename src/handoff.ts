@@ -239,7 +239,7 @@ export type LaunchDeps = {
   schemeHandler?: (scheme: string) => Promise<string | null>;
   /** The project's origin as a web link (`originOf`); without it, the project's git remote is read. */
   origin?: (folder: string) => string | null;
-  /** Saves a brief too long for T3's link and returns the file's path; without it, a long brief takes the clipboard path. */
+  /** Saves a brief too long for T3's link and returns the file's path; without it, a long brief is refused (400). */
   saveBrief?: (brief: string) => string;
   run: (cmd: string, args: string[], opts?: { cwd?: string; input?: string }) => Promise<string>;
   /** Starts a launcher that may keep running for the app's life, as `launchDetached` does. */
