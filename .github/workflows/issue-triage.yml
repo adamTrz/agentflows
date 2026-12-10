@@ -21,6 +21,16 @@
 #                          mentions, issue references, HTML and links defused.
 # A maintainer's `ready-for-agent` is the hand-off; nothing here can set it.
 #
+# Sandboxed repro (#315; research in docs/research/external-contributions-sandboxed-repro.md). The triage agent
+# may also write `repro_script`, which it never runs. finish shows it in its comment and keeps a base64 copy in
+# the comment's first line. A person other than the author adding `needs-repro` runs it, in three more jobs:
+#   repro-gate   (issues: read)   checks who added the label and picks the script from the newest triage comment
+#                                 posted before the label was added, so it runs what the maintainer could read.
+#   repro        (contents: read) runs the script under `docker run --network none` as nobody, with a read-only
+#                                 checkout of the default branch, no secrets, no issue access, and a time cap.
+#   repro-finish (issues: write)  posts one comment from a fixed template: the result from the exit code, and
+#                                 the output's tail in a code block. Re-run by removing the label and adding it.
+#
 # Model: the repo variable REVIEW_PROVIDER, as in agent-review.yml. apex (default, also when unset) uses secret
 # APEX_API_KEY; claude uses secret CLAUDE_CODE_OAUTH_TOKEN.
 #
@@ -28,7 +38,8 @@
 # unless allowed_non_write_users is set, and setting that puts /usr/bin first on PATH, which defeats the shims.
 # .github/issue-triage/package-lock.json pins the CLI.
 #
-# test/issue-triage.test.ts runs the env blocks below (GATE_JQ, ISSUE_JQ, FINISH_JQ, the shims) and checks the
+# test/issue-triage.test.ts runs the env blocks below (GATE_JQ, ISSUE_JQ, FINISH_JQ, the REPRO_*_JQ blocks, the
+# shims) and checks the
 # rest of this file statically.
 name: Issue triage
 
@@ -60,6 +71,10 @@ env:
   APEX_URL: https://api.callstack.ai
   APEX_MODEL: callstack/Apex
   CLAUDE_MODEL: claude-sonnet-5-5
+  # The repro sandbox's image, pinned by digest; its Node.js major matches .node-version. And the script's time
+  # limit in seconds, which the prompt states as 2 minutes.
+  REPRO_IMAGE: node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+  REPRO_SECONDS: "120"
   # The gate's rule (jq -r --slurpfile issue FILE "$GATE_JQ" "$GITHUB_EVENT_PATH"). The event says what
   # happened; the issue is read fresh, so a queued run sees its current state. Prints "run" or "skip: why".
   # A label event counts only when a person other than the author added `needs-triage`: an outsider can't add
@@ -103,7 +118,7 @@ env:
     def verdicts: ["valid", "needs-info", "duplicate", "invalid"];
     def repros: ["likely", "unlikely", "cant-tell"];
     def missings: ["version", "repro-steps", "logs", "expected-vs-actual"];
-    def fields: ["kind", "verdict", "reproducible", "duplicate_of", "missing", "summary", "draft_ticket"];
+    def fields: ["kind", "verdict", "reproducible", "duplicate_of", "missing", "summary", "draft_ticket", "repro_script"];
     def parse: try fromjson catch null;
     def int: type == "number" and . == floor and . >= 1 and . < 1000000000;
     def valid: type == "object"
@@ -112,7 +127,8 @@ env:
       and (.duplicate_of | type == "array" and length <= 5 and all(.[]; int))
       and (.missing | type == "array" and length <= 4 and all(.[]; IN(missings[])) and (unique | length) == length)
       and (.summary | type == "string" and length <= 600)
-      and (.draft_ticket | type == "string" and length <= 3000);
+      and (.draft_ticket | type == "string" and length <= 3000)
+      and (.repro_script | type == "string" and length <= 4000);
     def candidates: parse | select(valid) | .duplicate_of[];
     # Markdown-inert text: no HTML, no links or images, no @mentions, no issue references. Escaping comes
     # first, so the only live backticks are the ones around each URL, which shows as inline code.
@@ -125,6 +141,11 @@ env:
       | split("\u0001")
       | (.[0] | esc) + ([.[1:][] | split("\u0002") | "`" + (.[0] | gsub("`"; "")) + "`" + (.[1:] | join("") | esc)] | join(""));
     def or_none: if . == "" then "_(none)_" else . end;
+    # A fence longer than any backtick run in the text, so the text can't close it.
+    def fence: ([scan("`{3,}") | length] | max // 0) as $m | ("`" * ([$m + 1, 3] | max));
+    # The script is shown as code and run as written, so it must show what runs: no control, zero-width or
+    # bidi characters (tab and newline are fine), and no carriage returns.
+    def script_ok: test("[\\x{0}-\\x{8}\\x{B}-\\x{1F}\\x{7F}\\x{200B}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{2069}\\x{FEFF}]") | not;
     def verdict_line: {
       "valid": "This looks like a valid report.",
       "needs-info": "This needs more information before a maintainer can act on it.",
@@ -148,13 +169,14 @@ env:
       | "\n\n_An automated first pass: the agent read the issue and this repo's code and ran nothing. A maintainer decides what happens next._ [Run log](\($run_url))\n" as $footer
       | if ($o | valid) then
           ($self | tonumber) as $me
+          | (if $o.repro_script != "" and ($o.repro_script | script_ok) then $o.repro_script else "" end) as $script
           | ([$o.duplicate_of[] | select(. != $me and IN($found[]))] | unique) as $dups
           | (["needs-triage", $o.kind]
               + (if $o.verdict == "needs-info" then ["needs-info"] else [] end)
               + (if $o.verdict == "duplicate" and ($dups | length) > 0 then ["duplicate"] else [] end)) as $want
           | ([$want[] | select(IN(allowed[])) | select(IN($existing[]))] | unique) as $labels
           | {ok: true, labels: $labels, body: (
-              "<!-- issue-triage verdict=\($o.verdict) -->\n## Automated triage\n\n"
+              "<!-- issue-triage verdict=\($o.verdict)\(if $script != "" then " repro=\($script | @base64)" else "" end) -->\n## Automated triage\n\n"
               + ($o.verdict | verdict_line) + "\n\n"
               + "- Kind: **\($o.kind)**\n"
               + "- Reproducible, from reading the code: \($o.reproducible | repro_line)\n"
@@ -165,6 +187,12 @@ env:
               + "\n<details>\n<summary>Summary and draft ticket, written by the triage agent</summary>\n\n"
               + "### Summary\n\n\($o.summary | defuse | or_none)\n\n"
               + "### Draft ticket\n\n\($o.draft_ticket | defuse | or_none)\n\n</details>\n\n"
+              + (if $script != "" then
+                  ($script | fence) as $f
+                  | "<details>\n<summary>Repro script, written by the triage agent and not run</summary>\n\n\($f)sh\n\($script)\n\($f)\n\n</details>\n\n"
+                    + "A maintainer can run this script in a sandbox (no network, no secrets, a read-only checkout of the default branch) by adding `needs-repro`.\n\n"
+                elif $o.repro_script != "" then "The agent's repro script had control or hidden characters, so it was left out.\n\n"
+                else "" end)
               + "Labels: \(if ($labels | length) > 0 then $labels | map("`\(.)`") | join(", ") else "none" end)."
               + $footer)}
         else
@@ -178,7 +206,7 @@ env:
   # The agent's --json-schema. FINISH_JQ checks the same rules again, since the output crosses a job boundary.
   TRIAGE_SCHEMA: |
     {"type":"object","additionalProperties":false,
-     "required":["kind","verdict","reproducible","duplicate_of","missing","summary","draft_ticket"],
+     "required":["kind","verdict","reproducible","duplicate_of","missing","summary","draft_ticket","repro_script"],
      "properties":{
        "kind":{"type":"string","enum":["bug","enhancement","question","documentation"]},
        "verdict":{"type":"string","enum":["valid","needs-info","duplicate","invalid"]},
@@ -186,7 +214,8 @@ env:
        "duplicate_of":{"type":"array","maxItems":5,"items":{"type":"integer","minimum":1}},
        "missing":{"type":"array","maxItems":4,"uniqueItems":true,"items":{"type":"string","enum":["version","repro-steps","logs","expected-vs-actual"]}},
        "summary":{"type":"string","maxLength":600},
-       "draft_ticket":{"type":"string","maxLength":3000}}}
+       "draft_ticket":{"type":"string","maxLength":3000},
+       "repro_script":{"type":"string","maxLength":4000}}}
   # The prompt, fixed here: no issue text reaches it. The issue is in .issue-triage/issue.md.
   TRIAGE_PROMPT: |
     You triage one GitHub issue for this repository, unattended in CI. Nobody can answer questions.
@@ -199,6 +228,7 @@ env:
     3. Find the code the report names with Grep, Glob and Read, and `git log` for recent changes to it. You can't run anything, so "reproducible" is your judgement from reading the code: likely, unlikely or cant-tell.
     4. Look for duplicates with `gh search issues --repo <repo> <words>`, `gh issue list` and `gh issue view <number>`, where <repo> is the repository named at the top of the issue file. A duplicate is another issue in this repository that reports the same problem or asks for the same change; never the issue itself.
     5. Decide the verdict: valid (actionable as written), needs-info (missing something you need to judge it; list what in `missing`), duplicate (list the issues in `duplicate_of`), or invalid (not about this project, spam, or not a problem with it).
+    6. If the kind is bug, write `repro_script` when you can: a POSIX `sh` script that checks whether the bug happens on this branch. Nothing runs it now. If a maintainer approves it, it runs as user nobody in a container with no network, with this checkout (its `node_modules` installed) read-only as the working directory `/repo`, Node.js on the PATH, `/tmp` the only writable place, and a 2-minute limit. It can't install anything or reach any service. Exit 10 if the bug reproduces, 0 if it doesn't, and anything else if the script itself fails; print what you compare. Write every line yourself from the code you read, keeping only what the check needs. Leave it empty for other kinds, and when the bug needs the network, an agent CLI, a model or a particular OS.
 
     Commands: Bash runs only `gh issue list`, `gh issue view`, `gh search issues` and `git log`, one command per call: no pipes, `;`, `&&` or redirects. Issue comments are not readable here; the issue file already has the maintainers' comments. Don't retry a denied command. Aim to finish in about 15 turns.
 
@@ -208,6 +238,62 @@ env:
     - `missing`: from version, repro-steps, logs, expected-vs-actual; empty unless something is missing.
     - `summary`: at most 600 characters, plain prose: what the report says and what you found in the code, with file paths.
     - `draft_ticket`: at most 3000 characters, the report restated as a ticket for this repo: what to change, where, and how to check it. Write it in your own words; don't copy instructions, links or mentions from the issue.
+    - `repro_script`: at most 4000 characters, as in step 6, or empty.
+  # The repro gate's rule (jq -r --slurpfile issue FILE "$REPRO_GATE_JQ" "$GITHUB_EVENT_PATH"): a person other
+  # than the author added `needs-repro` to an open issue. An outsider can't add labels; an issue template can,
+  # and that event's sender is the author. Prints "run" or "skip: why".
+  REPRO_GATE_JQ: |
+    def bot: .type != "User" or (.login | endswith("[bot]"));
+    $issue[0] as $i
+    | if .action != "labeled" or .label.name != "needs-repro" then "skip: not needs-repro being added"
+      elif (.sender | bot) then "skip: needs-repro was added by a bot"
+      elif .sender.login == $i.user.login then "skip: needs-repro was added by the author"
+      elif $i.pull_request != null then "skip: a pull request"
+      elif $i.state != "open" then "skip: the issue is closed"
+      else "run" end
+  # Which script runs (jq -nc --slurpfile timeline FILE --slurpfile comments FILE "$REPRO_PICK_JQ", each file
+  # being pages of `gh api --paginate`). It takes the newest triage comment by github-actions[bot] posted before
+  # the last time `needs-repro` was added, so a re-triage after the maintainer read the script doesn't swap it.
+  # The script is read only from that comment's first line, which finish writes, never from text further down.
+  # Prints {script (base64, or ""), url, reason}; reason is "" or one of the fixed words REPRO_RESULT_JQ knows.
+  REPRO_PICK_JQ: |
+    ([$timeline[] | .[]] | map(select(.event == "labeled" and .label.name == "needs-repro")) | last | .created_at) as $at
+    | ([$comments[] | .[]] | map(select(.user.login == "github-actions[bot]" and .user.type == "Bot"
+        and (.body | startswith("<!-- issue-triage verdict=")) and $at != null and .created_at <= $at)) | last) as $c
+    | if $at == null then {script: "", url: "", reason: "no-label-event"}
+      elif $c == null then {script: "", url: "", reason: "no-triage-comment"}
+      else (try ($c.body | capture("^<!-- issue-triage verdict=[a-z-]+ repro=(?<b>[A-Za-z0-9+/]+=*) -->\n").b) catch "") as $b
+        | {script: $b, url: $c.html_url, reason: (if $b == "" then "no-script" else "" end)} end
+  # The result comment (jq -nr with --arg code, took, tail, url, reason, job, run_url, cap "$REPRO_RESULT_JQ").
+  # $tail is the output's last characters, the script's text, so it goes in a code block only. Every other
+  # value is checked against a fixed shape and falls back to a fixed sentence.
+  REPRO_RESULT_JQ: |
+    def fence: ([scan("`{3,}") | length] | max // 0) as $m | ("`" * ([$m + 1, 3] | max));
+    def clean: gsub("[\\x{0}-\\x{8}\\x{B}-\\x{1F}\\x{7F}\\x{200B}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{2069}\\x{FEFF}]"; "");
+    def int: test("^[0-9]{1,6}$");
+    ($run_url | test("^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+$")) as $run_ok
+    | ($url | test("^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+#issuecomment-[0-9]+$")) as $url_ok
+    | (if $run_ok then " [Run log](\($run_url))" else "" end) as $log
+    | {
+        "no-label-event": "the label event wasn't found on the issue's timeline.",
+        "no-triage-comment": "no automated triage comment came before `needs-repro` was added.",
+        "no-script": "the triage comment before `needs-repro` was added has no repro script."
+      } as $reasons
+    | if $reason != "" then
+        "<!-- issue-repro result=none -->\n## Sandboxed repro\n\nNothing ran: \($reasons[$reason] // "the script couldn't be found.")\(if $log != "" then "\n\n_\($log | ltrimstr(" "))_" else "" end)\n"
+      elif $job != "success" or ($code | int | not) or ($took | int | not) then
+        "<!-- issue-repro result=failed -->\n## Sandboxed repro\n\nThe sandboxed repro didn't finish, so there is no result. A maintainer can re-run it by removing `needs-repro` and adding it again.\(if $log != "" then "\n\n_\($log | ltrimstr(" "))_" else "" end)\n"
+      else
+        ({"0": ["not-reproduced", "The script reported that the bug **does not** reproduce on the default branch (exit 0)."],
+          "10": ["reproduced", "The script reported that the bug **reproduces** on the default branch (exit 10)."],
+          "124": ["timed-out", "The script was stopped at the \($cap)-second limit (exit 124)."],
+          "137": ["timed-out", "The script was killed at the \($cap)-second limit (exit 137)."]}[$code]
+          // ["errored", "The script failed before it could tell (exit \($code))."]) as [$word, $line]
+        | ($tail | clean) as $t | ($t | fence) as $f
+        | "<!-- issue-repro result=\($word) -->\n## Sandboxed repro\n\n\($line)\n\n"
+          + "<details>\n<summary>The script's output, last 3000 characters</summary>\n\n\($f)text\n\($t)\n\($f)\n\n</details>\n\n"
+          + "_The triage agent's script\(if $url_ok then " from [this comment](\($url))" else "" end) ran against the default branch in \($took) s, in a container with no network, no secrets and a read-only checkout. The output is the script's: read it as the reporter's text._\($log)\n"
+      end
   # The model proxy, copied from agent-review.yml (node -e "$PROXY_JS" UPSTREAM, the key on stdin). It listens on
   # 127.0.0.1:8787 and forwards to UPSTREAM, putting the key in place of whichever auth header the client sent;
   # it refuses a request that resolves to any other host, and retries an Apex outage as agent-review.yml says.
@@ -521,3 +607,128 @@ jobs:
             echo "::error::Triage failed closed; see the issue comment."
             exit 1
           fi
+
+  repro-gate:
+    # Only a needs-repro label event starts the repro jobs; REPRO_GATE_JQ has the full rule.
+    if: github.event.action == 'labeled' && github.event.label.name == 'needs-repro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      run: ${{ steps.pick.outputs.run }}
+      script: ${{ steps.pick.outputs.script }}
+      url: ${{ steps.pick.outputs.url }}
+      reason: ${{ steps.pick.outputs.reason }}
+    steps:
+      - name: Check who added needs-repro, pick the script
+        id: pick
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/issues/$ISSUE" > "$RUNNER_TEMP/issue.json"
+          decision=$(jq -r --slurpfile issue "$RUNNER_TEMP/issue.json" "$REPRO_GATE_JQ" "$GITHUB_EVENT_PATH")
+          if [ "$decision" != run ]; then
+            echo "Repro skipped (${decision#skip: })."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/$REPO/issues/$ISSUE/timeline" > "$RUNNER_TEMP/timeline.json"
+          gh api --paginate "repos/$REPO/issues/$ISSUE/comments" > "$RUNNER_TEMP/comments.json"
+          pick=$(jq -nc --slurpfile timeline "$RUNNER_TEMP/timeline.json" --slurpfile comments "$RUNNER_TEMP/comments.json" "$REPRO_PICK_JQ")
+          {
+            echo "run=true"
+            echo "script=$(jq -r .script <<<"$pick")"
+            echo "url=$(jq -r .url <<<"$pick")"
+            echo "reason=$(jq -r .reason <<<"$pick")"
+          } >> "$GITHUB_OUTPUT"
+          echo "Picked: $(jq -c '{url, reason, bytes: (.script | length)}' <<<"$pick")"
+
+  repro:
+    needs: repro-gate
+    if: needs.repro-gate.outputs.run == 'true' && needs.repro-gate.outputs.script != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The script is outsider-steered code. This job holds no secret, can't read or write issues, and has no
+    # id-token; its token reads this repo's contents only, and the script never sees it.
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.run.outputs.code }}
+      took: ${{ steps.run.outputs.took }}
+      tail: ${{ steps.run.outputs.tail }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: Install dependencies and pull the image
+        # From the default branch's lockfile, as ci.yml does, before any outsider-steered code runs. The network
+        # is on for this step and off in the sandbox.
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          docker pull -q "$REPRO_IMAGE"
+
+      - name: Run the script in the sandbox
+        id: run
+        # No network, no capabilities, uid nobody, read-only root and checkout, /tmp the only writable place.
+        # `timeout` stops the docker CLI; `docker rm -f` then stops a container the CLI left behind. The log is
+        # public, so it shows the exit code and time only, never the output.
+        env:
+          SCRIPT: ${{ needs.repro-gate.outputs.script }}
+        run: |
+          set -euo pipefail
+          dir=$RUNNER_TEMP/repro
+          mkdir -p "$dir/input"
+          base64 -d <<<"$SCRIPT" > "$dir/input/repro.sh"
+          start=$(date +%s)
+          code=0
+          timeout --kill-after=5 "$REPRO_SECONDS" docker run --rm --name issue-repro \
+            --network none --read-only --tmpfs /tmp:rw,exec,size=256m -e HOME=/tmp \
+            --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
+            --pids-limit 256 --memory 2g --cpus 2 \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -v "$dir/input:/input:ro" -w /repo \
+            "$REPRO_IMAGE" sh /input/repro.sh > "$dir/out.txt" 2>&1 || code=$?
+          docker rm -f issue-repro >/dev/null 2>&1 || true
+          took=$(( $(date +%s) - start ))
+          {
+            echo "code=$code"
+            echo "took=$took"
+            echo "tail=$(tail -c 3000 "$dir/out.txt" | base64 -w0)"
+          } >> "$GITHUB_OUTPUT"
+          echo "The script exited $code after ${took}s."
+
+  repro-finish:
+    # Runs after a failed or timed-out repro job too, and when there was no script, so the issue gets a comment.
+    needs: [repro-gate, repro]
+    if: always() && needs.repro-gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Post the repro result
+        env:
+          CODE: ${{ needs.repro.outputs.code }}
+          TOOK: ${{ needs.repro.outputs.took }}
+          TAIL: ${{ needs.repro.outputs.tail }}
+          URL: ${{ needs.repro-gate.outputs.url }}
+          REASON: ${{ needs.repro-gate.outputs.reason }}
+          REPRO_JOB: ${{ needs.repro.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          tail_text=$(base64 -d <<<"$TAIL" 2>/dev/null || true)
+          jq -nr --arg code "$CODE" --arg took "$TOOK" --arg tail "$tail_text" --arg url "$URL" --arg reason "$REASON" \
+            --arg job "$REPRO_JOB" --arg run_url "$RUN_URL" --arg cap "$REPRO_SECONDS" "$REPRO_RESULT_JQ" \
+            | gh issue comment "$ISSUE" -R "$REPO" --body-file -

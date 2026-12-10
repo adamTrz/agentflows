@@ -52,7 +52,11 @@ Results:
 - **Output**: the exit code maps to `reproduced`, `not-reproduced` or `errored`. The finish job posts that word and a capped tail of the output, collapsed and defused like the agent's summary: the output is attacker-steered text.
 - **What it can't reproduce**: anything that needs the network, an agent CLI (T3, Claude, Copilot), a model or the reporter's OS. For agentflows that leaves pure-logic bugs (flow validation, the compiler, CLI parsing, the run-folder readers). A bug in a live agent run needs option 3.
 
-## Needs Adam
+## Outcome
+
+On 2026-12-10, in chat with the chief of staff, Adam chose option 1, triggered only by a `needs-repro` label, and parked option 3. #315 builds it. Running the job through Sandcastle's `docker()` was tried in the playground and turned down; the reasons are on #223.
+
+## Needs Adam (answered above)
 
 1. **Build option 1 into `issue-triage.yml`?** It is a workflow edit, so a one-way door: Adam merges it. Recommended: yes, after a playground trial of the full chain.
 2. **When should the repro job run?** On every outsider bug that triage calls `valid`, or only after Adam adds a label such as `needs-repro`? Running it on every one costs only Actions minutes, and the time cap limits abuse. The label adds one approval click per issue.
