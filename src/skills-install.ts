@@ -10,8 +10,8 @@ import { readConfig, writeConfig, type Config, type Home } from "./home.ts";
 import type { AgentConfig } from "./runner/agents.ts";
 import { knownSource, MATTPOCOCK_PLUGIN, MATTPOCOCK_REPO, missingSkills, type SkillsHere } from "./skills.ts";
 
-/** Runs one command and returns its exit code. Tests pass a fake CLI on PATH instead. */
-export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number;
+/** Runs one command and returns its exit code, or the error that kept it from starting. Tests pass a fake CLI on PATH instead. */
+export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number | Error;
 
 /**
  * Output goes to the terminal; stdin is closed to the command, since the asker's readline still holds it and anything
@@ -19,7 +19,7 @@ export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number;
  */
 const exec: Exec = (argv, env) => {
   const r = spawnSync(argv[0], argv.slice(1), { stdio: ["ignore", "inherit", "inherit"], env });
-  return r.error ? 127 : (r.status ?? 1);
+  return r.error ?? r.status ?? 1;
 };
 
 export type OfferInput = {
@@ -96,7 +96,7 @@ export async function offerSkillInstalls(input: OfferInput): Promise<Record<stri
       continue;
     }
     const env = { ...(input.env ?? process.env), ...input.config[agent].env };
-    let failed: { step: string[]; code: number } | undefined;
+    let failed: { step: string[]; code: number | Error } | undefined;
     for (const step of plan.steps) {
       log(`$ ${step.join(" ")}`);
       const code = (input.exec ?? exec)(step, env);
@@ -106,7 +106,8 @@ export async function offerSkillInstalls(input: OfferInput): Promise<Record<stri
       }
     }
     if (failed) {
-      log(`${failed.step.join(" ")} exited with ${failed.code}${failed.step === plan.steps.at(-1) ? "" : ", so the commands after it did not run"}. ${MATTPOCOCK_PLUGIN} is not installed for ${agent}.`);
+      const why = failed.code instanceof Error ? `could not be started (${failed.code.message})` : `exited with ${failed.code}`;
+      log(`${failed.step.join(" ")} ${why}${failed.step === plan.steps.at(-1) ? "" : ", so the commands after it did not run"}. ${MATTPOCOCK_PLUGIN} is not installed for ${agent}.`);
       outcomes[agent] = "failed";
       continue;
     }

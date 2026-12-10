@@ -96,6 +96,15 @@ test("a failing command stops the rest and says so", async (t) => {
   assert.match(f.lines.join("\n"), /exited with 3, so the commands after it did not run/);
 });
 
+test("a command that can't start says so, not that it exited", async (t) => {
+  const f = await setup(t);
+  rmSync(join(f.bin, "claude"));
+  const out = await offerSkillInstalls(f.base(["claude"], async () => "yes"));
+  assert.deepEqual(out, { claude: "failed" });
+  assert.match(f.lines.join("\n"), /^claude plugin marketplace add \S+ could not be started \(.*ENOENT.*\), so the commands after it did not run/m);
+  assert.doesNotMatch(f.lines.join("\n"), /exited with/);
+});
+
 test("unattended prints the commands, runs nothing and records nothing", async (t) => {
   const f = await setup(t);
   const out = await offerSkillInstalls(f.base(["claude", "copilot"]));
