@@ -436,7 +436,7 @@ test("the reviewer's gh refuses another PR, a URL, another repo and every other 
 
 test("the gh shim is root-owned, installed with the PR number and repo baked in, and checked first on PATH", () => {
   const steps = workflow.slice(workflow.indexOf("- name: Start the model proxy and the git and gh shims"), workflow.indexOf("- name: Review\n"));
-  assert.match(steps, /sudo install -d -o root -g root -m 755 "\$bin"/);
+  assert.match(steps, /sudo install -d -o root -g root -m 755 \/opt\/agent-review "\$bin"/);
   assert.match(steps, /gh_shim=\$\{GH_SHIM\/\/@PR@\/\$PR\}/);
   assert.match(steps, /printf '%s' "\$\{gh_shim\/\/@REPO@\/\$REPO\}" \| sudo tee "\$bin\/gh" >\/dev\/null/);
   assert.match(steps, /sudo chmod 755 "\$bin\/git" "\$bin\/gh"/);
@@ -918,7 +918,9 @@ test("the budget step runs after the shim checks and right before the Review ste
   const review = at("Review");
   assert.ok(shims > 0 && shims < budget && budget < review, "order: shim check, budget, Review");
   assert.equal(workflow.slice(budget, review).match(/      - name: /g)?.length, 1, "no step between the budget and the Review");
-  assert.match(workflow.slice(budget, review), /for path in \/opt\/agent-review \/opt\/agent-review\/budget-hook; do\n\s+\[ "\$\(stat -c '%U %a' "\$path"\)" = "root 755" \]/);
+  assert.match(workflow.slice(budget, review), /for path in \/opt\/agent-review \/opt\/agent-review\/budget-hook; do\n\s+got=\$\(stat -c '%U %a' "\$path"\)\n\s+\[ "\$got" = "root 755" \]/);
+  // install -d sets owner and mode only on the directories it names, so the parent the budget step checks must be named (#310).
+  assert.match(workflow, /sudo install -d -o root -g root -m 755 \/opt\/agent-review "\$bin"\n/);
 });
 
 test("the Review step loads the budget hook, and the budget leaves time before the step limit (#297)", () => {
