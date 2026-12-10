@@ -131,10 +131,13 @@ export const flowIdOf = (workflow: string) => workflow.replace(/^flow-/, "").spl
 /** Subflows first, root last, each once. */
 function bundleOrder(root: Flow, library: Map<string, Flow>): string[] {
   const order: string[] = [];
+  // Marked on the way in, so a cycle among subflows ends here and the readiness check below refuses it (subflow_cycle).
+  const entered = new Set<string>();
   const visit = (flow: Flow) => {
-    for (const node of flow.nodes)
-      if (node.kind === "subflow" && !order.includes(node.flow) && library.has(node.flow)) visit(library.get(node.flow)!);
-    if (!order.includes(flow.id)) order.push(flow.id);
+    if (entered.has(flow.id)) return;
+    entered.add(flow.id);
+    for (const node of flow.nodes) if (node.kind === "subflow" && library.has(node.flow)) visit(library.get(node.flow)!);
+    order.push(flow.id);
   };
   visit(root);
   return order;

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { compileFlow, FlowIssues } from "../src/compiler/compile.ts";
 import { stepSkills, type Flow } from "../src/model/flow.ts";
 import { checkModels, t3SetUp } from "../src/model/models.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
@@ -215,6 +216,37 @@ test("stacked subflow diamonds are checked once per flow, not once per path (#28
   const issues = checkReadiness(calling("parent", ["x0"]), lib);
   // One gap per flow that calls bottom without declaring "deep": x39 and y39, each reached by its shortest chain.
   assert.deepEqual(issues.map((i) => i.message.match(/that "(\w+)" doesn't declare/)?.[1]), ["x39", "y39"]);
+});
+
+test("a cycle among library subflows below the checked flow still reports every gap, and compile refuses the run (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, flows: string[], inputs: Flow["inputs"] = []) =>
+    base({
+      id,
+      inputs,
+      start: flows.map((_, i) => `s${i}`),
+      nodes: [...flows.map((flow, i) => ({ id: `s${i}`, kind: "subflow" as const, name: `Call ${flow}`, flow })), end],
+      edges: flows.map((_, i) => ({ from: `s${i}`, exit: "e", to: "e" })),
+    });
+  const needs = (id: string, input: string) =>
+    base({ id, inputs: [{ id: input, required: true }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "Run", command: "true" }, end], edges: [{ from: "c", exit: "pass", to: "e" }] });
+  // parent calls a; a, b and c call round in a cycle that doesn't pass through parent, and each calls a flow it leaves short.
+  const lib = new Map<string, Flow>([
+    ["parent", calling("parent", ["a"])],
+    ["a", calling("a", ["b", "na"])],
+    ["b", calling("b", ["c", "nb"])],
+    ["c", calling("c", ["a", "nc"])],
+    ["na", needs("na", "x")],
+    ["nb", needs("nb", "y")],
+    ["nc", needs("nc", "z")],
+  ]);
+  const short = (flow: string) => checkReadiness(lib.get(flow)!, lib).flatMap((i) => i.message.match(/that "(\w+)" doesn't declare/)?.[1] ?? []);
+  assert.deepEqual(short("parent"), ["c", "b", "a"]);
+  // Readiness of parent alone doesn't see the cycle, but every run compiles first, and compile checks each flow it bundles.
+  assert.throws(
+    () => compileFlow("parent", lib),
+    (e: unknown) => e instanceof FlowIssues && e.issues.some((i) => i.code === "subflow_cycle"),
+  );
 });
 
 test("nested parallel branches join in the right place and every step name is unique", async () => {

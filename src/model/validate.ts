@@ -314,7 +314,10 @@ function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>): I
  * diamond (two flows calling one shared flow) reaches the same gap by more than one path, and which path the message names
  * must not depend on node order. Walking every path instead would also report the gap once per path, and stacked diamonds
  * have 2^n paths; `memo` keeps this to one visit per flow. `open` guards a cycle among library flows that doesn't pass
- * through the flow being checked (each flow on it gets `subflow_cycle` when it is checked itself).
+ * through the flow being checked. Every gap still reaches the top: a flow is walked in full the first time it is entered,
+ * and its gaps rise through the callers on the way down to it. Only the memoized lists of flows on the cycle miss what
+ * comes back round through it. No run gets that far anyway: every run compiles first, and compileFlow checks each flow
+ * in the bundle, so a flow on the cycle refuses it with `subflow_cycle`.
  */
 function gapsBelow(flow: Flow, lib: Map<string, Flow>, memo: Map<string, InputGap[]>, open: Set<string>): InputGap[] {
   const hit = memo.get(flow.id);
