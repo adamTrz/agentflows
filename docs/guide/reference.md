@@ -13,7 +13,7 @@ agentflows sim <flow> [--input k=v ...]
 agentflows sim save <run> [--out file] [--force]
 agentflows answer <run> <step> <choice> [reason]
 agentflows run <run> [--runs dir]
-agentflows doctor [folder ...] [--agents id,...]
+agentflows doctor [folder ...] [--agents id,...] [--yes]
 agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
 agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]
@@ -24,15 +24,15 @@ agentflows install <flow> [--force] [--port 4747]
 
 | Command | Does |
 |---|---|
-| `init` | Sets the repo up as a project: writes `.agentflows/project.json` and adds it to the known projects ([Use Flows in your repo](your-repo.md)) |
+| `init` | Sets the repo up as a project: writes `.agentflows/project.json` and adds it to the known projects ([Use Flows in your repo](your-repo.md)). Then it offers to install the skills the flows declare that each agent lacks ([Skills a flow relies on](readiness.md#skills-a-flow-relies-on)) |
 | `agents` | Detects the agents: the command is found, a session opens (no prompt is sent), and their models and modes are listed |
-| `check` | Validation and readiness for one or all flows, with their layer. `--runner` also checks each step against its agent here |
+| `check` | Validation and readiness for one or all flows, with their layer, and a warning for each declared skill a step's agent lacks. `--runner` also checks each step against its agent here |
 | `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it |
 | `sim` | Runs a flow in the simulator |
 | `sim save` | Writes a finished run's agent answers, its subflows' included, as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`). Each failed attempt the run retried or took the failed exit after becomes a `fail` answer. An attempt that paused the run is saved as the answer its resume finished with |
 | `answer` | Answers a waiting Human step |
 | `run` | Runs or resumes one run (the server starts it too) |
-| `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix. A data folder, runs root or worktrees root that group or other users can open only warns, with the `chmod 700 <path>` to run |
+| `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix. A data folder, runs root or worktrees root that group or other users can open only warns, with the `chmod 700 <path>` to run. An agent that lacks a declared skill warns too, and doctor offers the install command, as `init` does; `--yes` only prints it |
 | `serve` | The editor and run canvas on `http://127.0.0.1:<port>`. It runs `doctor` first and stops on a failure, unless `--skip-doctor` |
 | `wait` | Blocks until a run ends, pauses, is stuck or needs you, then prints its summary |
 | `handoff` | macOS only. Continues a finished top-level run in a new conversation in T3 Code, Claude or the GitHub Copilot app. Prints the brief and asks `y/N`. `--to` picks the app (else the one the run was started from, else the first available), `--edit` opens the brief in `$VISUAL` or `$EDITOR` first, and `--yes` skips the question, which it needs with no terminal or with `CI` set. Each hand-off is added to `runs/<run>/handoffs.json` ([Continue a run in another app](continue.md)) |
@@ -51,7 +51,7 @@ Everything Flows writes goes to one folder: `--root <folder>`, else `AGENTFLOWS_
 
 ```text
 ~/.agentflows/
-  config.json          # picked project, known projects, projectDirs, runtimeMode
+  config.json          # picked project, known projects, projectDirs, runtimeMode, skills.declined
   flows/               # your personal flows, <id>.flow.json
   runs/                # one folder per run
   agents.json          # agent overrides (optional)
@@ -62,6 +62,7 @@ Everything Flows writes goes to one folder: `--root <folder>`, else `AGENTFLOWS_
 
 - `projectDirs`: folders whose git repos the project picker lists. The default is `["~/Documents/GitHub"]`.
 - `runtimeMode`: the mode of agent steps that set none (`approval-required` by default).
+- `skills.declined`: the agents you said no to when `init` or `doctor` offered to install skills. Remove an id to be asked again.
 
 Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
 
@@ -120,13 +121,15 @@ A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The 
 
 | Kind | Fields | Exits | Does |
 | --- | --- | --- | --- |
-| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?` | its `exits`, plus `failed` when wired | Runs one agent turn, which must finish with `{exit, message}` |
+| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?`, `skills?` | its `exits`, plus `failed` when wired | Runs one agent turn, which must finish with `{exit, message}` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | Asks a person; the run waits |
 | `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | Picks an exit by visit count or by a regex on the message |
 | `join` | none | `output` | Waits for every source, then passes their messages on together |
 | `subflow` | `flow` (another flow's id) | the child flow's end node ids | Runs another flow as a child run |
 | `end` | `description?` | none | Ends the run with `{ending, message}` |
+
+`skills` lists the skill names a step's prompt relies on, such as `["pr"]`. The flow can list them too, for every agent step. A missing skill only warns ([Skills a flow relies on](readiness.md#skills-a-flow-relies-on)).
 
 Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. An agent timeout defaults to 45 minutes and a command timeout to 30.
 
