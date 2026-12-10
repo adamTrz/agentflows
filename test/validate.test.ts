@@ -171,6 +171,52 @@ test("a subflow chain of four flows checks each call against its own caller, and
   ]);
 });
 
+test("a diamond of subflows reports a shared gap once, naming the same chain whatever the node order (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, inputs: Flow["inputs"], flows: string[]) =>
+    base({
+      id,
+      inputs,
+      start: flows.map((_, i) => `s${i}`),
+      nodes: [...flows.map((flow, i) => ({ id: `s${i}`, kind: "subflow" as const, name: `Call ${flow}`, flow })), end],
+      edges: flows.map((_, i) => ({ from: `s${i}`, exit: "e", to: "e" })),
+    });
+  const deep = [{ id: "deep", required: true }];
+  // child calls a and b, both call mid, and mid calls bottom without declaring the input bottom needs.
+  const lib = (order: string[]) =>
+    new Map([
+      ["bottom", base({ id: "bottom", inputs: deep, start: ["e"], nodes: [end] })],
+      ["mid", calling("mid", [], ["bottom"])],
+      ["a", calling("a", [], ["mid"])],
+      ["b", calling("b", [], ["mid"])],
+      ["child", calling("child", [], order)],
+    ]);
+  const parent = calling("parent", [], ["child"]);
+  const expected = [`"Call child" calls "child", which calls "a", which calls "mid", which calls "bottom", which needs the input "deep" that "mid" doesn't declare.`];
+  assert.deepEqual(checkReadiness(parent, lib(["a", "b"])).map((i) => i.message), expected);
+  assert.deepEqual(checkReadiness(parent, lib(["b", "a"])).map((i) => i.message), expected);
+});
+
+test("stacked subflow diamonds are checked once per flow, not once per path (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, flows: string[]) =>
+    base({
+      id,
+      inputs: [],
+      start: flows.map((_, i) => `s${i}`),
+      nodes: [...flows.map((flow, i) => ({ id: `s${i}`, kind: "subflow" as const, name: `Call ${flow}`, flow })), end],
+      edges: flows.map((_, i) => ({ from: `s${i}`, exit: "e", to: "e" })),
+    });
+  // 40 layers of two flows each calling both flows of the next layer: 2^40 paths down to the bottom flow.
+  const layers = 40;
+  const lib = new Map<string, Flow>([["bottom", base({ id: "bottom", inputs: [{ id: "deep", required: true }], start: ["e"], nodes: [end] })]]);
+  for (let l = layers - 1; l >= 0; l--)
+    for (const side of ["x", "y"]) lib.set(`${side}${l}`, calling(`${side}${l}`, l === layers - 1 ? ["bottom"] : [`x${l + 1}`, `y${l + 1}`]));
+  const issues = checkReadiness(calling("parent", ["x0"]), lib);
+  // One gap per flow that calls bottom without declaring "deep": x39 and y39, each reached by its shortest chain.
+  assert.deepEqual(issues.map((i) => i.message.match(/that "(\w+)" doesn't declare/)?.[1]), ["x39", "y39"]);
+});
+
 test("nested parallel branches join in the right place and every step name is unique", async () => {
   // a fans out to b and c; c fans out again to d and e; d and e join, then that join and b join.
   const flow = base({

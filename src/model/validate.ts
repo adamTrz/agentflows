@@ -291,22 +291,52 @@ function reachesFlow(flow: Flow, target: string, lib: Map<string, Flow>, seen: S
   );
 }
 
+type InputGap = { via: string[]; input: string };
+const chain = (gap: InputGap) => gap.via.join("\0");
+
 /**
  * The required inputs a call from `caller` to `callee` leaves out, here or in any subflow `callee` calls in turn, with the
  * chain of flows from `callee` down to the one that needs it (#283). A subflow gets its direct caller's declared inputs and
- * nothing else, so each call is checked against its own caller only: the recursion passes `callee` as the next caller. An
- * input that every flow on the way declares reaches the bottom; a gap is reported against the flow just above the one that
- * needs it (`via.at(-2)`, or the top-level flow when `via` has one entry). A default doesn't supply a required input: the
- * schema decodes before the default applies.
+ * nothing else, so each call is checked against its own caller only. An input that every flow on the way declares reaches
+ * the bottom; a gap is reported against the flow just above the one that needs it (`via.at(-2)`, or the top-level flow when
+ * `via` has one entry). A default doesn't supply a required input: the schema decodes before the default applies.
  */
-function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>, seen = new Set<string>()): { via: string[]; input: string }[] {
+function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>): InputGap[] {
   const declared = new Set(caller.inputs.map((i) => i.id));
-  const found = callee.inputs.filter((i) => i.required && !declared.has(i.id)).map((i) => ({ via: [callee.id], input: i.id }));
-  if (seen.has(callee.id)) return found;
-  seen.add(callee.id);
-  for (const n of callee.nodes)
-    if (n.kind === "subflow" && lib.has(n.flow))
-      for (const f of unsuppliedInputs(callee, lib.get(n.flow)!, lib, seen)) found.push({ via: [callee.id, ...f.via], input: f.input });
+  const direct = callee.inputs.filter((i) => i.required && !declared.has(i.id)).map((i) => ({ via: [callee.id], input: i.id }));
+  const below = gapsBelow(callee, lib, new Map(), new Set()).map((g) => ({ via: [callee.id, ...g.via], input: g.input }));
+  return [...direct, ...below];
+}
+
+/**
+ * The gaps in the calls `flow` makes, and in theirs below, each chain starting at the flow `flow` calls. Each gap (a caller
+ * that doesn't declare an input its callee needs) is reported once, with the shortest chain to it, ties broken by name: a
+ * diamond (two flows calling one shared flow) reaches the same gap by more than one path, and which path the message names
+ * must not depend on node order. Walking every path instead would also report the gap once per path, and stacked diamonds
+ * have 2^n paths; `memo` keeps this to one visit per flow. `open` guards a cycle among library flows that doesn't pass
+ * through the flow being checked (each flow on it gets `subflow_cycle` when it is checked itself).
+ */
+function gapsBelow(flow: Flow, lib: Map<string, Flow>, memo: Map<string, InputGap[]>, open: Set<string>): InputGap[] {
+  const hit = memo.get(flow.id);
+  if (hit) return hit;
+  if (open.has(flow.id)) return [];
+  open.add(flow.id);
+  const declared = new Set(flow.inputs.map((i) => i.id));
+  const best = new Map<string, InputGap>();
+  const keep = (gap: InputGap) => {
+    const key = [gap.via.at(-2) ?? flow.id, gap.via.at(-1), gap.input].join("\0");
+    const held = best.get(key);
+    if (!held || gap.via.length < held.via.length || (gap.via.length === held.via.length && chain(gap) < chain(held))) best.set(key, gap);
+  };
+  for (const n of flow.nodes) {
+    const child = n.kind === "subflow" ? lib.get(n.flow) : undefined;
+    if (!child) continue;
+    for (const i of child.inputs) if (i.required && !declared.has(i.id)) keep({ via: [child.id], input: i.id });
+    for (const g of gapsBelow(child, lib, memo, open)) keep({ via: [child.id, ...g.via], input: g.input });
+  }
+  open.delete(flow.id);
+  const found = [...best.values()].sort((a, b) => (chain(a) + "\0\0" + a.input < chain(b) + "\0\0" + b.input ? -1 : 1));
+  memo.set(flow.id, found);
   return found;
 }
 
