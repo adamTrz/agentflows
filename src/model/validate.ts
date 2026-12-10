@@ -107,6 +107,10 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       add("invalid_retries", `${at}.retries`, `retries is a whole number from 0 to ${MAX_RETRIES}.`);
     duration(n.retryDelay, "retryDelay");
   };
+  // Only an agent step runs a prompt that can rely on a skill (#45).
+  const skills = (node as { skills?: unknown }).skills;
+  if (node.kind === "agent") checkSkillList(skills, `${at}.skills`, add);
+  else if (skills !== undefined) add("invalid_skills", `${at}.skills`, "only agent nodes take skills.");
   switch (node.kind) {
     case "agent":
       retrying(node);
@@ -119,7 +123,6 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       if (node.model !== undefined && !(isObj(node.model) && isStr(node.model.instanceId) && isStr(node.model.model)))
         add("invalid_model", `${at}.model`, "model is { instanceId, model, options? }.");
       duration(node.timeout, "timeout");
-      checkSkillList(node.skills, `${at}.skills`, add);
       break;
     case "human":
       if (!isStr(node.title)) add("invalid_title", `${at}.title`, "title is text.");

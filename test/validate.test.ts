@@ -55,6 +55,13 @@ test("a flow and its agent nodes declare skills: names, optionally after their p
   assert.deepEqual(bad(undefined, ["pr", "../pr"]), [["invalid_skill", "nodes[0].skills[1]"]]);
   assert.deepEqual(bad(undefined, ["pr", "pr"]), [["duplicate_skill", "nodes[0].skills[1]"]]);
   assert.deepEqual(bad(["pr"], ["pr"]), [], "a node may repeat a flow skill");
+  const onKind = (node: object) => validateFlow(base({ nodes: [agent("a"), { ...node, skills: ["pr"] } as never] })).map((i) => [i.code, i.path]);
+  for (const node of [
+    { id: "h", kind: "human", name: "h", title: "t", choices: [] },
+    { id: "c", kind: "command", name: "c", command: "true" },
+    { id: "e", kind: "end", name: "e" },
+  ])
+    assert.deepEqual(onKind(node), [["invalid_skills", "nodes[1].skills"]], `a ${node.kind} node takes no skills`);
 });
 
 test("a step relies on its flow's skills plus its own, each once (#45)", () => {
