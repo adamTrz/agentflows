@@ -824,7 +824,7 @@ test("agents exits non-zero only when none of the agents can run here", async ()
   }
 });
 
-test("check --runner prints the skill note for the implement chain's PR draft step, as a warning that keeps the flow ready", async () => {
+test("check --runner warns that the implement chain's PR draft step runs without its declared pr skill, with the install command, and the flow stays ready", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flows-skill-check-"));
   const data = join(dir, "data");
   mkdirSync(join(data, "home", ".claude", "skills", "pr"), { recursive: true });
@@ -839,7 +839,9 @@ test("check --runner prints the skill note for the implement chain's PR draft st
     const out = await cli(["check", "implement-chain", "--runner"], data, dir);
     assert.equal(out.code, 0, out.out);
     assert.match(out.out, /^ready +implement-chain/m);
-    assert.match(out.out, /warning runner skill_missing at nodes\[\d+\]\.prompt: Step "[^"]+" names the pr skill, which claude \(~\/\.claude\/skills\) has but copilot does not/);
+    // The step declares pr (#45), so the declared-skill warning replaces the decision-9 note for it: one warning, not two.
+    assert.match(out.out, /warning runner skill_not_installed at nodes\[\d+\]\.skills: Step "[^"]+" relies on the pr skill, which copilot does not have installed\. Install it with: (copilot plugin marketplace add mattpocock\/skills && )?copilot plugin install mattpocock-skills@mattpocock The step still runs without it and follows its built-in steps\./);
+    assert.doesNotMatch(out.out, /skill_missing at nodes\[\d+\]\.prompt: Step "[^"]+" names the pr skill/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
