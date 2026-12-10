@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0](https://github.com/adamTrz/agentflows/compare/v0.8.1...v0.9.0) (2026-12-10)
+
+
+### Features
+
+* **cli:** agentflows handoff continues a finished run in T3, Claude or Copilot ([#306](https://github.com/adamTrz/agentflows/issues/306)) ([038c1d5](https://github.com/adamTrz/agentflows/commit/038c1d5c7a6d504ab3717a8aee0af79e5d7ef300))
+* **web:** continue a finished run in T3, Claude or Copilot from the run view ([#307](https://github.com/adamTrz/agentflows/issues/307)) ([ad14593](https://github.com/adamTrz/agentflows/commit/ad145935d87a6a76d1787a5f745e67d470c4a3cf))
+
+
+### Bug Fixes
+
+* **agent-review:** create /opt/agent-review root-owned 755 so the budget step passes ([#311](https://github.com/adamTrz/agentflows/issues/311)) ([3a40400](https://github.com/adamTrz/agentflows/commit/3a40400a8015618e7e6fd49570cab880d878b196))
+* **agent-review:** create /opt/agent-review root-owned 755, which the budget step checks ([3a40400](https://github.com/adamTrz/agentflows/commit/3a40400a8015618e7e6fd49570cab880d878b196))
+* **agent-review:** end a round on a time budget before the 30-minute step limit ([#302](https://github.com/adamTrz/agentflows/issues/302)) ([00454f8](https://github.com/adamTrz/agentflows/commit/00454f8810194e41b0ccd41edf3b54dc85b18894))
+* **runner:** say when the runner allowed its own tool, and list SUBMIT_TOOLS from the server ([#305](https://github.com/adamTrz/agentflows/issues/305)) ([e9875cf](https://github.com/adamTrz/agentflows/commit/e9875cf5e4b815f831740cc10304b256517bf45e))
+
 ## [0.8.1](https://github.com/adamTrz/agentflows/compare/v0.8.0...v0.8.1) (2026-12-09)
 
 
