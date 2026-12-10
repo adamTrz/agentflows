@@ -208,3 +208,26 @@ test("doctor with no terminal prints the install command and changes nothing", a
   assert.deepEqual(f.installs(), []);
   assert.equal(existsSync(f.home.configFile) && "skills" in config(f.home.configFile), false);
 });
+
+test("install commands get no stdin, so nothing typed ahead reaches them or is lost to the next prompt", async (t) => {
+  const f = await setup(t);
+  const read = join(f.dir, "stdin.log");
+  // This fake claude records whatever it can read from stdin; inherited stdin would hand it the piped text.
+  writeFileSync(join(f.bin, "claude"), `#!/bin/sh\necho "claude $*" >> "${join(f.dir, "argv.log")}"\ncat >> "${read}"\nexit 0\n`);
+  const script = `import { offerSkillInstalls } from ${JSON.stringify(join(repo, "src", "skills-install.ts"))};
+import { openHome } from ${JSON.stringify(join(repo, "src", "home.ts"))};
+import { DEFAULT_AGENTS } from ${JSON.stringify(join(repo, "src", "runner", "agents.ts"))};
+const plan = ${JSON.stringify(f.plans.claude)};
+const out = await offerSkillInstalls({ home: openHome(${JSON.stringify(f.home.dir)}), config: DEFAULT_AGENTS, agents: ["claude"], declared: ["pr"],
+  here: { installed: { claude: new Map() }, provided: new Set(["pr"]), command: () => "", plan: () => plan },
+  ask: async () => "y", log: () => {}, userHome: ${JSON.stringify(f.userHome)} });
+let rest = ""; for await (const c of process.stdin) rest += c;
+console.log(JSON.stringify({ out, rest }));`;
+  const stdout = await new Promise<string>((done, fail) => {
+    const child = execFile(process.execPath, ["--input-type=module", "-e", script], { env: { ...f.env, HOME: f.userHome } }, (err, out) => (err ? fail(err) : done(out)));
+    child.stdin!.end("typed ahead\n");
+  });
+  assert.deepEqual(JSON.parse(stdout), { out: { claude: "installed" }, rest: "typed ahead\n" });
+  assert.equal(f.installs().length, f.plans.claude.steps.length);
+  assert.equal(existsSync(read) ? readFileSync(read, "utf8") : "", "");
+});

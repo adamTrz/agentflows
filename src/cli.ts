@@ -197,20 +197,25 @@ async function interruptible<T>(detect: (signal: AbortSignal) => Promise<T>) {
     process.off("SIGTERM", stop);
   }
 }
+/**
+ * The agents doctor checks: the loaded config, and the configured ids whose missing command fails (agents.json's, or
+ * with --agents exactly those, since limitAgents keeps only them). init's skills offer uses the same set.
+ */
+const doctorAgents = () => {
+  const agents = agentConfig();
+  return { agents, configured: values.agents ? Object.keys(agents) : configuredAgentIds(agentsFile(home().dir)) };
+};
 /** `doctor`'s checks, on the worktrees folder flows make plus any fixture `folders`, and the active project's tracker, with the declared skills the install offer reuses. */
 const preflight = async (folders: string[]) => {
-  const file = agentsFile(home().dir);
   const active = activeProject(home(), { flag: values.project, cwd: process.cwd() });
   // Made here so serve's T3 runs find it at 0700 too; the compiled walker leaves a missing root to git and the umask (#134).
   const worktrees = ensureWorktreesRoot();
-  const agents = agentConfig();
-  const configured = values.agents ? Object.keys(agents) : configuredAgentIds(file);
+  const { agents, configured } = doctorAgents();
   const findings = doctor({
     env: process.env,
     node: process.versions.node,
     packageDir,
     agents,
-    // limitAgents keeps exactly the ids --agents names, so with the flag those are the configured ones.
     configuredAgents: configured,
     folders: [{ path: worktrees, kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
     tickets: active ? readProject(active)?.tickets?.kind : undefined,
@@ -338,8 +343,7 @@ try {
           log: (line) => console.log(line),
         });
         // The agents that can start here, as doctor finds them, get the offer for the skills the flows here declare (#45).
-        const agents = agentConfig();
-        const configured = values.agents ? Object.keys(agents) : configuredAgentIds(agentsFile(home().dir));
+        const { agents, configured } = doctorAgents();
         const found = await declaredHere(agents, startable(checkAgents(agents, configured, process.env)));
         await offerSkills(found, found.ready, (question) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
       } finally {

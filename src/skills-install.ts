@@ -10,11 +10,15 @@ import { readConfig, writeConfig, type Config, type Home } from "./home.ts";
 import type { AgentConfig } from "./runner/agents.ts";
 import { knownSource, MATTPOCOCK_PLUGIN, MATTPOCOCK_REPO, missingSkills, type SkillsHere } from "./skills.ts";
 
-/** Runs one command with the terminal attached and returns its exit code. Tests pass a fake CLI on PATH instead. */
+/** Runs one command and returns its exit code. Tests pass a fake CLI on PATH instead. */
 export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number;
 
+/**
+ * Output goes to the terminal; stdin is closed to the command, since the asker's readline still holds it and anything
+ * the command read or left there could answer the next prompt. The install commands shown need no input.
+ */
 const exec: Exec = (argv, env) => {
-  const r = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", env });
+  const r = spawnSync(argv[0], argv.slice(1), { stdio: ["ignore", "inherit", "inherit"], env });
   return r.error ? 127 : (r.status ?? 1);
 };
 

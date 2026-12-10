@@ -176,8 +176,9 @@ export const declinedNote = (id: string, configFile = "config.json") =>
 export type Declined = { agents: string[]; configFile: string };
 
 /**
- * For each agent in `agents`, the declared skills it lacks (#45), each skill once, as `missingSkills` counts them. Only warns: a step whose agent
- * lacks a skill still runs, following its built-in steps. Doctor never installs; `fix` is the command.
+ * For each agent in `agents`, the declared skills it lacks (#45), each skill once, as `missingSkills` counts them.
+ * Only warns: a step whose agent lacks a skill still runs, following its built-in steps. `fix` is the install command;
+ * the offer to run it is skills-install.ts's, which `doctor` and `init` make after these findings (serve's doctor never offers).
  */
 export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[], declined?: Declined): Finding[] {
   return agents.map((id): Finding => {
