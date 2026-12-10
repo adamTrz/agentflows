@@ -134,7 +134,7 @@ const flowWith = (skills: string[] | undefined, nodeSkills: string[] | undefined
 });
 const noPlugins: RunCli = async () => undefined;
 /** Detection with no plugin CLIs, and fixed install commands. */
-const here = (installed: SkillsHere["installed"], command: (id: string) => string | undefined = () => CLAUDE_CMD): SkillsHere => ({ installed, provided: new Set(MATTPOCOCK_SKILLS), command });
+const here = (installed: SkillsHere["installed"], command: (id: string) => string | undefined = () => CLAUDE_CMD): SkillsHere => ({ installed, provided: new Set(MATTPOCOCK_SKILLS), command, plan: () => undefined });
 
 test("check warns on each declared skill the step's agent lacks, naming the skill, the agent and the install command", async (t) => {
   const f = tmp(t);

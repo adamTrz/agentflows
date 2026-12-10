@@ -168,18 +168,29 @@ export function checkFolderPermissions(folders: OwnerOnlyFolder[]): Finding[] {
 /** The agents that can start here: those whose `agent <id>` finding is ok. */
 export const startable = (findings: Finding[]) => findings.filter((f) => f.status === "ok" && f.check.startsWith("agent ")).map((f) => f.check.slice("agent ".length));
 
+/** What a declined agent's warning adds: why init and doctor don't offer the install, and how to be asked again. */
+export const declinedNote = (id: string, configFile = "config.json") =>
+  `you declined installing skills for ${id}, so init and doctor don't offer it; remove "${id}" from skills.declined in ${configFile} to be asked again`;
+
+/** The agents config.json says not to offer installs for (`skills.declined`), and that file, which their warning names. */
+export type Declined = { agents: string[]; configFile: string };
+
 /**
  * For each agent in `agents`, the declared skills it lacks (#45), each skill once, as `missingSkills` counts them. Only warns: a step whose agent
  * lacks a skill still runs, following its built-in steps. Doctor never installs; `fix` is the command.
  */
-export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[]): Finding[] {
+export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[], declined?: Declined): Finding[] {
   return agents.map((id): Finding => {
     const check = `skills ${id}`;
     const missing = missingSkills(here.installed[id], declared);
     if (!missing.length) return { check, status: "ok", message: `has the ${missingSkills(undefined, declared).length} skills the flows here declare` };
     const unknown = missing.filter((s) => !knownSource(s, here.provided));
     const command = unknown.length < missing.length ? here.command(id) : undefined;
-    const fixes = [...(command ? [command] : []), ...(unknown.length ? [`no install command is known for ${unknown.join(", ")}; install them for ${id} yourself`] : [])];
+    const fixes = [
+      ...(command ? [command] : []),
+      ...(unknown.length ? [`no install command is known for ${unknown.join(", ")}; install them for ${id} yourself`] : []),
+      ...(declined?.agents.includes(id) ? [declinedNote(id, declined.configFile)] : []),
+    ];
     return {
       check,
       status: "warn",

@@ -1,0 +1,154 @@
+// Offering to install declared skills (#45): `init` and `doctor` show each agent's missing declared skills with the exact
+// commands that install them, ask y/N, and run those commands only on a yes. A no is a normal setting (Adam, 2026-12-07):
+// config.json records it under `skills.declined` and neither command asks again, while doctor's warning stays (no silent
+// degradation). Unattended, the commands are printed and nothing changes: no install and no recorded no.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { declinedNote } from "./doctor.ts";
+import { readConfig, writeConfig, type Config, type Home } from "./home.ts";
+import type { AgentConfig } from "./runner/agents.ts";
+import { knownSource, MATTPOCOCK_PLUGIN, MATTPOCOCK_REPO, missingSkills, type SkillsHere } from "./skills.ts";
+
+/** Runs one command with the terminal attached and returns its exit code. Tests pass a fake CLI on PATH instead. */
+export type Exec = (argv: string[], env: NodeJS.ProcessEnv) => number;
+
+const exec: Exec = (argv, env) => {
+  const r = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", env });
+  return r.error ? 127 : (r.status ?? 1);
+};
+
+export type OfferInput = {
+  home: Home;
+  config: AgentConfig;
+  /** The agents to offer for: those that can start here. */
+  agents: string[];
+  declared: string[];
+  /** Each agent's installed skills, the skills mattpocock-skills provides, and the install plans (`detectSkills`). */
+  here: SkillsHere;
+  /** Asks a y/N question; none means unattended (--yes, CI or no terminal), which prints and changes nothing. */
+  ask?: (question: string) => Promise<string>;
+  log: (line: string) => void;
+  userHome: string;
+  env?: NodeJS.ProcessEnv;
+  exec?: Exec;
+};
+
+export type Outcome = "installed" | "failed" | "declined" | "declined-before" | "printed";
+
+/**
+ * This module's key in config.json: `skills.declined`, the agents the user said no to. home.ts's Config type doesn't
+ * list it; readConfig and writeConfig keep every key of the stored file, so it is typed here and written through them.
+ */
+type SkillsSetting = { skills?: { declined?: string[] } };
+
+const skillsSetting = (home: Home) => (readConfig(home) as SkillsSetting).skills;
+
+/** The agents config.json says not to offer installs for; a value that isn't a list of strings counts as none. */
+export const declinedAgents = (home: Home): string[] => {
+  const declined = skillsSetting(home)?.declined;
+  return Array.isArray(declined) ? declined.filter((a) => typeof a === "string") : [];
+};
+
+/** Records a no for `agent` in config.json, keeping every other key. */
+export function recordDecline(home: Home, agent: string) {
+  const patch: SkillsSetting = { skills: { ...skillsSetting(home), declined: [...new Set([...declinedAgents(home), agent])] } };
+  writeConfig(home, patch as Partial<Config>);
+}
+
+const yes = (answer: string) => /^y(es)?$/i.test(answer.trim());
+
+/** For each agent missing a declared skill whose source agentflows knows, the offer described at the top of this file. */
+export async function offerSkillInstalls(input: OfferInput): Promise<Record<string, Outcome>> {
+  const outcomes: Record<string, Outcome> = {};
+  const declined = declinedAgents(input.home);
+  const log = input.log;
+  for (const agent of input.agents) {
+    if (!Object.hasOwn(input.config, agent)) continue;
+    const known = missingSkills(input.here.installed[agent], input.declared).filter((s) => knownSource(s, input.here.provided));
+    const plan = input.here.plan(agent);
+    if (!known.length || !plan) continue;
+    if (declined.includes(agent)) {
+      log(`${agent} lacks ${known.join(", ")}; ${declinedNote(agent, input.home.configFile)}.`);
+      outcomes[agent] = "declined-before";
+      continue;
+    }
+    log(`${agent} lacks ${known.join(", ")}, which the flows here declare. ${plan.steps.length > 1 ? "These commands install" : "This command installs"} the ${MATTPOCOCK_PLUGIN} plugin for it:`);
+    for (const step of plan.steps) log(`  ${step.join(" ")}`);
+    if (!plan.runnable) {
+      log(`  ${agent} has no plugin marketplace, so agentflows doesn't run this for you (it copies the skill files); run it yourself if you want them.`);
+      outcomes[agent] = "printed";
+      continue;
+    }
+    if (!input.ask) {
+      log("  Not asked (--yes, CI or no terminal), so nothing was installed.");
+      outcomes[agent] = "printed";
+      continue;
+    }
+    if (!yes(await input.ask(`Install ${MATTPOCOCK_PLUGIN} for ${agent} by running ${plan.steps.length > 1 ? "these commands" : "this command"}? (y/N)`))) {
+      recordDecline(input.home, agent);
+      log(`Not installed. Recorded in ${input.home.configFile} (skills.declined), so init and doctor won't ask again; remove "${agent}" from it to be asked again.`);
+      outcomes[agent] = "declined";
+      continue;
+    }
+    const env = { ...(input.env ?? process.env), ...input.config[agent].env };
+    let failed: { step: string[]; code: number } | undefined;
+    for (const step of plan.steps) {
+      log(`$ ${step.join(" ")}`);
+      const code = (input.exec ?? exec)(step, env);
+      if (code !== 0) {
+        failed = { step, code };
+        break;
+      }
+    }
+    if (failed) {
+      log(`${failed.step.join(" ")} exited with ${failed.code}${failed.step === plan.steps.at(-1) ? "" : ", so the commands after it did not run"}. ${MATTPOCOCK_PLUGIN} is not installed for ${agent}.`);
+      outcomes[agent] = "failed";
+      continue;
+    }
+    log(`Installed ${MATTPOCOCK_PLUGIN} for ${agent}.`);
+    outcomes[agent] = "installed";
+    if (plan.steps.at(-1)?.[0] === "copilot") await offerCopilotAutoUpdate(copilotSettingsFile(input.userHome, env), input.ask, log);
+  }
+  return outcomes;
+}
+
+/** Copilot's settings file: in COPILOT_HOME when set (`copilot help environment`), else `~/.copilot`. */
+export const copilotSettingsFile = (userHome: string, env: NodeJS.ProcessEnv = process.env) => join(env.COPILOT_HOME || join(userHome, ".copilot"), "settings.json");
+
+/** The marketplace entry the mattpocock/skills README adds to Copilot's settings so the plugin updates by itself. */
+const MATTPOCOCK_MARKETPLACE = { source: { source: "github", repo: MATTPOCOCK_REPO }, autoUpdate: true };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * After a Copilot install, offers the README's auto-update edit: `extraKnownMarketplaces.mattpocock` with `autoUpdate: true`
+ * in Copilot's settings.json. `copilot plugin marketplace add` already writes that entry without `autoUpdate`, so the edit
+ * keeps the entry's other fields, and every other key of the file. A file that isn't a JSON object is left alone.
+ */
+export async function offerCopilotAutoUpdate(file: string, ask: (question: string) => Promise<string>, log: (line: string) => void) {
+  let settings: Record<string, unknown> = {};
+  if (existsSync(file)) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8"));
+      if (!isObj(parsed)) throw new Error("not an object");
+      settings = parsed;
+    } catch {
+      log(`${file} isn't a JSON object, so agentflows leaves it alone. To have Copilot update ${MATTPOCOCK_PLUGIN} by itself, add "extraKnownMarketplaces": {"mattpocock": ${JSON.stringify(MATTPOCOCK_MARKETPLACE)}} to it.`);
+      return false;
+    }
+  }
+  const markets = isObj(settings.extraKnownMarketplaces) ? settings.extraKnownMarketplaces : {};
+  const current = isObj(markets.mattpocock) ? markets.mattpocock : undefined;
+  if (current?.autoUpdate === true) return false;
+  const entry = { ...MATTPOCOCK_MARKETPLACE, ...current, autoUpdate: true };
+  log(`To have Copilot update ${MATTPOCOCK_PLUGIN} by itself, this sets extraKnownMarketplaces.mattpocock in ${file} to:\n  ${JSON.stringify(entry)}\n  Every other key in the file stays as it is.`);
+  if (!yes(await ask(`Make this change to ${file}? (y/N)`))) {
+    log(`Left ${file} as it is.`);
+    return false;
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...settings, extraKnownMarketplaces: { ...markets, mattpocock: entry } }, null, 2) + "\n");
+  log(`Updated ${file}.`);
+  return true;
+}

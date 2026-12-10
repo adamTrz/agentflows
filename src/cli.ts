@@ -13,7 +13,8 @@ import { checkModels, t3SetUp } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
 import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, startAgents, unusedSubstitutions } from "./runner/agents.ts";
-import { checkDeclaredSkills, declaredSkills, detectSkills, skillNeeds } from "./skills.ts";
+import { checkDeclaredSkills, declaredSkills, detectSkills, skillNeeds, type SkillsHere } from "./skills.ts";
+import { declinedAgents, offerSkillInstalls } from "./skills-install.ts";
 import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { answerQuestion, readRun } from "./runner/host.ts";
@@ -26,7 +27,7 @@ import { startedFromOf } from "./server/started-from.ts";
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
 import { ensureWebBuild } from "./server/web-build.ts";
-import { checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report } from "./doctor.ts";
+import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
@@ -38,7 +39,11 @@ const USAGE = `agentflows <command>
                                   .agentflows/project.json (ticket tracker kind none, azure or github, and
                                   repo link) from the git remote and gh or az on PATH, asking only what it
                                   cannot tell, and adds the repo to the known projects. Run again, it shows
-                                  the current values and a blank answer keeps each. --yes, or CI set, asks nothing
+                                  the current values and a blank answer keeps each. Then, for each agent that
+                                  can start and lacks skills the flows here declare, shows the commands that
+                                  install them and runs them only on a y; a no is kept in config.json
+                                  (skills.declined) and not asked again. --yes, or CI set, asks nothing; then,
+                                  or with no terminal, the install commands are only printed
   check [flow] [--runner [--agents id,...] [--agent id [--model m]]]   structural validation, readiness
                                   and T3 models for one or all flows, with where each comes from: built-in,
                                   personal or project. --runner also checks each step, subflows included,
@@ -80,15 +85,16 @@ const USAGE = `agentflows <command>
                                   and stops on a failure, unless --skip-doctor. It prints the link to open,
                                   with a new API token each start (/#token=...), and writes that token to
                                   <data>/server.token, readable only by you
-  doctor [folder ...] [--agents id,...]   environment preflight: Node ${MIN_NODE} or newer (running, and first on
+  doctor [folder ...] [--agents id,...] [--yes]   environment preflight: Node ${MIN_NODE} or newer (running, and first on
                                   PATH), each agent's command on PATH (a missing one fails when agents.json or
                                   --agents names it, else warns), web/dist against web/src in a checkout, no
                                   AGENTS.md or CLAUDE.md above the worktrees folder or a given fixture folder,
                                   no AZURE_DEVOPS_EXT_PAT when the project's tracker is GitHub, and a warning
                                   with the chmod 700 for a data folder, runs root or worktrees root that group
                                   or other users can open, and a warning per agent that can start listing the
-                                  skills the flows here declare that it lacks, with the install command.
-                                  Run it before live checks
+                                  skills the flows here declare that it lacks, with the install command; then
+                                  it offers to run that command, as init does (--yes, CI set, or no terminal
+                                  only prints; serve's doctor never asks). Run it before live checks
   install <flow> [--force] [--trust] [--port 4747]   install a flow into T3 through the running server; refuses while
                                   a changed flow has open T3 runs, which installing would retire, unless --force,
                                   and refuses a flow id installed from another project
@@ -191,7 +197,7 @@ async function interruptible<T>(detect: (signal: AbortSignal) => Promise<T>) {
     process.off("SIGTERM", stop);
   }
 }
-/** `doctor`'s checks, on the worktrees folder flows make plus any fixture `folders`, and the active project's tracker. */
+/** `doctor`'s checks, on the worktrees folder flows make plus any fixture `folders`, and the active project's tracker, with the declared skills the install offer reuses. */
 const preflight = async (folders: string[]) => {
   const file = agentsFile(home().dir);
   const active = activeProject(home(), { flag: values.project, cwd: process.cwd() });
@@ -199,13 +205,6 @@ const preflight = async (folders: string[]) => {
   const worktrees = ensureWorktreesRoot();
   const agents = agentConfig();
   const configured = values.agents ? Object.keys(agents) : configuredAgentIds(file);
-  // The skills the flows here declare (#45); a project folder that can't be read leaves them out.
-  let declared: string[] = [];
-  let here: string | undefined;
-  try {
-    here = project() ?? undefined;
-    declared = declaredSkills(library().values());
-  } catch {}
   const findings = doctor({
     env: process.env,
     node: process.versions.node,
@@ -221,14 +220,46 @@ const preflight = async (folders: string[]) => {
       { name: "worktrees root", path: worktrees },
     ],
   });
-  // Each agent that can start, against the declared skills; its plugin CLIs run only when some flow declares a skill.
-  const ready = declared.length ? startable(findings) : [];
-  if (!ready.length) return findings;
-  const skills = await detectSkills(agents, new Map(ready.map((id) => [id, declared])), { userHome: homedir(), project: here });
-  const after = findings.findLastIndex((f) => f.check.startsWith("agent"));
-  findings.splice(after + 1, 0, ...checkSkillsInstalled(declared, skills, ready));
-  return findings;
+  const declared = await declaredHere(agents, startable(findings));
+  if (declared.skills) {
+    const after = findings.findLastIndex((f) => f.check.startsWith("agent"));
+    findings.splice(after + 1, 0, ...checkSkillsInstalled(declared.declared, declared.skills, declared.ready, { agents: declinedAgents(home()), configFile: home().configFile }));
+  }
+  return { findings, declared };
 };
+/**
+ * The skills the flows here declare (#45; a project folder that can't be read leaves them out), and for the agents that
+ * can start (`ready`), their installed skills and install commands. Plugin CLIs run only when some flow declares a skill.
+ */
+async function declaredHere(agents: ReturnType<typeof agentConfig>, ready: string[]) {
+  let declared: string[] = [];
+  let here: string | undefined;
+  try {
+    here = project() ?? undefined;
+    declared = declaredSkills(library().values());
+  } catch {}
+  const ids = declared.length ? ready : [];
+  const skills: SkillsHere | undefined = ids.length ? await detectSkills(agents, new Map(ids.map((id) => [id, declared])), { userHome: homedir(), project: here }) : undefined;
+  return { agents, declared, ready: ids, skills };
+}
+/**
+ * init and doctor's offer to install each of `ids`' missing declared skills (#45). It asks only with a terminal on stdin
+ * and stdout and neither --yes nor CI set; otherwise it prints the commands and changes nothing.
+ */
+async function offerSkills(found: Awaited<ReturnType<typeof declaredHere>>, ids: string[], ask: (question: string) => Promise<string>) {
+  if (!found.skills || !ids.length) return;
+  const attended = !values.yes && !isCI() && Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY);
+  await offerSkillInstalls({
+    home: home(),
+    config: found.agents,
+    agents: ids,
+    declared: found.declared,
+    here: found.skills,
+    ask: attended ? ask : undefined,
+    log: (line) => console.log(line),
+    userHome: homedir(),
+  });
+}
 /** The override warnings for the broken files of `id` (#260): `check` prints them in its report on stdout; the other
  * commands put them on stderr, since `compile` writes the workflow source to stdout. */
 const overrideLine = (f: InvalidFlow) => f.inEffect && `warning: ${overrideWarning(f, f.inEffect)}`;
@@ -306,6 +337,11 @@ try {
           ask: (question, current) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, current),
           log: (line) => console.log(line),
         });
+        // The agents that can start here, as doctor finds them, get the offer for the skills the flows here declare (#45).
+        const agents = agentConfig();
+        const configured = values.agents ? Object.keys(agents) : configuredAgentIds(agentsFile(home().dir));
+        const found = await declaredHere(agents, startable(checkAgents(agents, configured, process.env)));
+        await offerSkills(found, found.ready, (question) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
       } finally {
         asker?.close();
       }
@@ -528,14 +564,25 @@ try {
       answerQuestion(home().runsDir, rest[0], rest[1], rest[2], rest[3]);
       break;
     case "doctor": {
-      const findings = await preflight(rest);
+      const { findings, declared } = await preflight(rest);
       console.log(report(findings));
       if (failed(findings)) process.exitCode = 1;
+      // Each agent whose skills finding warns gets the offer, except a declined one, whose warning above already says so;
+      // serve's doctor only prints (#45).
+      const declined = declinedAgents(home());
+      const lacking = findings.filter((f) => f.check.startsWith("skills ") && f.status === "warn").map((f) => f.check.slice("skills ".length)).filter((id) => !declined.includes(id));
+      if (lacking.length) console.log("");
+      let asker: ReturnType<typeof lineAsker> | undefined;
+      try {
+        await offerSkills(declared, lacking, (question) => (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
+      } finally {
+        asker?.close();
+      }
       break;
     }
     case "serve": {
       if (!values["skip-doctor"]) {
-        const findings = await preflight([]);
+        const { findings } = await preflight([]);
         if (failed(findings)) {
           console.error(`${report(findings)}\n\nagentflows: serve did not start; fix the FAIL lines above, or start it with --skip-doctor (in a checkout: npm run serve -- --skip-doctor).`);
           process.exit(1);
