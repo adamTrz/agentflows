@@ -16,6 +16,7 @@ agentflows run <run> [--runs dir]
 agentflows doctor [folder ...] [--agents id,...]
 agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
+agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]
 agentflows checks <pr|branch> [--wait --timeout <dur> [--interval <dur>]]
 agentflows compile <flow> [--out file] [--force]
 agentflows install <flow> [--force] [--port 4747]
@@ -34,6 +35,7 @@ agentflows install <flow> [--force] [--port 4747]
 | `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix. A data folder, runs root or worktrees root that group or other users can open only warns, with the `chmod 700 <path>` to run |
 | `serve` | The editor and run canvas on `http://127.0.0.1:<port>`. It runs `doctor` first and stops on a failure, unless `--skip-doctor` |
 | `wait` | Blocks until a run ends, pauses, is stuck or needs you, then prints its summary |
+| `handoff` | macOS only. Continues a finished top-level run in a new conversation in T3 Code, Claude or the GitHub Copilot app. Prints the brief and asks `y/N`. `--to` picks the app (else the one the run was started from, else the first available), `--edit` opens the brief in `$VISUAL` or `$EDITOR` first, and `--yes` skips the question, which it needs with no terminal or with `CI` set. Each hand-off is added to `runs/<run>/handoffs.json` ([Continue a run in another app](continue.md)) |
 | `checks` | Reads a PR's or branch's CI checks on GitHub: passing, failing, pending or none. `--wait` polls until they settle or the timeout runs out. The `ci-gate` flow wraps it as a subflow |
 | `compile`, `install` | T3 only: see [T3 Code](#t3-code-optional) |
 
@@ -63,7 +65,7 @@ Everything Flows writes goes to one folder: `--root <folder>`, else `AGENTFLOWS_
 
 Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
 
-A run folder, `runs/<id>/`, holds `start.json` (what it started with), `workflow.ts` (the flow as compiled when it started; resuming uses this, never the current file), `run.json` (the run and its steps), `log.jsonl` (one event per line), `steps/<step>.jsonl` (transcripts), `answers/` and `runner.log`.
+A run folder, `runs/<id>/`, holds `start.json` (what it started with), `workflow.ts` (the flow as compiled when it started; resuming uses this, never the current file), `run.json` (the run and its steps), `log.jsonl` (one event per line), `steps/<step>.jsonl` (transcripts), `answers/`, `runner.log`, and `handoffs.json` once the run was handed off ([Continue a run in another app](continue.md)). `runs/started-from.json` notes which runs the Copilot app extension started.
 
 ## `agents.json`
 

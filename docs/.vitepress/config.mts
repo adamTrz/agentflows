@@ -50,6 +50,7 @@ export default defineConfig({
             { text: "Create a new flow", link: "/guide/new-flow" },
             { text: "Readiness and substitutions", link: "/guide/readiness" },
             { text: "Run a flow", link: "/guide/running" },
+            { text: "Continue a run in another app", link: "/guide/continue" },
             { text: "Use Flows in your repo", link: "/guide/your-repo" },
             { text: "The Copilot app canvas", link: "/guide/copilot-app" },
             { text: "Reference", link: "/guide/reference" },

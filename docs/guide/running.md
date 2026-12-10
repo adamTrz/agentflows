@@ -60,6 +60,7 @@ On the Flows runner, select an agent step and click **Transcript (Flows)**. It s
 - **Cancel run** in the run's panel, or Ctrl-C on `agentflows start`, cancels the run. The agent's turn is cancelled, and a running command's process group is killed.
 - A failed step pauses the run for you. `agentflows run <run>` resumes a run: finished steps stay done, and the open step continues or starts again. `agentflows serve` also restarts runs whose runner died, such as after a reboot.
 - **Run again** starts a new run of the same flow with the same inputs. **Edit flow** opens the flow in the editor.
+- **Continue in…** on a finished run hands it to a new conversation in T3 Code, Claude or the GitHub Copilot app, on macOS: [Continue a run in another app](continue.md).
 - `agentflows wait <run>` blocks until the run ends, pauses or needs you, then prints its summary.
 
 ## When Codex runs out of its ChatGPT plan's usage
