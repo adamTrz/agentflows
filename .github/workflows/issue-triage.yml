@@ -212,11 +212,24 @@ env:
   # 127.0.0.1:8787 and forwards to UPSTREAM, putting the key in place of whichever auth header the client sent;
   # it refuses a request that resolves to any other host, and retries an Apex outage as agent-review.yml says.
   PROXY_JS: |
-    const http = require("node:http"), https = require("node:https");
+    const http = require("node:http"), https = require("node:https"), zlib = require("node:zlib");
     const upstream = new URL(process.argv[1]);
     const client = upstream.protocol === "https:" ? https : http;
     const WAIT = Number(process.env.OUTAGE_WAIT_MS || 5000), TRIES = Number(process.env.OUTAGE_TRIES || 6);
     const OUTAGE = /no deployments available|no upstreams available/i;
+    // The client's accept-encoding goes upstream, so an error body may come back compressed: decode it to match.
+    // Codings apply in the order listed, so they come off last first. An unknown one, or a body that won't decode
+    // within 1 MiB, falls back to the raw bytes, which still match an outage sent uncompressed under any header.
+    const DECODE = { gzip: zlib.gunzipSync, "x-gzip": zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
+    const plain = (buf, encoding) => {
+      const names = String(encoding || "").toLowerCase().split(",").map((n) => n.trim()).filter((n) => n && n !== "identity");
+      let out = buf;
+      for (const name of names.reverse()) {
+        if (!DECODE[name]) return buf.toString("utf8");
+        try { out = DECODE[name](out, { maxOutputLength: 1 << 20 }); } catch { return buf.toString("utf8"); }
+      }
+      return out.toString("utf8");
+    };
     let key = "";
     process.stdin.on("data", (d) => (key += d)).on("end", () => {
       key = key.trim();
@@ -243,7 +256,7 @@ env:
               const parts = [];
               up.on("data", (d) => parts.push(d)).on("end", () => {
                 const text = Buffer.concat(parts);
-                if (OUTAGE.test(text.toString("utf8")) && attempt < TRIES && !res.destroyed) {
+                if (OUTAGE.test(plain(text, up.headers["content-encoding"])) && attempt < TRIES && !res.destroyed) {
                   console.error(`model outage (${up.statusCode}), attempt ${attempt} of ${TRIES}: retrying in ${WAIT} ms`);
                   setTimeout(() => send(attempt + 1), WAIT);
                   return;
