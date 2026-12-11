@@ -191,6 +191,16 @@ test("starting a run that lacks a required input is refused, naming it, before a
   assert.deepEqual(start, { status: 400, data: { error: 'Investigate and decide needs the input "project".' } });
 });
 
+test("starting a flow that doesn't pass a subflow's required input is refused as not ready, naming both (#283)", async (t) => {
+  const end = { id: "e", kind: "end", name: "E" };
+  const child = { format: "agentflows/v1", id: "child", name: "Child", version: 1, inputs: [{ id: "need", required: true }], start: ["e"], nodes: [end], edges: [] };
+  const parent = { ...child, id: "parent", name: "Parent", inputs: [], start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "S", flow: "child" }, end], edges: [{ from: "s", exit: "e", to: "e" }] };
+  const { call } = await serve(t, [memoryRuns("sim", []).adapter], { flowFiles: { "child.flow.json": JSON.stringify(child), "parent.flow.json": JSON.stringify(parent) } });
+  const start = await call<{ error: string; issues: { code: string; message: string }[] }>("POST", "/api/flows/parent/runs", { mode: "sim", input: {} });
+  assert.equal(start.status, 409);
+  assert.deepEqual(start.data.issues.map((i) => [i.code, i.message]), [["subflow_input_missing", '"S" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.']]);
+});
+
 test("installing a changed flow while the T3 CLI does not answer fails, since its open runs cannot be checked", async (t) => {
   const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
   const { call, root } = await serve(t, [memoryRuns("t3", []).adapter], { workflowsDir, t3Cli: ["false"] });

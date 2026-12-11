@@ -60,3 +60,60 @@ for (const command of ["sim", "start"])
     assert.equal(refused.code, 1, refused.out);
     assert.match(refused.out, /^warning: .*investigate-and-decide\.flow\.json \(personal\) doesn't load[^\n]*\n(.*\n)*investigate-and-decide needs the input "project"/m);
   });
+
+// A subflow gets its caller's inputs; one the caller doesn't declare stopped the run inside the subflow with SchemaError (#283).
+const child = {
+  format: "agentflows/v1",
+  id: "child",
+  name: "Child",
+  version: 1,
+  inputs: [{ id: "need", required: true }],
+  start: ["c"],
+  nodes: [
+    { id: "c", kind: "command", name: "Echo", command: "echo {{input.need|sh}}" },
+    { id: "done", kind: "end", name: "Done" },
+  ],
+  edges: [{ from: "c", exit: "pass", to: "done" }],
+};
+const parent = (inputs: { id: string; required?: boolean }[]) => ({
+  format: "agentflows/v1",
+  id: "parent",
+  name: "Parent",
+  version: 1,
+  inputs,
+  start: ["s"],
+  nodes: [
+    { id: "s", kind: "subflow", name: "S", flow: "child" },
+    { id: "e", kind: "end", name: "E" },
+  ],
+  edges: [{ from: "s", exit: "done", to: "e" }],
+});
+const subflowHome = (inputs: { id: string; required?: boolean }[]) => {
+  const data = mkdtempSync(join(tmpdir(), "flows-home-"));
+  mkdirSync(join(data, "flows"), { recursive: true });
+  writeFileSync(join(data, "flows", "child.flow.json"), JSON.stringify(child));
+  writeFileSync(join(data, "flows", "parent.flow.json"), JSON.stringify(parent(inputs)));
+  return data;
+};
+const subflowGap = '"S" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.';
+
+test("check reports a parent flow that doesn't pass a subflow's required input as not ready (#283)", async () => {
+  const checked = await cli(["check", "parent"], subflowHome([]));
+  assert.equal(checked.code, 1, checked.out);
+  assert.match(checked.out, /^NOT READY parent v1 \(personal\)$/m);
+  assert.ok(checked.out.includes(`subflow_input_missing at nodes[0].flow: ${subflowGap}`), checked.out);
+});
+
+for (const command of ["sim", "start"])
+  test(`${command} refuses a parent flow that doesn't pass a subflow's required input, instead of pausing in the subflow (#283)`, async () => {
+    const refused = await cli([command, "parent"], subflowHome([]));
+    assert.equal(refused.code, 1, refused.out);
+    assert.ok(refused.out.includes(`parent: subflow_input_missing at nodes[0].flow: ${subflowGap}`), refused.out);
+    assert.doesNotMatch(refused.out, /SchemaError/);
+  });
+
+test("sim passes a declared input on to the subflow and finishes (#283)", async () => {
+  const done = await cli(["sim", "parent", "--input", "need=here"], subflowHome([{ id: "need", required: true }]));
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /"status": "completed"/);
+});

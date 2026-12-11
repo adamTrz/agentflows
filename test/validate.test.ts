@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { compileFlow, FlowIssues } from "../src/compiler/compile.ts";
 import { stepSkills, type Flow } from "../src/model/flow.ts";
 import { checkModels, t3SetUp } from "../src/model/models.ts";
 import { checkReadiness, validateFlow } from "../src/model/validate.ts";
@@ -120,6 +121,147 @@ test("subflow cycles are refused", () => {
   const b = base({ id: "fb", start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "s", flow: "fa" }, { id: "e", kind: "end", name: "e" }], edges: [] });
   const lib = new Map([["fa", a], ["fb", b]]);
   assert.ok(codes(a, lib).includes("subflow_cycle"));
+});
+
+test("a subflow call that leaves out one of the subflow's required inputs is refused, naming the subflow and the input (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const child = base({ id: "child", inputs: [{ id: "need", required: true }, { id: "spare" }], start: ["e"], nodes: [end] });
+  const parent = (inputs: Flow["inputs"]) => base({ id: "parent", inputs, start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "Call child", flow: "child" }, end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const lib = new Map([["child", child]]);
+  assert.deepEqual(checkReadiness(parent([]), lib), [
+    { code: "subflow_input_missing", path: "nodes[0].flow", message: '"Call child" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.' },
+  ]);
+  // The subflow gets the parent's declared inputs, filled in or empty, so declaring it is enough; an optional input needs nothing.
+  assert.deepEqual(codes(parent([{ id: "need" }]), lib), []);
+  // Until #282, a default doesn't supply a required input: the subflow's payload schema decodes before the default applies.
+  const defaulted = new Map([["child", { ...child, inputs: [{ id: "need", required: true, default: "x" }] }]]);
+  assert.deepEqual(codes(parent([]), defaulted), ["subflow_input_missing"]);
+});
+
+test("a nested subflow's required input must reach it through every flow on the way (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const call = (flow: string) => ({ id: "s", kind: "subflow" as const, name: `Call ${flow}`, flow });
+  const grand = base({ id: "grand", inputs: [{ id: "deep", required: true }], start: ["e"], nodes: [end] });
+  const child = base({ id: "child", inputs: [], start: ["s"], nodes: [call("grand"), end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const parent = base({ id: "parent", inputs: [{ id: "deep", required: true }], start: ["s"], nodes: [call("child"), end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const lib = new Map([["grand", grand], ["child", child]]);
+  // The parent declares it, but the child in between doesn't, so it never reaches the grandchild.
+  assert.deepEqual(checkReadiness(parent, lib).map((i) => [i.code, i.path, i.message]), [
+    ["subflow_input_missing", "nodes[0].flow", `"Call child" calls "child", which calls "grand", which needs the input "deep" that "child" doesn't declare.`],
+  ]);
+  assert.deepEqual(codes(parent, new Map([["grand", grand], ["child", { ...child, inputs: [{ id: "deep" }] }]])), []);
+});
+
+test("a subflow's required input \"message\" is supplied by every call, at any depth; \"worktree\" is not (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const call = (flow: string) => ({ id: "s", kind: "subflow" as const, name: `Call ${flow}`, flow });
+  const needs = (id: string, input: string) => base({ id, inputs: [{ id: input, required: true }], start: ["e"], nodes: [end] });
+  const calling = (id: string, flow: string) => base({ id, inputs: [], start: ["s"], nodes: [call(flow), end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  // The interpreter passes the caller's message into every subflow call, so a parent with no inputs supplies it.
+  const direct = new Map([["child", needs("child", "message")]]);
+  assert.deepEqual(checkReadiness(calling("parent", "child"), direct).filter((i) => i.code === "subflow_input_missing"), []);
+  // The middle flow doesn't declare it either, and still passes its own message on.
+  const deep = new Map([["grand", needs("grand", "message")], ["child", calling("child", "grand")]]);
+  assert.deepEqual(checkReadiness(calling("parent", "child"), deep).filter((i) => i.code === "subflow_input_missing"), []);
+  // A worktree is passed only when the run has one, so a required one still needs declaring.
+  assert.deepEqual(codes(calling("parent", "child"), new Map([["child", needs("child", "worktree")]])), ["subflow_input_missing"]);
+});
+
+test("a subflow chain of four flows checks each call against its own caller, and names the flow with the gap (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, inputs: Flow["inputs"], flow: string) =>
+    base({ id, inputs, start: ["s"], nodes: [{ id: "s", kind: "subflow", name: `Call ${flow}`, flow }, end], edges: [{ from: "s", exit: "e", to: "e" }] });
+  const deep = [{ id: "deep", required: true }];
+  const chain = (childInputs: Flow["inputs"], grandInputs: Flow["inputs"]) =>
+    new Map([["greatgrand", base({ id: "greatgrand", inputs: deep, start: ["e"], nodes: [end] })], ["grandchild", calling("grandchild", grandInputs, "greatgrand")], ["child", calling("child", childInputs, "grandchild")]]);
+  const parent = calling("parent", deep, "child");
+  // Every flow on the way declares it, so each call passes it on and the run reaches greatgrand with it.
+  assert.deepEqual(codes(parent, chain(deep, deep)), []);
+  // Grandchild, which calls greatgrand directly, doesn't declare it, so greatgrand never gets it: grandchild is named.
+  assert.deepEqual(checkReadiness(parent, chain(deep, [])).map((i) => i.message), [
+    `"Call child" calls "child", which calls "grandchild", which calls "greatgrand", which needs the input "deep" that "grandchild" doesn't declare.`,
+  ]);
+  // Child doesn't declare it, so grandchild gets nothing to pass on; child is named, for its call to grandchild.
+  assert.deepEqual(checkReadiness(parent, chain([], deep)).map((i) => i.message), [
+    `"Call child" calls "child", which calls "grandchild", which needs the input "deep" that "child" doesn't declare.`,
+  ]);
+});
+
+test("a diamond of subflows reports a shared gap once, naming the same chain whatever the node order (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, inputs: Flow["inputs"], flows: string[]) =>
+    base({
+      id,
+      inputs,
+      start: flows.map((_, i) => `s${i}`),
+      nodes: [...flows.map((flow, i) => ({ id: `s${i}`, kind: "subflow" as const, name: `Call ${flow}`, flow })), end],
+      edges: flows.map((_, i) => ({ from: `s${i}`, exit: "e", to: "e" })),
+    });
+  const deep = [{ id: "deep", required: true }];
+  // child calls a and b, both call mid, and mid calls bottom without declaring the input bottom needs.
+  const lib = (order: string[]) =>
+    new Map([
+      ["bottom", base({ id: "bottom", inputs: deep, start: ["e"], nodes: [end] })],
+      ["mid", calling("mid", [], ["bottom"])],
+      ["a", calling("a", [], ["mid"])],
+      ["b", calling("b", [], ["mid"])],
+      ["child", calling("child", [], order)],
+    ]);
+  const parent = calling("parent", [], ["child"]);
+  const expected = [`"Call child" calls "child", which calls "a", which calls "mid", which calls "bottom", which needs the input "deep" that "mid" doesn't declare.`];
+  assert.deepEqual(checkReadiness(parent, lib(["a", "b"])).map((i) => i.message), expected);
+  assert.deepEqual(checkReadiness(parent, lib(["b", "a"])).map((i) => i.message), expected);
+});
+
+test("stacked subflow diamonds are checked once per flow, not once per path (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, flows: string[]) =>
+    base({
+      id,
+      inputs: [],
+      start: flows.map((_, i) => `s${i}`),
+      nodes: [...flows.map((flow, i) => ({ id: `s${i}`, kind: "subflow" as const, name: `Call ${flow}`, flow })), end],
+      edges: flows.map((_, i) => ({ from: `s${i}`, exit: "e", to: "e" })),
+    });
+  // 40 layers of two flows each calling both flows of the next layer: 2^40 paths down to the bottom flow.
+  const layers = 40;
+  const lib = new Map<string, Flow>([["bottom", base({ id: "bottom", inputs: [{ id: "deep", required: true }], start: ["e"], nodes: [end] })]]);
+  for (let l = layers - 1; l >= 0; l--)
+    for (const side of ["x", "y"]) lib.set(`${side}${l}`, calling(`${side}${l}`, l === layers - 1 ? ["bottom"] : [`x${l + 1}`, `y${l + 1}`]));
+  const issues = checkReadiness(calling("parent", ["x0"]), lib);
+  // One gap per flow that calls bottom without declaring "deep": x39 and y39, each reached by its shortest chain.
+  assert.deepEqual(issues.map((i) => i.message.match(/that "(\w+)" doesn't declare/)?.[1]), ["x39", "y39"]);
+});
+
+test("a cycle among library subflows below the checked flow still reports every gap, and compile refuses the run (#283)", () => {
+  const end = { id: "e", kind: "end" as const, name: "e" };
+  const calling = (id: string, flows: string[], inputs: Flow["inputs"] = []) =>
+    base({
+      id,
+      inputs,
+      start: flows.map((_, i) => `s${i}`),
+      nodes: [...flows.map((flow, i) => ({ id: `s${i}`, kind: "subflow" as const, name: `Call ${flow}`, flow })), end],
+      edges: flows.map((_, i) => ({ from: `s${i}`, exit: "e", to: "e" })),
+    });
+  const needs = (id: string, input: string) =>
+    base({ id, inputs: [{ id: input, required: true }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "Run", command: "true" }, end], edges: [{ from: "c", exit: "pass", to: "e" }] });
+  // parent calls a; a, b and c call round in a cycle that doesn't pass through parent, and each calls a flow it leaves short.
+  const lib = new Map<string, Flow>([
+    ["parent", calling("parent", ["a"])],
+    ["a", calling("a", ["b", "na"])],
+    ["b", calling("b", ["c", "nb"])],
+    ["c", calling("c", ["a", "nc"])],
+    ["na", needs("na", "x")],
+    ["nb", needs("nb", "y")],
+    ["nc", needs("nc", "z")],
+  ]);
+  const short = (flow: string) => checkReadiness(lib.get(flow)!, lib).flatMap((i) => i.message.match(/that "(\w+)" doesn't declare/)?.[1] ?? []);
+  assert.deepEqual(short("parent"), ["c", "b", "a"]);
+  // Readiness of parent alone doesn't see the cycle, but every run compiles first, and compile checks each flow it bundles.
+  assert.throws(
+    () => compileFlow("parent", lib),
+    (e: unknown) => e instanceof FlowIssues && e.issues.some((i) => i.code === "subflow_cycle"),
+  );
 });
 
 test("nested parallel branches join in the right place and every step name is unique", async () => {
