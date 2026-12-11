@@ -601,12 +601,16 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
           const isOpen = opened.has(item.key);
           const entry = (cls: string, what: React.ReactNode, at: string, sub: React.ReactNode, body: () => React.ReactNode) => (
             <li key={item.key} data-entry={item.key} className={`history-entry ${cls}${isOpen ? " open" : ""}${flash === item.key ? " flash" : ""}`}>
-              <button className="history-row" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
+              <button className="history-row" aria-expanded={isOpen} aria-describedby={sub ? `${item.key}-sub` : undefined} onClick={() => toggle(item.key)}>
                 <span className="chevron" aria-hidden="true">▶</span>
                 <span className="history-what">{what}</span>
                 <span className="history-when">{at}</span>
               </button>
-              {sub && <div className="history-sub">{sub}</div>}
+              {sub && (
+                <div className="history-sub" id={`${item.key}-sub`}>
+                  {sub}
+                </div>
+              )}
               {isOpen && <div className="history-body">{body()}</div>}
             </li>
           );
@@ -624,7 +628,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
             ));
           }
           if (item.kind === "end")
-            return entry("entry-end", `Ended at “${item.ending}”`, when(item.at), null, () => <Result title={`${detail.run.title}: ${item.ending}`} text={result?.message ?? ""} />);
+            return entry("entry-end", `Ended at “${item.ending}”`, when(item.at), null, () => <p className="muted small">The message is in the summary at the top.</p>);
           if (item.kind === "start")
             return entry("entry-start", "Started", when(item.at), sourceLabel(detail), () => (
               <dl className="facts">
@@ -665,6 +669,12 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
 /** An opened step entry: its one run, or for a step that ran more than once, each run as a row of its own, the newest open. */
 function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: FlowNode; visits: RunStep[][]; detail: RunView; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set([visits.length - 1]));
+  // A step that runs again while its entry is open: open the new run, the one being watched.
+  const seen = useRef(visits.length);
+  useEffect(() => {
+    if (visits.length > seen.current) setOpen((o) => new Set([...o, visits.length - 1]));
+    seen.current = visits.length;
+  }, [visits.length]);
   const child = detail.children.find((c) => nodeIdOfStep(c.step) === node.id);
   const subflow = node.kind === "subflow" && child && <button className="small" onClick={() => onOpenRun(child.runId)}>Open subflow run</button>;
   if (visits.length === 1)
@@ -677,8 +687,9 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
   return (
     <>
       {subflow}
-      <div className="visits" role="list" aria-label={`Runs of ${node.name}`}>
+      <div className="visits">
         <div className="visits-title">Ran {visits.length} times · newest last</div>
+        <div role="list" aria-label={`Runs of ${node.name}`}>
         {visits.map((steps, i) => {
           const last = steps[steps.length - 1];
           const exit = shownExitOfStep(node, last, failedAttempts);
@@ -701,7 +712,8 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
               )}
             </div>
           );
-        })}
+          })}
+        </div>
       </div>
     </>
   );
