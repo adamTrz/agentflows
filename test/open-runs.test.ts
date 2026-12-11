@@ -118,17 +118,45 @@ test("serve and the run source the CLI opens give the same run view, hand-off br
   assert.deepEqual(served, JSON.parse(JSON.stringify(buildReport(facts, ctx, { what: "it stopped", include: { logs: false }, logsCopied: false }))));
 });
 
-test("the run view gives no run folder for an id that can't name one, nor for a T3 run", async () => {
+test("an id that can't name a run folder is no run: every run-source call refuses it before an adapter sees it", async () => {
   const data = temp("data");
   const runsDir = join(data, "runs");
   mkdirSync(runsDir);
   // "../x" from the runs folder is a folder that exists, so only the id check keeps it out.
   mkdirSync(join(data, "x"));
-  const odd = memoryRun({ runId: "../x", status: "completed" });
+  const asked: string[] = [];
+  const { adapter } = memoryRuns("runner", [memoryRun({ runId: "../x", status: "completed" })]);
+  const spy: RunAdapter = { ...adapter, has: (id) => (asked.push(id), adapter.has(id)) };
+  const runs = openRuns({ runsDir }, { cli: null }, { library: () => loadLibrary([]), adapters: [spy] });
+  const refused = (call: Promise<unknown>) => call.then(() => assert.fail("../x was served"), (e) => [e.status, e.message]);
+  const noRun = [404, 'No run "../x".'];
+  assert.deepEqual(await refused(runs.view("../x")), noRun);
+  assert.deepEqual(await refused(runs.detail("../x")), noRun);
+  assert.deepEqual(await refused(runs.answer("../x", { step: "review", choice: "ship" })), noRun);
+  assert.deepEqual(await refused(runs.handoff("../x")), noRun);
+  assert.deepEqual(await refused(runs.handoffTarget("../x")), noRun);
+  assert.deepEqual(await refused(runs.reportInputs("../x", null)), noRun);
+  assert.deepEqual(await refused(runs.cancel("../x", "stop")), noRun);
+  assert.deepEqual(await refused(runs.transcript("../x", "plan")), noRun);
+  assert.deepEqual(await refused(Promise.resolve().then(() => runs.sourceOf("../x"))), noRun);
+  assert.deepEqual(await refused(Promise.resolve().then(() => runs.noteRetry("../x", "run-1"))), noRun);
+  assert.deepEqual(asked, []);
+  assert.equal(existsSync(join(runsDir, "retries.json")), false);
+});
+
+test("the run view gives a run folder for a simulated run, as for any Flows runner run, and none for a T3 run", async () => {
+  const runsDir = temp("runs");
+  const project = temp("project");
+  const sim = memoryRun({ runId: "sim-done-1", status: "completed", result: { ending: "planned" }, input: { project } });
   const t3 = memoryRun({ runId: "t3-run-1", status: "completed" });
-  const runs = openRuns({ runsDir }, { cli: null }, { library: () => loadLibrary([]), adapters: [memoryRuns("runner", [odd]).adapter, memoryRuns("t3", [t3]).adapter] });
-  assert.equal((await runs.view("../x")).runFolder, null);
+  mkdirSync(join(runsDir, "sim-done-1"));
   mkdirSync(join(runsDir, "t3-run-1"));
+  const runs = openRuns({ runsDir }, { cli: null }, { library: () => loadLibrary([]), adapters: [memoryRuns("sim", [sim]).adapter, memoryRuns("t3", [t3]).adapter] });
+  const view = await runs.view("sim-done-1");
+  assert.deepEqual([view.source, view.engine, view.runFolder], ["sim", "runner", join(runsDir, "sim-done-1")]);
+  // So the hand-off brief names the simulated run's record, as it does a real one's.
+  const { brief } = await runs.handoff("sim-done-1");
+  assert.match(brief, new RegExp(literally(`Run: sim-done-1 (its record: ${join(runsDir, "sim-done-1")})`)));
   assert.equal((await runs.view("t3-run-1")).runFolder, null);
 });
 

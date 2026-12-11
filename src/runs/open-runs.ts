@@ -61,7 +61,19 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
   const linkedPrs = (steps: { name: string; threadId?: string | null }[]) =>
     steps.some((s) => s.threadId) ? t3Db((db) => t3LinkedPrs(db, steps), [] as { step: string; url: string }[]) : [];
   const t3Adapter = t3Runs({ cli: t3Command(t3.cli), connected: t3.connected ?? (() => true), runInputs, logDir: join(runsDir, "t3") });
-  const source = createRunSource(o.adapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Adapter]);
+  const sourced = createRunSource(o.adapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Adapter]);
+  // An id that can't name a run folder (`../x`) is no run, refused before any adapter joins it into a path.
+  const known = (runId: string) => {
+    if (!isRecordableRunId(runId)) throw Object.assign(new Error(`No run "${runId}".`), { status: 404 });
+  };
+  const source = {
+    ...sourced,
+    detail: async (runId: string) => (known(runId), sourced.detail(runId)),
+    answer: async (runId: string, answer: Parameters<typeof sourced.answer>[1]) => (known(runId), sourced.answer(runId, answer)),
+    cancel: async (runId: string, reason: string) => (known(runId), sourced.cancel(runId, reason)),
+    sourceOf: (runId: string) => (known(runId), sourced.sourceOf(runId)),
+    transcript: async (runId: string, step: string) => (known(runId), sourced.transcript(runId, step)),
+  };
 
   const retriesFile = join(runsDir, "retries.json");
   const readRetries = (): Record<string, string> => (existsSync(retriesFile) ? JSON.parse(readFileSync(retriesFile, "utf8")) : {});
@@ -84,8 +96,6 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
 
   /** The run's hand-offs, and why handoffs.json couldn't be read when it couldn't. */
   const handoffsOf = (runId: string) => {
-    // readHandoffs throws only for an id it can't keep a record for, which has no hand-offs.
-    if (!isRecordableRunId(runId)) return { handoffs: [], handoffsProblem: null };
     const { records, problem } = readHandoffs(runsDir, runId);
     return { handoffs: records.map(({ target, threadId, at }) => ({ target, threadId, at })), handoffsProblem: problem };
   };
@@ -116,7 +126,7 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
       startedFrom: startedFromOf(runsDir, runId, detail.source),
       ...handoffsOf(runId),
-      runFolder: detail.engine === "runner" && isRecordableRunId(runId) && existsSync(folder) ? folder : null,
+      runFolder: detail.engine === "runner" && existsSync(folder) ? folder : null,
     };
   };
 
@@ -168,6 +178,8 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     },
     /** Notes that `runId` retries `of`, for the run views of both. */
     noteRetry(runId: string, of: string) {
+      known(runId);
+      known(of);
       writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: of }, null, 2));
     },
   };
