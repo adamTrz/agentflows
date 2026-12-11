@@ -12,7 +12,7 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { failedAttemptSteps, shownExitOfStep } from "./graph.ts";
-import { entryKeyOf, historyItems, isOpenAsk, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
+import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "./retry-fields.ts";
@@ -591,7 +591,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
       </div>
       {detail.handoffsProblem && <p className="small start-warning">Hand-offs not listed: {detail.handoffsProblem}</p>}
       {handoffNote && !noteShown && (
-        <p className="small muted" role="status">
+        <p className="small start-warning" role="status">
           {handoffNote.text}
         </p>
       )}
@@ -646,7 +646,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
             ));
           const node = flow.nodes.find((n) => n.id === item.nodeId)!;
           const visits = visitsOf(item.runs);
-          const last = item.runs[item.runs.length - 1];
+          const last = lastAttempt(item.runs);
           const status = item.runs.some(isOpenAsk) ? "waiting" : isQueued(last) ? "queued" : last.status;
           const exit = shownExitOfStep(node, last, failedAttempts);
           const sub = [exit && `→ ${exit}`, visits.length > 1 && `ran ${visits.length} times`].filter(Boolean).join(" · ");
@@ -691,7 +691,7 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
         <div className="visits-title">Ran {visits.length} times · newest last</div>
         <div role="list" aria-label={`Runs of ${node.name}`}>
           {visits.map((steps, i) => {
-            const last = steps[steps.length - 1];
+            const last = lastAttempt(steps);
             const exit = shownExitOfStep(node, last, failedAttempts);
             const isOpen = open.has(i);
             return (
