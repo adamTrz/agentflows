@@ -19,13 +19,13 @@ process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
 const repo = new URL("..", import.meta.url).pathname;
 
 /** Starts the server on the given adapters and returns a JSON client for it. */
-async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null, flowFiles = {} }: { workflowsDir?: string | null; t3Cli?: string[] | null; flowFiles?: Record<string, string> } = {}) {
+async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null, flowFiles = {}, projectFlag }: { workflowsDir?: string | null; t3Cli?: string[] | null; flowFiles?: Record<string, string>; projectFlag?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "flows-root-"));
   cpSync(join(repo, "flows"), join(root, "flows"), { recursive: true });
   for (const [name, text] of Object.entries(flowFiles)) writeFileSync(join(root, "flows", name), text);
   const notes: { title: string; text: string; runId: string }[] = [];
   const notify = (title: string, text: string, runId: string) => void notes.push({ title, text, runId });
-  const server = startServer({ home: openHome(root), token: "test-token", port: 0, workflowsDir, t3Cli, runAdapters, notify });
+  const server = startServer({ home: openHome(root), token: "test-token", port: 0, workflowsDir, t3Cli, runAdapters, notify, projectFlag });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -199,6 +199,67 @@ test("starting a flow that doesn't pass a subflow's required input is refused as
   const start = await call<{ error: string; issues: { code: string; message: string }[] }>("POST", "/api/flows/parent/runs", { mode: "sim", input: {} });
   assert.equal(start.status, 409);
   assert.deepEqual(start.data.issues.map((i) => [i.code, i.message]), [["subflow_input_missing", '"S" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.']]);
+});
+
+// A flow whose one required input has a default, for the #282 route tests.
+const defaulted = { format: "agentflows/v1", id: "defaulted", name: "Defaulted", version: 1, inputs: [{ id: "verify", required: true, default: "hello" }], start: ["c"], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.verify|sh}}" }, { id: "e", kind: "end", name: "E" }], edges: [{ from: "c", exit: "pass", to: "e" }] };
+
+test("starting a run without a required input that has a default runs on the default, and a given value wins (#282)", async (t) => {
+  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(defaulted) } });
+  const inputOf = async (input: Record<string, string>) => {
+    const start = await call<{ runId: string }>("POST", "/api/flows/defaulted/runs", { mode: "sim", input });
+    assert.equal(start.status, 200, JSON.stringify(start.data));
+    let run: { status: string; input?: Record<string, string> } | undefined;
+    for (const end = Date.now() + 5000; Date.now() < end && run?.status !== "completed"; await new Promise((r) => setTimeout(r, 50)))
+      run = (await call<{ run: typeof run }>("GET", `/api/runs/${start.data.runId}`)).data.run;
+    assert.equal(run?.status, "completed", JSON.stringify(run));
+    return run?.input;
+  };
+  assert.deepEqual(await inputOf({}), { verify: "hello" });
+  assert.deepEqual(await inputOf({ verify: "" }), { verify: "hello" });
+  assert.deepEqual(await inputOf({ verify: "bye" }), { verify: "bye" });
+});
+
+test("a flow's own default for a required out or project wins over the route's stand-in, which fills in only without one (#282)", async (t) => {
+  const active = mkdtempSync(join(tmpdir(), "flows-active-"));
+  const own = mkdtempSync(join(tmpdir(), "flows-own-"));
+  // One flow per input id and default; `default: ""` counts as none, as investigate-and-decide's `out` relies on.
+  const cases = { out: { own: "docs/plans", none: undefined, empty: "" }, project: { own, none: undefined, empty: "" } };
+  const flowFiles: Record<string, string> = {};
+  for (const [input, defaults] of Object.entries(cases))
+    for (const [kind, value] of Object.entries(defaults)) {
+      const id = `${input}-${kind}`;
+      const declared = { id: input, required: true, ...(value === undefined ? {} : { default: value }) };
+      flowFiles[`${id}.flow.json`] = JSON.stringify({ ...defaulted, id, name: id, inputs: [declared], nodes: [{ id: "c", kind: "command", name: "C", command: `echo {{input.${input}|sh}}` }, defaulted.nodes[1]] });
+    }
+  const { call } = await serve(t, undefined, { flowFiles, projectFlag: active });
+  const valueOf = async (input: string, kind: string) => {
+    const start = await call<{ runId: string }>("POST", `/api/flows/${input}-${kind}/runs`, { mode: "sim", input: {} });
+    assert.equal(start.status, 200, JSON.stringify(start.data));
+    let run: { status: string; input?: Record<string, string> } | undefined;
+    for (const end = Date.now() + 5000; Date.now() < end && run?.status !== "completed"; await new Promise((r) => setTimeout(r, 50)))
+      run = (await call<{ run: typeof run }>("GET", `/api/runs/${start.data.runId}`)).data.run;
+    assert.equal(run?.status, "completed", JSON.stringify(run));
+    return run?.input?.[input];
+  };
+  assert.equal(await valueOf("out", "own"), "docs/plans");
+  assert.match((await valueOf("out", "none")) ?? "", /\/plans$/);
+  assert.match((await valueOf("out", "empty")) ?? "", /\/plans$/);
+  assert.equal(await valueOf("project", "own"), own);
+  assert.equal(await valueOf("project", "none"), active);
+  assert.equal(await valueOf("project", "empty"), active);
+});
+
+test("starting a run with an input that isn't text is refused, naming it, instead of taking the default (#282)", async (t) => {
+  const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(defaulted) } });
+  const start = (input: unknown) => call<{ error?: string; runId?: string }>("POST", "/api/flows/defaulted/runs", { mode: "sim", input });
+  assert.deepEqual(await start({ verify: false }), { status: 400, data: { error: 'The input "verify" must be text, not a boolean.' } });
+  assert.deepEqual(await start({ verify: 3 }), { status: 400, data: { error: 'The input "verify" must be text, not a number.' } });
+  assert.deepEqual(await start({ verify: { a: 1 } }), { status: 400, data: { error: 'The input "verify" must be text, not an object.' } });
+  assert.deepEqual(await start(["x"]), { status: 400, data: { error: "The run's input must be an object of input ids to text values." } });
+  const ok = await start({ verify: "bye" });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.ok(ok.data.runId);
 });
 
 test("installing a changed flow while the T3 CLI does not answer fails, since its open runs cannot be checked", async (t) => {

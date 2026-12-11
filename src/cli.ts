@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, type InvalidFlow, type Library } from "./compiler/compile.ts";
-import { missingInputs } from "./model/inputs.ts";
+import { missingInputs, withDefaults } from "./model/inputs.ts";
 import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunDetail, type RunSummary } from "./model/run.ts";
 import { checkModels, t3SetUp } from "./model/models.ts";
@@ -31,6 +31,9 @@ import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, 
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
+import { buildReport } from "./report.ts";
+import { reportInputs, stepError } from "./report-facts.ts";
+import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
 import { hashesOf, trustNeeded, trustProject, trustText } from "./trust.ts";
 
 const USAGE = `agentflows <command>
@@ -110,6 +113,21 @@ const USAGE = `agentflows <command>
                                   to paste. Without --to: the app the run was started from (T3 for a T3 run,
                                   Copilot for a Copilot start) when it is available, else the first app that
                                   is. Each hand-off is added to <data>/runs/<run>/handoffs.json.
+  report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]   report a problem to
+                                  adamTrz/agentflows: prints a scrubbed report and a link to a pre-filled GitHub
+                                  issue, and opens the link in a browser when there is one. You check the report
+                                  and submit it on GitHub; nothing is sent until you do, and there is no telemetry.
+                                  With a run (a runner or T3 run): version, OS, engine, agents and their
+                                  versions, flow id and version, the failed step and its error, and declared
+                                  skills; without one, version and OS only. Never the run's inputs, prompts, a
+                                  flow file, tokens, environment variables or the repo name. Paths under your
+                                  home become ~, the project folder and repo become <project>, and anything that
+                                  looks like a key or token, serve's API token included, is blanked. --what says
+                                  what happened (asked for on a terminal when left out); --kind defaults to
+                                  agentflows ("flow", for a flow agentflows ships, is refused for your own
+                                  flows); --logs adds the scrubbed ends of the failed step's output, log.jsonl
+                                  and runner.log. Logs that don't fit in the link are left out of it and
+                                  printed; --copy puts them (else the whole report) on the clipboard, macOS only
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
   checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
                                   GitHub, now, without waiting or writing anything. Prints "checks: passing",
@@ -127,7 +145,7 @@ const USAGE = `agentflows <command>
                                   The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
-~/.agentflows). init, check, agents, compile, sim, answer, start, run, serve and doctor use it; install and
+~/.agentflows). init, check, agents, compile, sim, answer, start, run, serve, doctor, handoff and report use it; install and
 wait talk to the running server, which uses the folder it was started with: they read its token from that
 folder, so pass the same --root.
 
@@ -150,7 +168,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -175,13 +193,17 @@ async function callServer(path: string, init: RequestInit = {}) {
   if (!res.ok) throw Object.assign(new Error(out.error), { trust: out.trust });
   return out;
 }
-/** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
-const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
-/** Refuses a run of `flowId` that lacks a required input before anything is written; an unknown flow fails later, as before. */
-const refuseMissingInputs = (lib: Library, flowId: string) => {
+/**
+ * The `--input` values for a run of `flowId`, with the defaults of required inputs filled in (#282). Refuses a run that
+ * still lacks a required input before anything is written; an unknown flow fails later, as before.
+ */
+const runInput = (lib: Library, flowId: string) => {
   const flow = lib.get(flowId);
-  const problem = flow && missingInputs(flow, input, "cli");
+  if (!flow) return input;
+  const filled = withDefaults(flow, input);
+  const problem = missingInputs(flow, filled, "cli");
   if (problem) throw new Error(problem);
+  return filled;
 };
 const agentConfig = () => limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
 /** Runs `detect` with a signal that Ctrl-C aborts, since the agents it starts run in their own process groups. */
@@ -295,10 +317,10 @@ async function gateTrust(lib: Library, flowId: string) {
   console.error(`Trusted. ${ask.files.length} file(s) recorded in ${home().configFile}; a change to any of them asks again.`);
 }
 /** A run to hand off: a runner run from the runs folder, else a T3 run through the T3 CLI, with what T3's database adds. */
-async function handoffRun(runId: string): Promise<{ detail: RunDetail; source: "runner" | "t3"; linked: { step: string; url: string }[] }> {
+async function handoffRun(runId: string, verb = "hand off"): Promise<{ detail: RunDetail; source: "runner" | "t3"; linked: { step: string; url: string }[] }> {
   const { runsDir } = home();
   // The id names the folder handoffs.json goes in, so one that can't is refused before anything is shown or opened.
-  if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can hand off: ${JSON.stringify(runId)}`);
+  if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can ${verb}: ${JSON.stringify(runId)}`);
   const local = existsSync(join(runsDir, runId, "run.json")) ? readRun(join(runsDir, runId)) : undefined;
   if (local) return { detail: local, source: "runner", linked: [] };
   const t3Cli = t3CliOf();
@@ -508,14 +530,14 @@ try {
         if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
       }
       warnOverride(lib, rest[0]);
-      refuseMissingInputs(lib, rest[0]);
+      const filled = runInput(lib, rest[0]);
       await gateTrust(lib, rest[0]);
       const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      const detail = await simulate(rest[0], lib, input, script, runsDir, runId, runtimeModeOf(home()));
+      const detail = await simulate(rest[0], lib, filled, script, runsDir, runId, runtimeModeOf(home()));
       console.log(JSON.stringify(detail.run, null, 2));
       break;
     }
@@ -529,7 +551,7 @@ try {
       if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
       const lib = library();
       warnOverride(lib, rest[0]);
-      refuseMissingInputs(lib, rest[0]);
+      const filled = runInput(lib, rest[0]);
       await gateTrust(lib, rest[0]);
       const config = agentConfig();
       const { runsDir } = home();
@@ -552,7 +574,7 @@ try {
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        child = await startAgents(rest[0], lib, input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
+        child = await startAgents(rest[0], lib, filled, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
         for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${subs.file})`);
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
         console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
@@ -676,6 +698,27 @@ try {
           note: (text) => console.error(text),
         },
       );
+      break;
+    }
+    case "report": {
+      const kind = kindArg(values.kind);
+      const token = readToken(resolveHome(values.root));
+      const include = { logs: !!values.logs };
+      const loaded = rest[0] ? await handoffRun(rest[0], "report on") : null;
+      const { facts, ctx } = reportInputs(loaded && { detail: loaded.detail, engine: loaded.source, runsDir: home().runsDir, library: (project) => loadLibrary(flowLayers(home(), project)) }, token);
+      const build = (what: string, logsCopied: boolean) => buildReport(facts, ctx, { kind, what, include, logsCopied });
+      const terminal = Boolean(process.stdin.isTTY) && !isCI();
+      await printReport({ what: values.what, copy: values.copy }, build, {
+        terminal,
+        ask: async (question) => {
+          const asker = lineAsker(process.stdin, process.stderr);
+          return asker.ask(question, "").finally(() => asker.close());
+        },
+        open: browserOpener({ terminal: terminal && Boolean(process.stdout.isTTY), env: process.env, platform: process.platform }),
+        copy: clipboard(process.platform),
+        show: (text) => console.log(text),
+        note: (text) => console.error(text),
+      });
       break;
     }
     case "wait": {
