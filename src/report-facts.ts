@@ -40,7 +40,14 @@ const readText = (file: string) => {
   }
 };
 
-/** The end of a file, at most LOG_WINDOW bytes, starting at a whole line; null when it can't be read. */
+/** What a log holds when its last LOG_WINDOW bytes are all one line cut short: no raw bytes of it. */
+export const LINE_TOO_LONG = "[log line too long, left out]";
+
+/**
+ * The end of a file, at most LOG_WINDOW bytes, starting at a whole line; null when it can't be read. A window that starts
+ * mid-file always drops the partial line it starts in (up to and including the first line break), since a secret cut
+ * there has lost the prefix the scrubber knows it by. With no break in the window, nothing whole is left: LINE_TOO_LONG.
+ */
 function readEnd(file: string) {
   let fd: number | undefined;
   try {
@@ -50,8 +57,10 @@ function readEnd(file: string) {
     const buf = Buffer.alloc(size - start);
     readSync(fd, buf, 0, buf.length, start);
     const text = buf.toString("utf8");
-    // A window that starts mid-file drops its first, partial line.
-    return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
+    if (start === 0) return text;
+    const firstBreak = text.indexOf("\n");
+    const whole = firstBreak === -1 ? "" : text.slice(firstBreak + 1);
+    return whole.trim() ? whole : LINE_TOO_LONG;
   } catch {
     return null;
   } finally {
