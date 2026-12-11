@@ -909,6 +909,8 @@ test("a repro with no script, a failed job or odd values gets a fixed comment wi
   for (const over of [{ job: "failure" }, { job: "cancelled" }, { code: "" }, { code: "1; rm" }, { took: "x" }] as Record<string, string>[]) {
     const body = result({ ...over, tail: "SECRET-LOOKING OUTPUT" });
     assert.match(body, /^<!-- issue-repro result=failed -->\n/, JSON.stringify(over));
+    // The remedy works for an automatic run too, where needs-repro was never added.
+    assert.match(body, /A maintainer can run it again by adding `needs-repro`, after removing it if the issue already has it\./);
     assert.doesNotMatch(body, /SECRET-LOOKING/);
   }
   // A URL that isn't a comment on this host's issue isn't linked.

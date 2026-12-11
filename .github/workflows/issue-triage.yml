@@ -348,7 +348,7 @@ env:
     | if $reason != "" then
         "<!-- issue-repro result=none -->\n## Sandboxed repro\n\nNothing ran: \($reasons[$reason] // "the script couldn't be found.")\(if $log != "" then "\n\n_\($log | ltrimstr(" "))_" else "" end)\n"
       elif $job != "success" or ($code | int | not) or ($took | int | not) then
-        "<!-- issue-repro result=failed -->\n## Sandboxed repro\n\nThe sandboxed repro didn't finish, so there is no result. A maintainer can re-run it by removing `needs-repro` and adding it again.\(if $log != "" then "\n\n_\($log | ltrimstr(" "))_" else "" end)\n"
+        "<!-- issue-repro result=failed -->\n## Sandboxed repro\n\nThe sandboxed repro didn't finish, so there is no result. A maintainer can run it again by adding `needs-repro`, after removing it if the issue already has it.\(if $log != "" then "\n\n_\($log | ltrimstr(" "))_" else "" end)\n"
       else
         ({"0": ["not-reproduced", "The script reported that the bug **does not** reproduce on the default branch (exit 0)."],
           "10": ["reproduced", "The script reported that the bug **reproduces** on the default branch (exit 10)."],
@@ -742,7 +742,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$AUTO" = true ]; then
-            # From here on repro-finish posts a result, even if this step fails.
+            # Written first on purpose: if a call below fails, repro-finish still posts a `failed` result, since
+            # finish's comment said one would follow. Its remedy, adding needs-repro, works for an automatic run too.
             echo "run=true" >> "$GITHUB_OUTPUT"
             : > "$RUNNER_TEMP/claim.json"
             if [[ "$CLAIM" =~ ^[0-9]+$ ]]; then gh api "repos/$REPO/issues/comments/$CLAIM" > "$RUNNER_TEMP/claim.json"; fi
