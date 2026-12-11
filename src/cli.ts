@@ -649,11 +649,14 @@ try {
       if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
       const install = () => callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) });
       // Serve checks trust; on its 409 list this asks here, where there is a terminal, and tries once more. Serve reads the
-      // same config.json when it shares this --root; a file changed since it listed them is refused, and listed again.
+      // same config.json when it shares this --root, so a second list means a project file changed after this trusted it.
       const out = await install().catch(async (e) => {
         if (!e.trust) throw e;
         await confirmTrust(e.trust);
-        return install();
+        return install().catch((again) => {
+          if (!again.trust) throw again;
+          throw new Error(`${trustText(again.trust)}\n\nNothing was installed: the project's files changed after this command trusted them. Read the list above, then run install again.`);
+        });
       });
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
       break;

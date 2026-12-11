@@ -325,6 +325,24 @@ test("the library API labels project flows and lists a shadowing project flow or
   assert.ok(!existsSync(marker), "the project's shadowing command never ran");
 });
 
+test("the install route installs the project the body names, refuses another project's flow id, and installs it with force", async (t) => {
+  const [a, b] = [repo(), repo()];
+  const workflowsDir = temp("wf");
+  const { call, home } = await serve(t, { workflowsDir });
+  const flow = { ...(await call<FlowLibrary>("GET", "/api/flows")).data.flows.find((f) => f.id === "investigate-and-decide")!, id: "triage" };
+  for (const root of [a, b]) {
+    mkdirSync(join(root, ".agentflows", "flows"));
+    writeFileSync(join(root, ".agentflows", "flows", "triage.flow.json"), JSON.stringify({ ...flow, description: root }));
+    trustAll(home, root);
+  }
+  const installed = await call<{ path: string; version: number; note: string }>("POST", "/api/flows/triage/install", { project: a });
+  assert.deepEqual(installed, { status: 200, data: { path: join(workflowsDir, "flow-triage.ts"), version: flow.version, note: "" } });
+  const refused = await call<{ error: string }>("POST", "/api/flows/triage/install", { project: b });
+  assert.deepEqual([refused.status, refused.data.error.endsWith("rename one of them, or pass --force to agentflows install or compile --out.")], [409, true]);
+  const forced = await call<{ note: string }>("POST", "/api/flows/triage/install", { project: b, force: true });
+  assert.deepEqual([forced.status, forced.data.note.startsWith(`Replaced flow-triage installed from project ${a}.`)], [200, true]);
+});
+
 test("the 409 trust list names each agent step that approves its own requests, with its mode, for the Start dialog (#288, #290)", async (t) => {
   const root = repo();
   const flows = join(root, ".agentflows", "flows");

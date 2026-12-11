@@ -12,6 +12,9 @@ import { installFlow, type InstallTarget, type OpenRunsCheck } from "../src/t3-i
 import { projectFiles, trustProject } from "../src/trust.ts";
 import { memoryRun } from "./memory-runs.ts";
 
+// Some tests aim at ~/.t3 to see it refused: a shell that allows writing there must not let them.
+delete process.env.AGENTFLOWS_ALLOW_LIVE_T3;
+
 const temp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `flows-${name}-`)));
 const builtIn = JSON.parse(readFileSync(join(packageDir, "flows", "investigate-and-decide.flow.json"), "utf8"));
 const noRuns: OpenRunsCheck = { list: async () => [] };
@@ -89,7 +92,9 @@ test("install and compile --out refuse with the same words: live T3 home, open r
   const folder = () => ({ workflowsDir: join(temp("wf"), "nested") });
   const file = (name: string) => ({ file: join(temp("out"), name) });
   const live = (t: () => InstallTarget) => install(home, t()).then(() => assert.fail("installed"), (e) => [e.status, e.message]);
-  assert.deepEqual(await live(() => ({ workflowsDir: join(homedir(), ".t3", "workflows") })), await live(() => ({ file: join(homedir(), ".t3", "workflows", "x.ts") })));
+  const refusedLive = [403, "Refusing to write into ~/.t3. Set AGENTFLOWS_ALLOW_LIVE_T3=1 to install into the live T3 home."];
+  assert.deepEqual(await live(() => ({ workflowsDir: join(homedir(), ".t3", "workflows") })), refusedLive);
+  assert.deepEqual(await live(() => ({ file: join(homedir(), ".t3", "workflows", "x.ts") })), refusedLive);
 
   const [a, b] = [project("A"), project("B")];
   trustAll(home, a);

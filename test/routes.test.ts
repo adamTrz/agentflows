@@ -13,6 +13,9 @@ import { startServer } from "../src/server/server.ts";
 import type { FlowLibrary } from "../web/src/api.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
+// Some tests aim at ~/.t3 to see it refused: a shell that allows writing there must not let them.
+delete process.env.AGENTFLOWS_ALLOW_LIVE_T3;
+
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
 // The T3 adapter reads T3's database for run inputs; this keeps it off the real one.
 process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
