@@ -19,13 +19,13 @@ process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
 const repo = new URL("..", import.meta.url).pathname;
 
 /** Starts the server on the given adapters and returns a JSON client for it. */
-async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null, flowFiles = {} }: { workflowsDir?: string | null; t3Cli?: string[] | null; flowFiles?: Record<string, string> } = {}) {
+async function serve(t: test.TestContext, runAdapters: RunAdapter[] | undefined, { workflowsDir = null, t3Cli = null, flowFiles = {}, projectFlag }: { workflowsDir?: string | null; t3Cli?: string[] | null; flowFiles?: Record<string, string>; projectFlag?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "flows-root-"));
   cpSync(join(repo, "flows"), join(root, "flows"), { recursive: true });
   for (const [name, text] of Object.entries(flowFiles)) writeFileSync(join(root, "flows", name), text);
   const notes: { title: string; text: string; runId: string }[] = [];
   const notify = (title: string, text: string, runId: string) => void notes.push({ title, text, runId });
-  const server = startServer({ home: openHome(root), token: "test-token", port: 0, workflowsDir, t3Cli, runAdapters, notify });
+  const server = startServer({ home: openHome(root), token: "test-token", port: 0, workflowsDir, t3Cli, runAdapters, notify, projectFlag });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -220,20 +220,34 @@ test("starting a run without a required input that has a default runs on the def
   assert.deepEqual(await inputOf({ verify: "bye" }), { verify: "bye" });
 });
 
-test("a flow's own default for a required out wins over the route's plans folder, which stands in only without one (#282)", async (t) => {
-  const outFlow = (id: string, out: Record<string, unknown>) => ({ ...defaulted, id, name: id, inputs: [{ id: "out", required: true, ...out }], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.out|sh}}" }, defaulted.nodes[1]] });
-  const { call } = await serve(t, undefined, { flowFiles: { "own.flow.json": JSON.stringify(outFlow("own", { default: "docs/plans" })), "none.flow.json": JSON.stringify(outFlow("none", {})) } });
-  const outOf = async (flow: string) => {
-    const start = await call<{ runId: string }>("POST", `/api/flows/${flow}/runs`, { mode: "sim", input: {} });
+test("a flow's own default for a required out or project wins over the route's stand-in, which fills in only without one (#282)", async (t) => {
+  const active = mkdtempSync(join(tmpdir(), "flows-active-"));
+  const own = mkdtempSync(join(tmpdir(), "flows-own-"));
+  // One flow per input id and default; `default: ""` counts as none, as investigate-and-decide's `out` relies on.
+  const cases = { out: { own: "docs/plans", none: undefined, empty: "" }, project: { own, none: undefined, empty: "" } };
+  const flowFiles: Record<string, string> = {};
+  for (const [input, defaults] of Object.entries(cases))
+    for (const [kind, value] of Object.entries(defaults)) {
+      const id = `${input}-${kind}`;
+      const declared = { id: input, required: true, ...(value === undefined ? {} : { default: value }) };
+      flowFiles[`${id}.flow.json`] = JSON.stringify({ ...defaulted, id, name: id, inputs: [declared], nodes: [{ id: "c", kind: "command", name: "C", command: `echo {{input.${input}|sh}}` }, defaulted.nodes[1]] });
+    }
+  const { call } = await serve(t, undefined, { flowFiles, projectFlag: active });
+  const valueOf = async (input: string, kind: string) => {
+    const start = await call<{ runId: string }>("POST", `/api/flows/${input}-${kind}/runs`, { mode: "sim", input: {} });
     assert.equal(start.status, 200, JSON.stringify(start.data));
     let run: { status: string; input?: Record<string, string> } | undefined;
     for (const end = Date.now() + 5000; Date.now() < end && run?.status !== "completed"; await new Promise((r) => setTimeout(r, 50)))
       run = (await call<{ run: typeof run }>("GET", `/api/runs/${start.data.runId}`)).data.run;
     assert.equal(run?.status, "completed", JSON.stringify(run));
-    return run?.input?.out;
+    return run?.input?.[input];
   };
-  assert.equal(await outOf("own"), "docs/plans");
-  assert.match((await outOf("none")) ?? "", /\/plans$/);
+  assert.equal(await valueOf("out", "own"), "docs/plans");
+  assert.match((await valueOf("out", "none")) ?? "", /\/plans$/);
+  assert.match((await valueOf("out", "empty")) ?? "", /\/plans$/);
+  assert.equal(await valueOf("project", "own"), own);
+  assert.equal(await valueOf("project", "none"), active);
+  assert.equal(await valueOf("project", "empty"), active);
 });
 
 test("starting a run with an input that isn't text is refused, naming it, instead of taking the default (#282)", async (t) => {
