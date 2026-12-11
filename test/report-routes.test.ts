@@ -12,7 +12,7 @@ import test from "node:test";
 import { openHome, type Home } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
 import { browserOpener, kindArg, printReport, type ReportIo } from "../src/report-cli.ts";
-import { buildReport, LOGS_COPIED, NO_SCRUB, type Report } from "../src/report.ts";
+import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, type Report } from "../src/report.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 import { runnerRunFolder } from "./report-fixture.ts";
 
@@ -133,6 +133,29 @@ test("agentflows report refuses an id that can't name a run, and says so for a r
   assert.match(unknown.stderr, /^No run run-nope in /m);
 });
 
+test("printReport says the logs were left out when the copy fails or wasn't asked for", async () => {
+  const big = Array.from({ length: 60 }, () => "x ".repeat(200)).join("\n");
+  const failing = standIn({ copy: async () => "pbcopy is missing" });
+  const r = await printReport({ what: "w", copy: true }, (what, copied) => tiny(what, big, copied), failing.io);
+  assert.equal(new URL(r.url).searchParams.get("logs"), LOGS_LEFT_OUT);
+  assert.ok(failing.calls.notes.some((n) => /Could not copy the logs: pbcopy is missing/.test(n)));
+  assert.ok(failing.calls.shown[0].includes("x x x"), "the logs are printed");
+  const plain = standIn();
+  const p = await printReport({ what: "w" }, (what, copied) => tiny(what, big, copied), plain.io);
+  assert.equal(new URL(p.url).searchParams.get("logs"), LOGS_LEFT_OUT);
+  assert.deepEqual(plain.calls.copied, []);
+});
+
+test("GET /api/runs/<id>/report scrubs a project folder with a space in its encoded spellings", async (t) => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "Client Payroll-")));
+  const run = memoryRun({ runId: "t3-run-2", status: "stopped", input: { project } }, [{ name: "ship", kind: "agent", status: "failed", detail: `Cause([Fail(Error: wrote file://${encodeURI(project)}/out.pdf and ${project.replaceAll(" ", "+")})])`, endedAt: "2026-12-11T10:00:00.000Z" }]);
+  const get = await serve(t, [memoryRuns("t3", [run]).adapter]);
+  const { status, data } = await get<Report>("/api/runs/t3-run-2/report?logs=1");
+  assert.equal(status, 200);
+  assert.match(data.fields.flow, /Error: wrote file:\/\/<project>\/out\.pdf and <project>/);
+  assert.ok(!JSON.stringify(data).includes("Payroll"));
+});
+
 test("--kind takes a short name or the form's wording", () => {
   assert.equal(kindArg("flow"), "a flow agentflows ships misbehaved");
   assert.equal(kindArg("the agent did something wrong"), "the agent did something wrong");
@@ -153,8 +176,8 @@ function standIn(over: Partial<ReportIo> = {}) {
   };
   return { io, calls };
 }
-const tiny = (what: string, logs = "") =>
-  buildReport({ version: "0.10.0", os: "test-os", run: null, logs: logs ? [{ title: "runner.log", text: logs }] : [] }, NO_SCRUB, { what, include: { logs: !!logs } });
+const tiny = (what: string, logs = "", logsCopied = false) =>
+  buildReport({ version: "0.10.0", os: "test-os", run: null, logs: logs ? [{ title: "runner.log", text: logs }] : [] }, NO_SCRUB, { what, include: { logs: !!logs }, logsCopied });
 
 test("printReport asks what happened on a terminal, opens the link, and copies the logs when they don't fit", async () => {
   const asked = standIn({ terminal: true });
@@ -169,7 +192,7 @@ test("printReport asks what happened on a terminal, opens the link, and copies t
 
   const big = Array.from({ length: 60 }, () => "x ".repeat(200)).join("\n");
   const over = standIn();
-  const o = await printReport({ what: "w", copy: true }, (what) => tiny(what, big), over.io);
+  const o = await printReport({ what: "w", copy: true }, (what, copied) => tiny(what, big, copied), over.io);
   assert.equal(o.logsLeftOut, true);
   assert.equal(new URL(o.url).searchParams.get("logs"), LOGS_COPIED);
   assert.deepEqual(over.calls.copied, [o.logs]);

@@ -32,7 +32,7 @@ import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitFor
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
 import { buildReport } from "./report.ts";
-import { reportFacts, runReportInputs, scrubContext, stepError } from "./report-facts.ts";
+import { reportInputs, stepError } from "./report-facts.ts";
 import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
 import { hashesOf, trustNeeded, trustProject, trustText } from "./trust.ts";
 
@@ -704,13 +704,9 @@ try {
       const kind = kindArg(values.kind);
       const token = readToken(resolveHome(values.root));
       const include = { logs: !!values.logs };
-      let build: (what: string) => ReturnType<typeof buildReport>;
-      if (!rest[0]) build = (what) => buildReport(reportFacts(null), scrubContext({ token }), { kind, what, include });
-      else {
-        const { detail, source } = await handoffRun(rest[0], "report on");
-        const { facts, ctx } = runReportInputs({ detail, engine: source, runsDir: home().runsDir, library: (project) => loadLibrary(flowLayers(home(), project)), token });
-        build = (what) => buildReport(facts, ctx, { kind, what, include });
-      }
+      const loaded = rest[0] ? await handoffRun(rest[0], "report on") : null;
+      const { facts, ctx } = reportInputs(loaded && { detail: loaded.detail, engine: loaded.source, runsDir: home().runsDir, library: (project) => loadLibrary(flowLayers(home(), project)) }, token);
+      const build = (what: string, logsCopied: boolean) => buildReport(facts, ctx, { kind, what, include, logsCopied });
       const terminal = Boolean(process.stdin.isTTY) && !isCI();
       await printReport({ what: values.what, copy: values.copy }, build, {
         terminal,

@@ -1,7 +1,7 @@
 // `agentflows report [run]` (#337): prints the scrubbed report and its pre-filled GitHub issue link, and opens the link
 // when a browser is available. Nothing is posted: the person checks the report and submits it on GitHub.
 import { execNoShell } from "./handoff.ts";
-import { isReportKind, LOGS_COPIED, REPORT_KINDS, reportText, type Report, type ReportKind } from "./report.ts";
+import { isReportKind, REPORT_KINDS, reportText, type Report, type ReportKind } from "./report.ts";
 import { which } from "./which.ts";
 
 /** Short names for `--kind`, besides the form's own wording. */
@@ -31,22 +31,26 @@ export type ReportIo = {
 };
 
 /**
- * Asks what happened when `what` is missing and there is a terminal, builds the report through `build`, prints it and
- * the link, copies it with `copy` (the logs when they didn't fit in the link, else the whole report), and opens the link.
+ * Asks what happened when `what` is missing and there is a terminal, builds the report through `build`, copies it with
+ * `copy` (the logs when they didn't fit in the link, else the whole report), prints it and the link, and opens the link.
+ * The link's logs field says the logs were copied only when they were: a failed copy rebuilds it saying they were left out.
  */
-export async function printReport(o: { what?: string; copy?: boolean }, build: (what: string) => Report, io: ReportIo) {
+export async function printReport(o: { what?: string; copy?: boolean }, build: (what: string, logsCopied: boolean) => Report, io: ReportIo) {
   let what = o.what ?? "";
   if (o.what === undefined && io.terminal) what = (await io.ask("What happened? (one line; you can add more on GitHub)")).trim();
-  const report = build(what);
+  let report = build(what, !!o.copy);
+  let copied: string | null = null;
+  if (o.copy) {
+    const which = report.logsLeftOut ? "the logs" : "the report";
+    const failed = await io.copy(report.logsLeftOut ? report.logs : reportText(report));
+    if (failed && report.logsLeftOut) report = build(what, false);
+    copied = failed ? `Could not copy ${which}: ${failed}` : `Copied ${which} to the clipboard, replacing what was there.`;
+  }
   io.show(reportText(report));
   io.show(`\nFile it on GitHub (you check it and submit it there; nothing is sent until you do):\n${report.url}`);
-  if (report.logsLeftOut) io.note(`The logs didn't fit in the link, so its Logs field says "${LOGS_COPIED}".${o.copy ? "" : " Copy them from above, or run again with --copy."}`);
+  if (report.logsLeftOut) io.note(`The logs didn't fit in the link, so its Logs field says "${report.fields.logs}".${o.copy ? "" : " Copy them from the report above, or run again with --copy."}`);
   if (report.cut) io.note("Some text was cut to keep the link under GitHub's limit; add it on GitHub.");
-  if (o.copy) {
-    const what = report.logsLeftOut ? "the logs" : "the report";
-    const failed = await io.copy(report.logsLeftOut ? report.logs : reportText(report));
-    io.note(failed ? `Could not copy ${what}: ${failed}` : `Copied ${what} to the clipboard, replacing what was there.`);
-  }
+  if (copied) io.note(copied);
   const notOpened = await io.open(report.url);
   if (notOpened) io.note(`Not opened in a browser (${notOpened}): open the link above yourself.`);
   return report;
