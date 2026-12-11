@@ -1,0 +1,52 @@
+# The "Report a problem" form. GitHub pre-fills it by field id
+# (/issues/new?template=bug-report.yml&<id>=...), and the report builder (#337) is to use that, so the
+# ids below are a contract: keep them short and stable, and change SPEC.md section 7.2 with them.
+name: Report a problem
+description: Something in agentflows, or in a flow it ships, went wrong.
+labels: [bug, from-app]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Check everything below for private information before you submit: paths, repo names, tokens. You are responsible for what you send.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - agentflows itself misbehaved
+        - a flow agentflows ships misbehaved
+        - the agent did something wrong
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: agentflows version, OS, engine (Flows runner or T3), and the agents with their versions.
+      render: text
+  - type: textarea
+    id: flow
+    attributes:
+      label: Flow
+      description: Flow id and version, the failed step's id and kind, the error, and the flow's declared skills and tools.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Optional. The end of the failed step's output, log.jsonl or runner.log.
+      render: text
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Privacy
+      options:
+        - label: I checked this report for private information (paths, repo names, tokens).
+          required: true
