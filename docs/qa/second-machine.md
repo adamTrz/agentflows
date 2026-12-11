@@ -532,7 +532,7 @@ Known before the run: these are expected, and the scenarios confirm them and add
 | Bitbucket PR links are refused by `change`, and the message doesn't say that Bitbucket is unsupported | C3 | yes | `flows/two-axis-review.flow.json` `change` step |
 | A bare PR number on a non-GitHub repo reaches `gh` and fails with `gh`'s message | C3 | yes | check the input against the host first |
 | No Jira or Bitbucket tracker kind in `init`, `project.json` or the Defaults dialog | C2, C5 | yes | research note: platform table plus `agentflows ticket` and `agentflows pr` |
-| Ticket parsers know only digits, `#n` and `AB#n`; a Jira key goes to `needs-info` | C5 | yes | `ticketId` in `src/server/server.ts` |
+| Ticket parsers know only digits, `#n` and `AB#n`; a Jira key goes to `needs-info` | C5 | yes | `ticketId` in `src/run-about.ts` |
 | `morning-digest` assumes `gh` for PRs and `az boards` for the board and bugs | A6, C6 | yes | |
 | Read-only prompts say "GitHub or Azure", not the code host or tracker | all C | yes | the prompts' wording |
 | Bitbucket over ssh: is the derived `code` link right? | C2 | check | `remoteLink` in `src/home.ts` |

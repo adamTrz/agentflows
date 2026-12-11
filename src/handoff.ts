@@ -99,7 +99,7 @@ function checkProduced(produced: Pick<Produced, "target">[]) {
 }
 
 /**
- * The items the agents listed as `Produced: <path or URL>`, as `producedIn` (src/server/server.ts) reads them, but
+ * The items the agents listed as `Produced: <path or URL>`, as `producedIn` (src/runs/produced.ts) reads them, but
  * keeping listed files that no longer exist, which `producedIn` drops, so the brief can warn about them.
  */
 const listedIn = (steps: RunDetail["steps"]) =>
@@ -108,7 +108,7 @@ const listedIn = (steps: RunDetail["steps"]) =>
 export type BriefContext = {
   /** The run's flow, for its name and its ending's name; the ids show when it can't be found. */
   flow?: { name: string; nodes: { id: string; name: string }[] };
-  /** What the run's agents made, as `producedIn` (src/server/server.ts) finds it. */
+  /** What the run's agents made, as `producedIn` (src/runs/produced.ts) finds it. */
   produced: Produced[];
   /** The project's origin, when it has one. */
   repo: string | null;
