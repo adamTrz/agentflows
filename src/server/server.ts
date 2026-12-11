@@ -29,6 +29,8 @@ import { simRuns } from "./sim-runs.ts";
 import { openT3RunFolders, t3Command, t3Runs } from "./t3-runs.ts";
 import { readT3Db, t3LinkedPrs, t3RunInputs } from "./t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
+import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
+import { reportInputs } from "../report-facts.ts";
 
 export type ServerOptions = {
   home: Home;
@@ -461,6 +463,26 @@ export function startServer(opts: ServerOptions) {
     if (!isAbsolute(folder)) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} is a relative path, not an absolute folder`);
     if (!existsSync(folder)) throw cannot(`The run's project folder ${folder} no longer exists`);
     return { detail, folder };
+  };
+
+  /**
+   * A run's report (#337), or the general one with no run. The query may set `kind`, `what`, `logs=1` and `exclude`
+   * (items to leave out, comma-separated). The scrubber's context (paths, the token) stays here: only scrubbed text goes out.
+   */
+  const reportFor = async (runId: string | null, req: IncomingMessage) => {
+    const q = new URL(req.url ?? "/", "http://localhost").searchParams;
+    const kind = q.get("kind") ?? undefined;
+    if (kind !== undefined && !isReportKind(kind)) throw Object.assign(new Error(`Unknown kind ${JSON.stringify(kind)}. Pick one of: ${REPORT_KINDS.join("; ")}.`), { status: 400 });
+    const include: Partial<Record<ReportItem, boolean>> = { logs: q.get("logs") === "1" };
+    for (const id of (q.get("exclude") ?? "").split(",").filter(Boolean)) {
+      if (!(REPORT_ITEMS as readonly string[]).includes(id)) throw Object.assign(new Error(`Unknown item ${JSON.stringify(id)}. Items: ${REPORT_ITEMS.join(", ")}.`), { status: 400 });
+      include[id as ReportItem] = false;
+    }
+    const opts = { kind, what: q.get("what") ?? "", include, logsCopied: q.get("copied") === "1" };
+    // The logs are always read for the pop-up, which shows them unticked; the link carries them only when ticked.
+    const detail = runId ? await getDetail(runId) : null;
+    const { facts, ctx } = reportInputs(detail && { detail, engine: detail.engine, runsDir, library: (project) => libraryFor(project ?? active) }, token);
+    return buildReport(facts, ctx, opts);
   };
 
   const retriesFile = join(runsDir, "retries.json");
@@ -955,6 +977,9 @@ export function startServer(opts: ServerOptions) {
         return { handoff: done.record, clipboard: done.launched.clipboard, notice: done.launched.notice ?? null, warning: done.warning };
       },
     ],
+    // "Report a problem" (#337): the report and its pre-filled issue link, scrubbed. Read only: nothing is sent anywhere.
+    ["GET", /^\/api\/report$/, (_m, _body, req) => reportFor(null, req)],
+    ["GET", /^\/api\/runs\/([^/]+)\/report$/, (m, _body, req) => reportFor(decodeURIComponent(m[1]), req)],
     ["GET", /^\/api\/runs\/([^/]+)\/transcript\/(.+)$/, (m) => runs.transcript(decodeURIComponent(m[1]), decodeURIComponent(m[2]))],
     [
       "POST",
