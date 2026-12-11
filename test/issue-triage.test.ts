@@ -646,12 +646,18 @@ test("the raw issue and comment files are removed before the agent runs", () => 
  * A GitHub expression evaluated for an event (&&, || and == as in JS here). Property access is null-safe, as
  * GitHub's is, so a payload without `sender` reads `github.event.sender.type` as null instead of throwing.
  */
-const evaluate = (expression: string, event: Record<string, unknown>, runId = 99, needs: Record<string, unknown> = {}): unknown => {
+const evaluate = (
+  expression: string,
+  event: Record<string, unknown>,
+  runId = 99,
+  needs: Record<string, unknown> = {},
+  isCancelled = false,
+): unknown => {
   assert.doesNotMatch(expression, /\$\{\{|\}\}/);
   const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)]));
   const endsWith = (text: unknown, suffix: string) => String(text ?? "").toLowerCase().endsWith(suffix.toLowerCase());
   const always = () => true;
-  const cancelled = () => false;
+  const cancelled = () => isCancelled;
   // A hyphenated job name (needs.repro-gate) becomes needs["repro-gate"]?.
   const nullSafe = expression
     .replace(/(\w)\.(\w)/g, "$1?.$2")
@@ -814,6 +820,9 @@ test("the repro runs when a person other than the author adds needs-repro to an 
   // finish's claim starts it too.
   assert.equal(evaluate(reproIf, opened, 99, { finish: { outputs: { auto: "true" } } }), true);
   assert.equal(evaluate(reproIf, opened, 99, { finish: { outputs: { auto: "" } } }), false);
+  // A cancelled run starts nothing more, even after a claim.
+  assert.equal(evaluate(reproIf, opened, 99, { finish: { outputs: { auto: "true" } } }, true), false);
+  assert.equal(evaluate(reproIf, labeled(adam, "needs-repro"), 99, {}, true), false);
   assert.equal(gateJobStarts({ ...labeled(adam, "needs-repro"), issue: { number: 7, user: outsider } }), false);
 });
 
@@ -1092,6 +1101,9 @@ test("the automatic run takes its script from finish's claim on this issue, with
   assert.equal(autoPick(own, [own], [own], 8).reason, "no-triage-comment");
   assert.equal(autoPick({ ...own, user: { login: "someone", type: "User" } }, [], []).reason, "no-triage-comment");
   assert.equal(autoPick(null, [], []).reason, "no-triage-comment");
+  // No claim id from finish: the newest claim on the issue is finish's own.
+  const plainComment = { ...own, id: 701, user: { login: "someone", type: "User" }, body: "thanks" };
+  assert.deepEqual(autoPick(null, [own], [own, plainComment]), { script: Buffer.from("exit 10").toString("base64"), url: own.html_url, reason: "" });
   // A triage comment without a claim isn't one.
   assert.equal(autoPick({ ...own, body: finish(output({ repro_script: "exit 10" })).body }, [], []).reason, "no-triage-comment");
   // An earlier claim on the issue, or three by the author today: nothing runs, and no script goes out.
@@ -1145,6 +1157,31 @@ test("repro-finish adds reproduced or needs-info from the result's first line, o
   assert.equal(labelFor(`x\n${result({ code: "10" })}`), "");
 });
 
+test("finish's shell: a failed count starts nothing, and the claim id comes from the comment URL", () => {
+  const finishJob = job("finish");
+  // The count_claims fallback, run under the step's shell options with a gh that fails.
+  const fallback = /auto=\$\(count_claims\) \|\| \{[^\n]*\}/.exec(finishJob)?.[0];
+  assert.ok(fallback, "fallback not found");
+  const dir = tmp();
+  writeFileSync(join(dir, "gh"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(dir, "gh"), 0o755);
+  const fn = /count_claims\(\) \{[\s\S]*?\n {10}\}/.exec(finishJob)?.[0];
+  assert.ok(fn, "count_claims not found");
+  const r = spawnSync("bash", ["-euo", "pipefail", "-c", `${fn}\n${fallback}\nprintf 'auto=[%s]' "$auto"`], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, REPO: "o/r", ISSUE: "7", AUTO_REPRO_JQ: "" },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim().split("\n").pop(), "auto=[]");
+  // The id regex.
+  const idLine = /if \[\[ "\$url" =~ (.*) \]\]; then claim=\$\{BASH_REMATCH\[1\]\}; fi/.exec(finishJob);
+  assert.ok(idLine, "id regex not found");
+  const idOf = (url: string) =>
+    spawnSync("bash", ["-c", `url=$1; claim=""; ${idLine[0]}; printf '%s' "$claim"`, "_", url], { encoding: "utf8" }).stdout;
+  assert.equal(idOf("https://github.com/o/r/issues/7#issuecomment-123"), "123");
+  assert.equal(idOf("https://github.com/o/r/issues/7#issuecomment-123x"), "");
+});
+
 test("the automatic run's jobs: claims start repro-gate, and repro still runs when gate and finish were skipped", () => {
   const finishJob = job("finish");
   assert.match(finishJob, /\n    outputs:\n      auto: \$\{\{ steps\.finish\.outputs\.auto \}\}\n      claim: \$\{\{ steps\.finish\.outputs\.claim \}\}\n/);
@@ -1159,5 +1196,6 @@ test("the automatic run's jobs: claims start repro-gate, and repro still runs wh
   assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "ZXhpdCAx")), true);
   assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "")), false);
   assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "ZXhpdCAx", "failure")), false);
+  assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "ZXhpdCAx"), true), false);
   assert.match(reproIf, /^!cancelled\(\) && /);
 });

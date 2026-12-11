@@ -306,6 +306,8 @@ env:
   # with $before set to that claim's id, so runs racing for the last slot are ordered by comment id.
   # `pick($claim; $recent; $comments; $issue)` checks that $claim is a claim on this issue and prints
   # {script, url, reason} as REPRO_PICK_JQ does, with reason "no-triage-comment" or a limit word when nothing runs.
+  # With no $claim (finish couldn't read its comment's id), it takes the newest claim in $comments, which is
+  # finish's own: the triage concurrency group lets one finish run per issue at a time.
   AUTO_REPRO_JQ: |
     def per_issue: 1; def per_author: 3; def per_repo: 20;
     def claim_re: "^<!-- issue-triage verdict=valid repro=(?<b>[A-Za-z0-9+/]+=*) auto=(?<a>[A-Za-z0-9-]+) -->\n";
@@ -320,7 +322,7 @@ env:
         elif ($today | length) >= per_repo then "limit-repo"
         else "run" end;
     def pick($claim; $recent; $comments; $issue):
-      ($claim[0] // {}) as $c
+      ($claim[0] // ([$comments[] | .[] | select(is_claim)] | last) // {}) as $c
       | if ($c | is_claim | not) or ($c.issue_url // "" | endswith("/issues/\($issue)") | not) then {script: "", url: "", reason: "no-triage-comment"}
         else ($c.body | capture(claim_re)) as $m
           | limit($recent; $comments; $m.a; $c.id; $c.created_at[0:10]) as $word
@@ -715,10 +717,10 @@ jobs:
 
   repro-gate:
     # A needs-repro label event starts the repro jobs (REPRO_GATE_JQ has the full rule), and so does a claim from
-    # finish. On a label event gate and finish are skipped, hence always().
+    # finish. On a label event gate and finish are skipped, hence !cancelled() in place of the implicit success().
     needs: [gate, finish]
     if: >-
-      always() && ((github.event.action == 'labeled' && github.event.label.name == 'needs-repro')
+      !cancelled() && ((github.event.action == 'labeled' && github.event.label.name == 'needs-repro')
       || needs.finish.outputs.auto == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
