@@ -1,6 +1,6 @@
-# The "Report a problem" form. agentflows pre-fills it by field id
-# (/issues/new?template=bug-report.yml&<id>=...), so the ids below are a contract with the report
-# builder: keep them short and stable, and change SPEC.md section 7.2 with them.
+# The "Report a problem" form. GitHub pre-fills it by field id
+# (/issues/new?template=bug-report.yml&<id>=...), and the report builder (#337) is to use that, so the
+# ids below are a contract: keep them short and stable, and change SPEC.md section 7.2 with them.
 name: Report a problem
 description: Something in agentflows, or in a flow it ships, went wrong.
 labels: [bug, from-app]

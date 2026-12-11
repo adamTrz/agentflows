@@ -157,7 +157,7 @@ A person can carry a finished run on in a new conversation in T3 Code, Claude or
 
 ### 7.2 Report a problem (#336)
 
-Reports go to adamTrz/agentflows as a GitHub issue the person submits in the browser. The form is `.github/ISSUE_TEMPLATE/bug-report.yml`, named "Report a problem"; it adds the labels `bug` and `from-app`, and blank issues stay on. agentflows opens it pre-filled by field id: `https://github.com/adamTrz/agentflows/issues/new?template=bug-report.yml&<id>=<value>`. The ids are a contract; change the form and this list together:
+Reports go to adamTrz/agentflows as a GitHub issue the person submits in the browser. The form is `.github/ISSUE_TEMPLATE/bug-report.yml`, named "Report a problem"; it adds the labels `bug` and `from-app`, and blank issues stay on. GitHub pre-fills its text fields by field id: `https://github.com/adamTrz/agentflows/issues/new?template=bug-report.yml&<id>=<value>`. The report builder (#337, not built yet) is to open it that way, so the ids are a contract; change the form and this list together:
 
 | Id | Type | Holds |
 |---|---|---|
@@ -165,7 +165,7 @@ Reports go to adamTrz/agentflows as a GitHub issue the person submits in the bro
 | `what` | textarea, required | What happened |
 | `environment` | textarea, rendered as code | agentflows version, OS, engine (Flows runner or T3), agents and their versions |
 | `flow` | textarea | Flow id and version, failed step id and kind, the error, declared skills and tools |
-| `logs` | textarea, rendered as code, optional | The scrubbed end of the failed step's output, `log.jsonl` and `runner.log` |
+| `logs` | textarea, rendered as code, optional | The end of the failed step's output, `log.jsonl` and `runner.log` |
 | `checked` | checkbox, required | "I checked this report for private information (paths, repo names, tokens)." The person ticks it on GitHub; it is never pre-filled |
 
 An outsider's form issue is triaged like any other: the form's labels are added as the author, which the triage gate skips, and the `opened` event runs it.
