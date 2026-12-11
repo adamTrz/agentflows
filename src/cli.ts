@@ -31,6 +31,9 @@ import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, 
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
+import { buildReport } from "./report.ts";
+import { reportFacts, scrubContext } from "./report-facts.ts";
+import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
 import { hashesOf, trustNeeded, trustProject, trustText } from "./trust.ts";
 
 const USAGE = `agentflows <command>
@@ -110,6 +113,21 @@ const USAGE = `agentflows <command>
                                   to paste. Without --to: the app the run was started from (T3 for a T3 run,
                                   Copilot for a Copilot start) when it is available, else the first app that
                                   is. Each hand-off is added to <data>/runs/<run>/handoffs.json.
+  report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]   report a problem to
+                                  adamTrz/agentflows: prints a scrubbed report and a link to a pre-filled GitHub
+                                  issue, and opens the link in a browser when there is one. You check the report
+                                  and submit it on GitHub; nothing is sent until you do, and there is no telemetry.
+                                  With a run (a runner or T3 run): version, OS, engine, agents and their
+                                  versions, flow id and version, the failed step and its error, and declared
+                                  skills; without one, version and OS only. Never the run's inputs, prompts, a
+                                  flow file, tokens, environment variables or the repo name. Paths under your
+                                  home become ~, the project folder and repo become <project>, and anything that
+                                  looks like a key or token, serve's API token included, is blanked. --what says
+                                  what happened (asked for on a terminal when left out); --kind defaults to
+                                  agentflows ("flow", for a flow agentflows ships, is refused for your own
+                                  flows); --logs adds the scrubbed ends of the failed step's output, log.jsonl
+                                  and runner.log. Logs that don't fit in the link are left out of it and
+                                  printed; --copy puts them (else the whole report) on the clipboard, macOS only
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
   checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
                                   GitHub, now, without waiting or writing anything. Prints "checks: passing",
@@ -127,7 +145,7 @@ const USAGE = `agentflows <command>
                                   The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
-~/.agentflows). init, check, agents, compile, sim, answer, start, run, serve and doctor use it; install and
+~/.agentflows). init, check, agents, compile, sim, answer, start, run, serve, doctor, handoff and report use it; install and
 wait talk to the running server, which uses the folder it was started with: they read its token from that
 folder, so pass the same --root.
 
@@ -150,7 +168,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -682,6 +700,37 @@ try {
           note: (text) => console.error(text),
         },
       );
+      break;
+    }
+    case "report": {
+      const kind = kindArg(values.kind);
+      const token = readToken(resolveHome(values.root));
+      const include = { logs: !!values.logs };
+      let build: (what: string) => ReturnType<typeof buildReport>;
+      if (!rest[0]) build = (what) => buildReport(reportFacts(null), scrubContext({ token }), { kind, what, include });
+      else {
+        const { detail, source } = await handoffRun(rest[0]);
+        const input = (detail.run.input ?? {}) as Record<string, unknown>;
+        const folder = typeof input.project === "string" && input.project.startsWith("/") && existsSync(input.project) ? input.project : null;
+        const lib = loadLibrary(flowLayers(home(), folder));
+        const flowId = flowIdOf(detail.run.workflow);
+        const runFolder = source === "runner" ? join(home().runsDir, rest[0]) : null;
+        const facts = reportFacts({ detail, engine: source, flow: lib.get(flowId), layer: lib.sourceOf(flowId), folder: runFolder }, { logs: include.logs });
+        const ctx = scrubContext({ run: detail, token, origin: originOf });
+        build = (what) => buildReport(facts, ctx, { kind, what, include });
+      }
+      const terminal = Boolean(process.stdin.isTTY) && !isCI();
+      await printReport({ what: values.what, copy: values.copy }, build, {
+        terminal,
+        ask: async (question) => {
+          const asker = lineAsker(process.stdin, process.stderr);
+          return asker.ask(question, "").finally(() => asker.close());
+        },
+        open: browserOpener({ terminal: terminal && Boolean(process.stdout.isTTY), env: process.env, platform: process.platform }),
+        copy: clipboard(process.platform),
+        show: (text) => console.log(text),
+        note: (text) => console.error(text),
+      });
       break;
     }
     case "wait": {
