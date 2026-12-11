@@ -1,13 +1,13 @@
 // "Report a problem" (#337): the scrubber, the report's fields and link, shipped-vs-own flows, and what a runner run's
 // record gives the report. Every token and path here is fake, shaped like the real thing.
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { newToken } from "../src/server/token.ts";
 import { assembleFields, buildReport, issueTitle, issueUrl, LOGS_COPIED, NO_SCRUB, REPORT_KINDS, scrubNote, scrubText, URL_LIMIT, type ReportFacts, type ScrubContext } from "../src/report.ts";
-import { isShipped, logEvents, ownerName, reportFacts, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
+import { isShipped, logEvents, ownerName, reportFacts, runReportInputs, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
 import type { RunDetail } from "../src/model/run.ts";
 import { runnerRunFolder } from "./report-fixture.ts";
 
@@ -41,11 +41,11 @@ test("a Windows home folder is found in its JSON-escaped spelling too", () => {
   assert.equal(r.text, '{"cwd":"~\\\\proj"} and ~\\proj');
 });
 
-test("the project folder becomes <project> before the home folder that holds it, and its ~ spelling too; its name inside another name too", () => {
+test("the project folder becomes <project> before the home folder that holds it, and its ~ spelling too; a longer name that starts with it stays", () => {
   const r = scrub(`ran in ${PROJECT}/src and ~/code/acme-billing/web, home ${HOME}/x, sibling ${HOME}/code/acme-billing-old`);
-  assert.equal(r.text, "ran in <project>/src and <project>/web, home ~/x, sibling ~/code/<project>-old");
+  assert.equal(r.text, "ran in <project>/src and <project>/web, home ~/x, sibling ~/code/acme-billing-old");
   assert.equal(r.counts.paths, 4);
-  assert.equal(r.counts.names, 1);
+  assert.equal(r.counts.names, 0);
 });
 
 test("the project's real path is scrubbed too (macOS /var and /private/var)", () => {
@@ -64,7 +64,7 @@ test("owner/repo, PR and issue links naming it, a git@ remote and the bare repo 
       "gh pr view -R acme-corp/acme-billing",
       "JSON: \"https:\\/\\/github.com\\/acme-corp\\/acme-billing\\/pull\\/3\"",
       "cloned acme-billing into a worktree",
-      "acme-corp/acme-billing-tools names the project too",
+      "acme-corp/acme-billing-tools is another repo",
       "https://github.com/adamTrz/agentflows/issues/1 stays",
     ].join("\n"),
   );
@@ -77,15 +77,15 @@ test("owner/repo, PR and issue links naming it, a git@ remote and the bare repo 
       "gh pr view -R <project>",
       'JSON: "<project>"',
       "cloned <project> into a worktree",
-      "acme-corp/<project>-tools names the project too",
+      "acme-corp/acme-billing-tools is another repo",
       "https://github.com/adamTrz/agentflows/issues/1 stays",
     ].join("\n"),
   );
-  assert.equal(r.counts.names, 7);
+  assert.equal(r.counts.names, 6);
 });
 
 test("an Azure origin's project and repo are found too", () => {
-  assert.deepEqual(ownerName("https://dev.azure.com/contoso/Payments/_git/payments-api"), { owner: "Payments", name: "payments-api" });
+  assert.deepEqual(ownerName("https://dev.azure.com/contoso/Payments/_git/payments-api"), { owner: "contoso/Payments/_git", name: "payments-api" });
   assert.deepEqual(ownerName("https://github.com/acme-corp/acme-billing.git"), { owner: "acme-corp", name: "acme-billing" });
   assert.equal(ownerName("https://github.com/"), null);
 });
@@ -142,9 +142,9 @@ test("secret-looking environment values are blanked by value; other variables ar
 });
 
 test("scrubNote counts what was removed", () => {
-  assert.equal(scrubNote({ paths: 3, names: 0, inputs: 0, tokens: 1 }), "3 paths, 1 token removed");
-  assert.equal(scrubNote({ paths: 0, names: 2, inputs: 1, tokens: 0 }), "2 repo or project names, 1 input value removed");
-  assert.equal(scrubNote({ paths: 0, names: 0, inputs: 0, tokens: 0 }), "Nothing scrubbed");
+  assert.equal(scrubNote({ paths: 3, names: 0, users: 0, inputs: 0, tokens: 1 }), "3 paths, 1 token removed");
+  assert.equal(scrubNote({ paths: 0, names: 2, users: 1, inputs: 1, tokens: 0 }), "2 repo or project names, 1 user name, 1 input value removed");
+  assert.equal(scrubNote({ paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 }), "Nothing scrubbed");
 });
 
 const facts = (over: Partial<NonNullable<ReportFacts["run"]>> = {}, logs: ReportFacts["logs"] = []): ReportFacts => ({
@@ -180,9 +180,9 @@ test("a run's report: kind first in what, a title from the kind and first line, 
 });
 
 test("agentflows' own words stay when the project is itself named agentflows; the values are scrubbed", () => {
-  const r = buildReport(facts({ error: "agentflows: step failed" }), { ...NO_SCRUB, names: ["agentflows"] });
+  const r = buildReport(facts({ error: "agentflows: step failed in /srv/agentflows/web" }), { ...NO_SCRUB, names: ["agentflows"] });
   assert.match(r.fields.flow, /^Flow: implement-chain v12 \(ships with agentflows\)$/m);
-  assert.match(r.fields.flow, /^Error: <project>: step failed$/m);
+  assert.match(r.fields.flow, /^Error: agentflows: step failed in \/srv\/<project>\/web$/m);
   assert.match(r.fields.environment, /^agentflows 0\.10\.0$/m);
 });
 
@@ -226,7 +226,7 @@ test("the pop-up rebuilds the link from edited text with assembleFields and issu
 });
 
 test("logs that don't fit leave the link: the logs field says to paste them, the structured fields stay", () => {
-  const big = Array.from({ length: 400 }, (_, i) => `line ${i} of a long log with some words in it`).join("\n");
+  const big = Array.from({ length: 400 }, (_, i) => `line ${i} of a long log ${"with some words in it ".repeat(10)}`).join("\n");
   const r = buildReport(facts({}, [{ title: "runner.log", text: big }]), ctx(), { what: "It broke", include: { logs: true } });
   assert.ok(r.url.length <= URL_LIMIT);
   assert.equal(r.logsLeftOut, true);
@@ -287,4 +287,97 @@ test("logEvents keeps only when, what, which step and errors; transcriptText dro
   assert.equal(events, "a run_started\nb step_updated s\n(a line that is not JSON)");
   const t = transcriptText('{"kind":"user_message_chunk","content":{"type":"text","text":"PROMPT"}}\n{"kind":"agent_message_chunk","content":{"type":"text","text":"hi"}}\n{"kind":"tool_call","title":"Read","rawInput":{"path":"/secret"}}');
   assert.equal(t, "hi\n[tool] Read");
+});
+
+// Fix round 1 (review of 3d4c370): one test per fix.
+
+test("logs are scrubbed whole before lines are cut, so a token or home path at the cut doesn't leak in part", () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-report-cut-"));
+  const token = "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfGq0RpWx5Nb2L";
+  writeFileSync(join(dir, "runner.log"), `${"x ".repeat(193)}${token} tail\n${"x ".repeat(196)}${HOME}/code/private-thing\n`);
+  const detail = { run: { runId: "r", workflow: "flow-x", version: 1, status: "stopped", detail: null, input: {} }, steps: [] } as unknown as RunDetail;
+  const r = buildReport(reportFacts({ detail, engine: "runner", folder: dir }, { logs: true, version: "1", os: "o" }), { ...NO_SCRUB, homes: [HOME], secrets: [token] }, { include: { logs: true } });
+  for (const leak of [token.slice(0, 8), "/Users/j", "jane"]) assert.ok(!r.fields.logs.includes(leak), leak);
+  assert.match(r.fields.logs, /<token>/);
+});
+
+test("a line cut next to an emoji, or edited text with a lone surrogate, still makes a link", () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-report-emoji-"));
+  writeFileSync(join(dir, "runner.log"), `${"x".repeat(399)}😀 trailing\n`);
+  const detail = { run: { runId: "r", workflow: "flow-x", version: 1, status: "stopped", detail: null, input: {} }, steps: [] } as unknown as RunDetail;
+  const r = buildReport(reportFacts({ detail, engine: "runner", folder: dir }, { logs: true, version: "1", os: "o" }), NO_SCRUB, { include: { logs: true } });
+  assert.match(r.fields.logs, /x😀 \[cut\]/);
+  assert.doesNotThrow(() => buildReport(facts(), NO_SCRUB, { what: `${"x".repeat(76)}😀😀 more` }));
+  const { url } = issueUrl({ title: "t", kind: "", what: "lone \uD83D here", environment: "", flow: "", logs: "" });
+  assert.equal(new URL(url).searchParams.get("what"), "lone � here");
+});
+
+test("hostile 20k-character texts scrub in bounded time", () => {
+  const n = 20000;
+  const hostile = ["token-".repeat(n / 6), "a".repeat(n), "api_key_".repeat(n / 8), "aB3/".repeat(n / 4), `-----BEGIN PRIVATE KEY-----${"x".repeat(n)}`, `https://${"a:".repeat(n / 2)}`, "Bearer ".repeat(n / 7), "authorization:".repeat(n / 14), `?${"key=a&".repeat(n / 6)}`, `?${"token-".repeat(n / 6)}`, "cookie:".repeat(n / 7), ("my-secret-token-key-".repeat(20) + "\n").repeat(50)];
+  const start = performance.now();
+  for (const text of hostile) scrubText(text, ctx());
+  assert.ok(performance.now() - start < 3000, `took ${Math.round(performance.now() - start)} ms`);
+  // What happened and the error are kept to 4000 characters.
+  const r = buildReport(facts({ error: "e".repeat(30000) }), NO_SCRUB, { what: "w".repeat(30000) });
+  assert.ok(r.parts.find((p) => p.id === "what")!.text.length < 4100);
+  assert.ok(r.parts.find((p) => p.id === "error")!.text.length < 4100);
+});
+
+test("the logs' titles are scrubbed too", () => {
+  const r = buildReport(facts({}, [{ title: `end of ${PROJECT}/deploy's output`, text: "boom" }, { title: "end of acme-billing's output", text: "boom" }]), ctx(), { include: { logs: true } });
+  assert.match(r.fields.logs, /^--- end of <project>\/deploy's output ---$/m);
+  assert.match(r.fields.logs, /^--- end of <project>'s output ---$/m);
+});
+
+test("long random runs after = or : are blanked, and so are long ones with no digit", () => {
+  const rnd = "kFit5geU15aBNd9JQ8olnjTpprGaJvabUB7iNe498Os";
+  for (const text of [`sid=${rnd}`, `FOO=${rnd}`, `{"x":"${rnd}"}`, `--client=${rnd}`]) assert.ok(!scrubText(text, NO_SCRUB).text.includes(rnd), text);
+  const noDigit = "kFitgeUaBNdJQolnjTpprGaJvabUBiNeOsXwYzQrStuV";
+  assert.equal(scrubText(`v ${noDigit} w`, NO_SCRUB).text, "v <token> w");
+  assert.equal(scrubText("v implementChainBuildStepAttemptsWithRetries w", NO_SCRUB).text, "v implementChainBuildStepAttemptsWithRetries w");
+});
+
+test("a nested owner (GitLab groups, Azure org/project) is scrubbed whole", () => {
+  const c = (origin: string) => scrubContext({ run: { run: { runId: "r", input: { project: "/Users/jdoe/code/zzzproj" } } } as unknown as RunDetail, home: "/Users/jdoe", user: "", env: {}, origin: () => origin });
+  assert.equal(scrubText("see https://gitlab.com/grp/sub/zzzr/-/merge_requests/3 and grp/sub/zzzr", c("https://gitlab.com/grp/sub/zzzr")).text, "see <project> and <project>");
+  assert.equal(scrubText("org/proj/_git/zzzrepo and https://dev.azure.com/org/proj/_git/zzzrepo/pullrequest/3", c("https://dev.azure.com/org/proj/_git/zzzrepo")).text, "<project> and <project>");
+});
+
+test("a plain-word project name goes only as a path segment; agentflows' own repo name is kept", () => {
+  const plain = scrubContext({ run: { run: { runId: "r", input: { project: "/Users/jdoe/code/build" } } } as unknown as RunDetail, home: "/Users/jdoe", user: "", env: {}, origin: () => null });
+  assert.equal(scrubText("npm run build failed in /opt/wt/build/web", plain).text, "npm run build failed in /opt/wt/<project>/web");
+  const own = scrubContext({ run: { run: { runId: "r", input: { project: "/Users/jdoe/code/agentflows" } } } as unknown as RunDetail, home: "/Users/jdoe", user: "", env: {}, origin: () => "https://github.com/adamTrz/agentflows" });
+  assert.deepEqual([own.repos, own.names], [[], []]);
+  assert.equal(scrubText("agentflows crashed; see adamTrz/agentflows#12 in /Users/jdoe/code/agentflows/src", own).text, "agentflows crashed; see adamTrz/agentflows#12 in <project>/src");
+});
+
+test("exact secrets match in any case; cookies, glpat- tokens, more env names and the OS user name are blanked", () => {
+  const token = "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG";
+  assert.equal(scrubText(`${token.toLowerCase()} ${token.toUpperCase()}`, { ...NO_SCRUB, secrets: [token] }).text, "<token> <token>");
+  assert.equal(scrubText("Cookie: session=abc123; theme=dark", NO_SCRUB).text, "Cookie: <token>");
+  assert.equal(scrubText("set-cookie: sid=s3cr3t; Path=/; HttpOnly", NO_SCRUB).text, "set-cookie: <token>");
+  // Built at run time, so secret scanning doesn't read the fake value as a real token.
+  assert.equal(scrubText(`${"glpat"}-${"a1B2c3D4e5"}${"F6g7H8i9J0"} ok`, NO_SCRUB).text, "<token> ok");
+  const env = { DATABASE_URL: "postgres://u:pw@db/app", SENTRY_DSN: "https://k@o1.ingest.sentry.io/2", SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/T0/B0/x", OPENAI_KEY: "plainopenaikeyvalue", NODE_ENV: "production" };
+  assert.deepEqual(secretEnvValues(env).sort(), [env.DATABASE_URL, env.OPENAI_KEY, env.SENTRY_DSN, env.SLACK_WEBHOOK_URL].sort());
+  const c = scrubContext({ home: "/home/jdoe", user: "jdoe", env: {} });
+  assert.deepEqual(c.users, ["jdoe"]);
+  const r = scrubText("owner jdoe logged in; jdoe2 and xjdoe stay", c);
+  assert.equal(r.text, "owner <user> logged in; jdoe2 and xjdoe stay");
+  assert.equal(r.counts.users, 1);
+});
+
+test("runReportInputs builds a runner run's facts and context from its folder, and passes a T3 run's agents on", () => {
+  const project = mkdtempSync(join(tmpdir(), "flows-report-shared-"));
+  const { runsDir, run } = runnerRunFolder(project);
+  const lib = { get: () => undefined, sourceOf: () => "built-in" as const };
+  const runner = runReportInputs({ detail: run, engine: "runner", runsDir, library: () => lib, token: "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG", env: {}, origin: () => null });
+  assert.deepEqual(runner.facts.logs.map((l) => l.title), ["end of build's output", "log.jsonl (events)", "runner.log"]);
+  assert.ok(runner.ctx.secrets.includes("Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG"));
+  const t3 = runReportInputs({ detail: { ...run, run: { ...run.run, runId: "t3-1" }, agents: ["codex"] }, engine: "t3", runsDir, library: () => lib, token: null, env: {}, origin: () => null });
+  assert.deepEqual(t3.facts.run!.agents.map((a) => a.id), ["codex", "claude"]);
+  assert.deepEqual(t3.facts.logs.map((l) => l.title), ["end of build's output"]);
+  const odd = runReportInputs({ detail: { ...run, run: { ...run.run, runId: "../x" } }, engine: "runner", runsDir, library: () => lib, token: null, env: {}, origin: () => null });
+  assert.ok(!odd.facts.logs.some((l) => l.title === "runner.log"), "no folder for an id that can't name one");
 });

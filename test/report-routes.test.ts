@@ -123,6 +123,16 @@ test("agentflows report with no run is the general report, a bad kind is refused
   assert.match(help.stdout, /report \[run\] \[--what <text>\] \[--kind agentflows\|flow\|agent\] \[--logs\] \[--copy\]/);
 });
 
+test("agentflows report refuses an id that can't name a run, and says so for a run it can't find", async () => {
+  const home = temp("cli-home");
+  const odd = await cli(home, ["report", "../x"]);
+  assert.equal(odd.code, 1);
+  assert.match(odd.stderr, /^Not a run id Flows can report on: "\.\.\/x"$/m);
+  const unknown = await cli(home, ["report", "run-nope"]);
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /^No run run-nope in /m);
+});
+
 test("--kind takes a short name or the form's wording", () => {
   assert.equal(kindArg("flow"), "a flow agentflows ships misbehaved");
   assert.equal(kindArg("the agent did something wrong"), "the agent did something wrong");
@@ -157,7 +167,7 @@ test("printReport asks what happened on a terminal, opens the link, and copies t
   await printReport({}, (what) => tiny(what), quiet.io);
   assert.equal(quiet.calls.asked, 0, "no terminal: nothing is asked");
 
-  const big = "x".repeat(20000);
+  const big = Array.from({ length: 60 }, () => "x ".repeat(200)).join("\n");
   const over = standIn();
   const o = await printReport({ what: "w", copy: true }, (what) => tiny(what, big), over.io);
   assert.equal(o.logsLeftOut, true);

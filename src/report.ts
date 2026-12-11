@@ -35,10 +35,8 @@ const ITEM_LABELS: Record<ReportItem, string> = {
   skills: "Declared skills",
   logs: "Logs",
 };
-/** Which form field each item goes in. `kind` and `what` both go in `what`, since the dropdown may not pre-fill. */
-const FIELD_OF: Record<ReportItem, "what" | "environment" | "flow" | "logs"> = {
-  kind: "what",
-  what: "what",
+/** Which form field each item other than `kind` and `what` goes in; those two make the `what` field. */
+const FIELD_OF: Record<Exclude<ReportItem, "kind" | "what">, "environment" | "flow" | "logs"> = {
   version: "environment",
   os: "environment",
   engine: "environment",
@@ -66,7 +64,10 @@ export type ReportFacts = {
     error: string | null;
     skills: string[];
   } | null;
-  /** The opt-in logs, each a titled tail: the failed step's output, log.jsonl and runner.log. */
+  /**
+   * The opt-in logs, unscrubbed and uncut: the failed step's output, log.jsonl and runner.log, each the end of the file
+   * in whole lines. `buildReport` scrubs each whole, then takes its last LOG_TAIL lines, so a cut never splits a secret.
+   */
   logs: { title: string; text: string }[];
 };
 
@@ -76,18 +77,26 @@ export type ScrubContext = {
   homes: string[];
   /** The run's project folder, in every spelling (`<project>`). Checked before `homes`, which usually contain it. */
   projects: string[];
-  /** The project's git repos, `owner/name`: the name itself, and every link naming it (`<project>`). */
+  /**
+   * The project's git repos: `owner` is the whole path before the name (`grp/sub` on GitLab, `org/proj/_git` on Azure).
+   * The path and every link naming it become `<project>`.
+   */
   repos: { owner: string; name: string }[];
-  /** Bare names of the project (its folder and repo name): `<project>`. Names under 4 characters are kept. */
+  /**
+   * Bare names of the project (its folder and repo name): `<project>`. A name with a `-`, `_`, `.`, digit or inner
+   * capital goes as a whole word; a plain word ("build") only as a path segment. Names under 4 characters are kept.
+   */
   names: string[];
+  /** The OS user name, as a whole word (`<user>`). Names under 4 characters are kept. */
+  users: string[];
   /** Exact secret values, such as serve's API token and secret-looking environment values (`<token>`). */
   secrets: string[];
   /** The run's input values (`<input>`). Values under 8 characters are kept. */
   inputs: string[];
 };
-export type ScrubCounts = { paths: number; names: number; inputs: number; tokens: number };
-export const NO_SCRUB: ScrubContext = { homes: [], projects: [], repos: [], names: [], secrets: [], inputs: [] };
-const zero = (): ScrubCounts => ({ paths: 0, names: 0, inputs: 0, tokens: 0 });
+export type ScrubCounts = { paths: number; names: number; users: number; inputs: number; tokens: number };
+export const NO_SCRUB: ScrubContext = { homes: [], projects: [], repos: [], names: [], users: [], secrets: [], inputs: [] };
+const zero = (): ScrubCounts => ({ paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 });
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const longestFirst = (xs: Iterable<string>) => [...new Set(xs)].filter(Boolean).sort((a, b) => b.length - a.length);
@@ -115,29 +124,37 @@ const entropy = (s: string) => {
   for (const c of s) seen.set(c, (seen.get(c) ?? 0) + 1);
   return [...seen.values()].reduce((h, n) => h - (n / s.length) * Math.log2(n / s.length), 0);
 };
-const looksRandom = (s: string) => /[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s) && entropy(s) >= 4;
+/** Mixed case, a digit (not needed at 40 characters or more, where a random run may lack one) and high entropy. */
+const looksRandom = (s: string) => /[A-Z]/.test(s) && /[a-z]/.test(s) && (s.length >= 40 || /[0-9]/.test(s)) && entropy(s) >= 4;
 
-/** Patterns of keys and tokens, each replaced in place. Order matters: specific prefixes before the generic shapes. */
+/**
+ * Patterns of keys and tokens, each replaced in place. Order matters: specific prefixes before the generic shapes.
+ * Every pattern starts at a fixed keyword or character and its repeats are bounded, so scrubbing stays linear on hostile
+ * text (a leading `[A-Za-z0-9_.-]*` before a keyword backtracked cubically).
+ */
 const TOKEN_PATTERNS: [RegExp, string | ((m: string, ...g: string[]) => string)][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "<token>"],
   [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "<token>"],
   [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "<token>"],
   [/\bsk-[A-Za-z0-9_-]{16,}/g, "<token>"],
+  [/\bglpat-[A-Za-z0-9_-]{20,}/g, "<token>"],
   [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "<token>"],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "<token>"],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "<token>"],
   // A user name and password in a link: https://user:secret@host.
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/:@"'<>]+:[^\s/@"'<>]+@/gi, "$1<token>@"],
+  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/:@"'<>]{1,256}:[^\s/@"'<>]{1,512}@/gi, "$1<token>@"],
+  // Cookie headers: the whole value.
+  [/\b((?:set-)?cookie["']?\s{0,8}:\s{0,8})(?!<token>)[^\r\n"]+/gi, "$1<token>"],
   [/\b(Bearer|Basic)\s+(?!<token>)[A-Za-z0-9._~+/=-]{8,}/gi, "$1 <token>"],
-  [/\b(authorization["']?\s*[:=]\s*["']?)(?:token\s+)?(?!<token>|Bearer\b|Basic\b)[^\s"',;]{8,}/gi, "$1<token>"],
+  [/\b(authorization["']?\s{0,8}[:=]\s{0,8}["']?)(?:token\s{1,8})?(?!<token>|Bearer\b|Basic\b)[^\s"',;]{8,}/gi, "$1<token>"],
   // Secret-named query parameters and settings: ?access_token=…, "api_key": "…", PASSWORD=….
-  [/([?&#;](?:[A-Za-z0-9_.-]*(?:token|key|secret|password|passwd|pwd|auth|sig|signature|credential)[A-Za-z0-9_.-]*|code)=)(?!<token>)[^&\s"'<>#]+/gi, "$1<token>"],
-  [/\b([A-Za-z0-9_.-]*(?:token|api[_-]?key|secret|password|passwd|credential)[A-Za-z0-9_.-]*["']?\s*[:=]\s*["']?)(?!<token>)(?=[^\s"',;&]*[A-Za-z])([^\s"',;&]{8,})/gi, "$1<token>"],
+  [/([?&#;])([A-Za-z0-9_.-]{1,64})=(?!<token>)([^&\s"'<>#]+)/g, (m, sep, name) => (/token|key|secret|password|passwd|pwd|auth|sig|signature|credential|^code$/i.test(name) ? `${sep}${name}=<token>` : m)],
+  [/((?:token|api[_-]?key|secret|password|passwd|credential)[A-Za-z0-9_.-]{0,64}["']?\s{0,8}[:=]\s{0,8}["']?)(?!<token>)(?=[^\s"',;&]{0,512}[A-Za-z])([^\s"',;&]{8,})/gi, "$1<token>"],
   // Long hex: keys, digests and commit SHAs alike.
   [/(?<![A-Za-z0-9])[0-9a-fA-F]{32,}(?![A-Za-z0-9])/g, "<token>"],
 ];
 /** Long base64 or base64url runs that look random (mixed case and digits, high entropy). */
-const BASE64ISH = /(?<![A-Za-z0-9_+\-/=])[A-Za-z0-9_+\-/]{32,}={0,2}(?![A-Za-z0-9_+\-/=])/g;
+const BASE64ISH = /(?<![A-Za-z0-9_+\-/])[A-Za-z0-9_+\-/]{32,}={0,2}(?![A-Za-z0-9_+\-/=])/g;
 
 /**
  * Scrubs one text: exact secret values first, then the run's input values, the project folder (before the home folder,
@@ -150,7 +167,7 @@ export function scrubText(text: string, ctx: ScrubContext): { text: string; coun
   let out = text;
 
   const secrets = longestFirst(ctx.secrets.filter((s) => s.trim().length >= 8).flatMap(spellings));
-  for (const s of secrets) out = swap(out, new RegExp(escapeRe(s), "g"), "<token>", add("tokens"));
+  for (const s of secrets) out = swap(out, new RegExp(escapeRe(s), "gi"), "<token>", add("tokens"));
 
   const inputs = longestFirst(ctx.inputs.filter((s) => s.trim().length >= 8).flatMap((s) => spellings(s.trim())));
   for (const s of inputs) out = swap(out, new RegExp(escapeRe(s), "gi"), "<input>", add("inputs"));
@@ -167,13 +184,23 @@ export function scrubText(text: string, ctx: ScrubContext): { text: string; coun
   const homes = pathRe(ctx.homes);
   if (homes) out = swap(out, homes, "~", add("paths"));
 
+  const sep = "(?:\\/|\\\\\\/|%2F)";
   for (const { owner, name } of ctx.repos) {
-    const repo = `${escapeRe(owner)}(?:\\/|\\\\\\/|%2F)${escapeRe(name)}`;
+    // Every segment of the path, so GitLab's grp/sub/repo or Azure's org/proj/_git/repo goes whole.
+    const repo = [...owner.split("/").filter(Boolean), name].map(escapeRe).join(sep);
     // A link naming the repo (a PR, an issue, a file), whole: https://github.com/owner/name/pull/12 becomes <project>.
     out = swap(out, new RegExp(`\\b(?:https?|git|ssh):(?:\\/\\/|\\\\\\/\\\\\\/)[^\\s/"'<>]+(?:\\/|\\\\\\/)${repo}(?:\\.git)?(?:[/\\\\#?][^\\s"'<>)\\]]*)?`, "gi"), "<project>", add("names"));
     out = swap(out, new RegExp(`(?<![A-Za-z0-9_.-])${repo}(?:\\.git)?(?![A-Za-z0-9_-])`, "gi"), "<project>", add("names"));
   }
-  for (const name of longestFirst(ctx.names.filter((n) => n.length >= 4))) out = swap(out, new RegExp(`(?<![A-Za-z0-9_])${escapeRe(name)}(?![A-Za-z0-9_])`, "gi"), "<project>", add("names"));
+  for (const name of longestFirst(ctx.names.filter((n) => n.length >= 4))) {
+    const n = escapeRe(name);
+    // A distinctive name goes as a whole word; a plain word ("build") only as a path segment, so prose keeps it.
+    const re = /[-_.0-9]|.[A-Z]/.test(name)
+      ? `(?<![A-Za-z0-9_.-])${n}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])`
+      : `(?<=[\\\\/])${n}(?![A-Za-z0-9_.-])|(?<![A-Za-z0-9_.-])${n}(?=[\\\\/])`;
+    out = swap(out, new RegExp(re, "gi"), "<project>", add("names"));
+  }
+  for (const user of longestFirst(ctx.users.filter((u) => u.length >= 4))) out = swap(out, new RegExp(`(?<![A-Za-z0-9_])${escapeRe(user)}(?![A-Za-z0-9_])`, "gi"), "<user>", add("users"));
 
   const before = out.match(/<token>/g)?.length ?? 0;
   for (const [re, to] of TOKEN_PATTERNS) out = swap(out, re, to, () => {});
@@ -189,12 +216,12 @@ export function scrubText(text: string, ctx: ScrubContext): { text: string; coun
 }
 
 /** Sums counts, e.g. over the items a report includes. */
-export const addCounts = (all: ScrubCounts[]) => all.reduce((a, c) => ({ paths: a.paths + c.paths, names: a.names + c.names, inputs: a.inputs + c.inputs, tokens: a.tokens + c.tokens }), zero());
+export const addCounts = (all: ScrubCounts[]) => all.reduce((a, c) => ({ paths: a.paths + c.paths, names: a.names + c.names, users: a.users + c.users, inputs: a.inputs + c.inputs, tokens: a.tokens + c.tokens }), zero());
 
 /** "3 paths, 1 token removed", or "Nothing scrubbed". */
 export function scrubNote(c: ScrubCounts) {
   const n = (k: number, one: string, many: string) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
-  const parts = [...n(c.paths, "path", "paths"), ...n(c.names, "repo or project name", "repo or project names"), ...n(c.inputs, "input value", "input values"), ...n(c.tokens, "token", "tokens")];
+  const parts = [...n(c.paths, "path", "paths"), ...n(c.names, "repo or project name", "repo or project names"), ...n(c.users, "user name", "user names"), ...n(c.inputs, "input value", "input values"), ...n(c.tokens, "token", "tokens")];
   return parts.length ? `${parts.join(", ")} removed` : "Nothing scrubbed";
 }
 
@@ -228,6 +255,28 @@ export type Report = {
 };
 
 const TITLE_LIMIT = 80;
+/** About this many lines from the end of each log go in the report. */
+export const LOG_TAIL = 50;
+/** A log line longer than this many characters is cut (after scrubbing), so one huge line can't fill the report. */
+const LINE_LIMIT = 400;
+/** What happened and the error are kept to this many characters, after scrubbing... */
+const TEXT_LIMIT = 4000;
+/** ...and cut to this many before it, to bound the scrubber's work; far enough out that a cut secret can't reach TEXT_LIMIT. */
+const RAW_LIMIT = 20000;
+/** The first `n` characters by code point, so a surrogate pair is never split. */
+const capped = (s: string, n: number) => {
+  const chars = [...s];
+  return chars.length > n ? `${chars.slice(0, n).join("")} [cut]` : s;
+};
+/** The last LOG_TAIL lines of a (scrubbed) text, each cut at LINE_LIMIT characters by code point. */
+export const tailLines = (text: string) =>
+  text
+    .split("\n")
+    .filter((l, i, all) => l.trim() || i < all.length - 1)
+    .slice(-LOG_TAIL)
+    .map((l) => capped(l, LINE_LIMIT))
+    .join("\n")
+    .trimEnd();
 const cutTo = (s: string, n: number) => {
   const chars = [...s];
   return chars.length > n ? `${chars.slice(0, n - 3).join("").trimEnd()}...` : s;
@@ -247,8 +296,8 @@ export function issueTitle(kind: ReportKind | "", what: string) {
  */
 export function assembleFields(parts: Pick<ReportPart, "id" | "text" | "included">[], kind: ReportKind): IssueFields {
   const on = (id: ReportItem) => parts.find((p) => p.id === id && p.included && p.text.trim());
-  const field = (f: (typeof FIELD_OF)[ReportItem]) =>
-    REPORT_ITEMS.filter((id) => FIELD_OF[id] === f && id !== "kind" && id !== "what")
+  const field = (f: "environment" | "flow" | "logs") =>
+    REPORT_ITEMS.filter((id) => id !== "kind" && id !== "what" && FIELD_OF[id] === f)
       .map(on)
       .filter((p) => !!p)
       .map((p) => p!.text.trim())
@@ -261,13 +310,15 @@ export function assembleFields(parts: Pick<ReportPart, "id" | "text" | "included
 const FIELD_ORDER = ["title", "kind", "what", "environment", "flow", "logs"] as const;
 const linkOf = (f: IssueFields) =>
   `https://github.com/${REPORT_REPO}/issues/new?template=${ISSUE_FORM}` +
-  FIELD_ORDER.filter((k) => f[k]).map((k) => `&${k}=${encodeURIComponent(f[k])}`).join("");
+  FIELD_ORDER.filter((k) => f[k]).map((k) => `&${k}=${encodeURIComponent(f[k].toWellFormed())}`).join("");
 
 /**
- * The pre-filled new-issue link for these fields. When it would pass `limit`, the logs leave the link first (the field
- * then says LOGS_COPIED, and `logsLeftOut` is set); if it still doesn't fit, `flow` and then `what` are cut, from the end.
+ * The pre-filled new-issue link for these fields. When it would pass URL_LIMIT, the logs leave the link first (the field
+ * then says LOGS_COPIED, and `logsLeftOut` is set); if it still doesn't fit, `flow`, then `what`, then `environment` are
+ * cut from the end. Edited text with a lone surrogate is made well-formed before it is encoded, so it never throws.
  */
-export function issueUrl(fields: IssueFields, limit = URL_LIMIT): { url: string; fields: IssueFields; logsLeftOut: boolean; cut: boolean } {
+export function issueUrl(fields: IssueFields): { url: string; fields: IssueFields; logsLeftOut: boolean; cut: boolean } {
+  const limit = URL_LIMIT;
   let f = { ...fields };
   if (linkOf(f).length <= limit) return { url: linkOf(f), fields: f, logsLeftOut: false, cut: false };
   const logsLeftOut = !!f.logs;
@@ -276,7 +327,6 @@ export function issueUrl(fields: IssueFields, limit = URL_LIMIT): { url: string;
   const MARK = "\n[cut: too long for the link]";
   for (const k of ["flow", "what", "environment"] as const) {
     const whole = [...f[k]];
-    let keep = whole.length;
     // Halving search for the longest start of the field that fits: at most a few dozen links built.
     let lo = 0;
     let hi = whole.length;
@@ -287,8 +337,7 @@ export function issueUrl(fields: IssueFields, limit = URL_LIMIT): { url: string;
       if (linkOf(withKeep(mid)).length <= limit) lo = mid;
       else hi = mid - 1;
     }
-    keep = lo;
-    f = withKeep(keep);
+    f = withKeep(lo);
     cut = true;
   }
   return { url: linkOf(f), fields: f, logsLeftOut, cut };
@@ -301,16 +350,17 @@ export function issueUrl(fields: IssueFields, limit = URL_LIMIT): { url: string;
 function itemTexts(facts: ReportFacts, kind: ReportKind, what: string, sc: (id: ReportItem, text: string) => string): Partial<Record<ReportItem, string>> {
   const r = facts.run;
   // The kind is one of the form's own options and the version agentflows' own: nothing to scrub there.
-  const t: Partial<Record<ReportItem, string>> = { kind, what: sc("what", what), version: `agentflows ${facts.version}`, os: `OS: ${sc("os", facts.os)}` };
+  const t: Partial<Record<ReportItem, string>> = { kind, what: capped(sc("what", capped(what, RAW_LIMIT)), TEXT_LIMIT), version: `agentflows ${facts.version}`, os: `OS: ${sc("os", facts.os)}` };
   if (r) {
     t.engine = `Engine: ${r.engine === "t3" ? "T3 Code" : "Flows runner"}`;
     t.agents = `Agents: ${r.agents.length ? r.agents.map((a) => sc("agents", a.version ? `${a.id} ${a.version}` : a.id)).join(", ") : "not recorded"}`;
     t.flow = `Flow: ${sc("flow", r.flow.id)} v${r.flow.version} (${r.flow.shipped ? "ships with agentflows" : "not shipped with agentflows"})`;
     if (r.failed) t.step = `Failed step: ${sc("step", r.failed.step)} (${sc("step", r.failed.kind)})`;
-    if (r.error) t.error = `Error: ${sc("error", r.error)}`;
+    if (r.error) t.error = `Error: ${capped(sc("error", capped(r.error, RAW_LIMIT)), TEXT_LIMIT)}`;
     t.skills = `Declared skills: ${r.skills.length ? r.skills.map((k) => sc("skills", k)).join(", ") : "none"}`;
   }
-  if (facts.logs.length) t.logs = facts.logs.map((l) => `--- ${l.title} ---\n${sc("logs", l.text).trimEnd()}`).join("\n\n");
+  // Scrubbed whole, then cut: a cut first could leave the start of a token or a home path behind.
+  if (facts.logs.length) t.logs = facts.logs.map((l) => `--- ${sc("logs", l.title)} ---\n${tailLines(sc("logs", l.text))}`).join("\n\n");
   return t;
 }
 
@@ -319,7 +369,7 @@ function itemTexts(facts: ReportFacts, kind: ReportKind, what: string, sc: (id: 
  * null) holds the kind, what happened, the version and the OS. `opts.include` turns items on or off; logs are off
  * unless it turns them on. A kind the report can't pick (a shipped-flow kind for a flow agentflows didn't ship) throws.
  */
-export function buildReport(facts: ReportFacts, ctx: ScrubContext, opts: ReportOptions = {}, limit = URL_LIMIT): Report {
+export function buildReport(facts: ReportFacts, ctx: ScrubContext, opts: ReportOptions = {}): Report {
   const shipped = facts.run ? facts.run.flow.shipped : null;
   const kinds = kindsFor(shipped);
   const kind = opts.kind ?? kinds[0];
@@ -333,7 +383,7 @@ export function buildReport(facts: ReportFacts, ctx: ScrubContext, opts: ReportO
   const texts = itemTexts(facts, kind, opts.what ?? "", sc);
   const parts: ReportPart[] = REPORT_ITEMS.filter((id) => texts[id] !== undefined).map((id) => ({ id, label: ITEM_LABELS[id], text: texts[id]!, included: opts.include?.[id] ?? id !== "logs", scrubbed: counts.get(id) ?? zero() }));
   const fields = assembleFields(parts, kind);
-  const linked = issueUrl(fields, limit);
+  const linked = issueUrl(fields);
   const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
   return { parts, kind, kinds, shipped, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
 }
