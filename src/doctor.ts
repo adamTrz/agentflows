@@ -5,7 +5,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { commandProblem, type AgentConfig } from "./runner/agents.ts";
 import { knownSource, missingSkills, shellWord, type SkillsHere } from "./skills.ts";
-import { staleReason, webBuildState } from "./server/web-build.ts";
+import { staleReason, webBuildState } from "./web-build.ts";
 import { which } from "./which.ts";
 
 export type Status = "ok" | "warn" | "fail";

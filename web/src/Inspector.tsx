@@ -10,7 +10,7 @@ import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
-import type { Transcript } from "../../src/server/run-source.ts";
+import type { Transcript } from "../../src/runs/run-source.ts";
 import { failedAttemptSteps, shownExitOfStep } from "./graph.ts";
 import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
 import type { HandoffNote } from "./handoff.ts";

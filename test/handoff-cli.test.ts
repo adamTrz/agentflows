@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { briefFromRun, handOff, type HandoffIo } from "../src/handoff.ts";
 import { readRun } from "../src/runner/host.ts";
-import { noteStartedFrom, startedFromOf } from "../src/server/started-from.ts";
+import { noteStartedFrom, startedFromOf } from "../src/runs/started-from.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 

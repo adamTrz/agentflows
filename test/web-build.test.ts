@@ -8,7 +8,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { openHome, packageDir } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
-import { ensureWebBuild, publicFiles, sourceFiles, staleReason, STAMP_FILE, webBuildState, writeStamp } from "../src/server/web-build.ts";
+import { ensureWebBuild, publicFiles, sourceFiles, staleReason, STAMP_FILE, webBuildState, writeStamp } from "../src/web-build.ts";
 
 /** A source checkout with web/src and the files a build stamps. */
 const checkout = () => {

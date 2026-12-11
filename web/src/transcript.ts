@@ -2,7 +2,7 @@
 import { isRuntimeMode } from "../../src/model/flow.ts";
 import { BY_PERSON, BY_RUNNER } from "../../src/model/permission.ts";
 import type { Usage } from "../../src/model/run.ts";
-import type { Transcript } from "../../src/server/run-source.ts";
+import type { Transcript } from "../../src/runs/run-source.ts";
 
 export type Entry = { who: "prompt" | "agent" | "thought" | "tool" | "note"; text: string; at: string };
 

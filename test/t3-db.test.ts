@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { t3RunFacts } from "../src/handoff.ts";
-import { readT3Db, t3LinkedPrs, t3RunInputs } from "../src/server/t3-db.ts";
+import { readT3Db, t3LinkedPrs, t3RunInputs } from "../src/runs/t3-db.ts";
 
 /** A T3 home whose database holds two Flows runs, one other workflow run, and a PR linked to one thread. */
 function t3Home() {

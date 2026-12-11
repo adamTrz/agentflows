@@ -61,7 +61,7 @@ export function readConfig(dir, env = process.env) {
   };
 }
 
-/** Where serve writes its API token (#130): `server.token` in its data folder. Keep in step with src/server/token.ts. */
+/** Where serve writes its API token (#130): `server.token` in its data folder. Keep in step with src/token.ts. */
 export const tokenFileOf = (config) => join(config.root ?? join(homedir(), ".agentflows"), "server.token");
 
 /** The token serve last wrote, read on each connect since every serve start makes a new one; null when there is none. */

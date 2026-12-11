@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isOpenRun, type RunDetail } from "../model/run.ts";
-import { runWorktree } from "./cleanup.ts";
+import { runWorktree } from "../server/cleanup.ts";
 import type { RunAdapter } from "./run-source.ts";
 
 export type T3Deps = {
