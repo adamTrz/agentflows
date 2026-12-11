@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
 import type { HandoffEntry, RunStep, RunView } from "../src/model/run.ts";
-import { historyItems, openAtFirst, paneScrollTop, runSummary, stepKey, visitsOf } from "../web/src/run-history.ts";
+import { entryKeyOf, historyItems, openAtFirst, paneScrollTop, runSummary, stepKey, visitsOf } from "../web/src/run-history.ts";
 
 const flow = JSON.parse(readFileSync(new URL("../flows/investigate-and-decide.flow.json", import.meta.url), "utf8")) as Flow;
 
@@ -98,4 +98,12 @@ test("a canvas click scrolls only the pane, putting the entry a third of the way
   assert.equal(paneScrollTop({ top: 90, scrollTop: 0, clientHeight: 600 }, 890), 600);
   assert.equal(paneScrollTop({ top: 90, scrollTop: 400, clientHeight: 600 }, 100), 210);
   assert.equal(paneScrollTop({ top: 90, scrollTop: 0, clientHeight: 600 }, 120), 0);
+});
+
+test("a canvas click on the end node the run ended at opens the ending's entry; any other node opens its step's", () => {
+  const run = finished();
+  assert.equal(entryKeyOf("planned", run), "end");
+  assert.ok(historyItems(flow, run).some((i) => i.key === "end"));
+  assert.equal(entryKeyOf("grill", run), stepKey("grill"));
+  assert.equal(entryKeyOf("abandoned", run), stepKey("abandoned"));
 });

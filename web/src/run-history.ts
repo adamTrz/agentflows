@@ -4,6 +4,13 @@ import { attemptOf, isLaunchStep, nodeIdOfStep, type Flow } from "../../src/mode
 import { isOpenRun, type HandoffEntry, type RunStep, type RunView } from "../../src/model/run.ts";
 import { APP_NAMES } from "./handoff.ts";
 
+/** A Human step's question that is still open. */
+export const isOpenAsk = (s: Pick<RunStep, "kind" | "status">) => s.kind === "ask" && s.status === "running";
+
+/** The History entry a canvas click opens: the ending's for the end node the run ended at, else the step's. */
+export const entryKeyOf = (nodeId: string, detail: Pick<RunView, "run">) =>
+  (detail.run.result as { ending?: unknown } | null)?.ending === nodeId && !isOpenRun(detail.run.status) ? "end" : stepKey(nodeId);
+
 /** One entry in History. A step's key is its node, so every run of a step that ran more than once shares one entry. */
 export type HistoryItem =
   | { kind: "handoff"; key: string; at: string; handoff: HandoffEntry; app: string; newest: boolean }
@@ -58,7 +65,7 @@ export function visitsOf(runs: RunStep[]): RunStep[][] {
 export function openAtFirst(items: HistoryItem[], detail: Pick<RunView, "run">): string[] {
   const steps = items.filter((i): i is Extract<HistoryItem, { kind: "step" }> => i.kind === "step");
   if (isOpenRun(detail.run.status)) {
-    const waiting = steps.find((i) => i.runs.some((s) => s.kind === "ask" && s.status === "running")) ?? steps.find((i) => i.runs.some((s) => s.status === "running"));
+    const waiting = steps.find((i) => i.runs.some(isOpenAsk)) ?? steps.find((i) => i.runs.some((s) => s.status === "running"));
     return waiting ? [waiting.key] : [];
   }
   const handoff = items.find((i) => i.kind === "handoff" && i.newest);
@@ -75,11 +82,12 @@ export function runSummary(flow: Flow, detail: Pick<RunView, "run" | "steps">): 
   const ending = (run.result as { ending?: unknown } | null)?.ending;
   if (run.status === "completed" && typeof ending === "string") return { tone: "good", kicker: "Ended", headline: flow.nodes.find((n) => n.id === ending)?.name ?? ending };
   if (run.status === "completed") return { tone: "good", kicker: "Ended", headline: "Completed" };
-  const ask = live.find((s) => s.kind === "ask");
+  const ask = live.find(isOpenAsk);
   if (run.status === "waiting" && ask) return { tone: "wait", kicker: "Needs you", headline: name(ask) };
   if (run.status === "running" || run.status === "waiting") return { tone: "busy", kicker: "Running", headline: live.length ? live.map(name).join(", ") : "Starting" };
   if (run.status === "paused") return { tone: "bad", kicker: "Paused", headline: live.length ? live.map(name).join(", ") : "Paused" };
-  return { tone: run.status === "cancelled" ? "neutral" : "bad", kicker: run.status === "cancelled" ? "Cancelled" : "Stopped", headline: run.detail?.split("\n")[0] ?? (run.status === "cancelled" ? "Cancelled" : "Stopped") };
+  const kicker = run.status === "cancelled" ? "Cancelled" : "Stopped";
+  return { tone: run.status === "cancelled" ? "neutral" : "bad", kicker, headline: run.detail?.split("\n")[0] ?? kicker };
 }
 
 /** A time in History: the day and the minute, in the reader's locale. */
@@ -87,6 +95,6 @@ export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { m
 
 /**
  * How far to scroll the pane so an entry sits a third of the way down it. Only the pane scrolls, never the page, so the
- * canvas stays where it was (Adam, #330). Takes the pane's and the entry's boxes as the browser measures them.
+ * canvas stays where it was (#330). Takes the pane's and the entry's boxes as the browser measures them.
  */
 export const paneScrollTop = (pane: { top: number; scrollTop: number; clientHeight: number }, entryTop: number) => Math.max(0, entryTop - pane.top + pane.scrollTop - pane.clientHeight / 3);

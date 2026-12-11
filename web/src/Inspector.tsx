@@ -12,7 +12,8 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
 import { failedAttemptSteps, shownExitOfStep } from "./graph.ts";
-import { historyItems, openAtFirst, paneScrollTop, runSummary, stepKey, visitsOf, when } from "./run-history.ts";
+import { entryKeyOf, historyItems, isOpenAsk, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
+import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "./retry-fields.ts";
 import { KIND_LABEL } from "./nodes.tsx";
@@ -495,17 +496,14 @@ function Outputs({ paths }: { paths: string[] }) {
   );
 }
 
-/** What the run view knows about the hand-off it just made: the message the dialog showed, and the record's time (null when it couldn't be recorded). */
-export type HandoffNote = { text: string; at: string | null };
-
 /**
  * The run's right pane (#330): a summary card (how the run stands, its outcome, the question that waits on you), what it
  * produced, and History: hand-offs, the ending, each step and the start, newest first, each one opening in place. A click on
  * a step on the canvas opens that step's entry and scrolls only the pane to it.
  */
-export function RunInspector({ flow, detail, selected, onOpenRun, handoffNote }: { flow: Flow; detail: RunView; selected: FlowNode | null; onOpenRun: (id: string) => void; handoffNote?: HandoffNote | null }) {
+export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handoffNote }: { flow: Flow; detail: RunView; selected: FlowNode | null; clicks: number; onOpenRun: (id: string) => void; handoffNote: HandoffNote | null }) {
   const failedAttempts = failedAttemptSteps(detail.steps);
-  const open = detail.steps.filter((s) => s.kind === "ask" && s.status === "running");
+  const open = detail.steps.filter(isOpenAsk);
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const endingName = result?.ending && (flow.nodes.find((n) => n.id === result.ending)?.name ?? result.ending);
   const [report, setReport] = useState(false);
@@ -531,7 +529,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun, handoffNote }:
   // A step clicked on the canvas: open its entry and scroll the pane, never the page, so the canvas stays put.
   useEffect(() => {
     if (!selected) return;
-    const key = stepKey(selected.id);
+    const key = entryKeyOf(selected.id, detail);
     setOpened((o) => new Set([...o, key]));
     setFlash(key);
     const frame = requestAnimationFrame(() => {
@@ -542,9 +540,9 @@ export function RunInspector({ flow, detail, selected, onOpenRun, handoffNote }:
     });
     const done = setTimeout(() => setFlash(null), 1500);
     return () => (cancelAnimationFrame(frame), clearTimeout(done));
-  }, [selected]);
+  }, [selected, clicks]);
   const reportDialog = report && result?.message && <ReportDialog title={`${detail.run.title}: ${endingName}`} text={result.message} onClose={() => setReport(false)} />;
-  const notReached = selected && !items.some((i) => i.key === stepKey(selected.id));
+  const notReached = selected && !items.some((i) => i.key === entryKeyOf(selected.id, detail));
   const noteShown = handoffNote && items.some((i) => i.kind === "handoff" && i.newest && i.at === handoffNote.at);
   const tookLine = running ? `running for ${duration(detail.run.startedAt, null)}` : detail.run.endedAt ? `took ${duration(detail.run.startedAt, detail.run.endedAt)}` : "";
   return (
@@ -614,7 +612,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun, handoffNote }:
           );
           if (item.kind === "handoff") {
             const h = item.handoff;
-            return entry("entry-handoff", `Continued in ${item.app}`, when(h.at), item.newest && noteShown ? handoffNote!.text : null, () => (
+            return entry("entry-handoff", `Continued in ${item.app}`, when(h.at), item.newest && noteShown ? handoffNote.text : null, () => (
               <dl className="facts">
                 <dt>App</dt>
                 <dd>{item.app}</dd>
@@ -637,7 +635,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun, handoffNote }:
                   .map(([k, v]) => (
                     <Fragment key={k}>
                       <dt>{k}</dt>
-                      <dd>{String(v)}</dd>
+                      <dd>{typeof v === "string" ? v : JSON.stringify(v)}</dd>
                     </Fragment>
                   ))}
               </dl>
@@ -645,8 +643,7 @@ export function RunInspector({ flow, detail, selected, onOpenRun, handoffNote }:
           const node = flow.nodes.find((n) => n.id === item.nodeId)!;
           const visits = visitsOf(item.runs);
           const last = item.runs[item.runs.length - 1];
-          const shownStatus = (s: RunStep) => (isQueued(s) ? "queued" : s.kind === "ask" && s.status === "running" ? "waiting" : s.status);
-          const status = item.runs.some((s) => s.kind === "ask" && s.status === "running") ? "waiting" : shownStatus(last);
+          const status = item.runs.some(isOpenAsk) ? "waiting" : isQueued(last) ? "queued" : last.status;
           const exit = shownExitOfStep(node, last, failedAttempts);
           const sub = [exit && `→ ${exit}`, visits.length > 1 && `ran ${visits.length} times`].filter(Boolean).join(" · ");
           return entry(

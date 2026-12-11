@@ -20,7 +20,7 @@ import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type
 import { sharedProject } from "./prefill.ts";
 import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
-import { duration, EditInspector, RunInspector, tokens, type HandoffNote } from "./Inspector.tsx";
+import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
@@ -37,6 +37,7 @@ import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
+import type { HandoffNote } from "./handoff.ts";
 import { canHandOff } from "./handoff.ts";
 
 type Route = { view: "flow"; id: string } | { view: "run"; id: string } | { view: "home" } | { view: "usage" };
@@ -1253,6 +1254,8 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   const [handingOff, setHandingOff] = useState(false);
   const [handoffNote, setHandoffNote] = useState<HandoffNote | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Counts canvas clicks, so clicking the same step again opens and scrolls to its entry again.
+  const [clicks, setClicks] = useState(0);
   const rf = useReactFlow();
   useEffect(() => watchRun(runId, setDetail), [runId]);
   // The run's own flows, from its project, so a project switch does not lose its canvas.
@@ -1326,7 +1329,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
           Edit flow
         </button>
       </header>
-      {handingOff && <HandoffDialog runId={runId} onClose={() => setHandingOff(false)} onSent={(text, at) => (setHandingOff(false), setHandoffNote({ text, at }))} />}
+      {handingOff && <HandoffDialog runId={runId} onClose={() => setHandingOff(false)} onSent={(note) => (setHandingOff(false), setHandoffNote(note))} />}
       {rerunning && rerun && (
         <RunDialog flow={flow} source={sources[flow.id]} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
       )}
@@ -1359,7 +1362,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
             onInit={(instance) => setTimeout(() => focus(instance), 400)}
             nodesDraggable={false}
             nodesConnectable={false}
-            onNodeClick={(_, n) => setSelected(n.id === START_ID ? null : n.id)}
+            onNodeClick={(_, n) => (setSelected(n.id === START_ID ? null : n.id), setClicks((c) => c + 1))}
             onPaneClick={() => setSelected(null)}
             fitView
             minZoom={0.1}
@@ -1371,7 +1374,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
-        <RunInspector flow={flow} detail={detail} selected={flow.nodes.find((n) => n.id === selected) ?? null} onOpenRun={(id) => go(`#/run/${id}`)} handoffNote={handoffNote} />
+        <RunInspector clicks={clicks} flow={flow} detail={detail} selected={flow.nodes.find((n) => n.id === selected) ?? null} onOpenRun={(id) => go(`#/run/${id}`)} handoffNote={handoffNote} />
       </div>
     </div>
   );

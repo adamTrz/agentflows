@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { HandoffTarget } from "../../src/handoff.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { APP_NAMES, escapeBrief, LAST_TARGET_KEY, preselect, type HandoffPreview } from "./handoff.ts";
+import { APP_NAMES, escapeBrief, LAST_TARGET_KEY, preselect, type HandoffNote, type HandoffPreview } from "./handoff.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 
@@ -23,7 +23,7 @@ const rememberTarget = (target: HandoffTarget) => {
  * "Continue in <App>" (#303): the brief as editable text, the apps (one that can't work here greyed out with why), and
  * what confirming does. Confirming is the approval; serve then opens the app and records the hand-off.
  */
-export function HandoffDialog({ runId, onClose, onSent }: { runId: string; onClose: () => void; onSent: (note: string, at: string | null) => void }) {
+export function HandoffDialog({ runId, onClose, onSent }: { runId: string; onClose: () => void; onSent: (note: HandoffNote) => void }) {
   const [preview, setPreview] = useState<HandoffPreview>();
   const [target, setTarget] = useState<HandoffTarget | null>(null);
   const [brief, setBrief] = useState("");
@@ -94,7 +94,7 @@ export function HandoffDialog({ runId, onClose, onSent }: { runId: string; onClo
                 rememberTarget(target);
                 const note = sent.clipboard ? `Opened ${APP_NAMES[target]}. The brief is on the clipboard: paste it into the new conversation and send it.` : `Opened ${APP_NAMES[target]} with the brief drafted in a new conversation; send it there.`;
                 const told = sent.notice ? `${note} ${sent.notice}` : note;
-                onSent(sent.warning ? `${told} Warning: ${sent.warning}` : told, sent.handoff?.at ?? null);
+                onSent({ text: sent.warning ? `${told} Warning: ${sent.warning}` : told, at: sent.handoff?.at ?? null });
               } catch (e) {
                 setError(shown(e));
                 setSending(false);
