@@ -52,6 +52,8 @@ type Flow = {
 };
 ```
 
+**Inputs (#282, #317):** a run's inputs are text. A required input with no value, or an empty one, takes its `default` when Flows starts the run (`sim`, `start`, the Start dialog and the run route, `withDefaults` in `src/model/inputs.ts`); a required input still without a value refuses the run before anything is written, naming the `--input` flags it needs. An empty default (`""`) counts as none. An optional input with no value falls back to its default, else `""`; one given as `""` stays empty. A subflow gets only its caller's inputs, by id, plus `message`; a required subflow input the caller has no value for takes the subflow's default the same way, and one with no default is `subflow_input_missing` (section 4). A run started directly on T3 skips `withDefaults`, so there a required input always needs a value.
+
 ### 3.1 Node kinds
 
 | Kind | Fields | Exits | Does |
