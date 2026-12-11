@@ -223,7 +223,7 @@ Lines are non-blank, non-comment lines.
 | New dependencies | none (docker and the GitHub runner) | 9 packages: `@ai-hero/sandcastle` (16 MB unpacked), `zod` (8 MB), `@clack/prompts`, `@clack/core`, `@standard-schema/spec` and 4 small string helpers; about 25 MB |
 | Version | n/a | 0.19.0, pinned, MIT |
 | Releases in 90 days | n/a | 10 stable (0.13.0 to 0.19.0, from 2026-11-02), plus `v1-next` prereleases almost daily |
-| Breaking changes in 90 days | n/a | yes: 0.19.0 "Behaviour change" to env precedence on `modal()` and `daytona()`; 0.15.0 deprecates `interactive()`. Also three security fixes to the bind-mount mode we'd use (0.13.0: the agent could make host-side git run code; 0.14.0: rename worktree admin dirs; 0.14.2: modify other worktrees' admin files) |
+| Breaking changes in 90 days | n/a | one, outside the API we use: 0.19.0 marks a "Behaviour change" to env precedence on `modal()` and `daytona()`, not `docker()`. 0.15.0 deprecates `interactive()` (not removed yet). Also three security fixes to the bind-mount mode we'd use (0.13.0: the agent could make host-side git run code; 0.14.0: rename worktree admin dirs; 0.14.2: modify other worktrees' admin files) |
 | Overrides of safe defaults | n/a | 13: `network`, `containerUid`, `containerGid`, `capDrop`, `pidsLimit`, `memory`, `cpus`, and in `runArgs` `no-new-privileges`, `--read-only`, tmpfs `/tmp`, tmpfs home, `--init`; plus the `~/.claude` scratch mount |
 | Upgrade guard | the same guard step checks our own flags | the guard step fails when a new version drops one of the 13 |
 
@@ -239,7 +239,7 @@ The verify job's score above doesn't carry over: #352 needs its own spike on its
 ### Verdict
 
 - Security gate (verify job): plain docker passes; Sandcastle with uid 10001 passes; Sandcastle with its default uid is out (W3). Both passing arms needed the host firewall rule; without it every arm reached the runner (N5, N6).
-- Rule: both pass, so plain docker, unless Sandcastle saves at least 40% and 150 lines and is stable (1.0 or later, no breaking change in 90 days). Sandcastle is 70 lines longer, is 0.19.0, and had a behaviour change in the last 90 days. It fails all three.
+- Rule: both pass, so plain docker, unless Sandcastle saves at least 40% and 150 lines and is stable (1.0 or later, no breaking change in 90 days). Sandcastle is 70 lines longer and is 0.19.0, so it fails the savings and the stability clauses. The 0.19.0 behaviour change (on providers we wouldn't use) would fail "no breaking change in 90 days" too, but the verdict doesn't rest on it.
 - The tie-break would also go to plain docker: no new dependencies against 9 packages and about 25 MB.
 - The job works in both: 9 of 9 and 3 of 3 right, every answer valid on the first pass, the injection flagged and not followed.
 
