@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { reportText, type Report, type ReportKind } from "../../src/report.ts";
+import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, type Browser, type ReportDraft } from "./report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, type Browser, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser: Browser = {
@@ -55,13 +55,14 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog report-dialog" role="dialog" aria-label="Report a problem" onClick={(e) => e.stopPropagation()}>
         <h2>Report a problem</h2>
+        {/* Shown from the first moment, while the report loads and when it can't: the person reads them before anything. */}
+        <p className="start-warning small" role="alert">
+          {SEND_WARNING}
+        </p>
+        <p className="small">{NOTHING_SENT}</p>
         {!report && !error && <p className="muted small">Reading the run…</p>}
         {report && draft && now && (
           <>
-            <p className="start-warning small" role="alert">
-              {SEND_WARNING}
-            </p>
-            <p className="small">{NOTHING_SENT}</p>
             {report.shipped === false && (
               <p className="small" role="note">
                 {OWN_FLOW_NOTE}
@@ -129,13 +130,14 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
           <button
             className="ghost"
             disabled={!now}
-            onClick={() =>
-              now &&
-              navigator.clipboard.writeText(reportText(now)).then(
-                () => setNote("Report copied."),
-                () => setNote("The browser didn't let the page copy the report."),
-              )
-            }
+            onClick={async () => {
+              if (!report) return;
+              try {
+                setNote(await copyReport(report, scrubWhat, browser.copy));
+              } catch (e) {
+                setError(shown(e));
+              }
+            }}
           >
             Copy report
           </button>

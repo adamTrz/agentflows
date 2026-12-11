@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { canReport, draftOf, draftReport, logsScrubNote, openOnGitHub, type Browser } from "../web/src/report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, type Browser } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -38,8 +38,12 @@ function browser(o: { copyFails?: boolean; blocked?: boolean } = {}) {
   return { b, seen, copied };
 }
 
-test("Report a problem shows on running, paused, failed and finished runs", () => {
-  for (const status of ["running", "waiting", "paused", "stopped", "completed", "cancelled"] satisfies RunStatus[]) assert.equal(canReport({ status }), true, status);
+test("the run header shows Report a problem on running, paused, failed and finished runs, after Edit flow", () => {
+  const run = (status: RunStatus) => ({ status, parentRunId: null, input: { project: "/p" } });
+  for (const status of ["running", "waiting"] satisfies RunStatus[]) assert.deepEqual(runEndActions(run(status)), ["Edit flow", "Report a problem"], status);
+  for (const status of ["paused", "stopped", "completed", "cancelled"] satisfies RunStatus[]) assert.deepEqual(runEndActions(run(status)), ["Run again", "Edit flow", "Report a problem"], status);
+  // A subflow's run can't be run again on its own, but can still be reported.
+  assert.deepEqual(runEndActions({ ...run("stopped"), parentRunId: "run-parent" }), ["Edit flow", "Report a problem"]);
 });
 
 test("unticking an item takes it out of the link, and ticking it again puts it back", () => {
@@ -148,4 +152,17 @@ test("when the draft can't be made (serve didn't answer), the blank tab is close
   const { b, seen } = browser();
   await assert.rejects(openOnGitHub(r, async () => Promise.reject(new Error("serve is gone")), b), /serve is gone/);
   assert.deepEqual(seen, ["open", "close"]);
+});
+
+test("Copy report waits for what happened to be scrubbed, so it never copies the text the last render drew", async () => {
+  const r = report();
+  const typed = { ...draftOf(r), what: "Broke in /Users/jane/acme-app" };
+  const copied: string[] = [];
+  const note = await copyReport(r, async () => ({ ...typed, what: "Broke in <project>" }), async (t) => void copied.push(t));
+  assert.equal(note, "Report copied.");
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /Broke in <project>/);
+  assert.ok(!copied[0].includes("/Users/jane"));
+  const refused = await copyReport(r, typed, async () => Promise.reject(new Error("denied")));
+  assert.equal(refused, "The browser didn't let the page copy the report.");
 });

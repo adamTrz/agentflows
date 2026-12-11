@@ -1,13 +1,20 @@
 // "Report a problem" (#338): the run page's pop-up, as plain logic so tests can drive it. Serve builds the scrubbed report
 // (GET /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
 // edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
-import { assembleFields, issueUrl, scrubNote, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
+import { isActiveRun, type RunDetail } from "../../src/model/run.ts";
+import { assembleFields, issueUrl, reportText, scrubNote, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
 
 /** The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. */
 export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string };
 
-/** Every run offers Report a problem, whatever its status: "it said done but did the wrong thing" is a real report. */
-export const canReport = (_run: { status: string }) => true;
+type HeaderRun = Pick<RunDetail["run"], "status" | "parentRunId" | "input">;
+/** A finished top-level run with its inputs can be started again with them. */
+export const canRerun = (run: HeaderRun) => !run.parentRunId && !!run.input && !isActiveRun(run.status);
+/**
+ * The run page header's last buttons, in order. Report a problem is on every run, whatever its status: "it said done
+ * but did the wrong thing" is a real report.
+ */
+export const runEndActions = (run: HeaderRun) => [...(canRerun(run) ? (["Run again"] as const) : []), "Edit flow", "Report a problem"] as const;
 
 /** The own-flow note, shown instead of the shipped-flow kind for a flow agentflows didn't ship. */
 export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
@@ -76,4 +83,16 @@ export async function openOnGitHub(r: Report, draft: ReportDraft | (() => Promis
   if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
   tab.go(report.url);
   return { url: report.url, note, opened: true };
+}
+
+/**
+ * Copy report: the whole report as text, logs and all. It waits for the draft to settle first, as Open on GitHub does: the
+ * click is also the what-happened box's blur, so the text the last render drew may not be scrubbed yet.
+ */
+export async function copyReport(r: Report, draft: ReportDraft | (() => Promise<ReportDraft>), copy: Browser["copy"]): Promise<string> {
+  const d = typeof draft === "function" ? await draft() : draft;
+  return copy(reportText(draftReport(r, d))).then(
+    () => "Report copied.",
+    () => "The browser didn't let the page copy the report.",
+  );
 }
