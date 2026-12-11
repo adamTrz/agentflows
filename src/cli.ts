@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, type InvalidFlow, type Library } from "./compiler/compile.ts";
-import { missingInputs } from "./model/inputs.ts";
+import { missingInputs, withDefaults } from "./model/inputs.ts";
 import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunDetail, type RunSummary } from "./model/run.ts";
 import { checkModels, t3SetUp } from "./model/models.ts";
@@ -177,11 +177,17 @@ async function callServer(path: string, init: RequestInit = {}) {
 }
 /** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
 const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
-/** Refuses a run of `flowId` that lacks a required input before anything is written; an unknown flow fails later, as before. */
-const refuseMissingInputs = (lib: Library, flowId: string) => {
+/**
+ * The `--input` values for a run of `flowId`, with the defaults of required inputs filled in (#282). Refuses a run that
+ * still lacks a required input before anything is written; an unknown flow fails later, as before.
+ */
+const runInput = (lib: Library, flowId: string) => {
   const flow = lib.get(flowId);
-  const problem = flow && missingInputs(flow, input, "cli");
+  if (!flow) return input;
+  const filled = withDefaults(flow, input);
+  const problem = missingInputs(flow, filled, "cli");
   if (problem) throw new Error(problem);
+  return filled;
 };
 const agentConfig = () => limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
 /** Runs `detect` with a signal that Ctrl-C aborts, since the agents it starts run in their own process groups. */
@@ -508,14 +514,14 @@ try {
         if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
       }
       warnOverride(lib, rest[0]);
-      refuseMissingInputs(lib, rest[0]);
+      const filled = runInput(lib, rest[0]);
       await gateTrust(lib, rest[0]);
       const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
       const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
       const { runsDir } = home();
       const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      const detail = await simulate(rest[0], lib, input, script, runsDir, runId, runtimeModeOf(home()));
+      const detail = await simulate(rest[0], lib, filled, script, runsDir, runId, runtimeModeOf(home()));
       console.log(JSON.stringify(detail.run, null, 2));
       break;
     }
@@ -529,7 +535,7 @@ try {
       if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
       const lib = library();
       warnOverride(lib, rest[0]);
-      refuseMissingInputs(lib, rest[0]);
+      const filled = runInput(lib, rest[0]);
       await gateTrust(lib, rest[0]);
       const config = agentConfig();
       const { runsDir } = home();
@@ -552,7 +558,7 @@ try {
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        child = await startAgents(rest[0], lib, input, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
+        child = await startAgents(rest[0], lib, filled, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
         for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${subs.file})`);
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
         console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");

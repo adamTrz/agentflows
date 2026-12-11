@@ -295,10 +295,16 @@ type InputGap = { via: string[]; input: string };
 
 /**
  * The inputs a subflow call from `caller` supplies: the caller's declared inputs, plus `message`, which the interpreter
- * passes into every subflow call (src/runtime/interpreter.ts:271, `case "subflow"`). `worktree` is left out: it is passed
+ * passes into every subflow call (src/runtime/interpreter.ts:276, `case "subflow"`). `worktree` is left out: it is passed
  * only when the run has one, so a required `worktree` still needs declaring.
  */
 const suppliedTo = (caller: Flow) => new Set(["message", ...caller.inputs.map((i) => i.id)]);
+/**
+ * The ids of `callee`'s required inputs that a call supplying `supplied` leaves out. A required input with a default
+ * (an empty default is none, as in withDefaults) needs nothing: the call fills the default in (#282).
+ */
+const missingRequired = (callee: Flow, supplied: Set<string>) =>
+  callee.inputs.filter((i) => i.required && !i.default && !supplied.has(i.id)).map((i) => i.id);
 const chain = (gap: InputGap) => gap.via.join("\0");
 
 /**
@@ -306,12 +312,11 @@ const chain = (gap: InputGap) => gap.via.join("\0");
  * chain of flows from `callee` down to the one that needs it (#283). A subflow gets its direct caller's declared inputs and
  * `message` (see `suppliedTo`), so each call is checked against its own caller only. An input that every flow on the way
  * declares reaches the bottom; a gap is reported against the flow just above the one that needs it (`via.at(-2)`, or the
- * top-level flow when `via` has one entry). A default doesn't supply a required input: the schema decodes before the
- * default applies.
+ * top-level flow when `via` has one entry). A required input with a default needs nothing from the caller: the call fills
+ * the default in when the caller has no value for it (#282). `missingRequired` holds the rule for both this and `gapsBelow`.
  */
 function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>): InputGap[] {
-  const declared = suppliedTo(caller);
-  const direct = callee.inputs.filter((i) => i.required && !declared.has(i.id)).map((i) => ({ via: [callee.id], input: i.id }));
+  const direct = missingRequired(callee, suppliedTo(caller)).map((id) => ({ via: [callee.id], input: id }));
   const below = gapsBelow(callee, lib, new Map(), new Set()).map((g) => ({ via: [callee.id, ...g.via], input: g.input }));
   return [...direct, ...below];
 }
@@ -332,7 +337,7 @@ function gapsBelow(flow: Flow, lib: Map<string, Flow>, memo: Map<string, InputGa
   if (hit) return hit;
   if (open.has(flow.id)) return [];
   open.add(flow.id);
-  const declared = suppliedTo(flow);
+  const supplied = suppliedTo(flow);
   const best = new Map<string, InputGap>();
   const keep = (gap: InputGap) => {
     const key = [gap.via.at(-2) ?? flow.id, gap.via.at(-1), gap.input].join("\0");
@@ -342,7 +347,7 @@ function gapsBelow(flow: Flow, lib: Map<string, Flow>, memo: Map<string, InputGa
   for (const n of flow.nodes) {
     const child = n.kind === "subflow" ? lib.get(n.flow) : undefined;
     if (!child) continue;
-    for (const i of child.inputs) if (i.required && !declared.has(i.id)) keep({ via: [child.id], input: i.id });
+    for (const id of missingRequired(child, supplied)) keep({ via: [child.id], input: id });
     for (const g of gapsBelow(child, lib, memo, open)) keep({ via: [child.id, ...g.via], input: g.input });
   }
   open.delete(flow.id);

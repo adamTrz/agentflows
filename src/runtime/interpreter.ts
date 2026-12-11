@@ -268,7 +268,12 @@ const makeBody = (flow, defs) =>
             return { exit, message };
           }
           case "subflow": {
-            const ended = yield* invoke(name, defs[node.flow], { ...ctx.input, message, ...(ctx.worktree ? { worktree: ctx.worktree } : {}) });
+            // A required input the caller has no value for takes the subflow's default, as a run's start does (#282).
+            // The same rule as withDefaults in src/model/inputs.ts, which this file can't import; keep the two in step.
+            // test/missing-input.test.ts runs both over the same cases.
+            const passed = { ...ctx.input };
+            for (const field of FLOWS[node.flow].inputs) if (field.required && !passed[field.id] && field.default) passed[field.id] = field.default;
+            const ended = yield* invoke(name, defs[node.flow], { ...passed, message, ...(ctx.worktree ? { worktree: ctx.worktree } : {}) });
             if (ended.outcome !== "completed") return yield* stop(`subflow "${node.name}" ${ended.outcome}: ${ended.reason}`);
             return { exit: ended.value.ending, message: ended.value.message };
           }
@@ -363,7 +368,8 @@ const makeBody = (flow, defs) =>
     return { ending: end.node, message: ownWorktree ? `${end.message}\n\nWorktree: ${ctx.worktree}` : end.message };
   });
 
-// What the run is about: inputs that differ from their defaults (a PR link reads "PR #n"), then the project folder.
+// What the run is about: required inputs, and optional ones that differ from their defaults (a PR link reads "PR #n"), then
+// the project folder. A required input counts even when its default stood in, since that default is the value the run uses (#282).
 const runSubject = (flow, input) => {
   const short = (id, value) => {
     const pr = /\/pull\/(\d+)/.exec(value) ?? (id === "pr" && /^#?(\d+)$/.exec(value));
@@ -372,7 +378,7 @@ const runSubject = (flow, input) => {
     return line.length > 60 ? `${line.slice(0, 57)}...` : line;
   };
   const parts = flow.inputs
-    .filter((i) => i.id !== "project" && input[i.id] && input[i.id] !== (i.default ?? ""))
+    .filter((i) => i.id !== "project" && input[i.id] && (i.required || input[i.id] !== (i.default ?? "")))
     .map((i) => short(i.id, String(input[i.id])));
   if (input.project) parts.push(String(input.project).split("/").filter(Boolean).pop());
   return parts.join(" · ") || "run";

@@ -133,9 +133,9 @@ test("a subflow call that leaves out one of the subflow's required inputs is ref
   ]);
   // The subflow gets the parent's declared inputs, filled in or empty, so declaring it is enough; an optional input needs nothing.
   assert.deepEqual(codes(parent([{ id: "need" }]), lib), []);
-  // Until #282, a default doesn't supply a required input: the subflow's payload schema decodes before the default applies.
+  // A required input with a default needs nothing from the caller: the call fills the default in (#282).
   const defaulted = new Map([["child", { ...child, inputs: [{ id: "need", required: true, default: "x" }] }]]);
-  assert.deepEqual(codes(parent([]), defaulted), ["subflow_input_missing"]);
+  assert.deepEqual(codes(parent([]), defaulted), []);
 });
 
 test("a nested subflow's required input must reach it through every flow on the way (#283)", () => {

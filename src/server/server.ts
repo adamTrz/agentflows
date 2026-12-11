@@ -8,7 +8,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
-import { missingInputs } from "../model/inputs.ts";
+import { missingInputs, withDefaults } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type HandoffEntry, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, commandProblem, limitAgents, loadAgents, resolveOne, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
@@ -790,14 +790,25 @@ export function startServer(opts: ServerOptions) {
         if (issues.length) throw Object.assign(new Error("The flow is not ready to run."), { status: 409, issues });
         const ask = trustNeeded(opts.home, active, lib, flow.id);
         if (ask) throw untrusted(ask);
+        // Every input value is text. A non-string would slip past withDefaults (false counts as missing) or reach the
+        // run's payload schema and pause the run with a raw SchemaError, so refuse it here, naming the input.
+        if (body.input != null && (typeof body.input !== "object" || Array.isArray(body.input))) throw Object.assign(new Error("The run's input must be an object of input ids to text values."), { status: 400 });
+        const nonString = Object.entries(body.input ?? {}).find(([, v]) => typeof v !== "string");
+        // Name only the value's type: the value itself can be as large as the request body.
+        const kind = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? "a list" : typeof v === "object" ? "an object" : `a ${typeof v}`);
+        if (nonString) throw Object.assign(new Error(`The input "${nonString[0]}" must be text, not ${kind(nonString[1])}.`), { status: 400 });
         const input = Object.fromEntries(Object.entries(body.input ?? {}).filter(([, v]) => v !== "")) as Record<string, string>;
         const startedFrom = requestedStart(body.startedFrom);
         const noteRetry = (runId: string) => {
           if (typeof body.retryOf === "string") writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: body.retryOf }, null, 2));
           if (startedFrom) noteStartedFrom(runsDir, runId, startedFrom);
         };
-        if (!input.project && active && flow.inputs.some((i) => i.id === "project")) input.project = active;
-        if (!input.out && flow.inputs.some((i) => i.id === "out")) input.out = join(runsDir, "plans");
+        // A flow's own default comes first, as on the CLI; the active project and the runs folder's plans stand in only for
+        // a `project` or `out` the flow declares with no default (an empty default is none, as in withDefaults).
+        Object.assign(input, withDefaults(flow, input));
+        const undefaulted = (id: string) => flow.inputs.some((i) => i.id === id && !i.default);
+        if (!input.project && active && undefaulted("project")) input.project = active;
+        if (!input.out && undefaulted("out")) input.out = join(runsDir, "plans");
         const missing = missingInputs(flow, input);
         if (missing) throw Object.assign(new Error(missing), { status: 400 });
         const mismatch = prRepoMismatch(input, input.project);
