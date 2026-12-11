@@ -254,3 +254,12 @@ test("the cut notice survives the buttons: Open on GitHub and Copy report keep i
 test("the pop-up's names line is the one agentflows report prints", () => {
   assert.equal(CHECK_NAMES, "Check for your project or repo name before you submit.");
 });
+
+test("the pop-up's report counts what scrubbing took out of every item that goes, not only the logs", () => {
+  const f = facts();
+  const r = buildReport({ ...f, run: { ...f.run!, error: "failed in /Users/jane/acme-app/src/x.ts" } }, { ...NO_SCRUB, homes: ["/Users/jane"], projects: ["/Users/jane/acme-app"] }, { what: "x" });
+  const d = draftOf(r);
+  assert.equal(draftReport(r, d).scrubNote, "1 path removed");
+  assert.match(reportText(draftReport(r, d)), /Scrubbed: 1 path removed\./);
+  assert.equal(draftReport(r, { ...d, included: { ...d.included, error: false } }).scrubNote, "Nothing scrubbed");
+});

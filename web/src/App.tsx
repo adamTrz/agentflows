@@ -14,7 +14,7 @@ import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKin
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { hostLabel } from "../../src/model/host.ts";
 import { overrideParts, type WarningPart } from "../../src/model/override.ts";
-import { isActiveRun, type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
+import { type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
 import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";

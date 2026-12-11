@@ -2,7 +2,7 @@
 // (GET /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
 // edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
 import { isActiveRun, type RunDetail } from "../../src/model/run.ts";
-import { assembleFields, CHECK_NAMES, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
+import { addCounts, assembleFields, CHECK_NAMES, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
 
 /** The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. */
 export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string };
@@ -51,9 +51,9 @@ export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean
   const parts = draftParts(r, d);
   const fields = assembleFields(parts, d.kind);
   const linked = issueUrl(fields, o);
-  const logs = parts.find((p) => p.id === "logs");
-  // The logs' count stands for the scrubbed tails serve sent; an edit can only take more out.
-  const scrubbed = logs?.included ? logs.scrubbed : { paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 };
+  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count stands for the tails serve
+  // sent; an edit can only take more out.
+  const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
   return { ...r, parts, kind: d.kind, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
 }
 
