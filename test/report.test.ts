@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { newToken } from "../src/server/token.ts";
-import { assembleFields, buildReport, issueTitle, issueUrl, LOGS_COPIED, NO_SCRUB, REPORT_KINDS, scrubNote, scrubText, URL_LIMIT, type ReportFacts, type ScrubContext } from "../src/report.ts";
-import { isShipped, logEvents, ownerName, reportFacts, runReportInputs, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
+import { assembleFields, buildReport, issueTitle, issueUrl, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, scrubNote, scrubText, URL_LIMIT, type ReportFacts, type ScrubContext } from "../src/report.ts";
+import { isShipped, logEvents, ownerName, reportFacts, reportInputs, runReportInputs, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
 import type { RunDetail } from "../src/model/run.ts";
 import { runnerRunFolder } from "./report-fixture.ts";
 
@@ -232,7 +232,7 @@ test("logs that don't fit leave the link: the logs field says to paste them, the
   assert.equal(r.logsLeftOut, true);
   assert.equal(r.cut, false);
   const q = new URL(r.url).searchParams;
-  assert.equal(q.get("logs"), LOGS_COPIED);
+  assert.equal(q.get("logs"), LOGS_LEFT_OUT);
   assert.equal(q.get("flow"), r.fields.flow);
   assert.ok(q.get("environment")!.includes("Agents: claude"));
   assert.ok(r.logs.includes("line 399 of a long log"));
@@ -380,4 +380,55 @@ test("runReportInputs builds a runner run's facts and context from its folder, a
   assert.deepEqual(t3.facts.logs.map((l) => l.title), ["end of build's output"]);
   const odd = runReportInputs({ detail: { ...run, run: { ...run.run, runId: "../x" } }, engine: "runner", runsDir, library: () => lib, token: null, env: {}, origin: () => null });
   assert.ok(!odd.facts.logs.some((l) => l.title === "runner.log"), "no folder for an id that can't name one");
+});
+
+// Fix round 2 (local review on #346): one test per fix.
+
+test("a home or project folder with a space is scrubbed in a file:// link, encodeURI-style, and with + or %20", () => {
+  const c: ScrubContext = { ...NO_SCRUB, homes: ["/Users/jane doe"], projects: ["/Users/jane doe/code/Client Payroll"], names: ["Client Payroll"] };
+  const r = scrubText(
+    ["open file:///Users/jane%20doe/code/Client%20Payroll/report.pdf", "home file:///Users/jane%20doe/Downloads", "q=%2FUsers%2Fjane%20doe%2Fx", "form /Users/jane+doe/notes", "repo Client%20Payroll and Client+Payroll and Client Payroll"].join("\n"),
+    c,
+  );
+  assert.equal(r.text, ["open file://<project>/report.pdf", "home file://~/Downloads", "q=~%2Fx", "form ~/notes", "repo <project> and <project> and <project>"].join("\n"));
+  for (const leak of ["jane", "Payroll"]) assert.ok(!r.text.includes(leak), leak);
+});
+
+test("a repo link URL-encoded whole, JSON-escaped inputs and secrets, and a link with an empty user are scrubbed", () => {
+  const c = ctx({ inputs: ['the "Q4" ticket\nsecond line'], secrets: ['pa"ss\nword-1234'] });
+  const r = scrubText(
+    [
+      "next=https%3A%2F%2Fgithub.com%2Facme-corp%2Facme-billing%2Fpull%2F9&x=1",
+      `{"ticket":${JSON.stringify('the "Q4" ticket\nsecond line')}}`,
+      `{"pw":${JSON.stringify('pa"ss\nword-1234')}}`,
+      "redis://:s3cretpass@cache.internal:6379/0",
+    ].join("\n"),
+    c,
+  );
+  assert.equal(r.text, ["next=<project>&x=1", '{"ticket":"<input>"}', '{"pw":"<token>"}', "redis://<token>@cache.internal:6379/0"].join("\n"));
+});
+
+test("the logs are cut before scrubbing only on whole lines: a long last line keeps its secret whole for the scrubber", () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-report-lines-"));
+  const token = "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfGq0RpWx5Nb2L";
+  writeFileSync(join(dir, "runner.log"), `${Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n")}\n${"y".repeat(3000)} ${token}\n`);
+  const detail = { run: { runId: "r", workflow: "flow-x", version: 1, status: "stopped", detail: null, input: {} }, steps: [] } as unknown as RunDetail;
+  const f = reportFacts({ detail, engine: "runner", folder: dir }, { logs: true, version: "1", os: "o" });
+  const raw = f.logs.find((l) => l.title === "runner.log")!.text;
+  assert.ok(raw.includes(`${"y".repeat(3000)} ${token}`), "the last line is whole");
+  assert.ok(!raw.includes("line 100\n") && raw.includes("line 101\n"), "the last 200 lines");
+});
+
+test("logs that don't fit say they were copied only when they were", () => {
+  const big = Array.from({ length: 60 }, () => "word ".repeat(80)).join("\n");
+  const left = buildReport(facts({}, [{ title: "runner.log", text: big }]), NO_SCRUB, { include: { logs: true } });
+  assert.equal(new URL(left.url).searchParams.get("logs"), LOGS_LEFT_OUT);
+  const copied = buildReport(facts({}, [{ title: "runner.log", text: big }]), NO_SCRUB, { include: { logs: true }, logsCopied: true });
+  assert.equal(new URL(copied.url).searchParams.get("logs"), LOGS_COPIED);
+});
+
+test("reportInputs gives the general report's facts with no run, and the token still goes", () => {
+  const { facts: f, ctx: c } = reportInputs(null, "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG");
+  assert.equal(f.run, null);
+  assert.ok(c.secrets.includes("Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG"));
 });

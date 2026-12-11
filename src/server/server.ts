@@ -30,7 +30,7 @@ import { openT3RunFolders, t3Command, t3Runs } from "./t3-runs.ts";
 import { readT3Db, t3LinkedPrs, t3RunInputs } from "./t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
-import { reportFacts, runReportInputs, scrubContext } from "../report-facts.ts";
+import { reportInputs } from "../report-facts.ts";
 
 export type ServerOptions = {
   home: Home;
@@ -478,11 +478,10 @@ export function startServer(opts: ServerOptions) {
       if (!(REPORT_ITEMS as readonly string[]).includes(id)) throw Object.assign(new Error(`Unknown item ${JSON.stringify(id)}. Items: ${REPORT_ITEMS.join(", ")}.`), { status: 400 });
       include[id as ReportItem] = false;
     }
-    const opts = { kind, what: q.get("what") ?? "", include };
-    if (!runId) return buildReport(reportFacts(null), scrubContext({ token }), opts);
-    const detail = await getDetail(runId);
+    const opts = { kind, what: q.get("what") ?? "", include, logsCopied: q.get("copied") === "1" };
     // The logs are always read for the pop-up, which shows them unticked; the link carries them only when ticked.
-    const { facts, ctx } = runReportInputs({ detail, engine: detail.engine, runsDir, library: (project) => libraryFor(project ?? active), token });
+    const detail = runId ? await getDetail(runId) : null;
+    const { facts, ctx } = reportInputs(detail && { detail, engine: detail.engine, runsDir, library: (project) => libraryFor(project ?? active) }, token);
     return buildReport(facts, ctx, opts);
   };
 

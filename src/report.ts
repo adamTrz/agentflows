@@ -4,16 +4,18 @@
 
 /** Reports always go here: agentflows and the flows it ships (#340, decision 1). */
 export const REPORT_REPO = "adamTrz/agentflows";
-export const ISSUE_FORM = "bug-report.yml";
+const ISSUE_FORM = "bug-report.yml";
 /** GitHub's new-issue links stop working at about 8k characters; the report keeps under this. */
 export const URL_LIMIT = 8000;
 /** The logs field's text when the logs don't fit in the link: the person pastes them from the clipboard. */
 export const LOGS_COPIED = "Logs copied: paste them here";
+/** The logs field's text when the logs don't fit in the link and weren't copied: they are in the printed report. */
+export const LOGS_LEFT_OUT = "Logs left out (too long for the link): paste them from the report";
 
 /** The issue form's `kind` options, as `.github/ISSUE_TEMPLATE/bug-report.yml` lists them. */
 export const REPORT_KINDS = ["agentflows itself misbehaved", "a flow agentflows ships misbehaved", "the agent did something wrong"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
-export const SHIPPED_FLOW_KIND: ReportKind = "a flow agentflows ships misbehaved";
+const SHIPPED_FLOW_KIND: ReportKind = "a flow agentflows ships misbehaved";
 export const isReportKind = (v: unknown): v is ReportKind => REPORT_KINDS.includes(v as ReportKind);
 
 /** The kinds a report may pick: a flow agentflows didn't ship can't be reported as a shipped flow that misbehaved. */
@@ -65,8 +67,9 @@ export type ReportFacts = {
     skills: string[];
   } | null;
   /**
-   * The opt-in logs, unscrubbed and uncut: the failed step's output, log.jsonl and runner.log, each the end of the file
-   * in whole lines. `buildReport` scrubs each whole, then takes its last LOG_TAIL lines, so a cut never splits a secret.
+   * The opt-in logs, unscrubbed: the failed step's output, log.jsonl and runner.log, each its last 200 lines (at most
+   * the last 256 KB of the file). That cut is on whole lines only, never inside one, so it can't split a secret.
+   * `buildReport` scrubs each log whole, then takes its last LOG_TAIL lines and cuts long ones.
    */
   logs: { title: string; text: string }[];
 };
@@ -101,9 +104,22 @@ const zero = (): ScrubCounts => ({ paths: 0, names: 0, users: 0, inputs: 0, toke
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const longestFirst = (xs: Iterable<string>) => [...new Set(xs)].filter(Boolean).sort((a, b) => b.length - a.length);
 
-/** The spellings a value takes in logs: as is, JSON-escaped (`\/`, doubled backslashes) and URL-encoded. */
+/**
+ * The spellings a value takes in logs: as is; JSON-escaped (`\/`, doubled backslashes, and as JSON.stringify writes a
+ * quote, a newline or a control character); URL-encoded as a component (`%2F`) and as a URI (`encodeURI`: slashes kept,
+ * a space as `%20`); and with a space as `%20` or `+` alone.
+ */
 function spellings(value: string): string[] {
-  return [value, value.replaceAll("\\", "\\\\"), value.replaceAll("/", "\\/"), value.replaceAll("\\", "\\\\").replaceAll("/", "\\/"), encodeURIComponent(value), value.replaceAll("/", "%2F")];
+  const forms = [value, value.replaceAll("\\", "\\\\"), value.replaceAll("/", "\\/"), value.replaceAll("\\", "\\\\").replaceAll("/", "\\/"), JSON.stringify(value).slice(1, -1), value.replaceAll("/", "%2F")];
+  const encoded = (v: string) => {
+    try {
+      return [encodeURIComponent(v), encodeURI(v)];
+    } catch {
+      return []; // a lone surrogate can't be encoded, so no log holds it encoded either
+    }
+  };
+  if (value.includes(" ")) forms.push(value.replaceAll(" ", "%20"), value.replaceAll(" ", "+"));
+  return [...new Set([...forms, ...encoded(value)])];
 }
 
 /** A path without its trailing slashes; a path too short to be a folder of the person's ("/", "C:\") is left out. */
@@ -142,7 +158,7 @@ const TOKEN_PATTERNS: [RegExp, string | ((m: string, ...g: string[]) => string)]
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "<token>"],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "<token>"],
   // A user name and password in a link: https://user:secret@host.
-  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/:@"'<>]{1,256}:[^\s/@"'<>]{1,512}@/gi, "$1<token>@"],
+  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/:@"'<>]{0,256}:(?!<token>@)[^\s/@"'<>]{1,512}@/gi, "$1<token>@"],
   // Cookie headers: the whole value.
   [/\b((?:set-)?cookie["']?\s{0,8}:\s{0,8})(?!<token>)[^\r\n"]+/gi, "$1<token>"],
   [/\b(Bearer|Basic)\s+(?!<token>)[A-Za-z0-9._~+/=-]{8,}/gi, "$1 <token>"],
@@ -189,11 +205,14 @@ export function scrubText(text: string, ctx: ScrubContext): { text: string; coun
     // Every segment of the path, so GitLab's grp/sub/repo or Azure's org/proj/_git/repo goes whole.
     const repo = [...owner.split("/").filter(Boolean), name].map(escapeRe).join(sep);
     // A link naming the repo (a PR, an issue, a file), whole: https://github.com/owner/name/pull/12 becomes <project>.
+    // The same link URL-encoded as a whole (https%3A%2F%2Fgithub.com%2Fowner%2Fname...), as a query value carries it.
+    out = swap(out, new RegExp(`\\b(?:https?|git|ssh)%3A%2F%2F[^\\s/"'<>&%]+%2F${repo}(?:\\.git)?(?:%2F[^\\s"'<>&]*)?`, "gi"), "<project>", add("names"));
     out = swap(out, new RegExp(`\\b(?:https?|git|ssh):(?:\\/\\/|\\\\\\/\\\\\\/)[^\\s/"'<>]+(?:\\/|\\\\\\/)${repo}(?:\\.git)?(?:[/\\\\#?][^\\s"'<>)\\]]*)?`, "gi"), "<project>", add("names"));
     out = swap(out, new RegExp(`(?<![A-Za-z0-9_.-])${repo}(?:\\.git)?(?![A-Za-z0-9_-])`, "gi"), "<project>", add("names"));
   }
   for (const name of longestFirst(ctx.names.filter((n) => n.length >= 4))) {
-    const n = escapeRe(name);
+    // A name with a space may be written with %20 or +, as in a file:// link.
+    const n = `(?:${longestFirst(name.includes(" ") ? [name, name.replaceAll(" ", "%20"), name.replaceAll(" ", "+")] : [name]).map(escapeRe).join("|")})`;
     // A distinctive name goes as a whole word; a plain word ("build") only as a path segment, so prose keeps it.
     const re = /[-_.0-9]|.[A-Z]/.test(name)
       ? `(?<![A-Za-z0-9_.-])${n}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])`
@@ -232,7 +251,13 @@ export type ReportPart = { id: ReportItem; label: string; text: string; included
 export type IssueFields = { title: string; kind: ReportKind | ""; what: string; environment: string; flow: string; logs: string };
 
 /** Options for a report: the kind and description, and items turned on or off (everything but `logs` is on by default). */
-export type ReportOptions = { kind?: ReportKind; what?: string; include?: Partial<Record<ReportItem, boolean>> };
+export type ReportOptions = {
+  kind?: ReportKind;
+  what?: string;
+  include?: Partial<Record<ReportItem, boolean>>;
+  /** Whether the logs go to the clipboard when they don't fit in the link: the logs field then says LOGS_COPIED, else LOGS_LEFT_OUT. */
+  logsCopied?: boolean;
+};
 
 export type Report = {
   /** The items, in form order; the pop-up shows one checkbox each. */
@@ -256,7 +281,7 @@ export type Report = {
 
 const TITLE_LIMIT = 80;
 /** About this many lines from the end of each log go in the report. */
-export const LOG_TAIL = 50;
+const LOG_TAIL = 50;
 /** A log line longer than this many characters is cut (after scrubbing), so one huge line can't fill the report. */
 const LINE_LIMIT = 400;
 /** What happened and the error are kept to this many characters, after scrubbing... */
@@ -269,7 +294,7 @@ const capped = (s: string, n: number) => {
   return chars.length > n ? `${chars.slice(0, n).join("")} [cut]` : s;
 };
 /** The last LOG_TAIL lines of a (scrubbed) text, each cut at LINE_LIMIT characters by code point. */
-export const tailLines = (text: string) =>
+const tailLines = (text: string) =>
   text
     .split("\n")
     .filter((l, i, all) => l.trim() || i < all.length - 1)
@@ -314,15 +339,15 @@ const linkOf = (f: IssueFields) =>
 
 /**
  * The pre-filled new-issue link for these fields. When it would pass URL_LIMIT, the logs leave the link first (the field
- * then says LOGS_COPIED, and `logsLeftOut` is set); if it still doesn't fit, `flow`, then `what`, then `environment` are
+ * then says LOGS_COPIED when `logsCopied`, as the pop-up copies them, else LOGS_LEFT_OUT; `logsLeftOut` is set); if it still doesn't fit, `flow`, then `what`, then `environment` are
  * cut from the end. Edited text with a lone surrogate is made well-formed before it is encoded, so it never throws.
  */
-export function issueUrl(fields: IssueFields): { url: string; fields: IssueFields; logsLeftOut: boolean; cut: boolean } {
+export function issueUrl(fields: IssueFields, o: { logsCopied?: boolean } = {}): { url: string; fields: IssueFields; logsLeftOut: boolean; cut: boolean } {
   const limit = URL_LIMIT;
   let f = { ...fields };
   if (linkOf(f).length <= limit) return { url: linkOf(f), fields: f, logsLeftOut: false, cut: false };
   const logsLeftOut = !!f.logs;
-  if (logsLeftOut) f = { ...f, logs: LOGS_COPIED };
+  if (logsLeftOut) f = { ...f, logs: o.logsCopied ? LOGS_COPIED : LOGS_LEFT_OUT };
   let cut = false;
   const MARK = "\n[cut: too long for the link]";
   for (const k of ["flow", "what", "environment"] as const) {
@@ -383,7 +408,7 @@ export function buildReport(facts: ReportFacts, ctx: ScrubContext, opts: ReportO
   const texts = itemTexts(facts, kind, opts.what ?? "", sc);
   const parts: ReportPart[] = REPORT_ITEMS.filter((id) => texts[id] !== undefined).map((id) => ({ id, label: ITEM_LABELS[id], text: texts[id]!, included: opts.include?.[id] ?? id !== "logs", scrubbed: counts.get(id) ?? zero() }));
   const fields = assembleFields(parts, kind);
-  const linked = issueUrl(fields);
+  const linked = issueUrl(fields, { logsCopied: opts.logsCopied });
   const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
   return { parts, kind, kinds, shipped, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
 }

@@ -15,10 +15,10 @@ import { REPORT_REPO, type ReportFacts, type ScrubContext } from "./report.ts";
 const LOG_WINDOW = 256 * 1024;
 
 /** The version in the package's package.json. */
-export const agentflowsVersion = () => (JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as { version: string }).version;
+const agentflowsVersion = () => (JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as { version: string }).version;
 
 /** The OS and Node version, e.g. "Darwin 25.6.0 arm64, Node v26.3.0". */
-export const osLine = () => `${osType()} ${release()} ${arch()}, Node ${process.version}`;
+const osLine = () => `${osType()} ${release()} ${arch()}, Node ${process.version}`;
 
 /** The ids of the flows the package ships (its `flows/` folder). */
 export function shippedFlowIds(dir = join(packageDir, "flows")): Set<string> {
@@ -137,10 +137,10 @@ function agentsOf(detail: RunDetail, folder: string | null, listed: string[]) {
 export const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
 
 /** The step that failed: the last one with the failed status, by when it ended. */
-export const failedStep = (steps: RunDetail["steps"]) =>
+const failedStep = (steps: RunDetail["steps"]) =>
   steps.filter((s) => s.status === "failed").sort((a, b) => String(a.endedAt ?? "").localeCompare(String(b.endedAt ?? ""))).at(-1) ?? null;
 
-export type RunFacts = {
+type RunFacts = {
   detail: RunDetail;
   engine: "runner" | "t3";
   /** The run's flow, from its library, for its declared skills; undefined when it couldn't be found. */
@@ -279,3 +279,10 @@ export function runReportInputs(o: {
   const facts = reportFacts({ detail, engine: o.engine, flow: lib.get(flowId), layer: lib.sourceOf(flowId), agents: detail.agents, folder }, { logs: true });
   return { facts, ctx: scrubContext({ run: detail, token: o.token, env: o.env, origin: o.origin ?? originOf }) };
 }
+
+/**
+ * What `buildReport` takes, for serve's route and `agentflows report` alike: a run's facts and context through
+ * `runReportInputs`, or for no run the general report's (version and OS, with the token and home still scrubbed).
+ */
+export const reportInputs = (run: Omit<Parameters<typeof runReportInputs>[0], "token"> | null, token: string | null) =>
+  run ? runReportInputs({ ...run, token }) : { facts: reportFacts(null), ctx: scrubContext({ token }) };
