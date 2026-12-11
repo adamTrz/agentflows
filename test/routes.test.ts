@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { RunSummary, RunView } from "../src/model/run.ts";
@@ -12,6 +12,9 @@ import { openHome } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
 import type { FlowLibrary } from "../web/src/api.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
+
+// Some tests aim at ~/.t3 to see it refused: a shell that allows writing there must not let them.
+delete process.env.AGENTFLOWS_ALLOW_LIVE_T3;
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
 // The T3 adapter reads T3's database for run inputs; this keeps it off the real one.
@@ -146,33 +149,12 @@ test("with a T3 CLI, settings say so once it answers, and a T3 run's detail has 
   assert.deepEqual([data.source, data.engine, data.agents, "models" in data, "agent" in data], ["t3", "t3", [], false, false]);
 });
 
-test("installing a changed flow while it has open T3 runs fails and leaves the installed file alone", async (t) => {
-  const t3Runs: ReturnType<typeof memoryRun>[] = [];
-  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
-  const { call, root } = await serve(t, [memoryRuns("t3", t3Runs).adapter], { workflowsDir });
-  const install = (body?: object) => call<{ error?: string; version?: number }>("POST", "/api/flows/investigate-and-decide/install", body);
-  assert.equal((await install()).status, 200);
-  const installed = readFileSync(join(workflowsDir, "flow-investigate-and-decide.ts"), "utf8");
-  t3Runs.push(structuredClone(asking), memoryRun({ runId: "other-1", workflow: "flow-other" }), ended);
-  editFlow(root);
-  assert.deepEqual(await install(), {
-    status: 409,
-    data: { error: `Investigate and decide has an open run on T3 ("Fix the login button"). Installing the changed flow would retire it. Wait for it to end, or force the install from the CLI (agentflows install investigate-and-decide --force).` },
+test("installing into the live ~/.t3 is refused with 403 before anything is written", async (t) => {
+  const { call } = await serve(t, undefined, { workflowsDir: join(homedir(), ".t3", "workflows") });
+  assert.deepEqual(await call("POST", "/api/flows/investigate-and-decide/install"), {
+    status: 403,
+    data: { error: "Refusing to write into ~/.t3. Set AGENTFLOWS_ALLOW_LIVE_T3=1 to install into the live T3 home." },
   });
-  assert.equal(readFileSync(join(workflowsDir, "flow-investigate-and-decide.ts"), "utf8"), installed);
-});
-
-test("force installs a changed flow over its open T3 runs, and an unchanged flow installs without it", async (t) => {
-  const workflowsDir = mkdtempSync(join(tmpdir(), "flows-wf-"));
-  const { call, root } = await serve(t, [memoryRuns("t3", [asking]).adapter], { workflowsDir });
-  const install = (body?: object) => call<{ error?: string; version?: number }>("POST", "/api/flows/investigate-and-decide/install", body);
-  const first = await install();
-  assert.equal(first.status, 200);
-  assert.deepEqual(await install(), first);
-  editFlow(root);
-  assert.equal((await install({ force: false })).status, 409);
-  const forced = await install({ force: true });
-  assert.deepEqual([forced.status, forced.data.version], [200, first.data.version! + 1]);
 });
 
 test("starting a T3 run installs the flow first, so it fails the same way while a changed flow has open runs", async (t) => {

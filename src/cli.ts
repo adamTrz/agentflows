@@ -21,7 +21,7 @@ import { readRun } from "./runner/host.ts";
 import { simOf, simulate } from "./sim/run.ts";
 import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { startServer } from "./server/server.ts";
-import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged } from "./install-guards.ts";
+import { installFlow } from "./t3-install.ts";
 import { t3Home } from "./runs/t3-db.ts";
 import { openRuns, type Runs } from "./runs/open-runs.ts";
 import { escapeBrief, execNoShell, handOff, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf } from "./handoff.ts";
@@ -35,7 +35,7 @@ import { isCI } from "./ci.ts";
 import { buildReport } from "./report.ts";
 import { reportInputs, stepError } from "./report-facts.ts";
 import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
-import { hashesOf, trustNeeded, trustProject, trustText } from "./trust.ts";
+import { hashesOf, trustNeeded, trustProject, trustText, type TrustAsk } from "./trust.ts";
 
 const USAGE = `agentflows <command>
 
@@ -310,7 +310,10 @@ const warnOverride = (lib: Library, id: string) => {
 async function gateTrust(lib: Library, flowId: string) {
   const proj = project();
   const ask = proj && trustNeeded(home(), proj, lib, flowId);
-  if (!ask || !proj) return;
+  if (ask) await confirmTrust(ask);
+}
+/** Lists what `ask` asks to trust and trusts it on --trust or a y; refuses with no terminal to ask on. */
+async function confirmTrust(ask: TrustAsk) {
   console.error(trustText(ask));
   if (!values.trust) {
     if (!process.stdin.isTTY || isCI()) throw new Error("Not trusted, so nothing ran. Read the files above, then run again with --trust, or trust them from the Start dialog in the editor.");
@@ -318,7 +321,7 @@ async function gateTrust(lib: Library, flowId: string) {
     const answer = await asker.ask("Trust this project's flows and sims and go on? (y/N)", "").finally(() => asker.close());
     if (!/^y(es)?$/i.test(answer)) throw new Error("Not trusted, so nothing ran.");
   }
-  trustProject(home(), proj, hashesOf(ask));
+  trustProject(home(), ask.project, hashesOf(ask));
   console.error(`Trusted. ${ask.files.length} file(s) recorded in ${home().configFile}; a change to any of them asks again.`);
 }
 let openedRuns: Runs | undefined;
@@ -483,20 +486,13 @@ try {
     case "compile": {
       const lib = library();
       warnOverride(lib, rest[0]);
-      const out = compileFlow(rest[0], lib, "t3", runtimeModeOf(home()));
       if (values.out) {
-        // A file written to T3's workflows folder runs when T3 starts it.
-        await gateTrust(lib, rest[0]);
-        if (liveT3Home(values.out) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1") throw new Error("Refusing to write into ~/.t3 (set AGENTFLOWS_ALLOW_LIVE_T3=1).");
-        const installed = existsSync(values.out) ? readFileSync(values.out, "utf8") : "";
-        const replaced = refuseOtherProject(installed, rest[0], lib, values.force === true, "run again with --force");
-        if (replaced) console.log(replaced);
-        if (replacesChanged(installed, out.hash) && !values.force) {
-          await refuseOverOpenRuns(lib.get(rest[0])!, runs().openT3Runs(), "run again with --force");
-        }
-        writeFileSync(values.out, out.source);
-        console.log(`wrote ${values.out} (hash ${out.hash})`);
-      } else process.stdout.write(out.source);
+        // A file written to T3's workflows folder runs when T3 starts it, so it goes through the same checks as install.
+        const deps = { home: home(), openRuns: runs().openT3Runs(), askTrust: confirmTrust };
+        const done = await installFlow({ flowId: rest[0], project: project(), target: { file: values.out }, force: values.force === true }, deps);
+        if (done.note) console.log(done.note);
+        console.log(`wrote ${done.path} (hash ${done.hash})`);
+      } else process.stdout.write(compileFlow(rest[0], lib, "t3", runtimeModeOf(home())).source);
       break;
     }
     case "sim": {
@@ -651,14 +647,16 @@ try {
     }
     case "install": {
       if (!rest[0]) throw new Error("Which flow? agentflows install <flow> [--force]");
-      // Asked here, where there is a terminal; the server reads the same config.json when it shares this --root.
-      await gateTrust(library(), rest[0]);
-      const out = await callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) }).catch((e) => {
-        // Trusted above, and the server reads the same data folder (the token is read from it), so a refusal means a project
-        // file changed between the two checks.
-        if (e.trust)
-          throw new Error(`${trustText(e.trust)}\n\nNothing was installed: the project's files changed after this command trusted them. Read the list above, then run install again.`);
-        throw e;
+      const install = () => callServer(`/api/flows/${encodeURIComponent(rest[0])}/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: values.force === true, project: project() }) });
+      // Serve checks trust; on its 409 list this asks here, where there is a terminal, and tries once more. Serve reads the
+      // same config.json when it shares this --root, so a second list means a project file changed after this trusted it.
+      const out = await install().catch(async (e) => {
+        if (!e.trust) throw e;
+        await confirmTrust(e.trust);
+        return install().catch((again) => {
+          if (!again.trust) throw again;
+          throw new Error(`${trustText(again.trust)}\n\nNothing was installed: the project's files changed after this command trusted them. Read the list above, then run install again.`);
+        });
       });
       console.log(`installed ${rest[0]} v${out.version} at ${out.path}${out.note ? `\n${out.note}` : ""}`);
       break;

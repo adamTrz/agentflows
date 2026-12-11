@@ -192,3 +192,27 @@ test("agentflows report on a run with real agents carries them, as serve's repor
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^Agents: claude/m);
 });
+
+test("openT3Runs asks T3 the way the front end says, and lists only the T3 adapter's runs (#366)", async () => {
+  const runsDir = temp("runs");
+  const t3 = memoryRun({ runId: "t3-open", status: "waiting" });
+  const library = () => loadLibrary([]);
+  let asked = 0;
+  const ask = async () => (asked++, false);
+  const check = openRuns({ runsDir }, { cli: ["t3"], ask }, { library, adapters: [memoryRuns("runner", [memoryRun({ runId: "r-1" })]).adapter, memoryRuns("t3", [t3]).adapter] }).openT3Runs();
+  assert.equal(await check.reachable!(), false);
+  assert.equal(asked, 1);
+  assert.deepEqual((await check.list()).map((r) => [r.run.runId, r.source]), [["t3-open", "t3"]]);
+  const none = openRuns({ runsDir }, { cli: null }, { library, adapters: [memoryRuns("runner", [memoryRun({ runId: "r-1" })]).adapter] }).openT3Runs();
+  assert.equal(none.reachable, undefined, "no T3 CLI, nothing to ask");
+  assert.deepEqual(await none.list(), []);
+});
+
+test("openT3Runs lists T3 through its CLI when the caller's adapters leave T3 out, as reachable asks it (#366)", async () => {
+  const listed = JSON.stringify([{ runId: "t3-open", workflow: "flow-x", status: "waiting", endedAt: null }]);
+  const cli = [process.execPath, "-e", `process.argv.includes("list") ? console.log(${JSON.stringify(listed)}) : process.exit(1)`];
+  const runner = memoryRuns("runner", [memoryRun({ runId: "r-1" })]).adapter;
+  const check = openRuns({ runsDir: temp("runs") }, { cli, warn: () => {} }, { library: () => loadLibrary([]), adapters: [runner] }).openT3Runs();
+  assert.equal(await check.reachable!(), true);
+  assert.deepEqual((await check.list()).map((r) => [r.run.runId, r.source]), [["t3-open", "t3"]]);
+});

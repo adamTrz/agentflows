@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
@@ -16,8 +16,8 @@ import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, typ
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
-import { retrustOwnWrite, trustNeeded, trustProject, untrusted } from "../trust.ts";
-import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
+import { trustNeeded, trustProject, untrusted, type TrustAsk } from "../trust.ts";
+import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
 import { noteStartedFrom, requestedStart } from "../runs/started-from.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
@@ -28,7 +28,8 @@ import { openT3RunFolders, t3Command } from "../runs/t3-runs.ts";
 import { readT3Db, t3Home, t3RunInputs } from "../runs/t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "../token.ts";
 import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
-import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, type OpenRunsCheck } from "../install-guards.ts";
+import { installFlow } from "../t3-install.ts";
+import { saveFlow } from "../save-flow.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
 
 export type ServerOptions = {
@@ -258,31 +259,7 @@ export function startServer(opts: ServerOptions) {
   };
   const libraryFor = (project: string | null) => loadLibrary(flowLayers(opts.home, project));
   const library = () => libraryFor(active);
-  /** Where a save to a layer goes. Built-in flows live in the package, which is never written to. */
-  const layerDir = (target: FlowSource, project: string | null) => {
-    if (target === "project") {
-      if (!project) throw Object.assign(new Error("Choose a project first; there is no project to save the flow in."), { status: 400 });
-      return join(projectFolder(projectRoot(project)), "flows");
-    }
-    return opts.home.flowsDir;
-  };
-  const writeFlow = (flow: Flow, target: FlowSource, project: string | null) => {
-    const dir = layerDir(target, project);
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${flow.id}.flow.json`);
-    // A broken file at the target holds the user's own edits (#260, #266): refuse rather than overwrite it, whatever
-    // stands behind it. That refusal comes first, since it names the file the save would actually change.
-    const invalid = libraryFor(project).invalid;
-    if (invalid.some((f) => f.file === file))
-      throw Object.assign(new Error(`${file} doesn't load, so it would be overwritten. Fix or delete that file first.`), { status: 409, file });
-    // A broken file with this id that loads after the target, in the same folder, drops it on the next load
-    // (`loadLibrary` reads names in sorted order): refuse rather than save a flow that disappears. One read before it hides nothing.
-    const hider = invalid.find((f) => f.id === flow.id && dirname(f.file) === dir && basename(f.file) > basename(file));
-    if (hider)
-      throw Object.assign(new Error(`${hider.file} has the id "${flow.id}" but doesn't load, so the flow saved at ${file} is dropped when it is read. Fix or delete ${hider.file} first.`), { status: 409, file: hider.file });
-    writeFileSync(file, JSON.stringify(flow, null, 2) + "\n");
-    return file;
-  };
+  const writeFlow = (flow: Flow, target: FlowSource, project: string | null) => saveFlow(opts.home, flow, target, project);
 
   const t3 = t3Command(opts.t3Cli);
 
@@ -433,7 +410,8 @@ export function startServer(opts: ServerOptions) {
 
   const runs = openRuns(
     { runsDir },
-    { cli: opts.t3Cli ?? null, connected: () => t3Status.ok },
+    // A changed install asks T3 now, not at the last check: a T3 that stopped since then lists no runs instead of failing.
+    { cli: opts.t3Cli ?? null, connected: () => t3Status.ok, ask: async () => (await (t3Checked = checkT3()), t3Status.ok) },
     { library: (project) => libraryFor(project ?? active), adapters: opts.runAdapters },
   );
 
@@ -610,13 +588,7 @@ export function startServer(opts: ServerOptions) {
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/install$/,
       (m, body) => {
-        if (!opts.workflowsDir) throw Object.assign(new Error("No workflows folder configured (T3CODE_WORKFLOWS)."), { status: 400 });
-        if (liveT3Home(opts.workflowsDir) && process.env.AGENTFLOWS_ALLOW_LIVE_T3 !== "1")
-          throw Object.assign(new Error("Refusing to write into ~/.t3. Set AGENTFLOWS_ALLOW_LIVE_T3=1 to install into the live T3 home."), { status: 403 });
         const project = "project" in body ? (body.project === null ? null : checkProject(String(body.project), opts.home)) : active;
-        // An installed flow runs on T3 whenever T3 starts it, so it is trusted before it is installed (#165).
-        const ask = trustNeeded(opts.home, project, libraryFor(project), m[1]);
-        if (ask) throw untrusted(ask);
         return install(m[1], body.force === true, project);
       },
     ],
@@ -903,40 +875,12 @@ export function startServer(opts: ServerOptions) {
     ],
   ];
 
-  // Asks T3 now, not at the last check: a T3 that stopped since then lists no runs instead of failing.
-  const openRunsCheck: OpenRunsCheck = {
-    reachable: opts.t3Cli ? async () => (await (t3Checked = checkT3()), t3Status.ok) : undefined,
-    list: () => runs.list(),
-  };
-
+  /** Installs a flow into T3's workflows folder (src/t3-install.ts); an untrusted project is refused with the 409 trust list. */
   async function install(flowId: string, force = false, project = active) {
-    const lib = libraryFor(project);
-    let compiled = compileFlow(flowId, lib, "t3", runtimeModeOf(opts.home));
-    const target = join(opts.workflowsDir!, compiled.fileName);
-    const installed = existsSync(target) ? readFileSync(target, "utf8") : "";
-    const replaced = refuseOtherProject(installed, flowId, lib, force, `force the install from the CLI (agentflows install ${flowId} --force)`);
-    const flow = lib.get(flowId)!;
-    const changed = replacesChanged(installed, compiled.hash);
-    if (changed && !force) await refuseOverOpenRuns(flow, openRunsCheck, `force the install from the CLI (agentflows install ${flowId} --force)`);
-    let note = replaced;
-    const sameVersion = installed.includes(`"version": ${flow.version},`) && installed.includes(`const PREFIX = "${workflowName(flowId)}"`);
-    if (changed && sameVersion) {
-      // T3 replays runs by step name; changing a body under the same version would corrupt open runs.
-      // shortcut: a built-in flow is never rewritten in the package, so its raised version becomes a personal copy that
-      // freezes it and hides later built-in updates; give built-ins a version that outpaces such copies if that bites.
-      const builtIn = lib.sourceOf(flowId) === "built-in";
-      flow.version += 1;
-      const source = lib.fileOf(flowId);
-      const before = source && existsSync(source) ? readFileSync(source, "utf8") : "";
-      const file = writeFlow(flow, lib.sourceOf(flowId) === "project" ? "project" : "personal", project);
-      // The project's trust was checked before this write; the raised version is Flows' own change, not the repo's (#165).
-      if (project && lib.sourceOf(flowId) === "project") retrustOwnWrite(opts.home, project, file, before);
-      compiled = compileFlow(flowId, libraryFor(project), "t3", runtimeModeOf(opts.home));
-      note = [note, "Raised the version because the flow changed; runs of the old version will show as retired.", builtIn ? `Saved your own copy at ${file}, so the built-in ${flowId} no longer applies; delete that file to go back to it.` : ""].filter(Boolean).join(" ");
-    }
-    mkdirSync(opts.workflowsDir!, { recursive: true });
-    writeFileSync(target, compiled.source);
-    return { path: target, version: flow.version, note };
+    if (!opts.workflowsDir) throw Object.assign(new Error("No workflows folder configured (T3CODE_WORKFLOWS)."), { status: 400 });
+    const deps = { home: opts.home, openRuns: runs.openT3Runs(), askTrust: async (ask: TrustAsk) => Promise.reject(untrusted(ask)) };
+    const { path, version, note } = await installFlow({ flowId, project, target: { workflowsDir: opts.workflowsDir }, force }, deps);
+    return { path, version, note };
   }
 
   const server = createServer(async (req, res) => {
