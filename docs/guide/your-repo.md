@@ -62,6 +62,6 @@ If a flow file doesn't load, the library lists the file's path and why. When a l
 
 ## Which repo the commands use
 
-Run `agentflows serve`, `check`, `sim`, `compile` or `install` anywhere inside the repo, and they use its project. A worktree uses its main checkout's `.agentflows/`. Elsewhere, pass `--project <folder>`. `serve` started outside a project opens on the project last picked in the editor, and the picker at the top of the page switches it.
+Run `agentflows serve`, `check`, `start`, `sim`, `sim save`, `compile` or `install` anywhere inside the repo, and they use its project. A worktree uses its main checkout's `.agentflows/`. Elsewhere, pass `--project <folder>`. `serve` started outside a project opens on the project last picked in the editor, and the picker at the top of the page switches it.
 
 Next: [the Copilot app canvas](copilot-app.md).
