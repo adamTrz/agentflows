@@ -220,6 +220,22 @@ test("starting a run without a required input that has a default runs on the def
   assert.deepEqual(await inputOf({ verify: "bye" }), { verify: "bye" });
 });
 
+test("a flow's own default for a required out wins over the route's plans folder, which stands in only without one (#282)", async (t) => {
+  const outFlow = (id: string, out: Record<string, unknown>) => ({ ...defaulted, id, name: id, inputs: [{ id: "out", required: true, ...out }], nodes: [{ id: "c", kind: "command", name: "C", command: "echo {{input.out|sh}}" }, defaulted.nodes[1]] });
+  const { call } = await serve(t, undefined, { flowFiles: { "own.flow.json": JSON.stringify(outFlow("own", { default: "docs/plans" })), "none.flow.json": JSON.stringify(outFlow("none", {})) } });
+  const outOf = async (flow: string) => {
+    const start = await call<{ runId: string }>("POST", `/api/flows/${flow}/runs`, { mode: "sim", input: {} });
+    assert.equal(start.status, 200, JSON.stringify(start.data));
+    let run: { status: string; input?: Record<string, string> } | undefined;
+    for (const end = Date.now() + 5000; Date.now() < end && run?.status !== "completed"; await new Promise((r) => setTimeout(r, 50)))
+      run = (await call<{ run: typeof run }>("GET", `/api/runs/${start.data.runId}`)).data.run;
+    assert.equal(run?.status, "completed", JSON.stringify(run));
+    return run?.input?.out;
+  };
+  assert.equal(await outOf("own"), "docs/plans");
+  assert.match((await outOf("none")) ?? "", /\/plans$/);
+});
+
 test("starting a run with an input that isn't text is refused, naming it, instead of taking the default (#282)", async (t) => {
   const { call } = await serve(t, undefined, { flowFiles: { "defaulted.flow.json": JSON.stringify(defaulted) } });
   const start = (input: unknown) => call<{ error?: string; runId?: string }>("POST", "/api/flows/defaulted/runs", { mode: "sim", input });

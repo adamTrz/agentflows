@@ -803,9 +803,12 @@ export function startServer(opts: ServerOptions) {
           if (typeof body.retryOf === "string") writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: body.retryOf }, null, 2));
           if (startedFrom) noteStartedFrom(runsDir, runId, startedFrom);
         };
-        if (!input.project && active && flow.inputs.some((i) => i.id === "project")) input.project = active;
-        if (!input.out && flow.inputs.some((i) => i.id === "out")) input.out = join(runsDir, "plans");
+        // A flow's own default comes first, as on the CLI; the active project and the runs folder's plans stand in only for
+        // a `project` or `out` the flow declares with no default (an empty default is none, as in withDefaults).
         Object.assign(input, withDefaults(flow, input));
+        const undefaulted = (id: string) => flow.inputs.some((i) => i.id === id && !i.default);
+        if (!input.project && active && undefaulted("project")) input.project = active;
+        if (!input.out && undefaulted("out")) input.out = join(runsDir, "plans");
         const missing = missingInputs(flow, input);
         if (missing) throw Object.assign(new Error(missing), { status: 400 });
         const mismatch = prRepoMismatch(input, input.project);
