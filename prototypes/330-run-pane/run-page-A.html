@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<!-- PROTOTYPE for #330, throwaway: variant A, "Sectioned side pane". Sample data only. Use the bar at the bottom to switch run state and variant. -->
+<html><head><meta charset="utf-8"><title>PROTOTYPE A: Sectioned side pane</title><style>
+:root{--background:#fff;--foreground:#18181b;--muted:#f4f4f5;--muted-foreground:#71717a;--card:#fff;--border:#e4e4e7;--primary:#2563eb;--accent:#f4f4f5;--destructive:#dc2626;--warning:#d97706;--success:#16a34a;--info:#0284c7;--chart-1:#2563eb;--chart-2:#7c3aed;--chart-3:#0d9488;--chart-5:#db2777;--radius:8px;--font-sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:ui-monospace,"SF Mono",Menlo,monospace}
+*{box-sizing:border-box}html,body,#app{height:100%;margin:0;overflow:hidden}
+body{background:var(--background);color:var(--foreground);font:13px/1.45 var(--font-sans)}
+button{font:inherit;color:inherit;background:var(--muted);border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--muted-foreground)}
+button.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+button.ghost{background:transparent;border-color:transparent}button.ghost:hover{background:var(--accent)}
+button.small{padding:2px 8px;font-size:12px}
+.small{font-size:11.5px}.muted{color:var(--muted-foreground)}.mono,code{font-family:var(--font-mono);font-size:12px}
+h2{font-size:15px;margin:0 0 10px}h3{font-size:13px;margin:14px 0 6px}
+.topbar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);min-height:46px}
+.topbar .title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:42vw}
+.spacer{flex:1}
+.editor{display:flex;flex-direction:column;height:100%}
+.body{flex:1;display:grid;grid-template-columns:1fr var(--pane,380px);min-height:0}
+.canvas{position:relative;background-image:radial-gradient(var(--border) 1px,transparent 1px);background-size:20px 20px;overflow:hidden}
+.node{position:absolute;width:150px;background:var(--card);border:1px solid var(--border);border-top:3px solid var(--k);border-radius:8px;padding:6px 8px;font-size:11px;box-shadow:0 1px 2px rgb(0 0 0/.08)}
+.node b{display:block}.node .chip{font-size:9.5px;font-weight:600;text-transform:uppercase;color:var(--k)}
+.node.run-running{box-shadow:0 0 0 3px color-mix(in srgb,var(--warning) 45%,transparent)}
+.inspector{border-left:1px solid var(--border);padding:12px;overflow:auto}
+.status{font-size:10.5px;font-weight:600;border-radius:999px;padding:1px 7px;background:var(--muted);color:var(--muted-foreground);white-space:nowrap}
+.status-running,.status-waiting{background:color-mix(in srgb,var(--warning) 20%,transparent);color:var(--warning)}
+.status-completed{background:color-mix(in srgb,var(--success) 18%,transparent);color:var(--success)}
+.result{background:var(--muted);padding:10px 12px;border-radius:6px;margin:6px 0;font-size:13px}
+.result p{margin:0 0 6px}.result code{color:var(--primary)}
+.outputs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.timeline{padding-left:18px;margin:0}.timeline li{margin:2px 0}
+.toast{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;z-index:60;max-width:calc(100vw - 32px);box-shadow:0 10px 30px rgb(0 0 0/.25);cursor:pointer;transition:opacity .3s}
+.ask{border:1px solid color-mix(in srgb,var(--warning) 60%,transparent);background:color-mix(in srgb,var(--warning) 8%,transparent);border-radius:8px;padding:10px;margin:8px 0;display:flex;flex-direction:column;gap:6px}
+.ask-buttons{display:flex;flex-wrap:wrap;gap:6px}
+a{color:var(--primary);text-decoration:none}
+/* the prototype's own switcher */
+.proto-bar{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:100;display:flex;gap:6px;align-items:center;background:#18181b;color:#fff;border-radius:999px;padding:6px 10px;font-size:12px;box-shadow:0 6px 20px rgb(0 0 0/.3)}
+.proto-bar button{background:#2a2a30;border-color:#3a3a40;color:#fff;border-radius:999px;padding:3px 10px;font-size:12px}
+.proto-bar button.on{background:#fff;color:#18181b}
+.proto-bar a{color:#9cc0ff}.proto-bar .sep{opacity:.4}
+
+.sec{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0 0 10px;background:var(--card)}
+.sec>h4{margin:0 0 8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px}.facts dt{color:var(--muted-foreground)}.facts dd{margin:0}
+.ho{list-style:none;padding:0;margin:0}.ho li{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding:5px 0;border-top:1px solid var(--border)}.ho li:first-child{border-top:0}
+.ho .app{font-weight:600}.ho .note{flex-basis:100%;font-size:11.5px;color:var(--muted-foreground)}
+.ho li.fresh{background:color-mix(in srgb,var(--primary) 8%,transparent);border-radius:6px;padding:5px 6px}
+.pane-title{font-size:14px;font-weight:600;margin:0 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+</style></head>
+<body><div id="app"></div><script>const VARIANT = "A";
+const RUNS = {
+  finished: {
+    title: "Investigate and decide: acme-app · Add CSV export to the reports page, with a per-column picker and the date range the page already shows",
+    flow: "Investigate and decide", status: "completed", source: "simulated run", runId: "sim-investigate-and-decide-mxivl7y0",
+    startedAt: "11 Dec, 09:58", endedAt: "11 Dec, 10:41", took: "43 min", ending: "Planned",
+    summary: "Decision log and spec written. Three decisions taken, one left open: whether the export runs in the browser or on the server.",
+    files: ["decisions.md", "plan.md"],
+    produced: [{ name: "plan.md", step: "Write-up", how: "wrote a file" }, { name: "decisions.md", step: "Grill", how: "wrote a file" }],
+    handoffs: [
+      { app: "Claude", at: "10 Dec, 13:27", thread: null },
+      { app: "GitHub Copilot", at: "10 Dec, 13:28", thread: null },
+      { app: "T3 Code", at: "11 Dec, 11:52", thread: "thr_8f2c41", note: "Opened T3 Code with the brief drafted in a new conversation; send it there." },
+    ],
+    steps: [["Investigate","Agent","completed","→ Decisions open · 6 min"],["Grill","Agent","completed","→ All decided · 21 min"],["Your answer","Human","completed","→ Enough, write it up · 2 min"],["Write-up","Agent","completed","→ Written · 9 min"],["Plan ready?","Human","completed","→ Keep plan, stop here · 5 min"]],
+  },
+  running: {
+    title: "Implement chain: acme-app · #418 CSV export",
+    flow: "Implement chain", status: "waiting", source: "Flows runner run on claude", runId: "run-implement-chain-mxj0k2ab",
+    startedAt: "11 Dec, 11:05", endedAt: null, took: "running for 18 min", ending: null, summary: null, files: [], produced: [], handoffs: [],
+    ask: { step: "Approve plan", text: "The plan touches 4 files and adds one dependency (papaparse). Go ahead?", choices: ["Approve", "Revise", "Stop"] },
+    steps: [["Plan","Agent","completed","→ Planned · 7 min"],["Approve plan","Human","waiting","waiting for 11 min"]],
+  },
+};
+let state = { run: new URLSearchParams(location.search).get("run") || "finished", narrow: false, toast: null };
+const R = () => RUNS[state.run];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const badge = (r) => '<span class="status status-' + r.status + '">' + (r.status === "completed" ? "ended" : r.status === "waiting" ? "needs you" : r.status) + "</span>";
+const fileChips = (r) => '<div class="outputs">' + r.files.map((f) => '<button class="small">' + f + "</button>").join("") + "</div>";
+function header(r) {
+  return '<header class="topbar"><button class="ghost">← Flows</button>' +
+    '<span class="title" title="' + esc(r.title) + '">' + esc(r.title) + "</span>" + badge(r) +
+    '<span class="muted small">read only · live</span><span class="spacer"></span>' +
+    (r.ending ? '<button class="primary">Implement this plan</button><button class="ghost" onclick="handOff()">Continue in…</button><button class="ghost">Run again</button>' : "") +
+    '<button class="ghost">Edit flow</button></header>';
+}
+function canvas(r) {
+  const n = (x, y, k, chip, name, cls = "") => '<div class="node ' + cls + '" style="left:' + x + "px;top:" + y + "px;--k:" + k + '"><span class="chip">' + chip + "</span><b>" + name + "</b></div>";
+  return r.status === "completed"
+    ? n(40, 160, "var(--chart-1)", "Agent", "Investigate") + n(220, 120, "var(--chart-1)", "Agent", "Grill") + n(400, 160, "var(--chart-5)", "Human", "Your answer") + n(580, 120, "var(--chart-1)", "Agent", "Write-up") + n(760, 160, "var(--chart-5)", "Human", "Plan ready?") + n(940, 120, "var(--success)", "End", "Planned")
+    : n(60, 160, "var(--chart-1)", "Agent", "Plan") + n(260, 160, "var(--chart-5)", "Human", "Approve plan", "run-running") + n(460, 120, "var(--chart-1)", "Agent", "Build") + n(660, 160, "var(--chart-3)", "Command", "Verify");
+}
+function stepsList(r) {
+  return '<ol class="timeline">' + r.steps.map(([n, k, s, x]) => "<li>" + n + ' <span class="muted small">' + k + '</span> <span class="status status-' + s + '">' + s + '</span> <span class="muted small">' + x + "</span></li>").join("") + "</ol>";
+}
+function askCard(r) {
+  return r.ask ? '<div class="ask"><div style="font-weight:600">' + r.ask.step + "</div><div>" + r.ask.text + '</div><div class="ask-buttons">' + r.ask.choices.map((c, i) => "<button" + (i ? "" : ' class="primary"') + ">" + c + "</button>").join("") + "</div></div>" : "";
+}
+function handOff() {
+  const r = RUNS.finished;
+  const now = { app: "Claude", at: "11 Dec, 12:04", thread: null, note: "Opened Claude. The brief is on the clipboard: paste it into the new conversation and send it.", fresh: true };
+  r.handoffs = [...r.handoffs.map((h) => ({ ...h, fresh: false })), now];
+  state.toast = now.note;
+  render();
+  clearTimeout(window._t);
+  window._t = setTimeout(() => ((state.toast = null), render()), 6000);
+}
+function render() {
+  const r = R();
+  const keep = document.querySelector && document.querySelector(".inspector")?.scrollTop;
+  document.getElementById("app").innerHTML =
+    '<div class="editor" style="--pane:' + (state.narrow ? "300px" : "380px") + '">' + header(r) + (window.strip ? window.strip(r) : "") +
+    '<div class="body"><div class="canvas">' + canvas(r) + '</div><div class="inspector">' + pane(r) + "</div></div></div>" +
+    (state.toast && window.TOAST !== false ? '<div class="toast" role="status" onclick="state.toast=null;render()">' + esc(state.toast) + "</div>" : "") +
+    '<div class="proto-bar"><b>PROTOTYPE ' + VARIANT + "</b><span class=sep>|</span>" +
+    ["finished", "running"].map((k) => '<button class="' + (state.run === k ? "on" : "") + '" onclick="state.run=\'' + k + '\';render()">' + (k === "finished" ? "Finished, 3 handoffs" : "Running, needs you") + "</button>").join("") +
+    '<button class="' + (state.narrow ? "on" : "") + '" onclick="state.narrow=!state.narrow;render()">Narrow pane</button>' +
+    '<button onclick="state.run=\'finished\';handOff()">Simulate a new handoff</button><span class=sep>|</span>' +
+    ["A", "B", "B2", "C"].map((v) => (v === VARIANT ? "<b>" + v + "</b>" : '<a href="run-page-' + v + ".html?run=" + state.run + '">' + v + "</a>")).join(" ") + "</div>";
+  if (keep && document.querySelector(".inspector")) document.querySelector(".inspector").scrollTop = keep;
+}
+
+function pane(r) {
+  const ho = [...r.handoffs].reverse();
+  return '<div class="pane-title" title="' + esc(r.title) + '">' + esc(r.title) + "</div>" +
+    '<div class="sec"><h4>Status</h4><dl class="facts"><dt>State</dt><dd>' + badge(r) + "</dd>" +
+    (r.ending ? "<dt>Ended at</dt><dd><b>" + r.ending + "</b></dd><dt>When</dt><dd>" + r.endedAt + " · took " + r.took + "</dd>" : "<dt>Started</dt><dd>" + r.startedAt + " · " + r.took + "</dd>") +
+    '<dt>Run</dt><dd class="muted">' + r.source + ' · <span class="mono">' + r.runId + "</span></dd></dl>" +
+    (r.ending ? "" : '<div style="margin-top:8px"><button class="small danger">Cancel run</button></div>') + "</div>" +
+    (r.ask ? '<div class="sec"><h4>Needs you</h4>' + askCard(r) + "</div>" : "") +
+    (r.summary ? '<div class="sec"><h4>Outcome</h4><div class="result"><p>' + r.summary + "</p></div>" + fileChips(r) + '<button class="small">Open in window</button></div>' : "") +
+    (ho.length ? '<div class="sec"><h4>Continued in</h4><ul class="ho">' + ho.map((h, i) => '<li class="' + (h.fresh ? "fresh" : "") + '"><span class="app">' + h.app + '</span><span class="muted small">' + h.at + "</span>" + (h.thread ? '<span class="mono small muted">thread ' + h.thread + "</span>" : "") + (i === 0 && h.note ? '<span class="note">' + h.note + "</span>" : "") + "</li>").join("") + "</ul></div>" : "") +
+    '<div class="sec"><h4>Produced by this run</h4>' + (r.produced.length ? '<ul class="small" style="margin:0;padding-left:16px">' + r.produced.map((p) => "<li><a href=#>" + p.name + '</a> <span class="muted">' + p.step + ", " + p.how + "</span></li>").join("") + "</ul>" : '<p class="muted small" style="margin:0">Nothing yet.</p>') + "</div>" +
+    '<div class="sec"><h4>Steps</h4>' + stepsList(r) + "</div>";
+}
+
+render();</script></body></html>
