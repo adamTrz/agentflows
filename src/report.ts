@@ -12,6 +12,12 @@ export const LOGS_COPIED = "Logs copied: paste them here";
 /** The logs field's text when the logs don't fit in the link and weren't copied: they are in the printed report. */
 export const LOGS_LEFT_OUT = "Logs left out (too long for the link): paste them from the report";
 
+/**
+ * Shown with every report, in the pop-up and by `agentflows report`: full paths and repo links are scrubbed, but a project
+ * or repo name in other spellings isn't chased (#357), so it is the person's to check.
+ */
+export const CHECK_NAMES = "Check for your project or repo name before you submit.";
+
 /** The issue form's `kind` options, as `.github/ISSUE_TEMPLATE/bug-report.yml` lists them. */
 export const REPORT_KINDS = ["agentflows itself misbehaved", "a flow agentflows ships misbehaved", "the agent did something wrong"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];

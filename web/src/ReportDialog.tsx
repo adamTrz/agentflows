@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { copyReport, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, type ReportDraft } from "./report-popup.ts";
+import { CHECK_NAMES, copyReport, cutNotice, openedNote, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser = browserOf(navigator.clipboard, window, typeof ClipboardItem === "undefined" ? null : ClipboardItem);
@@ -44,7 +44,8 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
     const clean = await pending.current!.clean;
     scrubbedWhat.current = clean;
     // Scrubbing can lengthen the text (a name becomes <project>); serve keeps WHAT_LIMIT characters after it and marks the cut.
-    if (clean.endsWith(" [cut]") && !d.what.endsWith(" [cut]")) setNote(`What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.`);
+    const notice = cutNotice(clean);
+    if (notice) setNote(notice);
     setError(null);
     setDraft((now) => (now && now.what === d.what ? { ...now, what: clean } : now));
     return { ...d, what: clean };
@@ -60,6 +61,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
           {SEND_WARNING}
         </p>
         <p className="small">{NOTHING_SENT}</p>
+        <p className="small">{CHECK_NAMES}</p>
         {!report && !error && <p className="muted small">{runId ? "Reading the run…" : "Reading the version…"}</p>}
         {report && draft && now && (
           <>
@@ -150,7 +152,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
               if (!report || !draft) return;
               try {
                 const done = await openOnGitHub(report, draft, browser, scrubWhat);
-                setNote(done.note ?? "Opened on GitHub: add any attachments there, then submit.");
+                setNote(openedNote(done));
                 setError(null);
               } catch (e) {
                 setError(shown(e));

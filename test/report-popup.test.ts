@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, browserOf, type Browser } from "../web/src/report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, browserOf, cutNotice, openedNote, CHECK_NAMES, type Browser } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -235,4 +235,22 @@ test("logs that overflow before the scrub but fit after it stay in the link, and
   assert.equal(copied.length, 1);
   assert.match(new URL(done.url).searchParams.get("logs")!, /Tests fail\./);
   assert.match(done.note!, /fit in the link once what happened was scrubbed, so they're in it; they're on your clipboard too/);
+});
+
+test("the cut notice survives the buttons: Open on GitHub and Copy report keep it, even when the blur scrub already ran", async () => {
+  const r = report();
+  const cut = `${"w".repeat(3990)} [cut]`;
+  assert.equal(cutNotice("short"), null);
+  assert.match(cutNotice(cut)!, /more than 4000 characters once scrubbed, so its end was cut/);
+  // The blur already scrubbed: the settled draft is the cut text, with no scrub request of its own.
+  const already = { ...draftOf(r), what: cut };
+  const done = await openOnGitHub(r, already, browser().b, async (d) => d);
+  assert.equal(openedNote(done), `Opened on GitHub: add any attachments there, then submit. ${cutNotice(cut)}`);
+  const copied = await copyReport(r, already, (t) => Promise.resolve(t).then(() => {}), async (d) => d);
+  assert.equal(copied, `Report copied. ${cutNotice(cut)}`);
+  assert.equal(openedNote({ note: null, notice: null }), "Opened on GitHub: add any attachments there, then submit.");
+});
+
+test("the pop-up's names line is the one agentflows report prints", () => {
+  assert.equal(CHECK_NAMES, "Check for your project or repo name before you submit.");
 });

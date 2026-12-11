@@ -2,7 +2,7 @@
 // (GET /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
 // edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
 import { isActiveRun, type RunDetail } from "../../src/model/run.ts";
-import { assembleFields, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
+import { assembleFields, CHECK_NAMES, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
 
 /** The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. */
 export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string };
@@ -30,6 +30,7 @@ export const WHAT_LIMIT = TEXT_LIMIT;
 export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
 export const SEND_WARNING = "Check what you send for private information. You are responsible for what you send.";
 export const NOTHING_SENT = "Nothing is sent until you submit on GitHub.";
+export { CHECK_NAMES };
 export const LOGS_PRIVATE = "Logs may still hold private text, so they're off unless you tick them.";
 export const LOGS_PARAPHRASE = "Logs can paraphrase or quote your prompts, inputs and files in words of their own, which scrubbing can't catch; read them before you include them.";
 
@@ -89,6 +90,13 @@ export function browserOf(clipboard: ClipboardLike, win: Pick<Window, "open">, I
     },
   };
 }
+/**
+ * The notice for what happened that serve cut after scrubbing (a name became <project> and pushed it past WHAT_LIMIT, so
+ * serve marked the cut), or null. Read from the settled text, so it holds whether the scrub ran on blur or on the click.
+ */
+export const cutNotice = (what: string) => (what.endsWith(" [cut]") ? `What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.` : null);
+const joinNotes = (...notes: (string | null)[]) => notes.filter(Boolean).join(" ") || null;
+
 /** Settles a draft: what happened is scrubbed by serve when the box loses focus, which the button's click also does. */
 export type Settle = (d: ReportDraft) => Promise<ReportDraft>;
 
@@ -102,7 +110,7 @@ const LOGS_NOT_COPIED = "The logs didn't fit in the link and couldn't be copied:
  * tab opens, still straight from the click (a pop-up blocker allows nothing later), the draft settles, and the tab loads
  * the link. Returns the link and the line the pop-up shows.
  */
-export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean }> {
+export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean; notice: string | null }> {
   // Settling changes only what happened, never the logs, so whether they overflow is known now, give or take a few words.
   const copying = draftReport(r, d).logsLeftOut
     ? b.copy(d.logs.trim()).then(
@@ -127,9 +135,10 @@ export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle
     note = copied ? LOGS_ON_CLIPBOARD : LOGS_NOT_COPIED;
   } else if (copying && (await copying)) note = LOGS_IN_LINK_TOO;
   if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
-  if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
+  const notice = cutNotice(settled.what);
+  if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false, notice };
   tab.go(report.url);
-  return { url: report.url, note, opened: true };
+  return { url: report.url, note, opened: true, notice };
 }
 
 /**
@@ -140,9 +149,12 @@ export async function copyReport(r: Report, d: ReportDraft, copy: Browser["copy"
   const settled = settle ? settle(d) : Promise.resolve(d);
   try {
     await copy(settle ? settled.then((x) => reportText(draftReport(r, x))) : reportText(draftReport(r, d)));
-    return "Report copied.";
+    return joinNotes("Report copied.", cutNotice((await settled).what))!;
   } catch {
     await settled; // a draft that couldn't be made is the error to show, not the clipboard
     return "The browser didn't let the page copy the report.";
   }
 }
+
+/** The line the pop-up shows after Open on GitHub: what happened to the logs or the tab, else that it opened, then any cut notice. */
+export const openedNote = (done: { note: string | null; notice: string | null }) => joinNotes(done.note ?? "Opened on GitHub: add any attachments there, then submit.", done.notice)!;

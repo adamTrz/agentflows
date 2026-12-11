@@ -1,7 +1,7 @@
 // `agentflows report [run]` (#337): prints the scrubbed report and its pre-filled GitHub issue link, and opens the link
 // when a browser is available. Nothing is posted: the person checks the report and submits it on GitHub.
 import { execNoShell } from "./handoff.ts";
-import { isReportKind, REPORT_KINDS, reportText, type Report, type ReportKind } from "./report.ts";
+import { CHECK_NAMES, isReportKind, REPORT_KINDS, reportText, type Report, type ReportKind } from "./report.ts";
 import { which } from "./which.ts";
 
 /** Short names for `--kind`, besides the form's own wording. */
@@ -48,6 +48,7 @@ export async function printReport(o: { what?: string; copy?: boolean }, build: (
   }
   io.show(reportText(report));
   io.show(`\nFile it on GitHub (you check it and submit it there; nothing is sent until you do):\n${report.url}`);
+  io.show(CHECK_NAMES);
   if (report.logsLeftOut) io.note(`The logs didn't fit in the link, so its Logs field says "${report.fields.logs}".${o.copy ? "" : " Copy them from the report above, or run again with --copy."}`);
   if (report.cut) io.note("Some text was cut to keep the link under GitHub's limit; add it on GitHub.");
   if (copied) io.note(copied);
