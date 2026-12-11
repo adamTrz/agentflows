@@ -131,7 +131,7 @@ const USAGE = `agentflows <command>
 wait talk to the running server, which uses the folder it was started with: they read its token from that
 folder, so pass the same --root.
 
---project <folder> is the repo to use. Without it, serve, check, start, compile, install, sim and sim save use the git
+--project <folder> is the repo to use. Without it, serve, check, start, compile, install, sim, sim save and doctor use the git
 repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
 serve then falls back to the project last picked in the editor. Flows come from three layers: the
 built-in examples, your personal flows (<data>/flows) and the project's .agentflows/flows; on the same
