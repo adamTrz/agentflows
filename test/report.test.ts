@@ -387,10 +387,10 @@ test("runReportInputs builds a runner run's facts and context from its folder, a
 test("a home or project folder with a space is scrubbed in a file:// link, encodeURI-style, and with + or %20", () => {
   const c: ScrubContext = { ...NO_SCRUB, homes: ["/Users/jane doe"], projects: ["/Users/jane doe/code/Client Payroll"], names: ["Client Payroll"] };
   const r = scrubText(
-    ["open file:///Users/jane%20doe/code/Client%20Payroll/report.pdf", "home file:///Users/jane%20doe/Downloads", "q=%2FUsers%2Fjane%20doe%2Fx", "form /Users/jane+doe/notes", "repo Client%20Payroll and Client+Payroll and Client Payroll"].join("\n"),
+    ["open file:///Users/jane%20doe/code/Client%20Payroll/report.pdf", "home file:///Users/jane%20doe/Downloads", "q=%2FUsers%2Fjane%20doe%2Fx", "form /Users/jane+doe/notes", `qs ${new URLSearchParams({ p: "/Users/jane doe/x" })}`, `qs2 ${new URLSearchParams({ p: "/Users/jane doe/code/Client Payroll/y" })}`, "cd /Users/jane\\ doe/code/Client\\ Payroll/src && ls /Users/jane\\ doe/Desktop", "repo Client%20Payroll and Client+Payroll and Client Payroll"].join("\n"),
     c,
   );
-  assert.equal(r.text, ["open file://<project>/report.pdf", "home file://~/Downloads", "q=~%2Fx", "form ~/notes", "repo <project> and <project> and <project>"].join("\n"));
+  assert.equal(r.text, ["open file://<project>/report.pdf", "home file://~/Downloads", "q=~%2Fx", "form ~/notes", "qs p=~%2Fx", "qs2 p=<project>%2Fy", "cd <project>/src && ls ~/Desktop", "repo <project> and <project> and <project>"].join("\n"));
   for (const leak of ["jane", "Payroll"]) assert.ok(!r.text.includes(leak), leak);
 });
 

@@ -107,18 +107,20 @@ const longestFirst = (xs: Iterable<string>) => [...new Set(xs)].filter(Boolean).
 /**
  * The spellings a value takes in logs: as is; JSON-escaped (`\/`, doubled backslashes, and as JSON.stringify writes a
  * quote, a newline or a control character); URL-encoded as a component (`%2F`) and as a URI (`encodeURI`: slashes kept,
- * a space as `%20`); and with a space as `%20` or `+` alone.
+ * a space as `%20`); form-encoded as URLSearchParams writes it (`%2F` with a space as `+`); and with a space as `%20`,
+ * `+` or a shell's `\ ` alone.
  */
 function spellings(value: string): string[] {
   const forms = [value, value.replaceAll("\\", "\\\\"), value.replaceAll("/", "\\/"), value.replaceAll("\\", "\\\\").replaceAll("/", "\\/"), JSON.stringify(value).slice(1, -1), value.replaceAll("/", "%2F")];
   const encoded = (v: string) => {
     try {
-      return [encodeURIComponent(v), encodeURI(v)];
+      const forms = [encodeURIComponent(v), encodeURI(v)];
+      return v.includes(" ") ? [...forms, ...forms.map((f) => f.replaceAll("%20", "+"))] : forms;
     } catch {
       return []; // a lone surrogate can't be encoded, so no log holds it encoded either
     }
   };
-  if (value.includes(" ")) forms.push(value.replaceAll(" ", "%20"), value.replaceAll(" ", "+"));
+  if (value.includes(" ")) forms.push(value.replaceAll(" ", "%20"), value.replaceAll(" ", "+"), value.replaceAll(" ", "\\ "));
   return [...new Set([...forms, ...encoded(value)])];
 }
 
