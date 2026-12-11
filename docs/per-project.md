@@ -45,7 +45,7 @@ Runs, the known-projects list, per-user agent config and any per-project overrid
 
 ### D-pp-3. The project is found from where you run the command
 
-`serve`, `check`, `compile`, `install` and `sim` walk up from the current folder to the git root. A worktree resolves to its main repo (`mainRepo`), so the main checkout's `.agentflows/` applies and a worktree's own copy is ignored. If that root has `.agentflows/`, it is the active project. (`run <run>` takes a run id, so the project plays no part there.)
+`serve`, `check`, `start`, `compile`, `install`, `sim`, `sim save` and `doctor` walk up from the current folder to the git root. A worktree resolves to its main repo (`mainRepo`), so the main checkout's `.agentflows/` applies and a worktree's own copy is ignored. If that root has `.agentflows/`, it is the active project. (`run <run>` takes a run id, so the project plays no part there.)
 
 Precedence for the active project when `serve` starts: `--project <path>`, then the folder you run it from, then the last pick remembered in `config.json`, then none. Picking another project in the UI switches the active project for that server and is remembered, as today.
 

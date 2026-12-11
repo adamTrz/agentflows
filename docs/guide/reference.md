@@ -8,8 +8,8 @@
 agentflows init [--yes] [--tickets <kind>[=<url>]] [--code <url>] [--agents id,...]
 agentflows agents [--agents id,...]
 agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
-agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]]
-agentflows sim <flow> [--input k=v ...]
+agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust]
+agentflows sim <flow> [--input k=v ...] [--trust]
 agentflows sim save <run> [--out file] [--force]
 agentflows answer <run> <step> <choice> [reason]
 agentflows run <run> [--runs dir]
@@ -18,9 +18,9 @@ agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
 agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]
 agentflows report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]
-agentflows checks <pr|branch> [--wait --timeout <dur> [--interval <dur>]]
-agentflows compile <flow> [--out file] [--force]
-agentflows install <flow> [--force] [--port 4747]
+agentflows checks <pr|branch> [--project <folder>] [--wait --timeout <dur> [--interval <dur>]]
+agentflows compile <flow> [--out file] [--force] [--trust]
+agentflows install <flow> [--force] [--trust] [--port 4747]
 ```
 
 | Command | Does |
@@ -28,7 +28,7 @@ agentflows install <flow> [--force] [--port 4747]
 | `init` | Sets the repo up as a project: writes `.agentflows/project.json` and adds it to the known projects ([Use Flows in your repo](your-repo.md)). Then it offers to install the skills the flows declare that each agent lacks ([Skills a flow relies on](readiness.md#skills-a-flow-relies-on)) |
 | `agents` | Detects the agents: the command is found, a session opens (no prompt is sent), and their models and modes are listed |
 | `check` | Validation and readiness for one or all flows, with their layer, and a warning for each declared skill a step's agent lacks. `--runner` also checks each step against its agent here |
-| `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it |
+| `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it. It exits 1 unless the run completed |
 | `sim` | Runs a flow in the simulator |
 | `sim save` | Writes a finished run's agent answers, its subflows' included, as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`). Each failed attempt the run retried or took the failed exit after becomes a `fail` answer. An attempt that paused the run is saved as the answer its resume finished with |
 | `answer` | Answers a waiting Human step |
@@ -38,13 +38,14 @@ agentflows install <flow> [--force] [--port 4747]
 | `wait` | Blocks until a run ends, pauses, is stuck or needs you, then prints its summary |
 | `handoff` | macOS only. Continues a finished top-level run in a new conversation in T3 Code, Claude or the GitHub Copilot app. Prints the brief and asks `y/N`. `--to` picks the app (else the one the run was started from, else the first available), `--edit` opens the brief in `$VISUAL` or `$EDITOR` first, and `--yes` skips the question, which it needs with no terminal or with `CI` set. Each hand-off is added to `runs/<run>/handoffs.json` ([Continue a run in another app](continue.md)) |
 | `report` | Prints a scrubbed problem report for adamTrz/agentflows and a link to GitHub's issue form, filled in, and opens the link in a browser when there is one. You check it and submit it on GitHub; nothing is sent until you do. With a run: its engine, agents, flow, failed step, error and declared skills; without one, version and OS only. `--what` says what happened (asked on a terminal), `--kind` is `agentflows` (default), `flow` (only for a flow agentflows ships) or `agent`, `--logs` adds the scrubbed ends of the logs, and `--copy` (macOS) copies the logs when they don't fit in the link, else the whole report ([Report a problem](report.md)) |
-| `checks` | Reads a PR's or branch's CI checks on GitHub: passing, failing, pending or none. `--wait` polls until they settle or the timeout runs out. The `ci-gate` flow wraps it as a subflow |
+| `checks` | Reads a PR's or branch's CI checks on GitHub: passing, failing, pending or none. `--wait` polls until they settle or the timeout runs out. It exits 0 passing, 1 failing, 2 pending, 3 none or an error, 4 timed out, and 130 cancelled. The `ci-gate` flow wraps it as a subflow |
 | `compile`, `install` | T3 only: see [T3 Code](#t3-code-optional) |
 
 Global flags:
 
 - `--root <folder>`: the data folder. `install` and `wait` talk to the running server with the API token it wrote there (`server.token`), so give them the `--root` serve uses.
 - `--project <folder>`: the repo to use. Without it, commands use the repo you run them in, when it has a committed `.agentflows/`.
+- `--trust` (on `sim`, `start`, `install` and `compile --out`): trust the project's flow and sim files without being asked ([Use Flows in your repo](your-repo.md)). With no terminal, or with `CI` set, these commands stop at an untrusted project unless you pass it.
 - `--agents id,...`: use only these agents. `--agent id [--model m]`: run every step on one agent.
 
 ## The data folder
@@ -53,11 +54,12 @@ Everything Flows writes goes to one folder: `--root <folder>`, else `AGENTFLOWS_
 
 ```text
 ~/.agentflows/
-  config.json          # picked project, known projects, projectDirs, runtimeMode, skills.declined
+  config.json          # picked project, known projects, projectDirs, runtimeMode, skills.declined, trustedProjects
   flows/               # your personal flows, <id>.flow.json
   runs/                # one folder per run
   agents.json          # agent overrides (optional)
   substitutions.json   # model substitutions (optional)
+  server.token         # the API token serve writes on each start (0600)
 ```
 
 `config.json` fields you may set by hand:
@@ -66,9 +68,11 @@ Everything Flows writes goes to one folder: `--root <folder>`, else `AGENTFLOWS_
 - `runtimeMode`: the mode of agent steps that set none (`approval-required` by default).
 - `skills.declined`: the agents you said no to when `init` or `doctor` offered to install skills. Remove an id to be asked again.
 
+`trustedProjects` holds the hashes of the project files you trusted; the trust prompt writes it, so don't edit it by hand.
+
 Flow worktrees go to `AGENTFLOWS_WORKTREES`, else `~/.agentflows/worktrees`, whatever the root.
 
-A run folder, `runs/<id>/`, holds `start.json` (what it started with), `workflow.ts` (the flow as compiled when it started; resuming uses this, never the current file), `run.json` (the run and its steps), `log.jsonl` (one event per line), `steps/<step>.jsonl` (transcripts), `answers/`, `runner.log`, and `handoffs.json` once the run was handed off ([Continue a run in another app](continue.md)). `runs/started-from.json` notes which runs the Copilot app extension started.
+A run folder, `runs/<id>/`, holds `start.json` (what it started with), `workflow.ts` (the flow as compiled when it started; resuming uses this, never the current file), `run.json` (the run and its steps), `log.jsonl` (one event per line), `steps/<step>.jsonl` (transcripts), `answers/`, `runner.log`, `lock` while a runner holds it, `cancel.json` once it was cancelled, and `handoffs.json` once the run was handed off ([Continue a run in another app](continue.md)). `runs/started-from.json` notes which runs the Copilot app extension started.
 
 ## `agents.json`
 
@@ -123,8 +127,8 @@ A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The 
 
 | Kind | Fields | Exits | Does |
 | --- | --- | --- | --- |
-| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`), `runtimeMode?`, `workspace?`, `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?`, `skills?` | its `exits`, plus `failed` when wired | Runs one agent turn, which must finish with `{exit, message}` |
-| `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when wired | Asks a person; the run waits |
+| `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`; `plan` applies on T3 only), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef` and `startFromOrigin?`), `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?`, `skills?` | its `exits`, plus `failed` when wired | Runs one agent turn, which must finish with `{exit, message}` |
+| `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when the step sets `timeout` (unwired, a timeout stops the run) | Asks a person; the run waits |
 | `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | Picks an exit by visit count or by a regex on the message |
 | `join` | none | `output` | Waits for every source, then passes their messages on together |
@@ -135,7 +139,7 @@ A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The 
 
 Runtime modes are `full-access`, `auto`, `auto-accept-edits` and `approval-required`. An agent timeout defaults to 45 minutes and a command timeout to 30.
 
-`retries` (0 to 10) gives an agent or command step that many more attempts, `retryDelay` (such as `"30 seconds"`) apart. After an agent step's last attempt fails, it takes its `failed` exit if that is wired; otherwise the run pauses. The inspector sets them for an agent step; for a command step, set them in the flow file. They run on the Flows runner, the simulator and T3. An older T3, one without `agent.try`, still pauses the run when an agent attempt fails, so there an agent's retries and `failed` exit don't take effect; command retries are unaffected.
+`retries` (0 to 10) gives an agent or command step that many more attempts, `retryDelay` (such as `"30 seconds"`) apart. A duration in a flow, for `timeout` or `retryDelay`, is a number, a space and a unit (`second`, `minute`, `hour`, `day` or `week`, optionally plural): `"25 minutes"`, not `"25m"`. After an agent step's last attempt fails, it takes its `failed` exit if that is wired; otherwise the run pauses. The inspector sets them for an agent step; for a command step, set them in the flow file. They run on the Flows runner, the simulator and T3. An older T3, one without `agent.try`, still pauses the run when an agent attempt fails, so there an agent's retries and `failed` exit don't take effect; command retries are unaffected.
 
 ### Templates
 
@@ -158,5 +162,7 @@ Flows doesn't need T3 Code. To run flows in T3 instead:
 1. Turn on Workflows in T3 (Settings, Labs, Workflows).
 2. Point `T3CODE_WORKFLOWS` at that T3's workflows folder.
 3. Set `AGENTFLOWS_T3_CLI` to the `t3` command, in the server's environment.
+
+`check` reads T3's model caches from `T3CODE_HOME` (default `~/.t3`), and `handoff` reads T3's database there.
 
 Then `agentflows install <flow>` installs a flow through the running server, and `agentflows compile <flow>` prints the generated workflow file. The server refuses to write into `~/.t3` unless `AGENTFLOWS_ALLOW_LIVE_T3=1`. `install` and `compile --out` also refuse to replace a changed flow while T3 has open runs of it, because replacing it retires those runs. `--force` replaces it anyway. With T3 set up, the editor shows **Install in T3**, and the Start dialog offers **Run in T3**. To open the editor inside T3, ask an agent in a thread to open the link `serve` printed in T3's Browser panel. It needs the `#token=…` at its end, which changes on every start.

@@ -1,6 +1,6 @@
 # Publishing Flows
 
-Proposal. Facts checked 2026-12-01. Sections 0, 2, 3 and 5 are implemented, and `agentflows-studio` 0.2.x is on npm; the per-user half of the wizard (section 4) is #44, and Homebrew (section 6, step 7) is not started.
+Started as a proposal (facts checked 2026-12-01). Sections 0, 2, 3 and 5 are implemented, and `agentflows-studio` is on npm, released through release-please and staged publishing; the per-user half of the wizard (section 4) is #44, and Homebrew (section 6, step 7) is not started.
 
 Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the command name `agentflows` (npm package `agentflows-studio`, see 5), and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions.
 
@@ -43,7 +43,7 @@ The emit keeps the `src/` level because the server imports `web/src/outputs.ts`.
 - **App**: semver. 0.x for now; v2 shipped as 0.2.x, with the runner working without T3.
 - **Flow format**: `"format": "agentflows/v1"` versions the file schema, independent of the app. A breaking schema change gets `v2` and a loader migration; old formats keep loading. Rename the prefix then (see 5), keeping the old one as an alias.
 - **Per-flow `version`**: the author's counter for one flow, unrelated to both.
-- **Changelog and automation**: release-please. Conventional commits produce a release PR with `CHANGELOG.md` and the version bump; merging tags and creates the GitHub Release; a `build` job on that tag runs typecheck, tests, `build:web` and `npm pack` with no OIDC token; a separate `publish` job declares the `npm` environment, so it waits for that environment's required reviewer once Adam has set one (section 6, step 5), then runs `npm stage publish` on that tarball, and Adam approves the staged version. Changesets fits multi-package repos; this is one package.
+- **Changelog and automation**: release-please. Conventional commits produce a release PR with `CHANGELOG.md` and the version bump; merging tags and creates the GitHub Release; a `build` job, which runs on that push to `main` once release-please reports a release, runs typecheck, tests, `build:web` and `npm pack` with no OIDC token; a separate `publish` job declares the `npm` environment, so it waits for that environment's required reviewer once Adam has set one (section 6, step 5), then runs `npm stage publish` on that tarball, and Adam approves the staged version. Changesets fits multi-package repos; this is one package.
 - **Provenance**: use npm trusted publishing from GitHub Actions (`id-token: write`, GitHub-hosted runner, public repo); staging needs npm CLI 11.15.0+ ([staged publishing](https://docs.npmjs.com/staged-publishing)), which the current Node 26.x bundles (26.14.0 ships 11.21.3; 26.0.0 shipped 11.12.1, too old), and the publish job checks it. No stored token; provenance is automatic ([trusted publishers](https://docs.npmjs.com/trusted-publishers), [provenance](https://docs.npmjs.com/generating-provenance-statements)).
 
 ## 4. Setup wizard: `<name> init`
