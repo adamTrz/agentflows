@@ -98,6 +98,10 @@ test("a person re-adding needs-triage re-runs the gate; a bot, the author or ano
   // An issue template's label: the event's sender is the author, who has just opened it (and got a run for that).
   assert.match(gate(labeled(outsider), issue()), /^skip: needs-triage was added by the author/);
   assert.match(gate(labeled(adam, "bug"), issue()), /^skip: another label/);
+  // The Report a problem form (bug-report.yml) adds bug and from-app as the author: skipped, and the opened
+  // event still triages it.
+  for (const name of ["bug", "from-app"]) assert.match(gate(labeled(outsider, name), issue()), /^skip: another label/);
+  assert.equal(gate(opened, issue({ labels: [{ name: "bug" }, { name: "from-app" }] })), "run");
 });
 
 test("OUTSIDER_TEST_LOGINS makes a listed maintainer an outsider only in the playground, on an [outsider-test] issue", () => {
