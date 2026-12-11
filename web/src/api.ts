@@ -11,6 +11,7 @@ import { refusal, unreachable, unreadable } from "./request-error.ts";
 import type { HandoffPreview, HandoffSent } from "./handoff.ts";
 import type { HandoffTarget } from "../../src/handoff.ts";
 import type { Report, ReportKind } from "../../src/report.ts";
+import { reportPath } from "./report-popup.ts";
 
 export type Usage = {
   available: boolean;
@@ -127,9 +128,8 @@ export const api = {
   /** "Continue in <App>" (#303): the brief and each app's state; then serve launches the app with the brief as edited. */
   handoffPreview: (id: string) => call<HandoffPreview>("GET", `/api/runs/${encodeURIComponent(id)}/handoff`),
   handoff: (id: string, target: HandoffTarget, brief: string) => call<HandoffSent>("POST", `/api/runs/${encodeURIComponent(id)}/handoff`, { target, brief }),
-  /** "Report a problem" (#338): the run's report, scrubbed by serve, with every item and the logs unticked. */
-  report: (id: string, q: { kind?: ReportKind; what?: string } = {}) =>
-    call<Report>("GET", `/api/runs/${encodeURIComponent(id)}/report?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])}`),
+  /** "Report a problem": a run's report (#338), or the general one with no run (#339), scrubbed by serve, logs unticked. */
+  report: (id: string | null, q: { kind?: ReportKind; what?: string } = {}) => call<Report>("GET", reportPath(id, q)),
 };
 
 export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {

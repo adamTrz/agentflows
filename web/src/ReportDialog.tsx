@@ -17,10 +17,11 @@ const browser: Browser = {
 };
 
 /**
- * "Report a problem" (#338): the run's scrubbed report (serve builds it, SPEC.md 7.2) with a checkbox per item, each shown
- * as it will be sent. Open on GitHub opens the pre-filled issue form in a new tab; nothing is sent from here.
+ * "Report a problem" (#338): the run's scrubbed report (serve builds it, SPEC.md 7.2), or with no run (`runId` null,
+ * #339) the general one, which holds the kind, what happened, version and OS only. A checkbox per item, each shown as it
+ * will be sent. Open on GitHub opens the pre-filled issue form in a new tab; nothing is sent from here.
  */
-export function ReportDialog({ runId, onClose }: { runId: string; onClose: () => void }) {
+export function ReportDialog({ runId, onClose }: { runId: string | null; onClose: () => void }) {
   const [report, setReport] = useState<Report>();
   const [draft, setDraft] = useState<ReportDraft>();
   const [error, setError] = useState<ShownError | null>(null);
@@ -60,7 +61,7 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
           {SEND_WARNING}
         </p>
         <p className="small">{NOTHING_SENT}</p>
-        {!report && !error && <p className="muted small">Reading the run…</p>}
+        {!report && !error && <p className="muted small">{runId ? "Reading the run…" : "Reading the version…"}</p>}
         {report && draft && now && (
           <>
             {report.shipped === false && (
@@ -160,5 +161,18 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
         </div>
       </div>
     </div>
+  );
+}
+
+/** The general Report a problem entry (#339), for the app's pages other than a run's: the editor, the flow list, usage. */
+export function ReportEntry() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className="ghost" onClick={() => setOpen(true)}>
+        Report a problem
+      </button>
+      {open && <ReportDialog runId={null} onClose={() => setOpen(false)} />}
+    </>
   );
 }

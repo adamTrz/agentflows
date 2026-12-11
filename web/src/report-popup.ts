@@ -16,6 +16,12 @@ export const canRerun = (run: HeaderRun) => !run.parentRunId && !!run.input && !
  */
 export const runEndActions = (run: HeaderRun) => [...(canRerun(run) ? (["Run again"] as const) : []), "Edit flow", "Report a problem"] as const;
 
+/** Serve's report route: a run's (#338), or with no run the general one (#339), which holds the kind, what happened, version and OS only. */
+export const reportPath = (runId: string | null, q: { kind?: ReportKind; what?: string } = {}) => {
+  const query = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
+  return `${runId ? `/api/runs/${encodeURIComponent(runId)}/report` : "/api/report"}${query ? `?${query}` : ""}`;
+};
+
 /** The own-flow note, shown instead of the shipped-flow kind for a flow agentflows didn't ship. */
 export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
 export const SEND_WARNING = "Check what you send for private information. You are responsible for what you send.";
