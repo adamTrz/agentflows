@@ -466,11 +466,12 @@ export function startServer(opts: ServerOptions) {
   };
 
   /**
-   * A run's report (#337), or the general one with no run. The query may set `kind`, `what`, `logs=1` and `exclude`
+   * A run's report (#337), or the general one with no run. The query (or a POST's JSON body, as strings) may set `kind`, `what`, `logs=1` and `exclude`
    * (items to leave out, comma-separated). The scrubber's context (paths, the token) stays here: only scrubbed text goes out.
    */
-  const reportFor = async (runId: string | null, req: IncomingMessage) => {
-    const q = new URL(req.url ?? "/", "http://localhost").searchParams;
+  const reportFor = async (runId: string | null, req: IncomingMessage, body?: unknown) => {
+    // The pop-up POSTs the same fields as JSON, so a long "what happened" never goes in a URL (#339).
+    const q = body && typeof body === "object" ? new URLSearchParams(Object.entries(body).filter((e): e is [string, string] => typeof e[1] === "string")) : new URL(req.url ?? "/", "http://localhost").searchParams;
     const kind = q.get("kind") ?? undefined;
     if (kind !== undefined && !isReportKind(kind)) throw Object.assign(new Error(`Unknown kind ${JSON.stringify(kind)}. Pick one of: ${REPORT_KINDS.join("; ")}.`), { status: 400 });
     const include: Partial<Record<ReportItem, boolean>> = { logs: q.get("logs") === "1" };
@@ -980,6 +981,8 @@ export function startServer(opts: ServerOptions) {
     // "Report a problem" (#337): the report and its pre-filled issue link, scrubbed. Read only: nothing is sent anywhere.
     ["GET", /^\/api\/report$/, (_m, _body, req) => reportFor(null, req)],
     ["GET", /^\/api\/runs\/([^/]+)\/report$/, (m, _body, req) => reportFor(decodeURIComponent(m[1]), req)],
+    ["POST", /^\/api\/report$/, (_m, body, req) => reportFor(null, req, body)],
+    ["POST", /^\/api\/runs\/([^/]+)\/report$/, (m, body, req) => reportFor(decodeURIComponent(m[1]), req, body)],
     ["GET", /^\/api\/runs\/([^/]+)\/transcript\/(.+)$/, (m) => runs.transcript(decodeURIComponent(m[1]), decodeURIComponent(m[2]))],
     [
       "POST",

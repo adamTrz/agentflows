@@ -2,7 +2,7 @@
 // (GET /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
 // edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
 import { isActiveRun, type RunDetail } from "../../src/model/run.ts";
-import { assembleFields, issueUrl, reportText, scrubNote, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
+import { assembleFields, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
 
 /** The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. */
 export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string };
@@ -17,10 +17,13 @@ export const canRerun = (run: HeaderRun) => !run.parentRunId && !!run.input && !
 export const runEndActions = (run: HeaderRun) => [...(canRerun(run) ? (["Run again"] as const) : []), "Edit flow", "Report a problem"] as const;
 
 /** Serve's report route: a run's (#338), or with no run the general one (#339), which holds the kind, what happened, version and OS only. */
-export const reportPath = (runId: string | null, q: { kind?: ReportKind; what?: string } = {}) => {
-  const query = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
-  return `${runId ? `/api/runs/${encodeURIComponent(runId)}/report` : "/api/report"}${query ? `?${query}` : ""}`;
-};
+export const reportPath = (runId: string | null) => (runId ? `/api/runs/${encodeURIComponent(runId)}/report` : "/api/report");
+
+/**
+ * The what-happened box holds at most this many characters: serve keeps that many after scrubbing and cuts the rest, and
+ * the scrubbed text replaces the box's, so a longer text would lose its end there.
+ */
+export const WHAT_LIMIT = TEXT_LIMIT;
 
 /** The own-flow note, shown instead of the shipped-flow kind for a flow agentflows didn't ship. */
 export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
@@ -55,35 +58,47 @@ export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean
 /** The logs' scrub count, for the line by the logs box: "3 paths, 1 token removed". */
 export const logsScrubNote = (r: Report) => scrubNote(r.parts.find((p) => p.id === "logs")?.scrubbed ?? { paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 });
 
-/** What Open on GitHub needs from the browser: the clipboard and a new tab. */
-export type Browser = { copy: (text: string) => Promise<void>; open: () => { go: (url: string) => void; close: () => void } | null };
+/**
+ * What the pop-up needs from the browser: the clipboard and a new tab. `copy` takes the text or a promise of it, and must
+ * start its write when called: Chrome refuses a write once the page has lost focus (the new tab takes it), and Safari once
+ * the click's activation is spent on an await (a promise goes to it as a ClipboardItem).
+ */
+export type Browser = { copy: (text: string | Promise<string>) => Promise<void>; open: () => { go: (url: string) => void; close: () => void } | null };
+/** Settles a draft: what happened is scrubbed by serve when the box loses focus, which the button's click also does. */
+export type Settle = (d: ReportDraft) => Promise<ReportDraft>;
+
+const LOGS_ON_CLIPBOARD = "The logs didn't fit in the link, so they're on your clipboard: paste them into the Logs field on GitHub.";
+const LOGS_NOT_COPIED = "The logs didn't fit in the link and couldn't be copied: use Copy report and paste them into the Logs field on GitHub.";
 
 /**
- * Open on GitHub: the new tab opens at once (a pop-up blocker allows it only straight from the click), then, when the
- * logs don't fit in the link, they go to the clipboard and the link's logs field says so. A failed copy keeps the
- * "left out" wording and points at Copy report. `draft` may be a promise of it, awaited after the tab opens. Returns the link it opened and the line the pop-up shows.
+ * Open on GitHub. When the logs don't fit in the link they go to the clipboard first, while the page still has focus,
+ * and the link's logs field says so; a failed copy keeps the "left out" wording and points at Copy report. Then the new
+ * tab opens, still straight from the click (a pop-up blocker allows nothing later), the draft settles, and the tab loads
+ * the link. Returns the link and the line the pop-up shows.
  */
-export async function openOnGitHub(r: Report, draft: ReportDraft | (() => Promise<ReportDraft>), b: Browser): Promise<{ url: string; note: string | null; opened: boolean }> {
+export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean }> {
+  // Settling changes only what happened, never the logs, so whether they overflow is known now, give or take a few words.
+  const copying = draftReport(r, d).logsLeftOut
+    ? b.copy(d.logs.trim()).then(
+        () => true,
+        () => false,
+      )
+    : null;
   const tab = b.open();
-  // The draft may still be settling (what happened is scrubbed when the box loses focus, as the click does).
-  let d: ReportDraft;
+  let settled: ReportDraft;
   try {
-    d = typeof draft === "function" ? await draft() : draft;
+    settled = settle ? await settle(d) : d;
   } catch (e) {
     tab?.close(); // no blank tab left behind when the draft can't be made
     throw e;
   }
-  let report = draftReport(r, d);
+  let report = draftReport(r, settled);
   let note: string | null = null;
   if (report.logsLeftOut) {
-    const copied = await b.copy(report.logs).then(
-      () => true,
-      () => false,
-    );
-    if (copied) {
-      report = draftReport(r, d, { logsCopied: true });
-      note = "The logs didn't fit in the link, so they're on your clipboard: paste them into the Logs field on GitHub.";
-    } else note = "The logs didn't fit in the link and couldn't be copied: use Copy report and paste them into the Logs field on GitHub.";
+    // A copy started only now (the scrubbed words tipped it over) may be refused; the wording follows what happened.
+    const copied = await (copying ?? b.copy(report.logs).then(() => true, () => false));
+    if (copied) report = draftReport(r, settled, { logsCopied: true });
+    note = copied ? LOGS_ON_CLIPBOARD : LOGS_NOT_COPIED;
   }
   if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
   if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
@@ -92,13 +107,16 @@ export async function openOnGitHub(r: Report, draft: ReportDraft | (() => Promis
 }
 
 /**
- * Copy report: the whole report as text, logs and all. It waits for the draft to settle first, as Open on GitHub does: the
- * click is also the what-happened box's blur, so the text the last render drew may not be scrubbed yet.
+ * Copy report: the whole report as text, logs and all, from the settled draft. The clipboard gets a promise of the text at
+ * once, so the write starts inside the click and the text is the scrubbed one.
  */
-export async function copyReport(r: Report, draft: ReportDraft | (() => Promise<ReportDraft>), copy: Browser["copy"]): Promise<string> {
-  const d = typeof draft === "function" ? await draft() : draft;
-  return copy(reportText(draftReport(r, d))).then(
-    () => "Report copied.",
-    () => "The browser didn't let the page copy the report.",
-  );
+export async function copyReport(r: Report, d: ReportDraft, copy: Browser["copy"], settle?: Settle): Promise<string> {
+  const settled = settle ? settle(d) : Promise.resolve(d);
+  try {
+    await copy(settle ? settled.then((x) => reportText(draftReport(r, x))) : reportText(draftReport(r, d)));
+    return "Report copied.";
+  } catch {
+    await settled; // a draft that couldn't be made is the error to show, not the clipboard
+    return "The browser didn't let the page copy the report.";
+  }
 }

@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, type Browser, type ReportDraft } from "./report-popup.ts";
+import { copyReport, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, type Browser, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser: Browser = {
-  copy: (text) => navigator.clipboard.writeText(text),
+  copy: (text) =>
+    typeof text === "string" || typeof ClipboardItem === "undefined"
+      ? Promise.resolve(text).then((t) => navigator.clipboard.writeText(t))
+      : navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]),
   open: () => {
     // A blank tab first, straight from the click, so no pop-up blocker stops it; it loads the link once the logs are copied.
     const tab = window.open("about:blank", "_blank");
@@ -40,13 +43,19 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
   const set = (change: Partial<ReportDraft>) => (setNote(null), setDraft((d) => d && { ...d, ...change }));
   const tick = (id: string, on: boolean) => set({ included: { ...draft!.included, [id]: on } });
   // What happened is the person's own text: serve scrubs it as it does the run's (a path, a token) once they leave the box.
-  // Returns the draft with what happened as it will be sent, for Open on GitHub, whose click is also the box's blur.
-  const scrubWhat = async (): Promise<ReportDraft> => {
-    const d = draft!;
+  // Returns the draft with what happened as it will be sent, for the buttons, whose click is also the box's blur; a scrub
+  // already on its way for the same text is reused.
+  const pending = useRef<{ what: string; clean: Promise<string> } | null>(null);
+  const scrubWhat = async (d: ReportDraft): Promise<ReportDraft> => {
     if (!d.what.trim() || d.what === scrubbedWhat.current) return d;
-    const r = await api.report(runId, { kind: d.kind, what: d.what });
-    const clean = r.parts.find((p) => p.id === "what")?.text ?? d.what;
+    if (pending.current?.what !== d.what) {
+      const clean = api.report(runId, { kind: d.kind, what: d.what }).then((r) => r.parts.find((p) => p.id === "what")?.text ?? d.what);
+      pending.current = { what: d.what, clean };
+      clean.catch(() => pending.current?.clean === clean && (pending.current = null));
+    }
+    const clean = await pending.current!.clean;
     scrubbedWhat.current = clean;
+    setError(null);
     setDraft((now) => (now && now.what === d.what ? { ...now, what: clean } : now));
     return { ...d, what: clean };
   };
@@ -81,7 +90,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
             </label>
             <label className="field">
               <span className="field-label">What happened</span>
-              <textarea rows={4} value={draft.what} placeholder="What you did, what you expected, and what happened instead" onChange={(e) => set({ what: e.target.value })} onBlur={() => scrubWhat().catch((e) => setError(shown(e)))} />
+              <textarea rows={4} value={draft.what} placeholder="What you did, what you expected, and what happened instead" onChange={(e) => set({ what: e.target.value })} maxLength={WHAT_LIMIT} onBlur={() => draft && scrubWhat(draft).catch((e) => setError(shown(e)))} />
             </label>
             <fieldset className="report-items">
               <legend className="field-label">Sent with the report</legend>
@@ -134,7 +143,8 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
             onClick={async () => {
               if (!report) return;
               try {
-                setNote(await copyReport(report, scrubWhat, browser.copy));
+                setNote(await copyReport(report, draft!, browser.copy, scrubWhat));
+                setError(null);
               } catch (e) {
                 setError(shown(e));
               }
@@ -149,8 +159,9 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
             onClick={async () => {
               if (!report || !draft) return;
               try {
-                const done = await openOnGitHub(report, scrubWhat, browser);
+                const done = await openOnGitHub(report, draft, browser, scrubWhat);
                 setNote(done.note ?? "Opened on GitHub: add any attachments there, then submit.");
+                setError(null);
               } catch (e) {
                 setError(shown(e));
               }

@@ -11,7 +11,6 @@ const general = () => buildReport({ version: "0.10.0", os: "macOS 26.1 (arm64)",
 
 test("with no run the pop-up reads the general report route; with a run, the run's", () => {
   assert.equal(reportPath(null), "/api/report");
-  assert.equal(reportPath(null, { what: "The editor froze" }), "/api/report?what=The+editor+froze");
   assert.equal(reportPath("run-a b"), "/api/runs/run-a%20b/report");
 });
 
@@ -34,7 +33,7 @@ test("the general report has the kind, what happened, version and OS only: no ru
 test("Copy report works for the general report too", async () => {
   const r = general();
   const copied: string[] = [];
-  assert.equal(await copyReport(r, { ...draftOf(r), what: "Install failed" }, async (t) => void copied.push(t)), "Report copied.");
+  assert.equal(await copyReport(r, { ...draftOf(r), what: "Install failed" }, (t) => Promise.resolve(t).then((x) => void copied.push(x))), "Report copied.");
   assert.match(copied[0], /^Title: \[agentflows itself misbehaved\] Install failed/);
   assert.match(copied[0], /## Environment\nagentflows 0\.10\.0\nOS: macOS 26\.1 \(arm64\)/);
 });

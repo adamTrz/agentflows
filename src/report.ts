@@ -287,7 +287,7 @@ const LOG_TAIL = 50;
 /** A log line longer than this many characters is cut (after scrubbing), so one huge line can't fill the report. */
 const LINE_LIMIT = 400;
 /** What happened and the error are kept to this many characters, after scrubbing... */
-const TEXT_LIMIT = 4000;
+export const TEXT_LIMIT = 4000;
 /** ...and cut to this many before it, to bound the scrubber's work; far enough out that a cut secret can't reach TEXT_LIMIT. */
 const RAW_LIMIT = 20000;
 /** The first `n` characters by code point, so a surrogate pair is never split. */
