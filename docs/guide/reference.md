@@ -17,6 +17,7 @@ agentflows doctor [folder ...] [--agents id,...] [--yes]
 agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
 agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]
+agentflows report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]
 agentflows checks <pr|branch> [--project <folder>] [--wait --timeout <dur> [--interval <dur>]]
 agentflows compile <flow> [--out file] [--force] [--trust]
 agentflows install <flow> [--force] [--trust] [--port 4747]
@@ -36,6 +37,7 @@ agentflows install <flow> [--force] [--trust] [--port 4747]
 | `serve` | The editor and run canvas on `http://127.0.0.1:<port>`. It runs `doctor` first and stops on a failure, unless `--skip-doctor` |
 | `wait` | Blocks until a run ends, pauses, is stuck or needs you, then prints its summary |
 | `handoff` | macOS only. Continues a finished top-level run in a new conversation in T3 Code, Claude or the GitHub Copilot app. Prints the brief and asks `y/N`. `--to` picks the app (else the one the run was started from, else the first available), `--edit` opens the brief in `$VISUAL` or `$EDITOR` first, and `--yes` skips the question, which it needs with no terminal or with `CI` set. Each hand-off is added to `runs/<run>/handoffs.json` ([Continue a run in another app](continue.md)) |
+| `report` | Prints a scrubbed problem report for adamTrz/agentflows and a link to GitHub's issue form, filled in, and opens the link in a browser when there is one. You check it and submit it on GitHub; nothing is sent until you do. With a run: its engine, agents, flow, failed step, error and declared skills; without one, version and OS only. `--what` says what happened (asked on a terminal), `--kind` is `agentflows` (default), `flow` (only for a flow agentflows ships) or `agent`, `--logs` adds the scrubbed ends of the logs, and `--copy` (macOS) copies the logs when they don't fit in the link, else the whole report ([Report a problem](report.md)) |
 | `checks` | Reads a PR's or branch's CI checks on GitHub: passing, failing, pending or none. `--wait` polls until they settle or the timeout runs out. It exits 0 passing, 1 failing, 2 pending, 3 none or an error, 4 timed out, and 130 cancelled. The `ci-gate` flow wraps it as a subflow |
 | `compile`, `install` | T3 only: see [T3 Code](#t3-code-optional) |
 

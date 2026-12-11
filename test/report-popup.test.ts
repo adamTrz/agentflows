@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, CUT_MARK, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { browserOf, copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, settledWhat, cutNotice, openedNote, WHAT_CUT_NOTE, WHAT_LIMIT, type Browser, type ReportDraft } from "../web/src/report-popup.ts";
+import { browserOf, copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, settledWhat, settleDraft, cutNotice, openedNote, CHECK_NAMES, PICK_KIND_AGAIN, WHAT_LIMIT, WHAT_CUT_NOTE, type Browser, type ReportDraft } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -265,6 +265,75 @@ test("what happened that serve cut after scrubbing goes back in the box without 
   const wide = settledWhat({ text: "😀".repeat(WHAT_LIMIT) });
   assert.equal(wide.what, "😀".repeat(WHAT_LIMIT / 2));
   assert.equal(wide.cut, true);
+});
+
+test("the cut notice comes from serve's flag and survives the buttons: Open on GitHub and Copy report keep it, even when the blur scrub already ran", async () => {
+  const r = report();
+  assert.equal(cutNotice(draftOf(r)), null);
+  // Text the person wrote ending in " [cut]", at any length, is no cut: only serve's flag says so.
+  assert.equal(cutNotice(settleDraft(draftOf(r), { text: `${"w".repeat(WHAT_LIMIT - 6)} [cut]`, scrubbed: draftOf(r).whatScrubbed ?? r.scrubbed })), null);
+  const already = settleDraft(draftOf(r), { text: `${"w".repeat(WHAT_LIMIT)}${CUT_MARK}`, cut: true, scrubbed: r.scrubbed });
+  assert.match(cutNotice(already)!, /more than 4000 characters once scrubbed, so its end was cut/);
+  // The blur already scrubbed: the settled draft carries the flag, with no scrub request of its own.
+  const done = await openOnGitHub(r, already, browser().b);
+  assert.equal(openedNote(done), `Opened on GitHub: add any attachments there, then submit. ${cutNotice(already)}`);
+  const copied = await copyReport(r, already, browser().b.copy);
+  assert.equal(copied, `Report copied. ${cutNotice(already)}`);
+  assert.equal(openedNote({ note: null, notice: null }), "Opened on GitHub: add any attachments there, then submit.");
+});
+
+test("the pop-up's names line is the one agentflows report prints", () => {
+  assert.equal(CHECK_NAMES, "Check for your project or repo name before you submit.");
+  assert.equal(PICK_KIND_AGAIN, "Pick the kind again on GitHub; it can't be pre-filled.");
+});
+
+test("the pop-up's report counts what scrubbing took out of every item that goes, not only the logs", () => {
+  const f = facts();
+  const r = buildReport({ ...f, run: { ...f.run!, error: "failed in /Users/jane/acme-app/src/x.ts" } }, { ...NO_SCRUB, homes: ["/Users/jane"], projects: ["/Users/jane/acme-app"] }, { what: "x" });
+  const d = draftOf(r);
+  assert.equal(draftReport(r, d).scrubNote, "1 path removed");
+  assert.match(reportText(draftReport(r, d)), /Scrubbed: 1 path removed\./);
+  assert.equal(draftReport(r, { ...d, included: { ...d.included, error: false } }).scrubNote, "Nothing scrubbed");
+});
+
+test("the count includes what serve's scrub took out of the text the person typed, counted once, and only while it goes", () => {
+  const scrub = { ...NO_SCRUB, homes: ["/Users/jane"], projects: ["/Users/jane/acme-app"] };
+  // The pop-up opens on a report with no text of the person's, so its what-happened count is zero.
+  const r = buildReport(facts(), scrub, {});
+  assert.equal(draftReport(r, draftOf(r)).scrubNote, "Nothing scrubbed");
+  // The blur sends the typed text; serve's answer (a POST) carries its count.
+  const typed = "Broke in /Users/jane/acme-app/web with ghp_R3aLlyL00kingF4keT0kenAbCdEfGhIj1234";
+  const answer = (what: string) => buildReport(facts(), scrub, { what }).parts.find((p) => p.id === "what")!;
+  const once = settleDraft({ ...draftOf(r), what: typed }, answer(typed));
+  assert.equal(once.what, "Broke in <project>/web with <token>");
+  assert.equal(draftReport(r, once).scrubNote, "1 path, 1 token removed");
+  assert.match(reportText(draftReport(r, once)), /1 path, 1 token removed/);
+  // Undo back to the raw text, or type the same path again, and leave the box: serve counts the whole text, once.
+  const undone = settleDraft({ ...once, what: typed }, answer(typed));
+  assert.equal(draftReport(r, undone).scrubNote, "1 path, 1 token removed");
+  const path = "It broke in /Users/jane/acme-app/web";
+  const first = settleDraft({ ...draftOf(r), what: path }, answer(path));
+  assert.equal(draftReport(r, first).scrubNote, "1 path removed");
+  assert.equal(draftReport(r, settleDraft({ ...first, what: path }, answer(path))).scrubNote, "1 path removed");
+  // The logs keep their own count, from serve's logs part, beside it.
+  const withLogs = buildReport(facts({ logs: "in /Users/jane/acme-app/x" }), scrub, {});
+  const both = settleDraft({ ...draftOf(withLogs), included: { ...draftOf(withLogs).included, logs: true }, what: path }, answer(path));
+  assert.equal(draftReport(withLogs, both).scrubNote, "2 paths removed");
+  assert.equal(draftReport(r, { ...once, included: { ...once.included, what: false } }).scrubNote, "Nothing scrubbed");
+});
+
+test("Copy report tells a draft serve couldn't make from a clipboard that refused the write", async () => {
+  const r = report();
+  const typed = { ...draftOf(r), what: "Broke in /Users/jane/acme-app" };
+  // Serve unreachable: the settle rejects, the write fails with it, and the request's error is what the pop-up shows.
+  for (const noItem of [false, true]) {
+    const { b, copied } = browser({ noItem });
+    await assert.rejects(copyReport(r, typed, b.copy, async () => Promise.reject(new Error("Can't reach serve"))), /Can't reach serve/);
+    assert.deepEqual(copied, []);
+  }
+  // The scrub answers but the clipboard refuses: that is the clipboard's message.
+  const refused = await copyReport(r, typed, browser({ copyFails: true }).b.copy, settling([], "Broke in <project>"));
+  assert.equal(refused, "The browser didn't let the page copy the report.");
 });
 
 test("the cut warning stays with Open on GitHub's and Copy report's own lines, from the draft's whatCut", async () => {

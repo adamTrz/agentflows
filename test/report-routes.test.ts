@@ -12,7 +12,7 @@ import test from "node:test";
 import { openHome, type Home } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
 import { browserOpener, kindArg, printReport, type ReportIo } from "../src/report-cli.ts";
-import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, type Report } from "../src/report.ts";
+import { buildReport, CHECK_NAMES, PICK_KIND_AGAIN, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, reportText, type Report } from "../src/report.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 import { runnerRunFolder } from "./report-fixture.ts";
 
@@ -224,6 +224,18 @@ test("printReport asks what happened on a terminal, opens the link, and copies t
   assert.equal(new URL(o.url).searchParams.get("logs"), LOGS_COPIED);
   assert.deepEqual(over.calls.copied, [o.logs]);
   assert.ok(over.calls.notes.some((n) => /Copied the logs/.test(n)));
+});
+
+test("agentflows report tells the person to check for their project or repo name before submitting (#357), on stderr", async () => {
+  const shown = standIn();
+  const r = await printReport({ what: "w" }, (what) => tiny(what), shown.io);
+  assert.ok(shown.calls.notes.includes("Check for your project or repo name before you submit."));
+  // GitHub can't pre-fill the form's Kind dropdown, so the CLI says to pick it again there.
+  assert.ok(shown.calls.notes.includes("Pick the kind again on GitHub; it can't be pre-filled."));
+  // stdout (`agentflows report > file`) holds only the report and the link.
+  assert.deepEqual(shown.calls.shown, [reportText(r), `\nFile it on GitHub (you check it and submit it there; nothing is sent until you do):\n${r.url}`]);
+  assert.equal(PICK_KIND_AGAIN, "Pick the kind again on GitHub; it can't be pre-filled.");
+  assert.equal(CHECK_NAMES, "Check for your project or repo name before you submit.");
 });
 
 test("the browser opener opens nothing without a terminal, with AGENTFLOWS_NO_BROWSER, or for a link that isn't GitHub's", async () => {

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { Report, ReportKind } from "../../src/report.ts";
+import type { Report, ReportKind, ReportPart } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, settledWhat, cutNotice, openedNote, WHAT_LIMIT, type ReportDraft } from "./report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, settleDraft, cutNotice, openedNote, CHECK_NAMES, PICK_KIND_AGAIN, WHAT_LIMIT, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser = browserOf(navigator.clipboard, window, typeof ClipboardItem === "undefined" ? null : ClipboardItem);
@@ -34,22 +34,22 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
   // Returns the draft with what happened as it will be sent, for the buttons, whose click is also the box's blur; a scrub
   // already on its way for the same text is reused.
   const needsScrub = (d: ReportDraft) => !!d.what.trim() && d.what !== scrubbedWhat.current;
-  const pending = useRef<{ what: string; clean: Promise<{ what: string; cut: boolean }> } | null>(null);
+  const pending = useRef<{ what: string; clean: Promise<ReportPart> } | null>(null);
   const scrubWhat = async (d: ReportDraft): Promise<ReportDraft> => {
     if (!needsScrub(d)) return d;
     if (pending.current?.what !== d.what) {
-      const clean = api.report(runId, { kind: d.kind, what: d.what }).then((r) => settledWhat(r.parts.find((p) => p.id === "what") ?? { text: d.what }));
+      const clean = api.report(runId, { kind: d.kind, what: d.what }).then((r) => r.parts.find((p) => p.id === "what")!);
       pending.current = { what: d.what, clean };
       clean.catch(() => pending.current?.clean === clean && (pending.current = null));
     }
     // Scrubbing can lengthen the text (a name becomes <project>); serve keeps WHAT_LIMIT characters after it and flags the cut.
-    const { what, cut } = await pending.current!.clean;
-    scrubbedWhat.current = what;
-    const notice = cutNotice({ whatCut: cut });
+    const settled = settleDraft(d, await pending.current!.clean);
+    scrubbedWhat.current = settled.what;
+    const notice = cutNotice(settled);
     if (notice) setNote(notice);
     setError(null);
-    setDraft((now) => (now && now.what === d.what ? { ...now, what, whatCut: cut } : now));
-    return { ...d, what, whatCut: cut };
+    setDraft((now) => (now && now.what === d.what ? { ...now, what: settled.what, whatCut: settled.whatCut, whatScrubbed: settled.whatScrubbed } : now));
+    return settled;
   };
   const now = report && draft ? draftReport(report, draft) : null;
   const logs = report?.parts.find((p) => p.id === "logs");
@@ -62,6 +62,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
           {SEND_WARNING}
         </p>
         <p className="small">{NOTHING_SENT}</p>
+        <p className="small">{CHECK_NAMES}</p>
         {!report && !error && <p className="muted small">{runId ? "Reading the run…" : "Reading the version…"}</p>}
         {report && draft && now && (
           <>
@@ -79,6 +80,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
                   </option>
                 ))}
               </select>
+              <span className="field-hint">{PICK_KIND_AGAIN}</span>
             </label>
             <label className="field">
               <span className="field-label">What happened</span>
