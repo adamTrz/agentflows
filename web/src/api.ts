@@ -127,9 +127,9 @@ export const api = {
   /** "Continue in <App>" (#303): the brief and each app's state; then serve launches the app with the brief as edited. */
   handoffPreview: (id: string) => call<HandoffPreview>("GET", `/api/runs/${encodeURIComponent(id)}/handoff`),
   handoff: (id: string, target: HandoffTarget, brief: string) => call<HandoffSent>("POST", `/api/runs/${encodeURIComponent(id)}/handoff`, { target, brief }),
-  /** "Report a problem" (#338): the run's report, scrubbed by serve, with every item and the logs unticked. */
-  report: (id: string, q: { kind?: ReportKind; what?: string } = {}) =>
-    call<Report>("GET", `/api/runs/${encodeURIComponent(id)}/report?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])}`),
+  /** "Report a problem" (#338): the run's report, scrubbed by serve, with its items ticked and the logs unticked. */
+  // A POST, so a long "what happened" goes in the body, not the URL; it changes nothing.
+  report: (id: string, q: { kind?: ReportKind; what?: string } = {}) => call<Report>("POST", `/api/runs/${encodeURIComponent(id)}/report`, q),
 };
 
 export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {

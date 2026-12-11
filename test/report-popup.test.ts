@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, type Browser } from "../web/src/report-popup.ts";
+import { browserOf, copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, type Browser, type ReportDraft } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -23,20 +23,49 @@ const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
 const report = (o: Parameters<typeof facts>[0] = {}) => buildReport(facts(o), NO_SCRUB, { what: "The build step stopped" });
 const query = (url: string) => new URL(url).searchParams;
 
-/** A clipboard and tab that record what happens, in order. */
-function browser(o: { copyFails?: boolean; blocked?: boolean } = {}) {
+/**
+ * The browser as the pop-up gets it (browserOf), over a clipboard and window that record what happens, in order: a write
+ * is recorded when it starts, so a test sees whether it began before the tab opened.
+ */
+function browser(o: { copyFails?: boolean; blocked?: boolean; noItem?: boolean } = {}) {
   const seen: string[] = [];
-  const b: Browser = {
-    copy: async (text) => {
-      seen.push(`copy:${text.length}`);
+  const copied: string[] = [];
+  class Item {
+    data: Record<string, Promise<Blob>>;
+    constructor(data: Record<string, Promise<Blob>>) {
+      this.data = data;
+    }
+  }
+  const clipboard = {
+    writeText: async (t: string) => {
+      seen.push("writeText");
+      if (o.copyFails) throw new Error("denied");
+      copied.push(t);
+    },
+    write: async (items: ClipboardItem[]) => {
+      seen.push("write");
+      const text = await (await (items[0] as unknown as Item).data["text/plain"]).text(); // a rejected promise writes nothing
       if (o.copyFails) throw new Error("denied");
       copied.push(text);
     },
-    open: () => (seen.push("open"), o.blocked ? null : { go: (url) => void seen.push(`go:${url}`), close: () => void seen.push("close") }),
   };
-  const copied: string[] = [];
+  const win = {
+    open: () => {
+      seen.push("open");
+      return o.blocked ? null : { opener: {}, location: { set href(url: string) { seen.push(`go:${url}`); } }, close: () => void seen.push("close") };
+    },
+  };
+  const b: Browser = browserOf(clipboard as unknown as Clipboard, win as unknown as Window, o.noItem ? null : (Item as unknown as typeof ClipboardItem));
   return { b, seen, copied };
 }
+/** A settle as the dialog's: serve answers later (a fetch), with what happened scrubbed. */
+const settling = (seen: string[], what: string) => async (d: ReportDraft) => {
+  await new Promise((r) => setTimeout(r, 1));
+  seen.push("settled");
+  return { ...d, what };
+};
+const longLogs = () => Array.from({ length: 50 }, (_, i) => `line ${i} ${"x".repeat(300)}`).join("\n");
+const withLogs = (r: ReturnType<typeof report>) => ({ ...draftOf(r), included: { ...draftOf(r).included, logs: true } });
 
 test("the run header shows Report a problem on running, paused, failed and finished runs, after Edit flow", () => {
   const run = (status: RunStatus) => ({ status, parentRunId: null, input: { project: "/p" } });
@@ -73,12 +102,17 @@ test("the logs are off by default, and once ticked the logs box as edited is wha
   assert.ok(!reportText(draftReport(r, edited)).includes("secret line"));
 });
 
-test("the logs box shows serve's scrub count, and the report counts it only while the logs are ticked", () => {
-  const r = buildReport(facts({ logs: "in /Users/jane/acme-app/web\nghp_R3aLlyL00kingF4keT0kenAbCdEfGhIj1234" }), { ...NO_SCRUB, homes: ["/Users/jane"], projects: ["/Users/jane/acme-app"] }, { what: "x" });
+test("the logs box shows serve's scrub count, and the report counts every ticked item's scrub, the logs only while ticked", () => {
+  const scrub = { ...NO_SCRUB, homes: ["/Users/jane"], projects: ["/Users/jane/acme-app"] };
+  const r = buildReport(facts({ logs: "in /Users/jane/acme-app/web\nghp_R3aLlyL00kingF4keT0kenAbCdEfGhIj1234" }), scrub, { what: "x" });
   assert.equal(logsScrubNote(r), "1 path, 1 token removed");
   const d = draftOf(r);
   assert.equal(draftReport(r, d).scrubNote, "Nothing scrubbed");
   assert.equal(draftReport(r, { ...d, included: { ...d.included, logs: true } }).scrubNote, "1 path, 1 token removed");
+  // With the logs unticked, what happened still counts: Copy report never says "Nothing scrubbed" over a scrubbed path.
+  const typed = buildReport(facts(), scrub, { what: "It broke in /Users/jane/acme-app/web" });
+  assert.equal(draftReport(typed, draftOf(typed)).scrubNote, "1 path removed");
+  assert.match(reportText(draftReport(typed, draftOf(typed))), /1 path removed/);
 });
 
 test("the kind and what happened go in the link as picked and typed", () => {
@@ -102,22 +136,20 @@ test("a flow agentflows didn't ship hides the shipped-flow kind (the pop-up show
 
 test("Open on GitHub opens the tab first, then loads the link; logs that fit stay in it and nothing is copied", async () => {
   const r = report();
-  const d = { ...draftOf(r), included: { ...draftOf(r).included, logs: true } };
   const { b, seen } = browser();
-  const done = await openOnGitHub(r, d, b);
+  const done = await openOnGitHub(r, withLogs(r), b);
   assert.deepEqual(seen, ["open", `go:${done.url}`]);
   assert.equal(done.note, null);
   assert.match(query(done.url).get("logs")!, /Tests fail\./);
 });
 
-test("when the logs overflow the link, Open on GitHub copies them (as edited) and says so, and the link's logs field says they were copied", async () => {
-  const long = Array.from({ length: 50 }, (_, i) => `line ${i} ${"x".repeat(300)}`).join("\n");
-  const r = report({ logs: long });
-  const d = { ...draftOf(r), included: { ...draftOf(r).included, logs: true } };
-  const edited = { ...d, logs: `${d.logs}\nmy note` };
+test("when the logs overflow the link, Open on GitHub copies them (as edited) before the tab opens, says so, and the link's logs field says they were copied", async () => {
+  const r = report({ logs: longLogs() });
+  const edited = { ...withLogs(r), logs: `${withLogs(r).logs}\nmy note` };
   const { b, seen, copied } = browser();
   const done = await openOnGitHub(r, edited, b);
-  assert.equal(seen[0], "open");
+  // The write starts in the click, before the new tab takes focus (Chrome refuses a write after that).
+  assert.deepEqual(seen.slice(0, 2), ["writeText", "open"]);
   assert.deepEqual(copied, [edited.logs.trim()]);
   assert.equal(query(done.url).get("logs"), LOGS_COPIED);
   assert.ok(done.url.length <= URL_LIMIT);
@@ -128,10 +160,8 @@ test("when the logs overflow the link, Open on GitHub copies them (as edited) an
 });
 
 test("when the copy fails, the link keeps the left-out wording and the pop-up points at Copy report", async () => {
-  const long = Array.from({ length: 50 }, (_, i) => `line ${i} ${"x".repeat(300)}`).join("\n");
-  const r = report({ logs: long });
-  const d = { ...draftOf(r), included: { ...draftOf(r).included, logs: true } };
-  const done = await openOnGitHub(r, d, browser({ copyFails: true }).b);
+  const r = report({ logs: longLogs() });
+  const done = await openOnGitHub(r, withLogs(r), browser({ copyFails: true }).b);
   assert.equal(query(done.url).get("logs"), LOGS_LEFT_OUT);
   assert.match(done.note!, /couldn't be copied: use Copy report/);
 });
@@ -142,27 +172,49 @@ test("a blocked tab is reported, and a draft still settling is awaited after the
   assert.equal(blocked.opened, false);
   assert.match(blocked.note!, /blocked the new tab/);
   const { b, seen } = browser();
-  const done = await openOnGitHub(r, async () => (seen.push("settled"), { ...draftOf(r), what: "Scrubbed words" }), b);
+  const done = await openOnGitHub(r, draftOf(r), b, settling(seen, "Scrubbed words"));
   assert.deepEqual(seen.slice(0, 2), ["open", "settled"]);
   assert.equal(query(done.url).get("title"), "[agentflows itself misbehaved] Scrubbed words");
 });
 
-test("when the draft can't be made (serve didn't answer), the blank tab is closed and the error goes to the pop-up", async () => {
-  const r = report();
-  const { b, seen } = browser();
-  await assert.rejects(openOnGitHub(r, async () => Promise.reject(new Error("serve is gone")), b), /serve is gone/);
-  assert.deepEqual(seen, ["open", "close"]);
+test("while the draft settles, overflowing logs still go to the clipboard before the tab opens, as a promise the settled draft fills", async () => {
+  const r = report({ logs: longLogs() });
+  for (const noItem of [false, true]) {
+    const { b, seen, copied } = browser({ noItem });
+    const done = await openOnGitHub(r, withLogs(r), b, settling(seen, "Scrubbed words"));
+    // With a ClipboardItem the write starts in the click; without one (no browser that has the clipboard lacks it) it waits.
+    if (!noItem) assert.deepEqual(seen.slice(0, 2), ["write", "open"]);
+    assert.deepEqual(copied, [draftReport(r, withLogs(r)).logs]);
+    assert.equal(query(done.url).get("logs"), LOGS_COPIED);
+    assert.equal(query(done.url).get("title"), "[agentflows itself misbehaved] Scrubbed words");
+  }
+  // Logs that fit once settled are never written: the promise the clipboard got refuses.
+  const fits = report();
+  const { b, copied } = browser();
+  const done = await openOnGitHub(fits, withLogs(fits), b, async (d) => d);
+  assert.deepEqual(copied, []);
+  assert.equal(done.note, null);
 });
 
-test("Copy report waits for what happened to be scrubbed, so it never copies the text the last render drew", async () => {
+test("when the draft can't be made (serve didn't answer), the blank tab is closed, the clipboard is left alone, and the error goes to the pop-up", async () => {
+  const r = report({ logs: longLogs() });
+  const { b, seen, copied } = browser();
+  await assert.rejects(openOnGitHub(r, withLogs(r), b, async () => Promise.reject(new Error("serve is gone"))), /serve is gone/);
+  assert.deepEqual(seen.filter((s) => s === "open" || s === "close"), ["open", "close"]);
+  assert.deepEqual(copied, []);
+});
+
+test("Copy report hands the clipboard a promise of the scrubbed text at once, so it never copies the text the last render drew", async () => {
   const r = report();
   const typed = { ...draftOf(r), what: "Broke in /Users/jane/acme-app" };
-  const copied: string[] = [];
-  const note = await copyReport(r, async () => ({ ...typed, what: "Broke in <project>" }), async (t) => void copied.push(t));
+  const { b, seen, copied } = browser();
+  const note = await copyReport(r, typed, b.copy, settling(seen, "Broke in <project>"));
   assert.equal(note, "Report copied.");
+  assert.deepEqual(seen, ["write", "settled"]);
   assert.equal(copied.length, 1);
   assert.match(copied[0], /Broke in <project>/);
   assert.ok(!copied[0].includes("/Users/jane"));
-  const refused = await copyReport(r, typed, async () => Promise.reject(new Error("denied")));
+  const refused = await copyReport(r, typed, browser({ copyFails: true }).b.copy);
   assert.equal(refused, "The browser didn't let the page copy the report.");
+  await assert.rejects(copyReport(r, typed, b.copy, async () => Promise.reject(new Error("serve is gone"))), /serve is gone/);
 });
