@@ -12,7 +12,7 @@ import test from "node:test";
 import type { RunView } from "../src/model/run.ts";
 import type { TargetProbes } from "../src/handoff.ts";
 import type { HandoffPreview } from "../web/src/handoff.ts";
-import type { RunAdapter } from "../src/server/run-source.ts";
+import type { RunAdapter } from "../src/runs/run-source.ts";
 import { openHome, type Home } from "../src/home.ts";
 import { startServer, type ServerOptions } from "../src/server/server.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";

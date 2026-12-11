@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { newToken } from "../src/server/token.ts";
+import { newToken } from "../src/token.ts";
 import { assembleFields, buildReport, issueTitle, issueUrl, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, scrubNote, scrubText, URL_LIMIT, type ReportFacts, type ScrubContext } from "../src/report.ts";
 import { isShipped, LINE_TOO_LONG, logEvents, ownerName, reportFacts, reportInputs, runReportInputs, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
 import type { RunDetail } from "../src/model/run.ts";

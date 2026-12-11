@@ -8,7 +8,7 @@ import { stepSkills, type Flow } from "./model/flow.ts";
 import type { RunDetail } from "./model/run.ts";
 import { packageDir, originOf } from "./home.ts";
 import { flowIdOf, type Library } from "./compiler/compile.ts";
-import { isT3RunId } from "./server/t3-runs.ts";
+import { isT3RunId } from "./runs/t3-runs.ts";
 import { REPORT_REPO, type ReportFacts, type ScrubContext } from "./report.ts";
 
 /** How much of the end of a log is read: whole lines only, so no secret is split before it is scrubbed. */

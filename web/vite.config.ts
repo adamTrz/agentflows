@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
-import { publicFiles, sourceFiles, writeStamp } from "../src/server/web-build.ts";
+import { publicFiles, sourceFiles, writeStamp } from "../src/web-build.ts";
 
 const root = join(import.meta.dirname, "..");
 

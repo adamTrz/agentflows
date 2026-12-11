@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { RunSummary, RunView } from "../src/model/run.ts";
-import type { RunAdapter } from "../src/server/run-source.ts";
+import type { RunAdapter } from "../src/runs/run-source.ts";
 import { openHome } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
 import type { FlowLibrary } from "../web/src/api.ts";

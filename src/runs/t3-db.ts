@@ -1,8 +1,12 @@
 // shortcut: reads T3's own database, read-only, for what its CLI does not report (run inputs, token use, linked PRs); breaks if T3 changes its schema.
 // Serve and `agentflows handoff` both read it through here, so a schema change is fixed in one place.
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+/** The T3 home this machine uses: `T3CODE_HOME`, or `~/.t3`. */
+export const t3Home = () => process.env.T3CODE_HOME ?? join(homedir(), ".t3");
 
 /**
  * Opens T3's database under `t3HomeDir` read-only and returns `read(db)`, or `fallback` when the file is missing or a

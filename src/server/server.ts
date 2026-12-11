@@ -6,29 +6,31 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compileFlow, FlowIssues, flowIdOf, installedProject, loadLibrary, workflowName, type Library } from "../compiler/compile.ts";
+import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { missingInputs, withDefaults } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type HandoffEntry, type ListedRun, type Produced, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
+import { isOpenRun, type HandoffEntry, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, commandProblem, limitAgents, loadAgents, resolveOne, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
 import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
-import { outputsIn, PRODUCED_LINE } from "../../web/src/outputs.ts";
 import { retrustOwnWrite, trustNeeded, trustProject, untrusted } from "../trust.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, isRecordableRunId, readHandoffs, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
-import { noteStartedFrom, requestedStart, startedFromOf } from "./started-from.ts";
+import { noteStartedFrom, requestedStart, startedFromOf } from "../runs/started-from.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
-import { createRunSource, type RunAdapter } from "./run-source.ts";
-import { agentRuns } from "./agent-runs.ts";
+import { createRunSource, type RunAdapter } from "../runs/run-source.ts";
+import { agentRuns } from "../runs/agent-runs.ts";
 import { agentModelsCache } from "./agent-models.ts";
-import { simRuns } from "./sim-runs.ts";
-import { openT3RunFolders, t3Command, t3Runs } from "./t3-runs.ts";
-import { readT3Db, t3LinkedPrs, t3RunInputs } from "./t3-db.ts";
-import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
+import { simRuns } from "../runs/sim-runs.ts";
+import { openT3RunFolders, t3Command, t3Runs } from "../runs/t3-runs.ts";
+import { readT3Db, t3Home, t3LinkedPrs, t3RunInputs } from "../runs/t3-db.ts";
+import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "../token.ts";
+import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
+import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, type OpenRunsCheck } from "../install-guards.ts";
+import { producedIn } from "../runs/produced.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
 import { reportInputs } from "../report-facts.ts";
 
@@ -148,50 +150,11 @@ export function summarizeRun(
   return { runId, flowId, flowName: flow?.name ?? flowId, subject, project, pr, ticket, status: r.status, outcome, needsYou, stuck, source, startedAt: r.startedAt, endedAt: r.endedAt ?? null };
 }
 
-/** The T3 home this machine uses: `T3CODE_HOME`, or `~/.t3`. */
-export const t3Home = () => process.env.T3CODE_HOME ?? join(homedir(), ".t3");
-
-export function liveT3Home(dir: string) {
-  const live = resolve(homedir(), ".t3");
-  const abs = resolve(dir);
-  return abs === live || abs.startsWith(live + "/");
-}
+// home.ts (a one-way-door file) and init.ts read these types from here.
+export type { ProjectDefaults, Tracker };
 
 // A worktree's runs belong to the repo it was made from.
 export { mainRepo };
-
-// What a run is about at a glance: "ticket 4242", or "local changes" when it names no PR or ticket. The PR shows as its own badge.
-export function aboutRun(flow: Flow | undefined, input: Record<string, unknown>) {
-  const short = (v: string) => (v.length > 50 ? `${v.slice(0, 47)}...` : v);
-  const parts: string[] = [];
-  const pr = String(input.pr ?? "").trim();
-  if (pr && !prNumber(pr)) parts.push(short(pr));
-  for (const key of ["ticket", "workItem"]) {
-    const v = String(input[key] ?? "").trim();
-    if (v && !ticketId(v)) parts.push(short(v.split("\n")[0]));
-  }
-  if (!parts.length && !pr && !ticketOf(input) && flow?.inputs.some((i) => i.id === "pr")) parts.push("local changes");
-  return parts.join(" · ");
-}
-
-const ticketId = (v: string) => /\/edit\/(\d+)/.exec(v)?.[1] ?? /\/issues\/(\d+)/.exec(v)?.[1] ?? /[?&]workitem=(\d+)/i.exec(v)?.[1] ?? /^(?:AB)?#?(\d+)$/.exec(v)?.[1] ?? null;
-
-export type Tracker = { kind: "none" | "azure" | "github"; url: string };
-export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
-
-// A bare ticket number links through the project's ticket tracker.
-export function ticketOf(input: Record<string, unknown>, tracker?: Tracker) {
-  const v = String(input.ticket ?? input.workItem ?? "").trim();
-  const id = ticketId(v);
-  if (!id) return null;
-  if (/^https?:\/\//.test(v)) return { id, url: v };
-  const base = tracker?.url.replace(/\/+$/, "");
-  const url = !base ? null : tracker!.kind === "azure" ? `${base}/_workitems/edit/${id}` : tracker!.kind === "github" ? `${base}/issues/${id}` : null;
-  return { id, url };
-}
-
-
-export const prNumber = (pr: string) => /\/pull(?:request)?\/(\d+)/.exec(pr)?.[1] ?? /^#?(\d+)$/.exec(pr.trim())?.[1] ?? null;
 
 // The PR's web page: the link given, or the number on the project's origin remote.
 export function prOf(input: Record<string, unknown>, folder: string | null) {
@@ -210,30 +173,6 @@ export function prRepoMismatch(input: Record<string, unknown>, folder: string | 
   const origin = folder ? originOf(folder) : null;
   if (!repo || !origin?.startsWith("https://") || repo.toLowerCase() === origin.toLowerCase()) return null;
   return `PR ${prNumber(pr)} is in ${repo.split("/").pop()}, but the project is ${folder!.split("/").pop()}. Pick that repo's checkout as the project.`;
-}
-
-const stepText = (r: any): string => (typeof r === "string" ? r : (r?.value?.message ?? r?.message ?? ""));
-
-// What a run's agents made: items they list as "Produced: <path or URL>", files they name that changed during the run,
-// and PRs T3 linked to their threads. Flows itself never makes any of these.
-export function producedIn(steps: { name: string; result: unknown }[], startedAt: string, linked: { step: string; url: string }[] = []) {
-  const out = new Map<string, Produced>();
-  const since = Date.parse(startedAt) - 1000;
-  for (const s of steps) {
-    const text = stepText(s.result);
-    for (const m of text.matchAll(PRODUCED_LINE)) {
-      if (out.has(m[1]) || (m[1].startsWith("/") && !existsSync(m[1]))) continue;
-      out.set(m[1], { target: m[1], step: s.name, how: "the agent listed it" });
-    }
-    for (const path of outputsIn(text)) {
-      if (out.has(path)) continue;
-      try {
-        if (statSync(path).mtimeMs >= since) out.set(path, { target: path, step: s.name, how: "changed during the run" });
-      } catch {}
-    }
-  }
-  for (const l of linked) if (!out.has(l.url)) out.set(l.url, { target: l.url, step: l.step, how: "T3 linked it to the agent's thread" });
-  return [...out.values()];
 }
 
 /** An agent or model name from a request: it ends up in an agent's argv, so never a flag, a space or a control character. */
@@ -261,49 +200,6 @@ export function refuseForeign(req: Pick<IncomingMessage, "method" | "headers">):
   if (origin !== undefined && origin !== `http://${host}`) return "Flows takes changes only from its own page.";
   if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return "Send changes as JSON (content-type: application/json).";
   return null;
-}
-
-/** Whether writing a compiled flow over this installed file changes what it does. */
-export const replacesChanged = (installed: string, hash: string) => !!installed && !installed.includes(`(hash ${hash})`);
-
-/**
- * Refuses to replace an installed flow compiled from another project's `.agentflows/flows`, since the ids clash.
- * A project folder that is gone (moved, renamed, deleted) does not block, and `force` replaces it; both return a note saying so.
- */
-export function refuseOtherProject(installed: string, flowId: string, library: Library, force: boolean, how: string): string {
-  const from = installedProject(installed);
-  if (!from) return "";
-  const file = library.fileOf(flowId);
-  const ours = library.sourceOf(flowId) === "project" && file ? file.slice(0, file.indexOf("/.agentflows/flows/")) : null;
-  if (from === ours) return "";
-  if (!existsSync(from)) return `Replaced ${workflowName(flowId)} installed from ${from}, which no longer exists.`;
-  if (!force) {
-    const what = ours ? `project ${ours}` : library.sourceOf(flowId) === "personal" ? "your personal flows" : "the built-in examples";
-    throw Object.assign(new Error(`${workflowName(flowId)} is installed from project ${from}, and this "${flowId}" comes from ${what}. Installing would replace the other project's flow; rename one of them, or ${how}.`), { status: 409 });
-  }
-  return `Replaced ${workflowName(flowId)} installed from project ${from}.`;
-}
-
-/** Where to look for a flow's open runs. `reachable` asks the T3 CLI; it is left out when none is configured. */
-export type OpenRunsCheck = {
-  reachable?: () => Promise<boolean>;
-  list: () => Promise<{ run: ListedRun & { runId: string }; input: Record<string, unknown> | undefined; source: RunSource }[]>;
-};
-
-/**
- * Replacing an installed flow retires its open T3 runs, so that is refused while it has any, or while T3
- * cannot say. `force` finishes the refusal with how to install anyway.
- */
-export async function refuseOverOpenRuns(flow: Flow, check: OpenRunsCheck, force: string) {
-  const refuse = (message: string) => {
-    throw Object.assign(new Error(message), { status: 409 });
-  };
-  if (check.reachable && !(await check.reachable()))
-    refuse(`T3 is not answering, so Flows cannot check ${flow.name} for open runs, which installing the changed flow would retire. Try again when T3 answers, or ${force}.`);
-  const open = (await check.list()).filter((r) => r.source === "t3" && r.run.workflow === workflowName(flow.id) && isOpenRun(r.run.status));
-  const about = open.map(({ run, input }) => `"${(input && aboutRun(flow, input)) || run.title}"`).join(", ");
-  if (open.length === 1) refuse(`${flow.name} has an open run on T3 (${about}). Installing the changed flow would retire it. Wait for it to end, or ${force}.`);
-  if (open.length > 1) refuse(`${flow.name} has ${open.length} open runs on T3 (${about}). Installing the changed flow would retire them. Wait for them to end, or ${force}.`);
 }
 
 /** Writes the notifier's pending.txt (title, text, link) at 0600, since the link carries the API token. */
@@ -599,7 +495,7 @@ export function startServer(opts: ServerOptions) {
     }
   };
 
-  // Reads T3's database (src/server/t3-db.ts) only while serve talks to a T3 CLI.
+  // Reads T3's database (src/runs/t3-db.ts) only while serve talks to a T3 CLI.
   const t3Db = <T>(read: (db: DatabaseSync) => T, fallback: T): T =>
     opts.t3Cli ? readT3Db(t3Home(), read, fallback, (e) => console.error("reading T3's database:", e.message)) : fallback;
   const runInputs = () => t3Db((db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());

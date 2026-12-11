@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createRunSource } from "../src/server/run-source.ts";
-import { simRuns } from "../src/server/sim-runs.ts";
-import { t3Runs, type T3Deps } from "../src/server/t3-runs.ts";
+import { createRunSource } from "../src/runs/run-source.ts";
+import { simRuns } from "../src/runs/sim-runs.ts";
+import { t3Runs, type T3Deps } from "../src/runs/t3-runs.ts";
 import { memoryRun } from "./memory-runs.ts";
 
 test("the sim adapter lists top-level runner runs and finds each run's direct children", async () => {

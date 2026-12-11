@@ -1,6 +1,6 @@
 // An in-memory run-source adapter: route tests start the server on it instead of the runner or T3.
 import type { RunDetail, RunSource, RunStep } from "../src/model/run.ts";
-import type { AdapterDetail, RunAdapter } from "../src/server/run-source.ts";
+import type { AdapterDetail, RunAdapter } from "../src/runs/run-source.ts";
 
 export function memoryRuns(source: RunSource, runs: AdapterDetail[], childEnded: string[] = []) {
   const answers: { runId: string; step: string; choice: string; reason?: string }[] = [];

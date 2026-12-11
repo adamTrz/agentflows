@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { which } from "./which.ts";
 import { gitRoot, isDataFolder, openHome, originOf, projectFile, readProject, rememberProject, writeProject } from "./home.ts";
-import type { ProjectDefaults, Tracker } from "./server/server.ts";
+import type { ProjectDefaults, Tracker } from "./run-about.ts";
 import { hostKind, isGitHubHost } from "./model/host.ts";
 
 const KINDS = ["none", "azure", "github"] as const;

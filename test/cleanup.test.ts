@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openRunFolders, sweepKeepingOpenRuns, sweepWorktrees } from "../src/server/cleanup.ts";
-import { openT3RunFolders } from "../src/server/t3-runs.ts";
+import { openT3RunFolders } from "../src/runs/t3-runs.ts";
 import { readHandoffs, recordHandoff } from "../src/handoff.ts";
 
 const root = new URL("..", import.meta.url).pathname;

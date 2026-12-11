@@ -6,7 +6,7 @@ import { join, relative, resolve } from "node:path";
 import { NOT_REPORTED } from "../runner/acp.ts";
 import { readRun } from "../runner/host.ts";
 import type { RunAdapter, Transcript, UsageAgent, UsageRun } from "./run-source.ts";
-import { runnerFolders, startOf, topRunOf } from "./runner-folders.ts";
+import { runnerFolders, startOf, topRunOf } from "../server/runner-folders.ts";
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 

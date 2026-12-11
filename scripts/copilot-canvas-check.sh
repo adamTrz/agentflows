@@ -372,7 +372,7 @@ fi
 # so a serve that is already running never answers from an emptied folder, and it prints the failure itself.
 say "Checking the canvas pages against this checkout's source…"
 if ! (cd "$REPO" && "$AGENTFLOWS_NODE" --input-type=module -e '
-  const { ensureWebBuild } = await import("./src/server/web-build.ts");
+  const { ensureWebBuild } = await import("./src/web-build.ts");
   const s = await ensureWebBuild(process.cwd());
   process.exit(s.kind === "fresh" || s.kind === "packaged" ? 0 : 1);'); then
   warn "The web/dist rebuild failed, so serve would send a stale or missing page. Fix the build and run the wizard again."

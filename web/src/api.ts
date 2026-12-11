@@ -2,7 +2,7 @@ import type { InvalidFlow } from "../../src/compiler/compile.ts";
 import type { Flow, FlowSource, RuntimeMode } from "../../src/model/flow.ts";
 import type { SaveTarget } from "./layers.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
-import type { Transcript } from "../../src/server/run-source.ts";
+import type { Transcript } from "../../src/runs/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import type { Question } from "./substitution.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";

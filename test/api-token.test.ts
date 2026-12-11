@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { openHome } from "../src/home.ts";
 import { MAX_BODY, startServer, writeNotice, type ServerOptions } from "../src/server/server.ts";
-import { runLink, sameToken, tokenFile } from "../src/server/token.ts";
+import { runLink, sameToken, tokenFile } from "../src/token.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));

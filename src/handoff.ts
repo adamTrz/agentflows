@@ -10,8 +10,8 @@ import { originOf, PRIVATE_DIR } from "./home.ts";
 import { repoOf } from "./checks.ts";
 import { PRODUCED_LINE } from "../web/src/outputs.ts";
 import { APP_NAMES, escapeBrief, preselect } from "../web/src/handoff.ts";
-import { isT3RunId } from "./server/t3-runs.ts";
-import { readT3Db, t3LinkedPrs, t3RunInputs } from "./server/t3-db.ts";
+import { isT3RunId } from "./runs/t3-runs.ts";
+import { readT3Db, t3LinkedPrs, t3RunInputs } from "./runs/t3-db.ts";
 import { which as onPath } from "./which.ts";
 
 export const HANDOFF_TARGETS = ["t3", "claude", "copilot"] as const;
@@ -505,7 +505,7 @@ export function recordHandoff(runsDir: string, runId: string, h: { target: Hando
 }
 
 /**
- * What `t3 workflow show` leaves out of a T3 run, read from T3's database through serve's reader (src/server/t3-db.ts):
+ * What `t3 workflow show` leaves out of a T3 run, read from T3's database through serve's reader (src/runs/t3-db.ts):
  * the run's input (its project and base branch) and the PRs T3 linked to its steps' threads. Empty when the database is
  * missing or can't be read; `onError` hears why a read failed.
  */

@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
-import { aboutRun, insideAny, ticketOf, mainRepo, producedIn, prOf, prRepoMismatch, summarizeRun } from "../src/server/server.ts";
+import { insideAny, mainRepo, prOf, prRepoMismatch, summarizeRun } from "../src/server/server.ts";
+import { aboutRun, ticketOf } from "../src/run-about.ts";
+import { producedIn } from "../src/runs/produced.ts";
 import { effortOf, modelName } from "../web/src/models.ts";
 import { linkLabel, outputsIn, PATH, splitVerdict } from "../web/src/outputs.ts";
 

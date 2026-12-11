@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { checkAgents, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report } from "../src/doctor.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
-import { sourceFiles, writeStamp } from "../src/server/web-build.ts";
+import { sourceFiles, writeStamp } from "../src/web-build.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
