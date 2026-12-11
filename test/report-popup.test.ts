@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, CUT_MARK, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { browserOf, copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, settledWhat, settleDraft, cutNotice, openedNote, CHECK_NAMES, PICK_KIND_AGAIN, WHAT_LIMIT, type Browser, type ReportDraft } from "../web/src/report-popup.ts";
+import { browserOf, copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, settledWhat, settleDraft, cutNotice, openedNote, CHECK_NAMES, PICK_KIND_AGAIN, WHAT_LIMIT, WHAT_CUT_NOTE, type Browser, type ReportDraft } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -90,6 +90,12 @@ test("unticking an item takes it out of the link, and ticking it again puts it b
 
 test("the logs are off by default, and once ticked the logs box as edited is what the link carries", () => {
   const r = report({ logs: "Tests fail.\nsecret line the person deletes" });
+  // Serve's report (buildReport with logs not asked for, as serve calls it without logs=1) has the logs unticked, with
+  // their scrubbed text, so the box can show it once ticked; the pop-up takes serve's tick as it is.
+  const served = r.parts.find((p) => p.id === "logs")!;
+  assert.equal(served.included, false);
+  assert.match(served.text, /secret line the person deletes/);
+  assert.equal(buildReport(facts(), NO_SCRUB, { what: "x", include: { logs: false } }).parts.find((p) => p.id === "logs")!.included, false);
   const d = draftOf(r);
   assert.equal(d.included.logs, false);
   assert.equal(query(draftReport(r, d).url).get("logs"), null);
@@ -306,4 +312,24 @@ test("the count includes what serve's scrub took out of the text the person type
   const again = `${once.what}, then in /Users/jane/acme-app/api`;
   assert.equal(draftReport(r, settleDraft({ ...once, what: again }, answer(again))).scrubNote, "2 paths, 1 token removed");
   assert.equal(draftReport(r, { ...once, included: { ...once.included, what: false } }).scrubNote, "Nothing scrubbed");
+});
+
+test("the cut warning stays with Open on GitHub's and Copy report's own lines, from the draft's whatCut", async () => {
+  const r = report();
+  const cut = { ...draftOf(r), what: "w".repeat(WHAT_LIMIT), whatCut: true };
+  assert.equal(cutNotice(draftOf(r)), null);
+  assert.equal(cutNotice(cut), WHAT_CUT_NOTE);
+  // The blur already scrubbed and cut: the buttons' lines keep the warning instead of replacing it.
+  const done = await openOnGitHub(r, cut, browser().b);
+  assert.equal(done.notice, WHAT_CUT_NOTE);
+  assert.equal(openedNote(done), `Opened on GitHub: add any attachments there, then submit. ${WHAT_CUT_NOTE}`);
+  assert.equal(await copyReport(r, cut, browser().b.copy), `Report copied. ${WHAT_CUT_NOTE}`);
+  // Cut by the click's own scrub: the settled draft carries the flag.
+  const settled = await openOnGitHub(r, draftOf(r), browser().b, async (d) => ({ ...d, what: "w", whatCut: true }));
+  assert.equal(openedNote(settled), `Opened on GitHub: add any attachments there, then submit. ${WHAT_CUT_NOTE}`);
+  assert.equal(await copyReport(r, draftOf(r), browser().b.copy, async (d) => ({ ...d, whatCut: true })), `Report copied. ${WHAT_CUT_NOTE}`);
+  // An edit clears the flag, and with it the warning; a blocked tab keeps both lines.
+  assert.equal(openedNote(await openOnGitHub(r, { ...cut, whatCut: false }, browser().b)), "Opened on GitHub: add any attachments there, then submit.");
+  const blocked = await openOnGitHub(r, cut, browser({ blocked: true }).b);
+  assert.match(openedNote(blocked), new RegExp(`blocked the new tab.*${WHAT_CUT_NOTE.slice(0, 30)}`));
 });

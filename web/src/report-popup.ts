@@ -83,8 +83,8 @@ export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean
   const parts = draftParts(r, d);
   const fields = assembleFields(parts, d.kind);
   const linked = issueUrl(fields, o);
-  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count stands for the tails serve
-  // sent; an edit can only take more out.
+  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count is serve's, made once over the
+  // logs it sent; it isn't recomputed after edits to the logs box, which can take text out or put text in.
   const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
   return { ...r, parts, kind: d.kind, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
 }
@@ -169,6 +169,7 @@ export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle
     note = copied ? LOGS_ON_CLIPBOARD : LOGS_NOT_COPIED;
   }
   if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
+  // The cut notice goes with the result, so the button's own line doesn't hide it.
   const notice = cutNotice(ready);
   if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false, notice };
   tab.go(report.url);
