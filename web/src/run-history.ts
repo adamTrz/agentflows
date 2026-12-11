@@ -1,6 +1,6 @@
 // The run view's right pane (#330): the summary card at the top and the History list under it, newest first.
 // Plain logic with no React, so the tests read it without a browser.
-import { attemptOf, isLaunchStep, nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
+import { attemptOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
 import { isOpenRun, type HandoffEntry, type RunStep, type RunView } from "../../src/model/run.ts";
 import { APP_NAMES } from "./handoff.ts";
 
@@ -61,6 +61,9 @@ export function visitsOf(runs: RunStep[]): RunStep[][] {
   return [...visits.values()];
 }
 
+/** The entry a step row reads its status, exit and time from: the last attempt, not a permission question journaled after it. */
+export const lastAttempt = (runs: RunStep[]): RunStep => runs.findLast((s) => !isPermissionStep(s.name)) ?? runs[runs.length - 1];
+
 /** Which entries start open: on an open run the step that waits on you (or else the one running); on an ended run the newest hand-off. */
 export function openAtFirst(items: HistoryItem[], detail: Pick<RunView, "run">): string[] {
   const steps = items.filter((i): i is Extract<HistoryItem, { kind: "step" }> => i.kind === "step");
@@ -74,7 +77,11 @@ export function openAtFirst(items: HistoryItem[], detail: Pick<RunView, "run">):
 
 export type Summary = { tone: "good" | "wait" | "busy" | "bad" | "neutral"; kicker: string; headline: string };
 
-/** The summary card's tone, its small line (the state) and its big line: the ending, the question, the running step, or why it stopped. */
+/**
+ * The summary card's tone, its small line (the state) and its big line: the ending, the question, the running step, why it
+ * was paused, or why it stopped. A paused run is red: the runner pauses a run only when it fails (the runner died, or the
+ * host's agent exited), and it waits for someone to resume it.
+ */
 export function runSummary(flow: Flow, detail: Pick<RunView, "run" | "steps">): Summary {
   const { run } = detail;
   const name = (s: RunStep) => flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name;

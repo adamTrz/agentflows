@@ -54,7 +54,7 @@ A missing skill never stops a run: the step runs without it, on what its prompt 
 - **The Start dialog** shows the same note under **Run on the Flows runner** and **Run in T3**. For T3, the agent is the one `agents.json` maps the step's `instanceId` to.
 - **`agentflows init` and `agentflows doctor`** list, for each agent that can start, the declared skills it lacks; `--agents id,...` limits that to those agents.
 
-The skills come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin, installed through each agent's plugin marketplace. Flows ships no copies. After the list, `init` and `doctor` show the exact commands and ask `y/N` before running them:
+The skills come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin, installed through each agent's plugin marketplace. Flows ships no copies. After the list, `init` and `doctor` show the exact commands (the `marketplace add` only when that marketplace isn't added yet) and ask `y/N` before running them:
 
 ```text
 claude lacks pr, which the flows here declare. These commands install the mattpocock-skills plugin for it:
@@ -63,7 +63,7 @@ claude lacks pr, which the flows here declare. These commands install the mattpo
 Install mattpocock-skills for claude by running these commands? (y/N)
 ```
 
-- **Copilot** gets `copilot plugin marketplace add mattpocock/skills` and `copilot plugin install mattpocock-skills@mattpocock`. After a Copilot install, Flows also offers to turn on auto-update in Copilot's `settings.json`, and asks first.
+- **Copilot** gets `copilot plugin marketplace add mattpocock/skills` and `copilot plugin install mattpocock-skills@mattpocock`. After a Copilot install, Flows also offers to turn on auto-update in Copilot's `settings.json` (in `COPILOT_HOME` when set, else `~/.copilot`), and asks first.
 - **Other agents**, such as Codex, have no plugin marketplace. Flows prints `npx skills@latest add mattpocock/skills -a <agent>`, which copies the files, and never runs it.
 - **A no** is a setting: Flows records the agent in `skills.declined` in `config.json` in the data folder, and `init` and `doctor` stop asking. The warnings stay. To be asked again, remove the agent's id from `skills.declined`.
 - **Unattended**: with `--yes`, a set `CI`, or no terminal, `init` and `doctor` print the commands and change nothing. `serve`'s doctor never asks.

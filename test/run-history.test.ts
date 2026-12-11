@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
 import type { HandoffEntry, RunStep, RunView } from "../src/model/run.ts";
-import { entryKeyOf, historyItems, openAtFirst, paneScrollTop, runSummary, stepKey, visitsOf } from "../web/src/run-history.ts";
+import { entryKeyOf, historyItems, lastAttempt, openAtFirst, paneScrollTop, runSummary, stepKey, visitsOf } from "../web/src/run-history.ts";
 
 const flow = JSON.parse(readFileSync(new URL("../flows/investigate-and-decide.flow.json", import.meta.url), "utf8")) as Flow;
 
@@ -106,4 +106,10 @@ test("a canvas click on the end node the run ended at opens the ending's entry; 
   assert.ok(historyItems(flow, run).some((i) => i.key === "end"));
   assert.equal(entryKeyOf("grill", run), stepKey("grill"));
   assert.equal(entryKeyOf("abandoned", run), stepKey("abandoned"));
+});
+
+test("a step row reads its last attempt, not a permission question journaled after it", () => {
+  const runs = [step("grill#2/attempt-1", 3, { status: "failed" }), step("grill#2/attempt-2", 4, { status: "running", endedAt: null }), step("grill#2/attempt-2/permission-1", 5, { kind: "ask" })];
+  assert.equal(lastAttempt(runs).name, "grill#2/attempt-2");
+  assert.equal(lastAttempt([step("grill/attempt-1/permission-1", 1, { kind: "ask" })]).name, "grill/attempt-1/permission-1");
 });

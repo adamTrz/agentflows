@@ -10,7 +10,7 @@ Open a flow and click **Run…**:
 
 ![The Start dialog for Two-axis code review: the project /tmp/flows-demo/my-app, the inputs base and pr, and the choice between "Run on the Flows runner" and "Simulate (scripted agents, real commands)", with Simulate picked](assets/05-start-dialog.png)
 
-- **Inputs:** the flow's inputs, with their defaults filled in. Required ones are starred. The `project` input comes from the project picked at the top of the page.
+- **Inputs:** the flow's inputs, with their defaults filled in. Required ones are starred. A required input left empty takes its default; one with no default stops the run before it starts. A subflow gets the inputs its caller has, by id, and fills in its own defaults for the required ones the caller lacks. The `project` input comes from the project picked at the top of the page.
 - **Run on the Flows runner:** real agents over ACP. By default each step runs on the agent its model names. "Every step on claude" puts the whole run on one agent. When a model has no agent here, the dialog asks what to run it on ([substitutions](readiness.md#a-model-you-dont-have-substitutions)). It also lists each agent step's runtime mode.
 - **Simulate:** agents answer from `<flow>.sim.json`, commands run for real, and Human steps wait for you. It spends no tokens.
 
