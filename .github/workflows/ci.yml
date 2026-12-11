@@ -33,7 +33,7 @@ jobs:
           # The simulated run stops at a question; answer it, then the run must complete.
           agentflows sim morning-digest --run-id smoke > sim.out & sim=$!
           for _ in $(seq 60); do grep -q '"status": "waiting"' "$AGENTFLOWS_HOME/runs/smoke/run.json" 2>/dev/null && break; sleep 1; done
-          agentflows answer smoke choose review
+          agentflows answer smoke choose review "smoke test"
           wait "$sim"
           grep -q '"status": "completed"' sim.out || { cat sim.out; exit 1; }
           agentflows serve --port 4747 --skip-doctor & server=$!
