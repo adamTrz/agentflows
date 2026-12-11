@@ -11,7 +11,6 @@ import { repoOf } from "./checks.ts";
 import { PRODUCED_LINE } from "../web/src/outputs.ts";
 import { APP_NAMES, escapeBrief, preselect } from "../web/src/handoff.ts";
 import { isT3RunId } from "./runs/t3-runs.ts";
-import { readT3Db, t3LinkedPrs, t3RunInputs } from "./runs/t3-db.ts";
 import { which as onPath } from "./which.ts";
 
 export const HANDOFF_TARGETS = ["t3", "claude", "copilot"] as const;
@@ -502,14 +501,4 @@ export function recordHandoff(runsDir: string, runId: string, h: { target: Hando
   writeFileSync(tmp, JSON.stringify([...records, record], null, 2) + "\n", { mode: 0o600 });
   renameSync(tmp, file);
   return { record, warning };
-}
-
-/**
- * What `t3 workflow show` leaves out of a T3 run, read from T3's database through serve's reader (src/runs/t3-db.ts):
- * the run's input (its project and base branch) and the PRs T3 linked to its steps' threads. Empty when the database is
- * missing or can't be read; `onError` hears why a read failed.
- */
-export function t3RunFacts(t3HomeDir: string, runId: string, steps: { name: string; threadId?: string | null }[], onError?: (e: Error) => void) {
-  const none = { input: null as Record<string, unknown> | null, linked: [] as { step: string; url: string }[] };
-  return readT3Db(t3HomeDir, (db) => ({ input: t3RunInputs(db, runId).get(runId) ?? null, linked: t3LinkedPrs(db, steps) }), none, onError);
 }

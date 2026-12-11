@@ -332,22 +332,19 @@ const runs = () =>
     { library: (folder) => (folder ? loadLibrary(flowLayers(home(), folder)) : library()) },
   ));
 /**
- * Checks that `runId` names a run, in the runs folder or on T3, before `use` reads it through the run source, so an
- * unknown run gets a message that says where it was looked for. The id also names a folder in the runs folder, so one
- * that can't is refused before anything is read.
+ * Reads `runId` through the run source with `use`; a run in neither the runs folder nor T3 gets a message that says where
+ * it was looked for. The id also names a folder in the runs folder, so one that can't is refused before anything is read.
  */
 async function withRun<T>(runId: string, verb: string, use: (runs: Runs) => Promise<T>): Promise<T> {
   const { runsDir } = home();
   if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can ${verb}: ${JSON.stringify(runId)}`);
-  if (runs().sourceOf(runId) === "t3") {
-    if (!t3CliOf()) throw new Error(`No run ${runId} in ${runsDir}, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read.`);
-    await runs()
-      .detail(runId)
-      .catch((e) => {
-        throw new Error(`No run ${runId} in ${runsDir}, and T3 can't show it: ${(e as Error).message.split("\n")[0]}`);
-      });
-  }
-  return use(runs());
+  if (runs().sourceOf(runId) !== "t3") return use(runs());
+  if (!t3CliOf()) throw new Error(`No run ${runId} in ${runsDir}, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read.`);
+  // Only a failed `t3 workflow show` means T3 has no such run (or is down); the run source's refusals and a failed
+  // signal or cancel pass through as they are.
+  return use(runs()).catch((e: Error) => {
+    throw e.message.startsWith("t3 workflow show ") ? new Error(`No run ${runId} in ${runsDir}, and T3 can't show it: ${e.message.split("\n")[0]}`) : e;
+  });
 }
 /** Opens the brief in $VISUAL or $EDITOR (vi when neither is set) and returns what was saved, escaped again (#288). */
 function editBrief(brief: string) {

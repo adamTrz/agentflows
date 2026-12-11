@@ -425,7 +425,8 @@ export function startServer(opts: ServerOptions) {
     }
   };
 
-  // Reads T3's database (src/runs/t3-db.ts) only while serve talks to a T3 CLI.
+  // Reads T3's database (src/runs/t3-db.ts) only while serve talks to a T3 CLI, for the Usage page and the worktree sweep;
+  // the run view reads it through openRuns.
   const t3Db = <T>(read: (db: DatabaseSync) => T, fallback: T): T =>
     opts.t3Cli ? readT3Db(t3Home(), read, fallback, (e) => console.error("reading T3's database:", e.message)) : fallback;
   const runInputs = () => t3Db((db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());
@@ -797,7 +798,7 @@ export function startServer(opts: ServerOptions) {
         // What the box showed is what is sent: escaped again, since the page's text is not trusted to be.
         const brief = typeof body.brief === "string" ? escapeBrief(body.brief) : "";
         if (!brief.trim()) throw Object.assign(new Error("The brief is empty, so nothing was handed off."), { status: 400 });
-        const { folder } = await runs.handoff(runId);
+        const { folder } = await runs.handoffTarget(runId);
         const p = probes();
         const state = (await handoffTargets(p)).find((s) => s.target === body.target)!;
         if (!state.available) throw Object.assign(new Error(`${state.app} isn't available: ${state.reason}`), { status: 409 });

@@ -18,11 +18,9 @@ import { startedFromOf } from "./started-from.ts";
 import { readT3Db, t3Home, t3LinkedPrs, t3RunInputs } from "./t3-db.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
 
-/** How to reach T3: its CLI (null when none is set) and its home, whose database adds what the CLI leaves out. */
+/** How to reach T3: its CLI (null when none is set). Its database, in `T3CODE_HOME` or `~/.t3`, adds what the CLI leaves out. */
 export type T3Settings = {
   cli: string[] | null;
-  /** T3's home folder; `T3CODE_HOME`, or `~/.t3`, when left out. */
-  home?: string;
   /** Whether the CLI answered; the run list skips T3 while it hasn't. Always, when left out. */
   connected?: () => boolean;
   /** Hears why T3's database couldn't be read; serve logs it when left out. */
@@ -58,7 +56,7 @@ const projectOf = (input: unknown) => {
 export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library: RunLibrary; adapters?: RunAdapter[] }) {
   const { runsDir } = data;
   const t3Db = <T>(read: Parameters<typeof readT3Db<T>>[1], fallback: T): T =>
-    t3.cli ? readT3Db(t3.home ?? t3Home(), read, fallback, t3.warn ?? ((e) => console.error("reading T3's database:", e.message))) : fallback;
+    t3.cli ? readT3Db(t3Home(), read, fallback, t3.warn ?? ((e) => console.error("reading T3's database:", e.message))) : fallback;
   const runInputs = () => t3Db((db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());
   const linkedPrs = (steps: { name: string; threadId?: string | null }[]) =>
     steps.some((s) => s.threadId) ? t3Db((db) => t3LinkedPrs(db, steps), [] as { step: string; url: string }[]) : [];
@@ -122,24 +120,31 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     };
   };
 
+  /** The run to hand off and its project folder, or a 409 saying why it can't be; launching needs no more than this. */
+  const handoffTarget = async (runId: string) => {
+    const shown = await view(runId);
+    const refusal = handoffRefusal(shown.run);
+    if (refusal) throw conflict(refusal);
+    const folder = (shown.run.input as Record<string, unknown> | null | undefined)?.project;
+    const cannot = (why: string) => conflict(`${why}, so there is no project to open the app on.`);
+    if (typeof folder !== "string" || !folder.trim()) throw cannot(`Run ${runId} names no project folder`);
+    // Absolute, so it can't read as an option to `t3`, `open` or `copilot`, nor resolve against the caller's own folder.
+    if (folder.startsWith("-")) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} starts with "-" and would read as an option`);
+    if (!isAbsolute(folder)) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} is a relative path, not an absolute folder`);
+    if (!existsSync(folder)) throw cannot(`The run's project folder ${folder} no longer exists`);
+    return { view: shown, folder };
+  };
+
   return {
     ...source,
     view,
+    handoffTarget,
     /**
      * The run to hand off, its project folder and the brief drafted from it with its warnings, or a 409 saying why it
      * can't be handed off.
      */
     async handoff(runId: string) {
-      const shown = await view(runId);
-      const refusal = handoffRefusal(shown.run);
-      if (refusal) throw conflict(refusal);
-      const folder = (shown.run.input as Record<string, unknown> | null | undefined)?.project;
-      const cannot = (why: string) => conflict(`${why}, so there is no project to open the app on.`);
-      if (typeof folder !== "string" || !folder.trim()) throw cannot(`Run ${runId} names no project folder`);
-      // Absolute, so it can't read as an option to `t3`, `open` or `copilot`, nor resolve against the caller's own folder.
-      if (folder.startsWith("-")) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} starts with "-" and would read as an option`);
-      if (!isAbsolute(folder)) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} is a relative path, not an absolute folder`);
-      if (!existsSync(folder)) throw cannot(`The run's project folder ${folder} no longer exists`);
+      const { view: shown, folder } = await handoffTarget(runId);
       const lib = o.library(folder);
       const flow = lib.get(shown.flowId);
       // With no flow for this id the brief shows the run's raw ids; when a file for it did not load, say which and why.

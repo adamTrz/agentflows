@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { t3RunFacts } from "../src/handoff.ts";
 import { readT3Db, t3LinkedPrs, t3RunInputs } from "../src/runs/t3-db.ts";
 
 /** A T3 home whose database holds two Flows runs, one other workflow run, and a PR linked to one thread. */
@@ -29,21 +28,21 @@ test("serve and the hand-off read T3's run inputs and linked PRs through one rea
   assert.deepEqual(inputs.get("r2"), {});
   const steps = [{ name: "plan", threadId: "th-1" }, { name: "ask", threadId: null }];
   assert.deepEqual(readT3Db(home, (db) => t3LinkedPrs(db, steps), []), [{ step: "plan", url: "https://github.com/o/r/pull/7" }]);
-  assert.deepEqual(t3RunFacts(home, "r1", steps), { input: { project: "/repo/app", base: "main" }, linked: [{ step: "plan", url: "https://github.com/o/r/pull/7" }] });
+  assert.deepEqual(readT3Db(home, (db) => t3RunInputs(db, "r1"), new Map()), new Map([["r1", { project: "/repo/app", base: "main" }]]));
 });
 
 test("a missing or unreadable T3 database gives the fallback, and says why when it fails", () => {
   const empty = mkdtempSync(join(tmpdir(), "flows-t3home-"));
-  assert.deepEqual(t3RunFacts(empty, "r1", []), { input: null, linked: [] });
+  assert.equal(readT3Db(empty, (db) => t3RunInputs(db), null), null);
   const home = t3Home();
   const errors: string[] = [];
   assert.equal(readT3Db(home, (db) => db.prepare("SELECT * FROM no_such_table").all().length, -1, (e) => errors.push(e.message)), -1);
   assert.match(errors[0], /no such table/);
-  // t3RunFacts passes the failure on too, so the CLI can warn instead of only saying the run names no project.
+  // A database with no tables passes the failure on too, so the CLI can warn instead of only saying the run names no project.
   const broken = mkdtempSync(join(tmpdir(), "flows-t3home-"));
   mkdirSync(join(broken, "userdata"));
   new DatabaseSync(join(broken, "userdata", "statev2.sqlite")).close();
   const heard: string[] = [];
-  assert.deepEqual(t3RunFacts(broken, "r1", [], (e) => heard.push(e.message)), { input: null, linked: [] });
+  assert.equal(readT3Db(broken, (db) => t3RunInputs(db), null, (e) => heard.push(e.message)), null);
   assert.match(heard[0], /no such table: workflow_runs/);
 });

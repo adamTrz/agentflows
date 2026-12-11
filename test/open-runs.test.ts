@@ -22,6 +22,7 @@ process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
 const repo = new URL("..", import.meta.url).pathname;
 const temp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `flows-${name}-`)));
 const fakeT3 = `${process.execPath} ${join(repo, "test", "fake-t3.ts")}`;
+const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Runs `agentflows <args>` on a data folder, with no terminal and the fake T3 CLI. */
 const cli = (home: string, args: string[], env: Record<string, string> = {}) =>
@@ -73,7 +74,7 @@ test("agentflows answer refuses a step with no open question, a choice it doesn'
     assert.equal(served.data.error, c.message, `serve: ${c.step} ${c.choice}`);
     const r = await cli(home.dir, ["answer", runId, c.step, c.choice, ...(c.reason ? [c.reason] : [])]);
     assert.equal(r.code, 1, `cli: ${c.step} ${c.choice}`);
-    assert.match(r.out, new RegExp(`^${c.message.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+    assert.match(r.out, new RegExp(`^${literally(c.message)}$`, "m"));
     assert.ok(!existsSync(answers), `nothing is written for ${c.step} ${c.choice}`);
   }
   const ok = await cli(home.dir, ["answer", runId, "review", "rework", "The plan skips the migration."]);
@@ -109,7 +110,7 @@ test("serve and the run source the CLI opens give the same run view, hand-off br
   const handoff = await runs.handoff("run-done-1");
   const preview = (await call<{ brief: string; warnings: string[]; project: string }>("GET", "/api/runs/run-done-1/handoff")).data;
   assert.deepEqual([preview.brief, preview.warnings, preview.project], [handoff.brief, handoff.warnings, handoff.folder]);
-  assert.match(handoff.brief, new RegExp(`^Run: run-done-1 \\(its record: ${join(home.runsDir, "run-done-1")}\\)$`, "m"));
+  assert.match(handoff.brief, new RegExp(`^${literally(`Run: run-done-1 (its record: ${join(home.runsDir, "run-done-1")})`)}$`, "m"));
 
   const { facts, ctx } = await runs.reportInputs("run-done-1", "test-token");
   assert.deepEqual(facts.run?.agents.map((a) => a.id), ["claude"]);
@@ -118,7 +119,11 @@ test("serve and the run source the CLI opens give the same run view, hand-off br
 });
 
 test("the run view gives no run folder for an id that can't name one, nor for a T3 run", async () => {
-  const runsDir = temp("runs");
+  const data = temp("data");
+  const runsDir = join(data, "runs");
+  mkdirSync(runsDir);
+  // "../x" from the runs folder is a folder that exists, so only the id check keeps it out.
+  mkdirSync(join(data, "x"));
   const odd = memoryRun({ runId: "../x", status: "completed" });
   const t3 = memoryRun({ runId: "t3-run-1", status: "completed" });
   const runs = openRuns({ runsDir }, { cli: null }, { library: () => loadLibrary([]), adapters: [memoryRuns("runner", [odd]).adapter, memoryRuns("t3", [t3]).adapter] });
@@ -147,4 +152,12 @@ test("a hand-off takes only a finished top-level run whose project is an absolut
   assert.deepEqual(await refusal("run-rel-1"), [409, 'Run run-rel-1\'s project "some/folder" is a relative path, not an absolute folder, so there is no project to open the app on.']);
   assert.deepEqual(await refusal("run-none-1"), [409, "Run run-none-1 names no project folder, so there is no project to open the app on."]);
   assert.deepEqual(await refusal("run-moved-1"), [409, `The run's project folder ${join(project, "moved-away")} no longer exists, so there is no project to open the app on.`]);
+});
+
+test("agentflows report on a run with real agents carries them, as serve's report does", async () => {
+  const { home, runId } = waitingRun();
+  writeFileSync(join(home.runsDir, runId, "start.json"), JSON.stringify({ workflow: "flow-investigate-and-decide", hash: "h", payload: null, agents: {}, models: { default: { agent: "claude" } } }));
+  const r = await cli(home.dir, ["report", runId, "--what", "It asked twice"]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Agents: claude/m);
 });
