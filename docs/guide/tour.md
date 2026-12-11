@@ -9,7 +9,7 @@ Open **Implement chain** from the home page. It takes an agreed ticket or plan, 
 - **Blocks** (left): the seven kinds of step. Drag one onto the canvas, or double-click it to add it in the middle.
 - **Canvas** (middle): each box is a step. Each row at the bottom of a box is one of its **exits**, and each line is a wire from an exit to the next step. The run follows the exit the step picks.
 - **Inspector** (right): with nothing selected, the flow's own settings: name, description, the project folder agents work in, and the **inputs** a run asks for. Select a step to edit it.
-- **Top bar:** the layer badge (`built-in`), the version, the **Ready** badge, the project, Auto-arrange, where Save writes, Save, and Run.
+- **Top bar:** the layer badge (`built-in`), the version, the **Ready** badge, the project, Undo and Redo, Auto-arrange, where Save writes, Save, and Run.
 
 ## Blocks
 
@@ -35,11 +35,11 @@ Click **Build**:
 
 - **Prompt:** what the agent is asked. `{{input.ticket}}` is a run input, and `{{nodes.plan.message}}` is the Plan step's output.
 - **Model:** which agent and model run the step. "Flow default" uses the flow's model. The model names its agent: Claude, Copilot or Codex.
-- **Mode:** `Plan mode` asks the agent to plan only.
+- **Mode:** `Plan mode` asks the agent to plan only. Only T3 applies it; the Flows runner ignores it for now.
 - **Continue session of:** reuse an earlier step's session. Build continues its own, so each fix lands in the same conversation.
 - **Exits:** the outcomes the agent may pick, each with a name and an id. The agent must finish with one of them and a message.
 
-A **Command** step has its command and a timeout. A failed or timed-out command takes `Fail`. Verify runs `{{input.verify|raw}}`: a template in a command must say `|raw` (run the value as shell code) or `|sh` (pass it as one quoted word):
+A **Command** step has its command, a working folder and a timeout. A failed or timed-out command takes `Fail`. Verify runs `{{input.verify|raw}}`: a template in a command must say `|raw` (run the value as shell code) or `|sh` (pass it as one quoted word):
 
 ![The Verify command's settings: name, id, the command {{input.verify|raw}}, a working folder, and a timeout](assets/02-command-settings.png)
 

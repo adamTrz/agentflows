@@ -24,7 +24,7 @@ You can hand off the same run more than once.
 
 Confirming is the approval. There is no project-trust check, because a hand-off runs no project flow or sim file.
 
-After a hand-off, the run view's header lists it ("Continued in Claude", with the time).
+After a hand-off, the run view's History, on the right, lists it at the top ("Continued in Claude", with the time), with the message the app was opened with. Open an entry to see its time and thread. Only the newest hand-off made in that page shows its message: the message isn't kept in `handoffs.json`.
 
 ### Which app is picked
 
