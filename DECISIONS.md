@@ -185,3 +185,27 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
 - Turned down: shipping pinned copies under `skills/` in the package (#45, 2026-12-07, as recorded there).
 - Sources: #45 and its comments; PRs #312, #318, #320 and this one; `src/skills.ts`, `src/skills-install.ts`, `src/doctor.ts`.
 - Unconfirmed.
+
+## D25. Report a problem: a pre-filled GitHub issue the person checks and submits (#336, #337, #338, #339, #340)
+- Decision: agentflows helps people report its own problems as a GitHub issue they submit themselves. The design was set in a grilling session with Adam on 2026-12-11 and written into #340:
+  1. Reports cover agentflows itself and the flows it ships, and always go to adamTrz/agentflows. The flow format has no `support` field; a third-party flow naming its own support repo is parked until flows can be shared.
+  2. A **Report a problem** button on the run page for every run, plus a general entry in the app header.
+  3. Sent as GitHub's new-issue page, pre-filled, which the person submits in the browser. agentflows holds no GitHub token. Posting through `gh` is a possible follow-up after QA.
+  4. Included, editable, each behind a checkbox: the kind and description; version, OS, engine and agents; flow id and version, the failed step and its error; declared skills and tools. Logs are opt-in. Never sent: inputs, prompts, a person's own flow file, tokens, environment variables, the repo name. Attachments are added on GitHub.
+  5. Scrubbing covers home paths, the project folder and repo, and anything token-like, with an editable preview and a warning that the person is responsible for what they send.
+  6. The issue form is `.github/ISSUE_TEMPLATE/bug-report.yml`, with the labels `bug` and `from-app`. Blank issues stay on.
+  7. When the report overflows the link, the logs go to the clipboard. Copy report is always available.
+  8. No telemetry.
+  9. A CLI command, `agentflows report [run]`.
+  10. For a flow agentflows didn't ship, the pop-up steers the person away from reporting their own flow's problems: the shipped-flow kind is hidden, and a note says the flow's prompts and the project's setup are theirs to fix.
+- Deviations, made by the implementers of #337 and #338, not Adam:
+  - Skills and tools are reported as found. The flow format declares skills but no tools, so the report lists declared skills only.
+  - The repo name is kept when the project's origin is adamTrz/agentflows itself (SPEC.md section 7.2).
+- Project and repo names are no longer chased in every spelling (#357, closed as not planned). Full paths and repo links are still scrubbed. A bare name in other spellings, such as inside a worktree or branch name, is the person's to check, and the pop-up and `agentflows report` say "Check for your project or repo name before you submit." The scrubbing code was left as it was. Adam chose this on 2026-12-11, in chat with the chief of staff (https://github.com/adamTrz/agentflows/issues/357):
+  - "do we actually need to scrub project name? It looks like a huge amount of effort just to sanitize the project name, and I don't know path to the project as well, right? Maybe let's pin the user that they should be responsible to do that"
+  - "Yes, close it"
+- Reason: a report with the version, the engine, the failed step and its error saves a round of questions, and a pre-filled form the person submits keeps every byte in their hands: agentflows needs no token and sends nothing. Scrubbing lowers the chance of leaking a path or a key, but can't promise there's no private text, so the person reads the report first and is told so.
+- Cost: the form's field ids (`kind`, `what`, `environment`, `flow`, `logs`, `checked`) are a contract with the link builder, and changing the form means changing SPEC.md section 7.2 with it. `GET` and `POST` on `/api/report` and `/api/runs/<id>/report`, and the `report` command and its flags, are public shapes. GitHub's issue links stop working at about 8000 characters, so a long report loses its logs from the link and may have fields cut.
+- Turned down: posting the issue from agentflows (a token to hold, and nothing for the person to check before it goes), telemetry, a per-flow support repo (parked), and chasing every spelling of a project or repo name (#357).
+- Sources: #336 (the form), #337 (the builder and CLI, PR #346), #338 (the run page's pop-up, PR #358), #339 (the header entry, PR #361), #340 (these docs and the decisions above), #357; SPEC.md section 7.2; [the guide](docs/guide/report.md); `src/report.ts`, `src/report-facts.ts`, `src/report-cli.ts`, `web/src/report-popup.ts`, `web/src/ReportDialog.tsx`.
+- Unconfirmed.

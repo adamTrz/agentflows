@@ -51,9 +51,10 @@ agentflows start two-axis-review --input project=$PWD
 4. [Readiness and substitutions](docs/guide/readiness.md)
 5. [Run a flow](docs/guide/running.md)
 6. [Continue a run in another app](docs/guide/continue.md)
-7. [Use Flows in your repo](docs/guide/your-repo.md)
-8. [The Copilot app canvas](docs/guide/copilot-app.md)
-9. [Reference](docs/guide/reference.md): CLI, data folder, `agents.json`, `substitutions.json`, block types, T3 Code
+7. [Report a problem](docs/guide/report.md): from a run, from any page, or with `agentflows report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]`
+8. [Use Flows in your repo](docs/guide/your-repo.md)
+9. [The Copilot app canvas](docs/guide/copilot-app.md)
+10. [Reference](docs/guide/reference.md): CLI, data folder, `agents.json`, `substitutions.json`, block types, T3 Code
 
 Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), `ci-gate` (wait for a PR's CI, then end pass, fail or timeout; a subflow to drop in), plus `live-smoke` (no agents). Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 
