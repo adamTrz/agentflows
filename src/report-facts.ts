@@ -264,10 +264,16 @@ function osUser() {
   }
 }
 
+/** The project folder a run's input names, when it is an absolute folder that still exists. */
+export const projectOf = (input: unknown) => {
+  const folder = (input as Record<string, unknown> | null | undefined)?.project;
+  return typeof folder === "string" && folder.startsWith("/") && existsSync(folder) ? folder : null;
+};
+
 /**
  * The report's facts and scrub context for a run, as serve's route and `agentflows report` both build them: the flow and
  * its layer from the library of the run's project (`library(null)` when it names none that exists), the run's folder
- * for a runner run with an id that can name one, and the logs always read (the report decides whether they go in).
+ * and engine as the run view gives them, and the logs always read (the report decides whether they go in).
  */
 export function runReportInputs(o: {
   /** The run as the run source shows it (src/runs/open-runs.ts): its engine, agents and run folder come from there. */
@@ -278,8 +284,7 @@ export function runReportInputs(o: {
   origin?: (folder: string) => string | null;
 }) {
   const { view } = o;
-  const project = (view.run.input as Record<string, unknown> | null | undefined)?.project;
-  const lib = o.library(typeof project === "string" && project.startsWith("/") && existsSync(project) ? project : null);
+  const lib = o.library(projectOf(view.run.input));
   const facts = reportFacts({ detail: view, engine: view.engine, flow: lib.get(view.flowId), layer: lib.sourceOf(view.flowId), agents: view.agents, folder: view.runFolder }, { logs: true });
   return { facts, ctx: scrubContext({ run: view, token: o.token, env: o.env, origin: o.origin ?? originOf }) };
 }

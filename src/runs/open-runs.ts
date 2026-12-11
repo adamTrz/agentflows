@@ -7,7 +7,7 @@ import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { isOpenRun, type RunView } from "../model/run.ts";
 import { briefFromRun, handoffRefusal, isRecordableRunId, readHandoffs } from "../handoff.ts";
 import { originOf } from "../home.ts";
-import { reportInputs } from "../report-facts.ts";
+import { projectOf, reportInputs } from "../report-facts.ts";
 import type { OpenRunsCheck } from "../t3-install.ts";
 import { runWorktree } from "../server/cleanup.ts";
 import { agentRuns } from "./agent-runs.ts";
@@ -47,12 +47,6 @@ export type FullRunView = RunView &
   };
 
 const conflict = (message: string) => Object.assign(new Error(message), { status: 409 });
-
-/** The project folder a run's input names, when it is an absolute folder that still exists. */
-const projectOf = (input: unknown) => {
-  const folder = (input as Record<string, unknown> | null | undefined)?.project;
-  return typeof folder === "string" && folder.startsWith("/") && existsSync(folder) ? folder : null;
-};
 
 /**
  * Opens the run source on a data folder's runs: simulated and real-agent Flows runner runs, and T3's runs through its
@@ -177,7 +171,8 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     /** Where a changed install looks for the flow's open T3 runs: `reachable` asks the T3 CLI, when one is set. */
     openT3Runs(): OpenRunsCheck {
       const cli = t3Command(t3.cli);
-      const t3Listed = adapters.find((a) => a.source === "t3");
+      // Listed by the same rule as `reachable`: with a T3 CLI set, a caller's adapters that leave T3 out still list it.
+      const t3Listed = adapters.find((a) => a.source === "t3") ?? (t3.cli ? t3Adapter : undefined);
       return {
         reachable: t3.cli ? (t3.ask ?? (() => cli(["workflow", "list", "--json"]).then(() => true, () => false))) : undefined,
         list: async () => (t3Listed ? (await t3Listed.list()).runs.map((r) => ({ ...r, source: "t3" as const })) : []),

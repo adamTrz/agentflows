@@ -207,3 +207,12 @@ test("openT3Runs asks T3 the way the front end says, and lists only the T3 adapt
   assert.equal(none.reachable, undefined, "no T3 CLI, nothing to ask");
   assert.deepEqual(await none.list(), []);
 });
+
+test("openT3Runs lists T3 through its CLI when the caller's adapters leave T3 out, as reachable asks it (#366)", async () => {
+  const listed = JSON.stringify([{ runId: "t3-open", workflow: "flow-x", status: "waiting", endedAt: null }]);
+  const cli = [process.execPath, "-e", `process.argv.includes("list") ? console.log(${JSON.stringify(listed)}) : process.exit(1)`];
+  const runner = memoryRuns("runner", [memoryRun({ runId: "r-1" })]).adapter;
+  const check = openRuns({ runsDir: temp("runs") }, { cli, warn: () => {} }, { library: () => loadLibrary([]), adapters: [runner] }).openT3Runs();
+  assert.equal(await check.reachable!(), true);
+  assert.deepEqual((await check.list()).map((r) => [r.run.runId, r.source]), [["t3-open", "t3"]]);
+});
