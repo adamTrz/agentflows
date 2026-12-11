@@ -224,6 +224,13 @@ test("babysit-ci: no path from a proposed fix to the push skips the \"Push this 
   const editors = flow.nodes.filter((n) => n.kind === "agent" && n.id !== "push").map((n) => n.id);
   assert.deepEqual(editors.sort(), ["fix", "report"]);
   for (const from of [flow.start, ...editors.map((id) => [id])]) assert.ok(!reach(from, "approve-push").has("push"), `${from} reaches the push only through the approval`);
+  // A Don't push discards the change and asks Try again or stop. Try again carries the person's note, which reaches the fix
+  // step and never Push: from that question, too, the push is reachable only through a new approval and its re-check.
+  const ask = flow.nodes.find((n) => n.id === "retry-or-stop")!;
+  assert.ok(ask.kind === "human" && ask.choices.some((c) => c.id === "retry" && c.requireReason), "Try again asks for a note");
+  assert.ok(!reach(["retry-or-stop"], "approve-push").has("push"), "the note reaches the push only through the approval");
+  assert.ok(!reach(["retry-or-stop"], "recheck").has("push"), "the note reaches the push only through the re-check's fixed sentence");
+  assert.ok(reach(["retry-or-stop"], "").has("fix"), "Try again goes back to the fix step");
   // Without the approval the push is still reachable through the loop, so the check above is not vacuous.
   assert.ok(reach(["approve-push"], "").has("push") && reach(["push"], "").has("fix"), "the loop runs fix, approval, push, then fix again");
   // Between the approval and the push there is only the command step that checks the staged change is still the approved one.
@@ -262,7 +269,7 @@ test("babysit-ci pushes only to the PR's own head branch, without --force, and o
   assert.deepEqual(flow.edges.filter((e) => e.from === "confirm").map((e) => [e.exit, e.to]), [["pass", "gate"], ["fail", "push-failed"]]);
 });
 
-test("babysit-ci stops on pass, timeout, a no, after 3 pushed rounds, or when there is nothing to push, and each ending says why", () => {
+test("babysit-ci stops on pass, timeout, a Stop after a Don't push, after 3 rounds, or when there is nothing to push, and each ending says why", () => {
   const flow = loadLibrary(join(root, "flows")).get("babysit-ci")!;
   const ends = flow.nodes.filter((n) => n.kind === "end");
   assert.deepEqual(ends.map((n) => n.id).sort(), ["ci-timeout", "declined", "green", "no-fix", "push-failed", "setup-failed", "still-failing"]);
@@ -271,13 +278,18 @@ test("babysit-ci stops on pass, timeout, a no, after 3 pushed rounds, or when th
   assert.equal(to("gate", "pass"), "green");
   assert.equal(to("gate", "timeout"), "ci-timeout");
   assert.equal(to("gate", "fail"), "rounds");
-  assert.equal(to("approve-push", "stop"), "declined");
+  assert.equal(to("approve-push", "dont-push"), "discard");
+  assert.equal(to("discard", "pass"), "retry-or-stop");
+  assert.equal(to("discard", "fail"), "declined");
+  assert.equal(to("retry-or-stop", "retry"), "rounds");
+  assert.equal(to("retry-or-stop", "stop"), "declined");
   assert.equal(to("rounds", "give-up"), "report");
   assert.equal(to("report", "done"), "still-failing");
-  // The gate's first failure is the CI the run started with, so the 4th arrival comes after 3 pushed fixes.
+  // The gate's first failure is the CI the run started with, and each later arrival follows a round (a pushed fix, or a
+  // Try again after a Don't push), so the 4th arrival comes after 3 rounds.
   const rounds = flow.nodes.find((n) => n.id === "rounds")!;
   assert.ok(rounds.kind === "condition");
-  assert.deepEqual(rounds.rules, [{ exit: "give-up", name: "3 pushed fixes still fail", fromVisit: 4 }]);
+  assert.deepEqual(rounds.rules, [{ exit: "give-up", name: "3 rounds used", fromVisit: 4 }]);
   // The write-up continues the fix step's thread, so it sees every round, not just the last one.
   const report = flow.nodes.find((n) => n.id === "report")!;
   assert.ok(report.kind === "agent" && report.continueThreadOf === "fix");
