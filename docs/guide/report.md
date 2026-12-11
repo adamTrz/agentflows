@@ -18,7 +18,7 @@ Nothing is sent until you submit on GitHub. agentflows has no telemetry, and it 
 - **Logs:** unticked to start with, since they may still hold private text. Tick them to see the scrubbed ends of the logs in an editable box, with what scrubbing took out ("3 paths, 1 token removed"). What you leave in the box is what gets sent. Logs can paraphrase or quote your prompts, inputs and files in their own words, which scrubbing can't catch, so read them before you include them.
 - **Warnings**, always shown: check what you send for private information, since you are responsible for what you send. Check for your project or repo name before you submit.
 - **Open on GitHub:** opens the issue form, filled in, in a new tab. Add any screenshots or files there, tick the form's own "I checked this report for private information" box, and submit.
-- **Copy report:** copies the whole report as text, logs included, at any time.
+- **Copy report:** copies the whole report as text at any time, with the logs when you've ticked them.
 
 ### Your own flows
 
@@ -39,7 +39,7 @@ Each item can be turned off:
 
 ## What is never sent
 
-The run's inputs, prompts, your flow files, serve's API token, environment variables, and the repo or project name as an item of its own. Attachments are only what you add on GitHub.
+The run's inputs, prompts, your flow files, serve's API token, environment variables, and the repo or project name as an item of its own. The one exception is a checkout of agentflows itself: when the project's origin is adamTrz/agentflows, its name is kept. Attachments are only what you add on GitHub.
 
 ## What is scrubbed
 
@@ -47,8 +47,8 @@ Before anything is shown, every item is scrubbed:
 
 - serve's API token and secret-looking environment values (`TOKEN`, `KEY`, `SECRET`, `PASSWORD` and the like) become `<token>`
 - the run's input values of 8 characters or more become `<input>`
-- the project folder becomes `<project>`, your home folder `~`
-- links to the project's repo, and the repo's path, become `<project>`
+- your home folder becomes `~`
+- the project path is removed when agentflows knows it (an absolute `project` input on the run): the folder, links to its repo, the repo's path and the folder's and repo's names become `<project>`. With no such input, or with no run, check names yourself
 - your OS user name becomes `<user>`
 - anything that looks like a key or token (GitHub, GitLab, Slack and AWS keys, JWTs, private keys, `Bearer` values, cookies, passwords in links, long hex such as commit SHAs, long random-looking strings) becomes `<token>`
 

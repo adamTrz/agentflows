@@ -120,8 +120,10 @@ const USAGE = `agentflows <command>
                                   With a run (a runner or T3 run): version, OS, engine, agents and their
                                   versions, flow id and version, the failed step and its error, and declared
                                   skills; without one, version and OS only. Never the run's inputs, prompts, a
-                                  flow file, tokens, environment variables or the repo name. Paths under your
-                                  home become ~, the project folder and repo become <project>, and anything that
+                                  flow file, tokens, environment variables, or the repo or project name as an item
+                                  of its own (adamTrz/agentflows's own name is kept). Paths under your
+                                  home become ~, the project folder and repo become <project> when the run has
+                                  an absolute project input (else check names yourself), and anything that
                                   looks like a key or token, serve's API token included, is blanked. A project or
                                   repo name in another spelling (inside a branch name, say) isn't chased: check
                                   for it before you submit. --what says

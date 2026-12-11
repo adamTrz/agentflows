@@ -90,11 +90,15 @@ export function browserOf(clipboard: ClipboardLike, win: Pick<Window, "open">, I
     },
   };
 }
+const CUT_MARK = " [cut]";
 /**
  * The notice for what happened that serve cut after scrubbing (a name became <project> and pushed it past WHAT_LIMIT, so
  * serve marked the cut), or null. Read from the settled text, so it holds whether the scrub ran on blur or on the click.
+ * Serve's cut leaves exactly WHAT_LIMIT code points and the mark, a length the box (maxLength WHAT_LIMIT) can't be typed
+ * to, so text the person typed ending in " [cut]" is no cut.
  */
-export const cutNotice = (what: string) => (what.endsWith(" [cut]") ? `What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.` : null);
+export const cutNotice = (what: string) =>
+  what.endsWith(CUT_MARK) && [...what].length === WHAT_LIMIT + CUT_MARK.length ? `What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.` : null;
 const joinNotes = (...notes: (string | null)[]) => notes.filter(Boolean).join(" ") || null;
 
 /** Settles a draft: what happened is scrubbed by serve when the box loses focus, which the button's click also does. */

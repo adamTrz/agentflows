@@ -239,8 +239,11 @@ test("logs that overflow before the scrub but fit after it stay in the link, and
 
 test("the cut notice survives the buttons: Open on GitHub and Copy report keep it, even when the blur scrub already ran", async () => {
   const r = report();
-  const cut = `${"w".repeat(3990)} [cut]`;
+  const cut = `${"w".repeat(4000)} [cut]`;
   assert.equal(cutNotice("short"), null);
+  // Typed, not cut: the person's own text ending in " [cut]" is shorter than serve's cut, which the box can't reach.
+  assert.equal(cutNotice("see the log line marked [cut]"), null);
+  assert.equal(cutNotice(`${"w".repeat(3994)} [cut]`), null);
   assert.match(cutNotice(cut)!, /more than 4000 characters once scrubbed, so its end was cut/);
   // The blur already scrubbed: the settled draft is the cut text, with no scrub request of its own.
   const already = { ...draftOf(r), what: cut };
