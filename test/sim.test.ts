@@ -663,6 +663,15 @@ test("babysit-ci's commands push one approved commit to the PR branch, discard a
   assert.equal(run(ok.worktree, "confirm").code, 0);
   assert.equal(ok.git(ok.origin, "rev-parse", "feature^"), pushed);
 
+  // A failed `git add -A` (here, another git process holds the index lock) fails the step: no partial change goes up for approval.
+  const locked = setup();
+  writeFileSync(join(locked.worktree, "app.txt"), "app, fixed differently\n");
+  const lock = join(locked.git(locked.worktree, "rev-parse", "--absolute-git-dir"), "index.lock");
+  writeFileSync(lock, "");
+  const refused = run(locked.worktree, "stage");
+  assert.equal(refused.code, 128, refused.output);
+  assert.doesNotMatch(refused.output, /Choose Push/);
+
   // Don't push discards the staged change and any file the fix step left, back to the round's head; nothing reaches origin.
   const discarded = setup();
   writeFileSync(join(discarded.worktree, "untracked.txt"), "left by the fix step\n");

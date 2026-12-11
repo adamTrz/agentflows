@@ -97,7 +97,7 @@
       "kind": "command",
       "name": "Show the change",
       "notes": "Stages every change in the worktree and records its tree, so Still approved? can tell whether anything changed after the approval.",
-      "command": "d=\"$(git rev-parse --git-dir)/agentflows-babysit\"\ngit add -A\nif git diff --cached --quiet; then echo \"The fix step changed no file, so there is nothing to push.\"; exit 1; fi\ngit write-tree > \"$d/tree\"\ngit --no-pager diff --cached\necho\ngit --no-pager diff --cached --stat\necho\necho \"Choose Push to commit exactly this change on top of $(cat \"$d/head\") and push it to $(cat \"$d/branch\").\"",
+      "command": "set -e\nd=\"$(git rev-parse --git-dir)/agentflows-babysit\"\ngit add -A\nif git diff --cached --quiet; then echo \"The fix step changed no file, so there is nothing to push.\"; exit 1; fi\ngit write-tree > \"$d/tree\"\ngit --no-pager diff --cached\necho\ngit --no-pager diff --cached --stat\necho\necho \"Choose Push to commit exactly this change on top of $(cat \"$d/head\") and push it to $(cat \"$d/branch\").\"",
       "position": {
         "x": 1542,
         "y": 300
