@@ -69,8 +69,8 @@ export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean
   const parts = draftParts(r, d);
   const fields = assembleFields(parts, d.kind);
   const linked = issueUrl(fields, o);
-  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count stands for the tails serve
-  // sent; an edit can only take more out.
+  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count is serve's, made once over the
+  // logs it sent; it isn't recomputed after edits to the logs box, which can take text out or put text in.
   const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
   return { ...r, parts, kind: d.kind, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
 }
@@ -109,6 +109,10 @@ export function browserOf(clipboard: ClipboardLike, win: Pick<Window, "open">, I
   };
 }
 
+/** The notice for what happened that serve cut after scrubbing (the draft's whatCut, from serve's flag), or null. */
+export const cutNotice = (d: Pick<ReportDraft, "whatCut">) => (d.whatCut ? WHAT_CUT_NOTE : null);
+const joinNotes = (...notes: (string | null)[]) => notes.filter(Boolean).join(" ") || null;
+
 /** Settles a draft: what happened is scrubbed by serve when the box loses focus, which the button's click also does. */
 export type Settle = (d: ReportDraft) => Promise<ReportDraft>;
 
@@ -128,7 +132,7 @@ const overflowLogs = (r: Report, d: ReportDraft) => {
  * the click (a pop-up blocker allows nothing later), the draft settles, and the tab loads the link. Pass `settle` only when
  * the draft needs it. Returns the link and the line the pop-up shows.
  */
-export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean }> {
+export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean; notice: string | null }> {
   const settled = settle ? settle(d) : Promise.resolve(d);
   // Settling changes only what happened, so logs left unticked never need the clipboard.
   const logsGo = !!draftParts(r, d).find((p) => p.id === "logs")?.included;
@@ -151,9 +155,11 @@ export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle
     note = copied ? LOGS_ON_CLIPBOARD : LOGS_NOT_COPIED;
   }
   if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
-  if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
+  // The cut notice goes with the result, so the button's own line doesn't hide it.
+  const notice = cutNotice(ready);
+  if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false, notice };
   tab.go(report.url);
-  return { url: report.url, note, opened: true };
+  return { url: report.url, note, opened: true, notice };
 }
 
 /**
@@ -164,9 +170,12 @@ export async function copyReport(r: Report, d: ReportDraft, copy: Browser["copy"
   const settled = settle ? settle(d) : Promise.resolve(d);
   try {
     await copy(settle ? settled.then((x) => reportText(draftReport(r, x))) : reportText(draftReport(r, d)));
-    return "Report copied.";
+    return joinNotes("Report copied.", cutNotice(await settled))!;
   } catch {
     await settled; // a draft that couldn't be made is the error to show, not the clipboard
     return "The browser didn't let the page copy the report.";
   }
 }
+
+/** The line the pop-up shows after Open on GitHub: what happened to the logs or the tab, else that it opened, then any cut notice. */
+export const openedNote = (done: { note: string | null; notice: string | null }) => joinNotes(done.note ?? "Opened on GitHub: add any attachments there, then submit.", done.notice)!;

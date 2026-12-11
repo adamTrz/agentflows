@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, settledWhat, WHAT_CUT_NOTE, WHAT_LIMIT, type ReportDraft } from "./report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, settledWhat, cutNotice, openedNote, WHAT_LIMIT, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser = browserOf(navigator.clipboard, window, typeof ClipboardItem === "undefined" ? null : ClipboardItem);
@@ -45,7 +45,8 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
     // Scrubbing can lengthen the text (a name becomes <project>); serve keeps WHAT_LIMIT characters after it and flags the cut.
     const { what, cut } = await pending.current!.clean;
     scrubbedWhat.current = what;
-    if (cut) setNote(WHAT_CUT_NOTE);
+    const notice = cutNotice({ whatCut: cut });
+    if (notice) setNote(notice);
     setError(null);
     setDraft((now) => (now && now.what === d.what ? { ...now, what, whatCut: cut } : now));
     return { ...d, what, whatCut: cut };
@@ -152,7 +153,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
               try {
                 // Settle only when what happened still needs scrubbing: a settled draft lets the logs be copied as text, at once.
                 const done = await openOnGitHub(report, draft, browser, needsScrub(draft) ? scrubWhat : undefined);
-                setNote(done.note ?? "Opened on GitHub: add any attachments there, then submit.");
+                setNote(openedNote(done));
                 setError(null);
               } catch (e) {
                 setError(shown(e));
