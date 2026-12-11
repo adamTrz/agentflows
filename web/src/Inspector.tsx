@@ -628,7 +628,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
             ));
           }
           if (item.kind === "end")
-            return entry("entry-end", `Ended at “${item.ending}”`, when(item.at), null, () => <p className="muted small">The message is in the summary at the top.</p>);
+            return entry("entry-end", `Ended at “${item.ending}”`, when(item.at), null, () => <p className="muted small">{result?.message ? "The message is in the summary at the top." : "The ending left no message."}</p>);
           if (item.kind === "start")
             return entry("entry-start", "Started", when(item.at), sourceLabel(detail), () => (
               <dl className="facts">
@@ -690,28 +690,28 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
       <div className="visits">
         <div className="visits-title">Ran {visits.length} times · newest last</div>
         <div role="list" aria-label={`Runs of ${node.name}`}>
-        {visits.map((steps, i) => {
-          const last = steps[steps.length - 1];
-          const exit = shownExitOfStep(node, last, failedAttempts);
-          const isOpen = open.has(i);
-          return (
-            <div key={steps[0].name} role="listitem" className={`visit-row${isOpen ? " open" : ""}`}>
-              <button className="history-row" aria-expanded={isOpen} onClick={() => setOpen((o) => (o.has(i) ? new Set([...o].filter((x) => x !== i)) : new Set([...o, i])))}>
-                <span className="chevron" aria-hidden="true">▶</span>
-                <span className="history-what">
-                  Run {i + 1} {exit && <span className="muted small">→ {exit}</span>}
-                </span>
-                <span className="history-when">
-                  {clock(steps[0].startedAt)} · {last.endedAt ? duration(steps[0].startedAt, last.endedAt) : `running for ${duration(last.startedAt, null)}`}
-                </span>
-              </button>
-              {isOpen && (
-                <div className="visit-body">
-                  <Visit node={node} steps={steps} detail={detail} failedAttempts={failedAttempts} />
-                </div>
-              )}
-            </div>
-          );
+          {visits.map((steps, i) => {
+            const last = steps[steps.length - 1];
+            const exit = shownExitOfStep(node, last, failedAttempts);
+            const isOpen = open.has(i);
+            return (
+              <div key={steps[0].name} role="listitem" className={`visit-row${isOpen ? " open" : ""}`}>
+                <button className="history-row" aria-expanded={isOpen} onClick={() => setOpen((o) => (o.has(i) ? new Set([...o].filter((x) => x !== i)) : new Set([...o, i])))}>
+                  <span className="chevron" aria-hidden="true">▶</span>
+                  <span className="history-what">
+                    Run {i + 1} {exit && <span className="muted small">→ {exit}</span>}
+                  </span>
+                  <span className="history-when">
+                    {clock(steps[0].startedAt)} · {last.endedAt ? duration(steps[0].startedAt, last.endedAt) : `running for ${duration(last.startedAt, null)}`}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div className="visit-body">
+                    <Visit node={node} steps={steps} detail={detail} failedAttempts={failedAttempts} />
+                  </div>
+                )}
+              </div>
+            );
           })}
         </div>
       </div>
