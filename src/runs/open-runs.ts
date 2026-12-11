@@ -8,7 +8,7 @@ import { isOpenRun, type RunView } from "../model/run.ts";
 import { briefFromRun, handoffRefusal, isRecordableRunId, readHandoffs } from "../handoff.ts";
 import { originOf } from "../home.ts";
 import { reportInputs } from "../report-facts.ts";
-import type { OpenRunsCheck } from "../install-guards.ts";
+import type { OpenRunsCheck } from "../t3-install.ts";
 import { runWorktree } from "../server/cleanup.ts";
 import { agentRuns } from "./agent-runs.ts";
 import { producedIn } from "./produced.ts";
@@ -23,6 +23,11 @@ export type T3Settings = {
   cli: string[] | null;
   /** Whether the CLI answered; the run list skips T3 while it hasn't. Always, when left out. */
   connected?: () => boolean;
+  /**
+   * Asks T3 whether it answers now, before a changed install checks its open runs; it must leave `connected` true when
+   * it answers, or the list skips T3. Asks the CLI when left out; serve passes its own check, which also updates its status.
+   */
+  ask?: () => Promise<boolean>;
   /** Hears why T3's database couldn't be read; serve logs it when left out. */
   warn?: (e: Error) => void;
 };
@@ -61,7 +66,8 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
   const linkedPrs = (steps: { name: string; threadId?: string | null }[]) =>
     steps.some((s) => s.threadId) ? t3Db((db) => t3LinkedPrs(db, steps), [] as { step: string; url: string }[]) : [];
   const t3Adapter = t3Runs({ cli: t3Command(t3.cli), connected: t3.connected ?? (() => true), runInputs, logDir: join(runsDir, "t3") });
-  const sourced = createRunSource(o.adapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Adapter]);
+  const adapters = o.adapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Adapter];
+  const sourced = createRunSource(adapters);
   // An id that can't name a run folder (`../x`) is no run, refused before any adapter joins it into a path.
   const known = (runId: string) => {
     if (!isRecordableRunId(runId)) throw Object.assign(new Error(`No run "${runId}".`), { status: 404 });
@@ -171,9 +177,10 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     /** Where a changed install looks for the flow's open T3 runs: `reachable` asks the T3 CLI, when one is set. */
     openT3Runs(): OpenRunsCheck {
       const cli = t3Command(t3.cli);
+      const t3Listed = adapters.find((a) => a.source === "t3");
       return {
-        reachable: t3.cli ? () => cli(["workflow", "list", "--json"]).then(() => true, () => false) : undefined,
-        list: t3.cli ? async () => (await t3Adapter.list()).runs.map((r) => ({ ...r, source: "t3" as const })) : async () => [],
+        reachable: t3.cli ? (t3.ask ?? (() => cli(["workflow", "list", "--json"]).then(() => true, () => false))) : undefined,
+        list: async () => (t3Listed ? (await t3Listed.list()).runs.map((r) => ({ ...r, source: "t3" as const })) : []),
       };
     },
     /** Notes that `runId` retries `of`, for the run views of both. */
