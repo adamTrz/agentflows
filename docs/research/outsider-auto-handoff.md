@@ -1,6 +1,6 @@
 # Outsider issues: automatic verification and fixes on Actions (design, #214, 2026-12-11)
 
-Status: agreed design, not built yet. Tickets #347 to #354, milestone "Outsider intake". This follows D15 and the parked "automatic hand-off" item in [external-contributions.md](external-contributions.md) (4.4), and builds on the sandboxed repro in [external-contributions-sandboxed-repro.md](external-contributions-sandboxed-repro.md) (#315).
+Status: agreed design, not built yet. Tickets #347 to #350 and #352 to #354, milestone "Outsider intake". This follows D15 and the parked "automatic hand-off" item in [external-contributions.md](external-contributions.md) (4.4), and builds on the sandboxed repro in [external-contributions-sandboxed-repro.md](external-contributions-sandboxed-repro.md) (#315). It changes two things that D15 and [workflow.md](../agents/workflow.md) still describe: the repro no longer waits for `needs-repro`, and local agents no longer work an outsider's `ready-for-agent` issue. Those docs change when #354 lands.
 
 Adam's goal, from his message on 2026-12-11: "Ideally we would like to have some kind of a sandboxed automatic check so the agent would verify the issue on their own, report the outcome and if it's ours to fix this another conversation would be fixing that." The "Report a problem" feature (#336 to #340) will make filing issues easy, so more outsider issues are expected.
 
@@ -35,7 +35,7 @@ Asked one at a time in this thread's question dialog on 2026-12-11. Adam dictate
 13. **The container stays (decision 3); the runner alone isn't a sandbox.** The cohort-005 Sandcastle workflows run the agent with `noSandbox()` on the runner. For an agent that runs commands on an outsider's text, the runner has passwordless sudo, so it could read the key from the root proxy, and its network is open. #348 runs that setup only as a negative control. Agreed by Adam on 2026-12-11: "Let's go with what's the safest solution here. Right now I don't really understand the difference to be honest. So either I will go with your recommendation or explain it to me more" (the recommendation was to keep the container).
 14. **Ideas taken from cohort-005** (`ai-hero-dev/cohort-005-project`, branch `live-run-through`; it has no license, so no code is copied): a verify tag (`easy-call` / `needs-a-human` / `blocked`, any one-way door `needs-a-human`) that informs Adam but doesn't start a fix (#349). Two-pass structured output, resuming the session with retries (#349, #352). A fix-stage self-review that commits each fix and leaves only decisions, with a "rules wanted" section for the retro (#352). Not taken: `needs-repro` as the only gate (decision 2), closing duplicates (triage only labels them), and their `noSandbox()` (decision 13). Proposed by the chief of staff on 2026-12-11. Adam was asked only about decision 13.
 
-Adam on the summary of decisions 1 to 12, on 2026-12-11: "12 point summary loops valley" (read as "looks valid").
+Agreed by Adam on 2026-12-11: "12 point summary loops valley" (read as "looks valid"; in reply to the summary of decisions 1 to 12).
 
 ## Tickets
 
