@@ -13,7 +13,7 @@ Nothing is sent until you submit on GitHub. agentflows has no telemetry, and it 
 ## The pop-up
 
 - **Kind:** "agentflows itself misbehaved" (the default), "a flow agentflows ships misbehaved", or "the agent did something wrong". The kind goes in as the first line of what happened ("Kind: …"), because GitHub's form leaves its own Kind dropdown empty. Pick the kind again on GitHub; it can't be pre-filled.
-- **What happened:** your own words, up to 4000 characters. When you leave the box, agentflows scrubs it as it does the rest (a home path becomes `~`).
+- **What happened:** your own words, up to 4000 characters. When you leave the box, agentflows scrubs it as it does the rest (a home path becomes `~`), and counts what it took out with the rest of the report. If scrubbing makes it longer than 4000 characters (a name becomes `<project>`), its end is cut and the pop-up says so.
 - **Sent with the report:** one checkbox per item, each shown exactly as it will be sent. Untick anything you don't want to send.
 - **Logs:** unticked to start with, since they may still hold private text. Tick them to see the scrubbed ends of the logs in an editable box, with what scrubbing took out ("3 paths, 1 token removed"). What you leave in the box is what gets sent. Logs can paraphrase or quote your prompts, inputs and files in their own words, which scrubbing can't catch, so read them before you include them.
 - **Warnings**, always shown: check what you send for private information, since you are responsible for what you send. Check for your project or repo name before you submit.
@@ -62,7 +62,7 @@ A project or repo name isn't chased in every spelling it could take, such as ins
 agentflows report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]
 ```
 
-It builds the same report as the pop-up, prints it with the link, and opens the link in your browser when there is one (macOS `open`, or `xdg-open` on Linux with a display). It never opens one with no terminal, with `CI` set, or with `AGENTFLOWS_NO_BROWSER` set.
+It builds the same report as the pop-up, prints it with the link on stdout (its advice, such as to check for names, goes to stderr, so `agentflows report > report.txt` holds only the report), and opens the link in your browser when there is one (macOS `open`, or `xdg-open` on Linux with a display). It never opens one with no terminal, with `CI` set, or with `AGENTFLOWS_NO_BROWSER` set.
 
 - `run`: a run id, from the Flows runner or T3. Leave it out to report with no run.
 - `--what`: what happened. On a terminal it asks when you leave it out.

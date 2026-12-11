@@ -56,7 +56,7 @@ agentflows start two-axis-review --input project=$PWD
 9. [The Copilot app canvas](docs/guide/copilot-app.md)
 10. [Reference](docs/guide/reference.md): CLI, data folder, `agents.json`, `substitutions.json`, block types, T3 Code
 
-Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), `ci-gate` (wait for a PR's CI, then end pass, fail or timeout; a subflow to drop in), plus `live-smoke` (no agents). Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
+Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-digest`, `pr-review` (PR link required), `ticket-to-fix` (triage, then the implement chain as a subflow), `investigate-and-decide` (investigate, grill one decision at a time, write decisions.md and plan.md, optionally hand to the implement chain), `ci-gate` (wait for a PR's CI, then end pass, fail or timeout; a subflow to drop in), `babysit-ci` (fix a PR's failing CI, at most 3 rounds, asking "Push this fix?" before each push; Don't push discards the change and lets you try again with a note or stop), plus `live-smoke` (no agents). Spec: [SPEC.md](SPEC.md). Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## Run it from a checkout
 

@@ -48,8 +48,9 @@ export async function printReport(o: { what?: string; copy?: boolean }, build: (
   }
   io.show(reportText(report));
   io.show(`\nFile it on GitHub (you check it and submit it there; nothing is sent until you do):\n${report.url}`);
-  io.show(PICK_KIND_AGAIN);
-  io.show(CHECK_NAMES);
+  // Advice, not the report: stderr, so `agentflows report > file` holds only the report and its link.
+  io.note(PICK_KIND_AGAIN);
+  io.note(CHECK_NAMES);
   if (report.logsLeftOut) io.note(`The logs didn't fit in the link, so its Logs field says "${report.fields.logs}".${o.copy ? "" : " Copy them from the report above, or run again with --copy."}`);
   if (report.cut) io.note("Some text was cut to keep the link under GitHub's limit; add it on GitHub.");
   if (copied) io.note(copied);

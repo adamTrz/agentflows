@@ -128,8 +128,8 @@ export const api = {
   /** "Continue in <App>" (#303): the brief and each app's state; then serve launches the app with the brief as edited. */
   handoffPreview: (id: string) => call<HandoffPreview>("GET", `/api/runs/${encodeURIComponent(id)}/handoff`),
   handoff: (id: string, target: HandoffTarget, brief: string) => call<HandoffSent>("POST", `/api/runs/${encodeURIComponent(id)}/handoff`, { target, brief }),
-  /** "Report a problem": a run's report (#338), or the general one with no run (#339), scrubbed by serve, logs unticked. */
-  // A POST, so a long "what happened" goes in the body, not the URL (#339); it changes nothing.
+  /** "Report a problem": a run's report (#338), or the general one with no run (#339), scrubbed by serve, with its items ticked and the logs unticked. */
+  // A POST, so a long "what happened" goes in the body, not the URL; it changes nothing.
   report: (id: string | null, q: { kind?: ReportKind; what?: string } = {}) => call<Report>("POST", reportPath(id), q),
 };
 

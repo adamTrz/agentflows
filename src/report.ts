@@ -258,8 +258,11 @@ export function scrubNote(c: ScrubCounts) {
   return parts.length ? `${parts.join(", ")} removed` : "Nothing scrubbed";
 }
 
-/** One item of a report: its scrubbed text, whether it is in, and what scrubbing took out of it. */
-export type ReportPart = { id: ReportItem; label: string; text: string; included: boolean; scrubbed: ScrubCounts };
+/**
+ * One item of a report: its scrubbed text, whether it is in, and what scrubbing took out of it. `cut` is set when the text
+ * came to more than TEXT_LIMIT once scrubbed (what happened, the error), so its end was cut and marked with CUT_MARK.
+ */
+export type ReportPart = { id: ReportItem; label: string; text: string; included: boolean; scrubbed: ScrubCounts; cut?: true };
 
 /** The form's fields by id (SPEC.md 7.2), plus the issue's title. `checked` is never pre-filled. */
 export type IssueFields = { title: string; kind: ReportKind | ""; what: string; environment: string; flow: string; logs: string };
@@ -302,10 +305,18 @@ const LINE_LIMIT = 400;
 export const TEXT_LIMIT = 4000;
 /** ...and cut to this many before it, to bound the scrubber's work; far enough out that a cut secret can't reach TEXT_LIMIT. */
 const RAW_LIMIT = 20000;
-/** The first `n` characters by code point, so a surrogate pair is never split. */
+/** What marks a text cut at its limit. */
+export const CUT_MARK = " [cut]";
+/** The first `n` characters by code point, so a surrogate pair is never split, marked when cut. */
 const capped = (s: string, n: number) => {
   const chars = [...s];
-  return chars.length > n ? `${chars.slice(0, n).join("")} [cut]` : s;
+  return chars.length > n ? `${chars.slice(0, n).join("")}${CUT_MARK}` : s;
+};
+/** capped(s, TEXT_LIMIT), noting `id` in `cut` when it cut. */
+const cappedText = (id: ReportItem, s: string, cut: Set<ReportItem>) => {
+  const out = capped(s, TEXT_LIMIT);
+  if (out !== s) cut.add(id);
+  return out;
 };
 /** The last LOG_TAIL lines of a (scrubbed) text, each cut at LINE_LIMIT characters by code point. */
 const tailLines = (text: string) =>
@@ -386,16 +397,16 @@ export function issueUrl(fields: IssueFields, o: { logsCopied?: boolean } = {}):
  * The items' texts from what the run told the builder, each value scrubbed by `sc` (which counts per item); the words
  * agentflows puts around them are its own and left as they are. An item with nothing to say is left out.
  */
-function itemTexts(facts: ReportFacts, kind: ReportKind, what: string, sc: (id: ReportItem, text: string) => string): Partial<Record<ReportItem, string>> {
+function itemTexts(facts: ReportFacts, kind: ReportKind, what: string, sc: (id: ReportItem, text: string) => string, cut: Set<ReportItem>): Partial<Record<ReportItem, string>> {
   const r = facts.run;
   // The kind is one of the form's own options and the version agentflows' own: nothing to scrub there.
-  const t: Partial<Record<ReportItem, string>> = { kind, what: capped(sc("what", capped(what, RAW_LIMIT)), TEXT_LIMIT), version: `agentflows ${facts.version}`, os: `OS: ${sc("os", facts.os)}` };
+  const t: Partial<Record<ReportItem, string>> = { kind, what: cappedText("what", sc("what", capped(what, RAW_LIMIT)), cut), version: `agentflows ${facts.version}`, os: `OS: ${sc("os", facts.os)}` };
   if (r) {
     t.engine = `Engine: ${r.engine === "t3" ? "T3 Code" : "Flows runner"}`;
     t.agents = `Agents: ${r.agents.length ? r.agents.map((a) => sc("agents", a.version ? `${a.id} ${a.version}` : a.id)).join(", ") : "not recorded"}`;
     t.flow = `Flow: ${sc("flow", r.flow.id)} v${r.flow.version} (${r.flow.shipped ? "ships with agentflows" : "not shipped with agentflows"})`;
     if (r.failed) t.step = `Failed step: ${sc("step", r.failed.step)} (${sc("step", r.failed.kind)})`;
-    if (r.error) t.error = `Error: ${capped(sc("error", capped(r.error, RAW_LIMIT)), TEXT_LIMIT)}`;
+    if (r.error) t.error = `Error: ${cappedText("error", sc("error", capped(r.error, RAW_LIMIT)), cut)}`;
     t.skills = `Declared skills: ${r.skills.length ? r.skills.map((k) => sc("skills", k)).join(", ") : "none"}`;
   }
   // Scrubbed whole, then cut: a cut first could leave the start of a token or a home path behind.
@@ -419,8 +430,9 @@ export function buildReport(facts: ReportFacts, ctx: ScrubContext, opts: ReportO
     counts.set(id, addCounts([counts.get(id) ?? zero(), r.counts]));
     return r.text;
   };
-  const texts = itemTexts(facts, kind, opts.what ?? "", sc);
-  const parts: ReportPart[] = REPORT_ITEMS.filter((id) => texts[id] !== undefined).map((id) => ({ id, label: ITEM_LABELS[id], text: texts[id]!, included: opts.include?.[id] ?? id !== "logs", scrubbed: counts.get(id) ?? zero() }));
+  const cut = new Set<ReportItem>();
+  const texts = itemTexts(facts, kind, opts.what ?? "", sc, cut);
+  const parts: ReportPart[] = REPORT_ITEMS.filter((id) => texts[id] !== undefined).map((id) => ({ id, label: ITEM_LABELS[id], text: texts[id]!, included: opts.include?.[id] ?? id !== "logs", scrubbed: counts.get(id) ?? zero(), ...(cut.has(id) ? { cut: true as const } : {}) }));
   const fields = assembleFields(parts, kind);
   const linked = issueUrl(fields, { logsCopied: opts.logsCopied });
   const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
