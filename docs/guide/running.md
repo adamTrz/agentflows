@@ -47,6 +47,8 @@ agentflows answer <run> <step> <choice> [reason]
 agentflows answer sim-implement-chain-mxemm0ck approve-ship approve
 ```
 
+The terminal checks an answer the way the run view does. It refuses a step that has no open question, a choice the question doesn't offer, and a choice that needs a reason when none is given. With `AGENTFLOWS_T3_CLI` set, it answers runs on T3 as well.
+
 Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve or deny. The one request they don't ask about is the step handing back its result through the runner's own `submit_output` tool.
 
 ## Read an agent's transcript

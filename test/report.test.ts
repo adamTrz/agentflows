@@ -368,18 +368,17 @@ test("exact secrets match in any case; cookies, glpat- tokens, more env names an
   assert.equal(r.counts.users, 1);
 });
 
-test("runReportInputs builds a runner run's facts and context from its folder, and passes a T3 run's agents on", () => {
+test("runReportInputs builds a runner run's facts and context from its run folder, and passes a T3 run's agents on", () => {
   const project = mkdtempSync(join(tmpdir(), "flows-report-shared-"));
   const { runsDir, run } = runnerRunFolder(project);
   const lib = { get: () => undefined, sourceOf: () => "built-in" as const };
-  const runner = runReportInputs({ detail: run, engine: "runner", runsDir, library: () => lib, token: "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG", env: {}, origin: () => null });
+  const view = { ...run, engine: "runner" as const, agents: [], flowId: "implement-chain", runFolder: join(runsDir, run.run.runId) };
+  const runner = runReportInputs({ view, library: () => lib, token: "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG", env: {}, origin: () => null });
   assert.deepEqual(runner.facts.logs.map((l) => l.title), ["end of build's output", "log.jsonl (events)", "runner.log"]);
   assert.ok(runner.ctx.secrets.includes("Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG"));
-  const t3 = runReportInputs({ detail: { ...run, run: { ...run.run, runId: "t3-1" }, agents: ["codex"] }, engine: "t3", runsDir, library: () => lib, token: null, env: {}, origin: () => null });
+  const t3 = runReportInputs({ view: { ...view, run: { ...run.run, runId: "t3-1" }, engine: "t3", agents: ["codex"], runFolder: null }, library: () => lib, token: null, env: {}, origin: () => null });
   assert.deepEqual(t3.facts.run!.agents.map((a) => a.id), ["codex", "claude"]);
   assert.deepEqual(t3.facts.logs.map((l) => l.title), ["end of build's output"]);
-  const odd = runReportInputs({ detail: { ...run, run: { ...run.run, runId: "../x" } }, engine: "runner", runsDir, library: () => lib, token: null, env: {}, origin: () => null });
-  assert.ok(!odd.facts.logs.some((l) => l.title === "runner.log"), "no folder for an id that can't name one");
 });
 
 // Fix round 2 (local review on #346): one test per fix.

@@ -4,13 +4,13 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { missingInputs, withDefaults } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type HandoffEntry, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
+import { isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, checkModels, commandProblem, limitAgents, loadAgents, resolveOne, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
 import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
@@ -18,21 +18,18 @@ import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { retrustOwnWrite, trustNeeded, trustProject, untrusted } from "../trust.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
-import { briefFromRun, CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffRefusal, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, isRecordableRunId, readHandoffs, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
-import { noteStartedFrom, requestedStart, startedFromOf } from "../runs/started-from.ts";
+import { CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
+import { noteStartedFrom, requestedStart } from "../runs/started-from.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
-import { createRunSource, type RunAdapter } from "../runs/run-source.ts";
-import { agentRuns } from "../runs/agent-runs.ts";
+import type { RunAdapter } from "../runs/run-source.ts";
+import { openRuns } from "../runs/open-runs.ts";
 import { agentModelsCache } from "./agent-models.ts";
-import { simRuns } from "../runs/sim-runs.ts";
-import { openT3RunFolders, t3Command, t3Runs } from "../runs/t3-runs.ts";
-import { readT3Db, t3Home, t3LinkedPrs, t3RunInputs } from "../runs/t3-db.ts";
+import { openT3RunFolders, t3Command } from "../runs/t3-runs.ts";
+import { readT3Db, t3Home, t3RunInputs } from "../runs/t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "../token.ts";
 import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
 import { liveT3Home, refuseOtherProject, refuseOverOpenRuns, replacesChanged, type OpenRunsCheck } from "../install-guards.ts";
-import { producedIn } from "../runs/produced.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
-import { reportInputs } from "../report-facts.ts";
 
 export type ServerOptions = {
   home: Home;
@@ -297,33 +294,8 @@ export function startServer(opts: ServerOptions) {
   // Settles once the latest check of the T3 CLI has; until then the T3 adapter lists no runs.
   let t3Checked = opts.t3Cli ? checkT3() : Promise.resolve();
 
-  // What the canvas shows: the run as its adapter reads it, plus what it produced and its retries.
-  const getDetail = async (runId: string) => {
-    const detail = await runs.detail(runId);
-    const retries = readRetries();
-    const view = { ...detail, flowId: flowIdOf(detail.run.workflow) };
-    // The run's flow comes from its own project, which may not be the active one any more.
-    const folder = (detail.run.input as Record<string, unknown> | null)?.project;
-    const lib = libraryFor(typeof folder === "string" && folder.startsWith("/") && existsSync(folder) ? folder : active);
-    const flows: Record<string, Flow> = {};
-    const add = (id: string) => {
-      const f = lib.get(id);
-      if (!f || flows[id]) return;
-      flows[id] = f;
-      for (const n of f.nodes) if (n.kind === "subflow") add(n.flow);
-    };
-    add(view.flowId);
-    return {
-      ...view,
-      flows,
-      produced: producedIn(detail.steps, detail.run.startedAt, detail.source === "t3" ? linkedPrs(detail.steps) : []),
-      retry: await retryOf(view, lib),
-      retryOf: retries[runId] ?? null,
-      retries: Object.keys(retries).filter((k) => retries[k] === runId),
-      startedFrom: startedFromOf(runsDir, runId, detail.source),
-      ...handoffsOf(runId),
-    };
-  };
+  // What the canvas shows: the run view the CLI sees too (src/runs/open-runs.ts).
+  const getDetail = (runId: string) => runs.view(runId);
 
   // "Continue in <App>" (#303): the run view's dialog previews the hand-off, then serve launches it. The project and
   // everything in the brief come from the run; a request names only the app and the (edited) brief.
@@ -339,28 +311,6 @@ export function startServer(opts: ServerOptions) {
     }
     return targetsCache.states;
   };
-  /** The run's hand-offs, and why handoffs.json couldn't be read when it couldn't, for the run view to show. */
-  const handoffsOf = (runId: string): { handoffs: HandoffEntry[]; handoffsProblem: string | null } => {
-    // readHandoffs throws only for an id it can't keep a record for, which has no hand-offs.
-    if (!isRecordableRunId(runId)) return { handoffs: [], handoffsProblem: null };
-    const { records, problem } = readHandoffs(runsDir, runId);
-    return { handoffs: records.map(({ target, threadId, at }) => ({ target, threadId, at })), handoffsProblem: problem };
-  };
-  /** The run to hand off and its project folder, or a 409 saying why it can't be. */
-  const handoffSource = async (runId: string) => {
-    const detail = await getDetail(runId);
-    const refusal = handoffRefusal(detail.run);
-    if (refusal) throw Object.assign(new Error(refusal), { status: 409 });
-    const folder = (detail.run.input as Record<string, unknown> | null | undefined)?.project;
-    const cannot = (why: string) => Object.assign(new Error(`${why}, so there is no project to open the app on.`), { status: 409 });
-    if (typeof folder !== "string" || !folder.trim()) throw cannot(`Run ${runId} names no project folder`);
-    // Absolute, so it can't read as an option to `t3`, `open` or `copilot`, nor resolve against serve's own folder.
-    if (folder.startsWith("-")) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} starts with "-" and would read as an option`);
-    if (!isAbsolute(folder)) throw cannot(`Run ${runId}'s project ${JSON.stringify(folder)} is a relative path, not an absolute folder`);
-    if (!existsSync(folder)) throw cannot(`The run's project folder ${folder} no longer exists`);
-    return { detail, folder };
-  };
-
   /**
    * A run's report (#337), or the general one with no run. The query, or a POST's JSON object of strings, may set `kind`,
    * `what`, `logs=1` and `exclude` (items to leave out, comma-separated). The scrubber's context (paths, the token) stays
@@ -384,28 +334,8 @@ export function startServer(opts: ServerOptions) {
     }
     const opts = { kind, what: q.get("what") ?? "", include, logsCopied: q.get("copied") === "1" };
     // The logs are always read for the pop-up, which shows them unticked; the link carries them only when ticked.
-    const detail = runId ? await getDetail(runId) : null;
-    const { facts, ctx } = reportInputs(detail && { detail, engine: detail.engine, runsDir, library: (project) => libraryFor(project ?? active) }, token);
+    const { facts, ctx } = await runs.reportInputs(runId, token);
     return buildReport(facts, ctx, opts);
-  };
-
-  const retriesFile = join(runsDir, "retries.json");
-  const readRetries = (): Record<string, string> => (existsSync(retriesFile) ? JSON.parse(readFileSync(retriesFile, "utf8")) : {});
-
-  // A finished parent whose Implement chain did not reach "Approved to ship" can restart that chain alone, with the approved plan.
-  const retryOf = async (detail: { run: { status: string; parentRunId: string | null }; children?: { runId: string; step: string }[]; flowId: string }, lib: Map<string, Flow>) => {
-    if (detail.run.parentRunId || isOpenRun(detail.run.status)) return null;
-    const parent = lib.get(detail.flowId);
-    const child = [...(detail.children ?? [])].reverse().find((c) => parent?.nodes.some((n) => n.kind === "subflow" && n.flow === "implement-chain" && n.id === nodeIdOfStep(c.step)));
-    if (!child) return null;
-    const kid = await runs.detail(child.runId).catch(() => null);
-    if (!kid || isOpenRun(kid.run.status) || (kid.run.result as { ending?: string } | null)?.ending === "ship-approved") return null;
-    const input = { ...((kid.run.input ?? {}) as Record<string, unknown>) };
-    const worktree = (input.worktree as string | undefined) ?? runWorktree(kid.steps);
-    delete input.worktree;
-    const exists = !!worktree && existsSync(worktree);
-    const strings = Object.fromEntries(Object.entries(input).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]));
-    return { childRunId: child.runId, input: exists ? { ...strings, worktree: worktree! } : strings, worktree: exists ? worktree : null };
   };
 
   // A small "Flows" app posts the notification, so clicking it opens the run here instead of Script Editor.
@@ -495,16 +425,16 @@ export function startServer(opts: ServerOptions) {
     }
   };
 
-  // Reads T3's database (src/runs/t3-db.ts) only while serve talks to a T3 CLI.
+  // Reads T3's database (src/runs/t3-db.ts) only while serve talks to a T3 CLI, for the Usage page and the worktree sweep;
+  // the run view reads it through openRuns.
   const t3Db = <T>(read: (db: DatabaseSync) => T, fallback: T): T =>
     opts.t3Cli ? readT3Db(t3Home(), read, fallback, (e) => console.error("reading T3's database:", e.message)) : fallback;
   const runInputs = () => t3Db((db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());
 
-  const linkedPrs = (steps: { name: string; threadId?: string | null }[]) =>
-    steps.some((s) => s.threadId) ? t3Db((db) => t3LinkedPrs(db, steps), [] as { step: string; url: string }[]) : [];
-
-  const runs = createRunSource(
-    opts.runAdapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Runs({ cli: t3, connected: () => t3Status.ok, runInputs, logDir: join(runsDir, "t3") })],
+  const runs = openRuns(
+    { runsDir },
+    { cli: opts.t3Cli ?? null, connected: () => t3Status.ok },
+    { library: (project) => libraryFor(project ?? active), adapters: opts.runAdapters },
   );
 
   // Ended runs do not change, so what they produced is worked out once.
@@ -726,7 +656,7 @@ export function startServer(opts: ServerOptions) {
         const input = Object.fromEntries(Object.entries(body.input ?? {}).filter(([, v]) => v !== "")) as Record<string, string>;
         const startedFrom = requestedStart(body.startedFrom);
         const noteRetry = (runId: string) => {
-          if (typeof body.retryOf === "string") writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: body.retryOf }, null, 2));
+          if (typeof body.retryOf === "string") runs.noteRetry(runId, body.retryOf);
           if (startedFrom) noteStartedFrom(runsDir, runId, startedFrom);
         };
         // A flow's own default comes first, as on the CLI; the active project and the runs folder's plans stand in only for
@@ -853,8 +783,7 @@ export function startServer(opts: ServerOptions) {
       /^\/api\/runs\/([^/]+)\/handoff$/,
       async (m) => {
         const runId = decodeURIComponent(m[1]);
-        const { detail, folder } = await handoffSource(runId);
-        const { brief, warnings } = briefFromRun(detail, { flow: detail.flows[detail.flowId], produced: detail.produced, repo: originOf(folder), runFolder: detail.source === "runner" ? join(runsDir, runId) : null });
+        const { view: detail, folder, brief, warnings } = await runs.handoff(runId);
         const disclaimers = Object.fromEntries(HANDOFF_TARGETS.map((t) => [t, handoffDisclaimer(t)]));
         return { brief, warnings, targets: await cachedTargets(), disclaimers, startedFrom: detail.startedFrom, project: folder, claudeLimit: CLAUDE_PROMPT_LIMIT };
       },
@@ -869,7 +798,7 @@ export function startServer(opts: ServerOptions) {
         // What the box showed is what is sent: escaped again, since the page's text is not trusted to be.
         const brief = typeof body.brief === "string" ? escapeBrief(body.brief) : "";
         if (!brief.trim()) throw Object.assign(new Error("The brief is empty, so nothing was handed off."), { status: 400 });
-        const { folder } = await handoffSource(runId);
+        const { folder } = await runs.handoffTarget(runId);
         const p = probes();
         const state = (await handoffTargets(p)).find((s) => s.target === body.target)!;
         if (!state.available) throw Object.assign(new Error(`${state.app} isn't available: ${state.reason}`), { status: 409 });
@@ -975,7 +904,7 @@ export function startServer(opts: ServerOptions) {
   ];
 
   // Asks T3 now, not at the last check: a T3 that stopped since then lists no runs instead of failing.
-  const openRuns: OpenRunsCheck = {
+  const openRunsCheck: OpenRunsCheck = {
     reachable: opts.t3Cli ? async () => (await (t3Checked = checkT3()), t3Status.ok) : undefined,
     list: () => runs.list(),
   };
@@ -988,7 +917,7 @@ export function startServer(opts: ServerOptions) {
     const replaced = refuseOtherProject(installed, flowId, lib, force, `force the install from the CLI (agentflows install ${flowId} --force)`);
     const flow = lib.get(flowId)!;
     const changed = replacesChanged(installed, compiled.hash);
-    if (changed && !force) await refuseOverOpenRuns(flow, openRuns, `force the install from the CLI (agentflows install ${flowId} --force)`);
+    if (changed && !force) await refuseOverOpenRuns(flow, openRunsCheck, `force the install from the CLI (agentflows install ${flowId} --force)`);
     let note = replaced;
     const sameVersion = installed.includes(`"version": ${flow.version},`) && installed.includes(`const PREFIX = "${workflowName(flowId)}"`);
     if (changed && sameVersion) {

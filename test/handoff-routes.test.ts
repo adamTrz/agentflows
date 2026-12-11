@@ -131,16 +131,13 @@ test("launching a hand-off takes the target and brief from the request and the p
   assert.deepEqual(view.data.handoffs?.map((h) => [h.target, h.threadId]), [["claude", null]]);
 });
 
-test("a hand-off needs the API token, a known and available target, a finished top-level run and an absolute project", async (t) => {
+// Which runs can be handed off is tested once, on the run source both front ends use (test/open-runs.test.ts).
+test("a hand-off needs the API token, a known and available target, and a run the run source lets go", async (t) => {
   const project = temp("project");
   const { handoff, ran } = standIns({ schemeHandler: async () => null });
   const runs = [
     finishedRun(project),
     memoryRun({ runId: "run-open-1", status: "running", input: { project } }),
-    memoryRun({ runId: "run-done-1.child", parentRunId: "run-done-1", parentStep: "implement", status: "completed", result: { ending: "planned" }, input: { project } }),
-    memoryRun({ runId: "run-dash-1", status: "completed", result: { ending: "planned" }, input: { project: "--help" } }),
-    memoryRun({ runId: "run-rel-1", status: "completed", result: { ending: "planned" }, input: { project: "some/folder" } }),
-    memoryRun({ runId: "run-none-1", status: "completed", result: { ending: "planned" }, input: {} }),
   ];
   const { call } = await serve(t, { runAdapters: [memoryRuns("runner", runs).adapter], handoff });
   const post = (runId: string, body: object, token?: string | null) => call<{ error: string }>("POST", `/api/runs/${runId}/handoff`, body, token);
@@ -152,13 +149,6 @@ test("a hand-off needs the API token, a known and available target, a finished t
   const unavailable = await post("run-done-1", { target: "claude", brief: "x" });
   assert.deepEqual([unavailable.status, /No app opens claude:\/\/ links/.test(unavailable.data.error)], [409, true]);
   assert.equal((await post("run-open-1", { target: "t3", brief: "x" })).status, 409);
-  assert.match((await post("run-done-1.child", { target: "t3", brief: "x" })).data.error, /is part of run run-done-1/);
-  const dash = await post("run-dash-1", { target: "t3", brief: "x" });
-  assert.deepEqual([dash.status, /"--help" starts with "-" and would read as an option/.test(dash.data.error)], [409, true]);
-  const relative = await post("run-rel-1", { target: "t3", brief: "x" });
-  assert.deepEqual([relative.status, /"some\/folder" is a relative path/.test(relative.data.error)], [409, true]);
-  const none = await post("run-none-1", { target: "t3", brief: "x" });
-  assert.deepEqual([none.status, /names no project folder/.test(none.data.error)], [409, true]);
   assert.deepEqual(ran, []);
 });
 

@@ -1,6 +1,7 @@
 // A stand-in for the `t3` CLI: it lists one open T3 run, a moment late, as a T3 just starting up would.
 // `--down-if <file>` before the T3 arguments makes it fail, as a T3 that stopped would, once that file exists.
-import { existsSync } from "node:fs";
+// With FAKE_T3_SIGNALS set, `workflow signal` appends its arguments to that file as a JSON line.
+import { appendFileSync, existsSync } from "node:fs";
 
 const args = process.argv.slice(2);
 if (args[0] === "--down-if" && existsSync(args.splice(0, 2)[1])) process.exit(1);
@@ -28,4 +29,5 @@ if (command === "list") {
   console.log(JSON.stringify([run]));
 } else if (command === "show" && runId === run.runId) console.log(JSON.stringify({ run, steps: [step] }));
 else if (command === "questions") console.log("[]");
+else if (command === "signal" && process.env.FAKE_T3_SIGNALS) appendFileSync(process.env.FAKE_T3_SIGNALS, JSON.stringify(args.slice(2)) + "\n");
 else process.exit(1);
