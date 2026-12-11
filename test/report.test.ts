@@ -1,0 +1,290 @@
+// "Report a problem" (#337): the scrubber, the report's fields and link, shipped-vs-own flows, and what a runner run's
+// record gives the report. Every token and path here is fake, shaped like the real thing.
+import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { newToken } from "../src/server/token.ts";
+import { assembleFields, buildReport, issueTitle, issueUrl, LOGS_COPIED, NO_SCRUB, REPORT_KINDS, scrubNote, scrubText, URL_LIMIT, type ReportFacts, type ScrubContext } from "../src/report.ts";
+import { isShipped, logEvents, ownerName, reportFacts, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
+import type { RunDetail } from "../src/model/run.ts";
+import { runnerRunFolder } from "./report-fixture.ts";
+
+const HOME = "/Users/jane.doe";
+const PROJECT = "/Users/jane.doe/code/acme-billing";
+const ctx = (over: Partial<ScrubContext> = {}): ScrubContext => ({ ...NO_SCRUB, homes: [HOME], projects: [PROJECT], repos: [{ owner: "acme-corp", name: "acme-billing" }], names: ["acme-billing"], ...over });
+const scrub = (text: string, over: Partial<ScrubContext> = {}) => scrubText(text, ctx(over));
+
+test("the home folder becomes ~, in any case, with a trailing slash, JSON-escaped or URL-encoded, but not a longer name", () => {
+  const r = scrub(
+    [
+      "read /Users/jane.doe/.agentflows/config.json",
+      "cwd /users/JANE.DOE/Library/Logs",
+      '{"path":"\\/Users\\/jane.doe\\/notes.md"}',
+      "file=%2FUsers%2Fjane.doe%2Fx.txt",
+      "C:\\\\Users\\\\jane.doe is not a mac path",
+      "/Users/jane.doe2/other stays",
+      "home is /Users/jane.doe.",
+    ].join("\n"),
+    { homes: [`${HOME}/`] },
+  );
+  assert.equal(
+    r.text,
+    ["read ~/.agentflows/config.json", "cwd ~/Library/Logs", '{"path":"~\\/notes.md"}', "file=~%2Fx.txt", "C:\\\\Users\\\\jane.doe is not a mac path", "/Users/jane.doe2/other stays", "home is ~."].join("\n"),
+  );
+  assert.equal(r.counts.paths, 5);
+});
+
+test("a Windows home folder is found in its JSON-escaped spelling too", () => {
+  const r = scrubText('{"cwd":"C:\\\\Users\\\\jdoe\\\\proj"} and C:\\Users\\jdoe\\proj', { ...NO_SCRUB, homes: ["C:\\Users\\jdoe"] });
+  assert.equal(r.text, '{"cwd":"~\\\\proj"} and ~\\proj');
+});
+
+test("the project folder becomes <project> before the home folder that holds it, and its ~ spelling too; its name inside another name too", () => {
+  const r = scrub(`ran in ${PROJECT}/src and ~/code/acme-billing/web, home ${HOME}/x, sibling ${HOME}/code/acme-billing-old`);
+  assert.equal(r.text, "ran in <project>/src and <project>/web, home ~/x, sibling ~/code/<project>-old");
+  assert.equal(r.counts.paths, 4);
+  assert.equal(r.counts.names, 1);
+});
+
+test("the project's real path is scrubbed too (macOS /var and /private/var)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-report-"));
+  const c = scrubContext({ run: { run: { input: { project: dir } } } as unknown as RunDetail, home: "/nowhere-home", env: {}, origin: () => null });
+  assert.ok(c.projects.includes(realpathSync(dir)));
+  assert.equal(scrubText(`at ${realpathSync(dir)}/a and ${dir}/b`, c).text, "at <project>/a and <project>/b");
+});
+
+test("owner/repo, PR and issue links naming it, a git@ remote and the bare repo name become <project>", () => {
+  const r = scrub(
+    [
+      "opened https://github.com/acme-corp/acme-billing/pull/412 for review",
+      "see https://github.com/Acme-Corp/Acme-Billing/issues/7#issuecomment-1",
+      "remote git@github.com:acme-corp/acme-billing.git",
+      "gh pr view -R acme-corp/acme-billing",
+      "JSON: \"https:\\/\\/github.com\\/acme-corp\\/acme-billing\\/pull\\/3\"",
+      "cloned acme-billing into a worktree",
+      "acme-corp/acme-billing-tools names the project too",
+      "https://github.com/adamTrz/agentflows/issues/1 stays",
+    ].join("\n"),
+  );
+  assert.equal(
+    r.text,
+    [
+      "opened <project> for review",
+      "see <project>",
+      "remote git@github.com:<project>",
+      "gh pr view -R <project>",
+      'JSON: "<project>"',
+      "cloned <project> into a worktree",
+      "acme-corp/<project>-tools names the project too",
+      "https://github.com/adamTrz/agentflows/issues/1 stays",
+    ].join("\n"),
+  );
+  assert.equal(r.counts.names, 7);
+});
+
+test("an Azure origin's project and repo are found too", () => {
+  assert.deepEqual(ownerName("https://dev.azure.com/contoso/Payments/_git/payments-api"), { owner: "Payments", name: "payments-api" });
+  assert.deepEqual(ownerName("https://github.com/acme-corp/acme-billing.git"), { owner: "acme-corp", name: "acme-billing" });
+  assert.equal(ownerName("https://github.com/"), null);
+});
+
+test("each token pattern is blanked", () => {
+  const cases: [string, string][] = [
+    ["GH_TOKEN ghp_R3aLlyL00kingF4keT0kenAbCdEfGhIj1234 used", "GH_TOKEN <token> used"],
+    ["gho_16C7e42F292c6912E7710c838347Ae178B4a and ghs_2bQfakeINSTALLATIONtoken00000000xyz", "<token> and <token>"],
+    ["github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ", "<token>"],
+    ["key sk-ant-api03-Fak3Fak3Fak3Fak3Fak3Fak3-xyzXYZ_09 end", "key <token> end"],
+    ["sk-proj-abcdefghijklmnop1234", "<token>"],
+    ["Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVl", "Authorization: Bearer <token>"],
+    ["curl -H 'authorization: token 7a1c9e5b2d8f4a6c'", "curl -H 'authorization: <token>'"],
+    ["sha 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "sha <token>"],
+    ["commit 3e1f2b8a9c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f landed", "commit <token> landed"],
+    ["secret Zm9vYmFyQmF6UXV4MTIzNDU2Nzg5MEFCQ0RFRkdISUpL== here", "secret <token> here"],
+    ["b64url aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5z_-Q end", "b64url <token> end"],
+    ["clone https://x-access-token:s3cr3tValue@github.example.com/o/r", "clone https://<token>@github.example.com/o/r"],
+    ["GET /cb?code=abc123&access_token=AbC123xyz456&state=ok", "GET /cb?code=<token>&access_token=<token>&state=ok"],
+    ['{"api_key": "prod-9a8b7c6d5e"}', '{"api_key": "<token>"}'],
+    ["PASSWORD=hunter2isweak", "PASSWORD=<token>"],
+    ["AKIAIOSFODNN7EXAMPLE in env", "<token> in env"],
+    ["-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----", "<token>"],
+  ];
+  for (const [given, want] of cases) assert.equal(scrubText(given, NO_SCRUB).text, want, given);
+  assert.equal(scrubText(cases[0][0], NO_SCRUB).counts.tokens, 1);
+});
+
+test("ordinary text, ids and paths are kept", () => {
+  for (const text of [
+    "step two-axis-review-claim-checker-step failed after 3 attempts",
+    "run-implement-chain-m4x9k2a started",
+    "~/Documents/GitHub/agentflows/web/src/HandoffDialog.tsx line 42",
+    "max_tokens: 4096, inputTokens: 1200",
+    "550e8400-e29b-41d4-a716-446655440000",
+    "the token expired; sign in again",
+  ])
+    assert.equal(scrubText(text, NO_SCRUB).text, text, text);
+});
+
+test("serve's API token is blanked by its exact value, also URL-encoded and inside a link", () => {
+  const token = newToken();
+  const r = scrubText(`link http://127.0.0.1:4747/#/run/x?token=${token} and raw ${token} and ${encodeURIComponent(token)}`, { ...NO_SCRUB, secrets: [token] });
+  assert.ok(!r.text.includes(token));
+  assert.equal(r.text, "link http://127.0.0.1:4747/#/run/x?token=<token> and raw <token> and <token>");
+  assert.equal(r.counts.tokens, 3);
+});
+
+test("secret-looking environment values are blanked by value; other variables are not collected", () => {
+  const env = { OPENAI_API_KEY: "plainwordsbutsecret", GH_TOKEN: "gho_short", MY_PAT: "my-pat-value-1", PATH: "/usr/bin:/bin", HOME: "/Users/jane.doe", EDITOR: "vim" };
+  const values = secretEnvValues(env);
+  assert.deepEqual(values.sort(), ["gho_short", "my-pat-value-1", "plainwordsbutsecret"]);
+  assert.equal(scrubText("key=plainwordsbutsecret; pat my-pat-value-1", { ...NO_SCRUB, secrets: values }).text, "key=<token>; pat <token>");
+});
+
+test("scrubNote counts what was removed", () => {
+  assert.equal(scrubNote({ paths: 3, names: 0, inputs: 0, tokens: 1 }), "3 paths, 1 token removed");
+  assert.equal(scrubNote({ paths: 0, names: 2, inputs: 1, tokens: 0 }), "2 repo or project names, 1 input value removed");
+  assert.equal(scrubNote({ paths: 0, names: 0, inputs: 0, tokens: 0 }), "Nothing scrubbed");
+});
+
+const facts = (over: Partial<NonNullable<ReportFacts["run"]>> = {}, logs: ReportFacts["logs"] = []): ReportFacts => ({
+  version: "0.10.0",
+  os: "Darwin 25.6.0 arm64, Node v26.3.0",
+  run: {
+    engine: "runner",
+    agents: [{ id: "claude", version: "(claude-agent-acp) 0.31.0" }, { id: "codex", version: null }],
+    flow: { id: "implement-chain", version: 12, shipped: true },
+    failed: { step: "verify", kind: "step" },
+    error: `npm test failed in ${PROJECT}`,
+    skills: ["tdd", "mattpocock-skills:pr"],
+    ...over,
+  },
+  logs,
+});
+
+test("a run's report: kind first in what, a title from the kind and first line, environment and flow fields", () => {
+  const r = buildReport(facts(), ctx(), { kind: "the agent did something wrong", what: `Verify kept failing\nin ${PROJECT}` });
+  assert.equal(r.fields.title, "[the agent did something wrong] Verify kept failing");
+  assert.equal(r.fields.kind, "the agent did something wrong");
+  assert.equal(r.fields.what, "Kind: the agent did something wrong\n\nVerify kept failing\nin <project>");
+  assert.equal(r.fields.environment, "agentflows 0.10.0\nOS: Darwin 25.6.0 arm64, Node v26.3.0\nEngine: Flows runner\nAgents: claude (claude-agent-acp) 0.31.0, codex");
+  assert.equal(r.fields.flow, "Flow: implement-chain v12 (ships with agentflows)\nFailed step: verify (step)\nError: npm test failed in <project>\nDeclared skills: tdd, mattpocock-skills:pr");
+  assert.equal(r.fields.logs, "");
+  assert.equal(r.scrubNote, "2 paths removed");
+  const url = new URL(r.url);
+  assert.equal(url.origin + url.pathname, "https://github.com/adamTrz/agentflows/issues/new");
+  assert.equal(url.searchParams.get("template"), "bug-report.yml");
+  for (const k of ["title", "kind", "what", "environment", "flow"] as const) assert.equal(url.searchParams.get(k), r.fields[k]);
+  assert.equal(url.searchParams.get("logs"), null);
+  assert.equal(url.searchParams.get("checked"), null);
+});
+
+test("agentflows' own words stay when the project is itself named agentflows; the values are scrubbed", () => {
+  const r = buildReport(facts({ error: "agentflows: step failed" }), { ...NO_SCRUB, names: ["agentflows"] });
+  assert.match(r.fields.flow, /^Flow: implement-chain v12 \(ships with agentflows\)$/m);
+  assert.match(r.fields.flow, /^Error: <project>: step failed$/m);
+  assert.match(r.fields.environment, /^agentflows 0\.10\.0$/m);
+});
+
+test("the title is scrubbed and cut short, and says what it is when there is no description", () => {
+  const r = buildReport(facts(), ctx(), { what: `${"A very long first line about what went wrong ".repeat(4)} at ${PROJECT}` });
+  assert.ok(r.fields.title.startsWith("[agentflows itself misbehaved] A very long"));
+  assert.ok(r.fields.title.endsWith("..."));
+  assert.ok(!r.fields.title.includes("jane.doe"));
+  assert.equal(issueTitle("agentflows itself misbehaved", ""), "[agentflows itself misbehaved] Report a problem");
+  assert.equal(issueTitle("", "Only this"), "Only this");
+});
+
+test("with no run, the report holds the kind, what happened, the version and the OS only", () => {
+  const r = buildReport({ version: "0.10.0", os: "Linux 6.8.0 x64, Node v26.3.0", run: null, logs: [] }, ctx(), { what: "The app header has no menu" });
+  assert.deepEqual(r.parts.map((p) => p.id), ["kind", "what", "version", "os"]);
+  assert.equal(r.shipped, null);
+  assert.deepEqual(r.kinds, [...REPORT_KINDS]);
+  assert.equal(r.fields.environment, "agentflows 0.10.0\nOS: Linux 6.8.0 x64, Node v26.3.0");
+  assert.equal(r.fields.flow, "");
+});
+
+test("an item turned off leaves the link; logs are off by default and on when asked", () => {
+  const logs = [{ title: "runner.log", text: "starting\nfailed" }];
+  const off = buildReport(facts({}, logs), ctx(), { include: { error: false, agents: false } });
+  assert.ok(!off.fields.flow.includes("Error:"));
+  assert.ok(!off.fields.environment.includes("Agents:"));
+  assert.ok(!new URL(off.url).searchParams.get("flow")!.includes("npm test"));
+  assert.equal(off.parts.find((p) => p.id === "logs")!.included, false);
+  assert.equal(new URL(off.url).searchParams.get("logs"), null);
+  const on = buildReport(facts({}, logs), ctx(), { include: { logs: true } });
+  assert.equal(new URL(on.url).searchParams.get("logs"), "--- runner.log ---\nstarting\nfailed");
+});
+
+test("the pop-up rebuilds the link from edited text with assembleFields and issueUrl", () => {
+  const r = buildReport(facts(), ctx(), { what: "first" });
+  const edited = r.parts.map((p) => (p.id === "what" ? { ...p, text: "edited by the person" } : p.id === "skills" ? { ...p, included: false } : p));
+  const { url } = issueUrl(assembleFields(edited, r.kind));
+  const q = new URL(url).searchParams;
+  assert.equal(q.get("what"), "Kind: agentflows itself misbehaved\n\nedited by the person");
+  assert.ok(!q.get("flow")!.includes("Declared skills"));
+});
+
+test("logs that don't fit leave the link: the logs field says to paste them, the structured fields stay", () => {
+  const big = Array.from({ length: 400 }, (_, i) => `line ${i} of a long log with some words in it`).join("\n");
+  const r = buildReport(facts({}, [{ title: "runner.log", text: big }]), ctx(), { what: "It broke", include: { logs: true } });
+  assert.ok(r.url.length <= URL_LIMIT);
+  assert.equal(r.logsLeftOut, true);
+  assert.equal(r.cut, false);
+  const q = new URL(r.url).searchParams;
+  assert.equal(q.get("logs"), LOGS_COPIED);
+  assert.equal(q.get("flow"), r.fields.flow);
+  assert.ok(q.get("environment")!.includes("Agents: claude"));
+  assert.ok(r.logs.includes("line 399 of a long log"));
+});
+
+test("a report too long even without logs is cut to fit, and says so", () => {
+  const r = buildReport(facts({ error: "é".repeat(5000) }), ctx(), { what: "x ".repeat(3000) });
+  assert.ok(r.url.length <= URL_LIMIT, String(r.url.length));
+  assert.equal(r.cut, true);
+  assert.match(new URL(r.url).searchParams.get("flow")!, /\[cut: too long for the link\]$/);
+  assert.ok(new URL(r.url).searchParams.get("title"));
+});
+
+test("a flow is shipped when its id is in the package's flows/ folder and resolves to the built-in layer", () => {
+  const ids = shippedFlowIds();
+  assert.ok(ids.has("implement-chain") && ids.has("ci-gate"));
+  assert.equal(isShipped("implement-chain", ids), true);
+  assert.equal(isShipped("implement-chain", ids, "built-in"), true);
+  assert.equal(isShipped("implement-chain", ids, "personal"), false, "a personal flow under a shipped id is the person's own");
+  assert.equal(isShipped("my-release-train", ids), false);
+});
+
+test("an own flow's report doesn't offer the shipped-flow kind, and refuses it", () => {
+  const own = facts({ flow: { id: "my-release-train", version: 3, shipped: false } });
+  const r = buildReport(own, ctx());
+  assert.deepEqual(r.kinds, ["agentflows itself misbehaved", "the agent did something wrong"]);
+  assert.match(r.fields.flow, /my-release-train v3 \(not shipped with agentflows\)/);
+  assert.throws(() => buildReport(own, ctx(), { kind: "a flow agentflows ships misbehaved" }), /didn't ship with agentflows/);
+  assert.deepEqual(buildReport(facts(), ctx(), { kind: "a flow agentflows ships misbehaved" }).kinds, [...REPORT_KINDS]);
+});
+
+test("a runner run's facts: agents with versions, the failed step and its error, logs that carry no input or prompt", () => {
+  const project = mkdtempSync(join(tmpdir(), "flows-report-project-"));
+  const { dir, run, input, prompt } = runnerRunFolder(project);
+  const f = reportFacts({ detail: run, engine: "runner", folder: dir, agents: ["claude"] }, { logs: true, version: "0.10.0", os: "test-os" });
+  assert.deepEqual(f.run!.agents, [{ id: "claude", version: "(claude-agent-acp) 0.31.0" }]);
+  assert.deepEqual(f.run!.failed, { step: "build", kind: "agent" });
+  assert.equal(f.run!.error, `agent exited in ${project}/web with code 1`);
+  assert.equal(f.run!.flow.shipped, true);
+  assert.deepEqual(f.logs.map((l) => l.title), ["end of build's output", "log.jsonl (events)", "runner.log"]);
+  const ctx = scrubContext({ run, token: null, env: {}, home: "/nowhere-home", origin: () => "https://github.com/acme-corp/acme-billing" });
+  const r = buildReport(f, ctx, { what: "Build failed", include: { logs: true } });
+  const everything = JSON.stringify(r) + decodeURIComponent(r.url);
+  for (const secret of [input.ticket, prompt, "PROMPT-BODY", "cat .env", project, "ghp_R3aLlyL00king"]) assert.ok(!everything.includes(secret), `"${secret}" leaked into the report`);
+  assert.match(r.fields.logs, /\[tool\] Run npm test \(failed\)/);
+  assert.match(r.fields.logs, /Working in <project>\/web with <token>/);
+  assert.match(r.fields.logs, /step_failed build failed agent exited in <project>\/web/);
+});
+
+test("logEvents keeps only when, what, which step and errors; transcriptText drops the prompt and tool inputs", () => {
+  const events = logEvents('{"at":"a","event":"run_started","run":{"input":{"x":"IN"}}}\n{"at":"b","event":"step_updated","step":"s","set":{"detail":"PROMPT"}}\nnot json');
+  assert.equal(events, "a run_started\nb step_updated s\n(a line that is not JSON)");
+  const t = transcriptText('{"kind":"user_message_chunk","content":{"type":"text","text":"PROMPT"}}\n{"kind":"agent_message_chunk","content":{"type":"text","text":"hi"}}\n{"kind":"tool_call","title":"Read","rawInput":{"path":"/secret"}}');
+  assert.equal(t, "hi\n[tool] Read");
+});
