@@ -12,7 +12,7 @@ const browser: Browser = {
     const tab = window.open("about:blank", "_blank");
     if (!tab) return null;
     tab.opener = null;
-    return { go: (url) => void (tab.location.href = url) };
+    return { go: (url) => void (tab.location.href = url), close: () => tab.close() };
   },
 };
 

@@ -32,7 +32,7 @@ function browser(o: { copyFails?: boolean; blocked?: boolean } = {}) {
       if (o.copyFails) throw new Error("denied");
       copied.push(text);
     },
-    open: () => (seen.push("open"), o.blocked ? null : { go: (url) => void seen.push(`go:${url}`) }),
+    open: () => (seen.push("open"), o.blocked ? null : { go: (url) => void seen.push(`go:${url}`), close: () => void seen.push("close") }),
   };
   const copied: string[] = [];
   return { b, seen, copied };
@@ -141,4 +141,11 @@ test("a blocked tab is reported, and a draft still settling is awaited after the
   const done = await openOnGitHub(r, async () => (seen.push("settled"), { ...draftOf(r), what: "Scrubbed words" }), b);
   assert.deepEqual(seen.slice(0, 2), ["open", "settled"]);
   assert.equal(query(done.url).get("title"), "[agentflows itself misbehaved] Scrubbed words");
+});
+
+test("when the draft can't be made (serve didn't answer), the blank tab is closed and the error goes to the pop-up", async () => {
+  const r = report();
+  const { b, seen } = browser();
+  await assert.rejects(openOnGitHub(r, async () => Promise.reject(new Error("serve is gone")), b), /serve is gone/);
+  assert.deepEqual(seen, ["open", "close"]);
 });

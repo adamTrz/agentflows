@@ -43,7 +43,7 @@ export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean
 export const logsScrubNote = (r: Report) => scrubNote(r.parts.find((p) => p.id === "logs")?.scrubbed ?? { paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 });
 
 /** What Open on GitHub needs from the browser: the clipboard and a new tab. */
-export type Browser = { copy: (text: string) => Promise<void>; open: () => { go: (url: string) => void } | null };
+export type Browser = { copy: (text: string) => Promise<void>; open: () => { go: (url: string) => void; close: () => void } | null };
 
 /**
  * Open on GitHub: the new tab opens at once (a pop-up blocker allows it only straight from the click), then, when the
@@ -53,7 +53,13 @@ export type Browser = { copy: (text: string) => Promise<void>; open: () => { go:
 export async function openOnGitHub(r: Report, draft: ReportDraft | (() => Promise<ReportDraft>), b: Browser): Promise<{ url: string; note: string | null; opened: boolean }> {
   const tab = b.open();
   // The draft may still be settling (what happened is scrubbed when the box loses focus, as the click does).
-  const d = typeof draft === "function" ? await draft() : draft;
+  let d: ReportDraft;
+  try {
+    d = typeof draft === "function" ? await draft() : draft;
+  } catch (e) {
+    tab?.close(); // no blank tab left behind when the draft can't be made
+    throw e;
+  }
   let report = draftReport(r, d);
   let note: string | null = null;
   if (report.logsLeftOut) {
