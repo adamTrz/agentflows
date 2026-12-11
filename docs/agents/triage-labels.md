@@ -16,6 +16,8 @@ The [issue-triage bot](workflow.md#issue-triage) adds `needs-triage` to an outsi
 
 `needs-repro` is Adam's too: adding it to a triaged issue runs the triage agent's repro script in a sandbox ([Sandboxed repro](workflow.md#issue-triage)). No workflow creates it; it was created by hand on 2026-12-10. A new copy of the repo needs it created once: `gh label create needs-repro --color FBCA04 --description "Run the triage agent's repro script in a sandbox"`.
 
+`reproduced` is the repro job's: it adds it when the sandboxed repro script reproduces the bug, and adds `needs-info` when it doesn't (#347). No workflow creates it either. A repo needs it created once: `gh label create reproduced --color 0E8A16 --description "The sandboxed repro script reproduced the bug"`.
+
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
 Edit the right-hand column to match whatever vocabulary you actually use.
