@@ -2,10 +2,13 @@
 // (POST /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
 // edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
 import { isActiveRun, type RunDetail } from "../../src/model/run.ts";
-import { addCounts, assembleFields, issueUrl, reportText, scrubNote, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
+import { addCounts, assembleFields, CUT_MARK, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportPart, type ReportItem, type ReportKind } from "../../src/report.ts";
 
-/** The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. */
-export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string };
+/**
+ * The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. `whatCut` says serve cut
+ * what happened after scrubbing it (a name became <project> and pushed it past WHAT_LIMIT); an edit clears it.
+ */
+export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string; whatCut?: boolean };
 
 type HeaderRun = Pick<RunDetail["run"], "status" | "parentRunId" | "input">;
 /** A finished top-level run with its inputs can be started again with them. */
@@ -15,6 +18,32 @@ export const canRerun = (run: HeaderRun) => !run.parentRunId && !!run.input && !
  * but did the wrong thing" is a real report.
  */
 export const runEndActions = (run: HeaderRun) => [...(canRerun(run) ? (["Run again"] as const) : []), "Edit flow", "Report a problem"] as const;
+export type RunEndAction = ReturnType<typeof runEndActions>[number];
+
+/** Serve's report route: a run's (#338), or with no run the general one (#339), which holds the kind, what happened, version and OS only. */
+export const reportPath = (runId: string | null) => (runId ? `/api/runs/${encodeURIComponent(runId)}/report` : "/api/report");
+
+/**
+ * The what-happened box holds at most this many characters: serve keeps that many after scrubbing and cuts the rest, and
+ * the scrubbed text replaces the box's, so a longer text would lose its end there.
+ */
+export const WHAT_LIMIT = TEXT_LIMIT;
+export const WHAT_CUT_NOTE = `What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.`;
+
+/**
+ * What happened as serve scrubbed it, for the box: serve's cut mark taken off (it is serve's, not the person's words, so it
+ * isn't sent as theirs) and kept to the box's maxLength (WHAT_LIMIT UTF-16 units, which a scrubbed text of WHAT_LIMIT code
+ * points can pass). `cut` says its end is gone, from serve's flag or from that fit.
+ */
+export function settledWhat(part: Pick<ReportPart, "text" | "cut">): { what: string; cut: boolean } {
+  const text = part.cut && part.text.endsWith(CUT_MARK) ? part.text.slice(0, -CUT_MARK.length) : part.text;
+  let what = "";
+  for (const c of text) {
+    if (what.length + c.length > WHAT_LIMIT) break;
+    what += c;
+  }
+  return { what, cut: !!part.cut || what.length < text.length };
+}
 
 /** The own-flow note, shown instead of the shipped-flow kind for a flow agentflows didn't ship. */
 export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
@@ -40,8 +69,8 @@ export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean
   const parts = draftParts(r, d);
   const fields = assembleFields(parts, d.kind);
   const linked = issueUrl(fields, o);
-  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count stands for the tails serve
-  // sent; an edit can only take more out.
+  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count is serve's, made once over the
+  // logs it sent; it isn't recomputed after edits to the logs box, which can take text out or put text in.
   const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
   return { ...r, parts, kind: d.kind, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
 }
@@ -80,6 +109,10 @@ export function browserOf(clipboard: ClipboardLike, win: Pick<Window, "open">, I
   };
 }
 
+/** The notice for what happened that serve cut after scrubbing (the draft's whatCut, from serve's flag), or null. */
+export const cutNotice = (d: Pick<ReportDraft, "whatCut">) => (d.whatCut ? WHAT_CUT_NOTE : null);
+const joinNotes = (...notes: (string | null)[]) => notes.filter(Boolean).join(" ") || null;
+
 /** Settles a draft: what happened is scrubbed by serve when the box loses focus, which the button's click also does. */
 export type Settle = (d: ReportDraft) => Promise<ReportDraft>;
 
@@ -99,7 +132,7 @@ const overflowLogs = (r: Report, d: ReportDraft) => {
  * the click (a pop-up blocker allows nothing later), the draft settles, and the tab loads the link. Pass `settle` only when
  * the draft needs it. Returns the link and the line the pop-up shows.
  */
-export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean }> {
+export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean; notice: string | null }> {
   const settled = settle ? settle(d) : Promise.resolve(d);
   // Settling changes only what happened, so logs left unticked never need the clipboard.
   const logsGo = !!draftParts(r, d).find((p) => p.id === "logs")?.included;
@@ -122,9 +155,11 @@ export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle
     note = copied ? LOGS_ON_CLIPBOARD : LOGS_NOT_COPIED;
   }
   if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
-  if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
+  // The cut notice goes with the result, so the button's own line doesn't hide it.
+  const notice = cutNotice(ready);
+  if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false, notice };
   tab.go(report.url);
-  return { url: report.url, note, opened: true };
+  return { url: report.url, note, opened: true, notice };
 }
 
 /**
@@ -135,9 +170,12 @@ export async function copyReport(r: Report, d: ReportDraft, copy: Browser["copy"
   const settled = settle ? settle(d) : Promise.resolve(d);
   try {
     await copy(settle ? settled.then((x) => reportText(draftReport(r, x))) : reportText(draftReport(r, d)));
-    return "Report copied.";
+    return joinNotes("Report copied.", cutNotice(await settled))!;
   } catch {
     await settled; // a draft that couldn't be made is the error to show, not the clipboard
     return "The browser didn't let the page copy the report.";
   }
 }
+
+/** The line the pop-up shows after Open on GitHub: what happened to the logs or the tab, else that it opened, then any cut notice. */
+export const openedNote = (done: { note: string | null; notice: string | null }) => joinNotes(done.note ?? "Opened on GitHub: add any attachments there, then submit.", done.notice)!;

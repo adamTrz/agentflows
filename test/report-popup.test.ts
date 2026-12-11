@@ -3,9 +3,9 @@
 // clipboard and new tab are stand-ins.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
+import { buildReport, CUT_MARK, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { browserOf, copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, type Browser, type ReportDraft } from "../web/src/report-popup.ts";
+import { browserOf, copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, settledWhat, cutNotice, openedNote, WHAT_CUT_NOTE, WHAT_LIMIT, type Browser, type ReportDraft } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -90,6 +90,12 @@ test("unticking an item takes it out of the link, and ticking it again puts it b
 
 test("the logs are off by default, and once ticked the logs box as edited is what the link carries", () => {
   const r = report({ logs: "Tests fail.\nsecret line the person deletes" });
+  // Serve's report (buildReport with logs not asked for, as serve calls it without logs=1) has the logs unticked, with
+  // their scrubbed text, so the box can show it once ticked; the pop-up takes serve's tick as it is.
+  const served = r.parts.find((p) => p.id === "logs")!;
+  assert.equal(served.included, false);
+  assert.match(served.text, /secret line the person deletes/);
+  assert.equal(buildReport(facts(), NO_SCRUB, { what: "x", include: { logs: false } }).parts.find((p) => p.id === "logs")!.included, false);
   const d = draftOf(r);
   assert.equal(d.included.logs, false);
   assert.equal(query(draftReport(r, d).url).get("logs"), null);
@@ -217,4 +223,66 @@ test("Copy report hands the clipboard a promise of the scrubbed text at once, so
   const refused = await copyReport(r, typed, browser({ copyFails: true }).b.copy);
   assert.equal(refused, "The browser didn't let the page copy the report.");
   await assert.rejects(copyReport(r, typed, b.copy, async () => Promise.reject(new Error("serve is gone"))), /serve is gone/);
+});
+
+test("logs that fit before the scrub but not after are still copied, from the promise the clipboard got in the click", async () => {
+  const r = report();
+  const { b, seen, copied } = browser();
+  const done = await openOnGitHub(r, withLogs(r), b, async (x) => ({ ...x, what: "w ".repeat(3000) }));
+  assert.deepEqual(seen.slice(0, 2), ["write", "open"]);
+  assert.equal(copied.length, 1);
+  assert.equal(query(done.url).get("logs"), LOGS_COPIED);
+});
+
+test("logs that overflow before the scrub but fit after it stay in the link, and nothing is copied", async () => {
+  const r = report();
+  const d = { ...withLogs(r), what: "w ".repeat(3000) };
+  const { b, copied } = browser();
+  const done = await openOnGitHub(r, d, b, async (x) => ({ ...x, what: "short" }));
+  assert.deepEqual(copied, []);
+  assert.match(query(done.url).get("logs")!, /Tests fail\./);
+  assert.equal(done.note, null);
+});
+
+test("what happened that serve cut after scrubbing goes back in the box without serve's mark, within maxLength, flagged as cut", () => {
+  // Real-looking: the project folder's name, written many times, becomes <project> and pushes the text past the limit.
+  const scrub = { ...NO_SCRUB, homes: ["/Users/jane"], projects: ["/Users/jane/acme-app"], names: ["acme-app"] };
+  const typed = `${"Broke in acme-app again. ".repeat(160)}`.slice(0, WHAT_LIMIT);
+  const r = buildReport(facts(), scrub, { what: typed });
+  const part = r.parts.find((p) => p.id === "what")!;
+  assert.equal(part.cut, true);
+  assert.ok(part.text.endsWith(CUT_MARK));
+  const { what, cut } = settledWhat(part);
+  assert.equal(cut, true);
+  assert.ok(!what.endsWith(CUT_MARK.trim()) && !what.includes("[cut]"));
+  assert.ok(what.length <= WHAT_LIMIT);
+  assert.ok(!what.includes("acme-app"));
+  // Sent as the box holds it: no mark the person didn't write.
+  assert.ok(!query(draftReport(r, { ...draftOf(r), what }).url).get("what")!.includes("[cut]"));
+  // Text the person wrote ending in " [cut]" is theirs, kept, and not flagged.
+  assert.deepEqual(settledWhat(buildReport(facts(), NO_SCRUB, { what: "See the log [cut]" }).parts.find((p) => p.id === "what")!), { what: "See the log [cut]", cut: false });
+  // WHAT_LIMIT code points of astral characters pass maxLength's UTF-16 count: kept to it, whole characters, flagged.
+  const wide = settledWhat({ text: "😀".repeat(WHAT_LIMIT) });
+  assert.equal(wide.what, "😀".repeat(WHAT_LIMIT / 2));
+  assert.equal(wide.cut, true);
+});
+
+test("the cut warning stays with Open on GitHub's and Copy report's own lines, from the draft's whatCut", async () => {
+  const r = report();
+  const cut = { ...draftOf(r), what: "w".repeat(WHAT_LIMIT), whatCut: true };
+  assert.equal(cutNotice(draftOf(r)), null);
+  assert.equal(cutNotice(cut), WHAT_CUT_NOTE);
+  // The blur already scrubbed and cut: the buttons' lines keep the warning instead of replacing it.
+  const done = await openOnGitHub(r, cut, browser().b);
+  assert.equal(done.notice, WHAT_CUT_NOTE);
+  assert.equal(openedNote(done), `Opened on GitHub: add any attachments there, then submit. ${WHAT_CUT_NOTE}`);
+  assert.equal(await copyReport(r, cut, browser().b.copy), `Report copied. ${WHAT_CUT_NOTE}`);
+  // Cut by the click's own scrub: the settled draft carries the flag.
+  const settled = await openOnGitHub(r, draftOf(r), browser().b, async (d) => ({ ...d, what: "w", whatCut: true }));
+  assert.equal(openedNote(settled), `Opened on GitHub: add any attachments there, then submit. ${WHAT_CUT_NOTE}`);
+  assert.equal(await copyReport(r, draftOf(r), browser().b.copy, async (d) => ({ ...d, whatCut: true })), `Report copied. ${WHAT_CUT_NOTE}`);
+  // An edit clears the flag, and with it the warning; a blocked tab keeps both lines.
+  assert.equal(openedNote(await openOnGitHub(r, { ...cut, whatCut: false }, browser().b)), "Opened on GitHub: add any attachments there, then submit.");
+  const blocked = await openOnGitHub(r, cut, browser({ blocked: true }).b);
+  assert.match(openedNote(blocked), new RegExp(`blocked the new tab.*${WHAT_CUT_NOTE.slice(0, 30)}`));
 });

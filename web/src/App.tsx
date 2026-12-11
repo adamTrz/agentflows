@@ -37,8 +37,8 @@ import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
-import { ReportDialog } from "./ReportDialog.tsx";
-import { canRerun, runEndActions } from "./report-popup.ts";
+import { ReportDialog, ReportEntry } from "./ReportDialog.tsx";
+import { canRerun, runEndActions, type RunEndAction } from "./report-popup.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { canHandOff } from "./handoff.ts";
 
@@ -156,9 +156,13 @@ function NoFlow({ id, latest, go }: { id: string; latest: LatestLoad; go: (h: st
   return (
     <div className="home">
       <section>
-        <button className="ghost" onClick={() => go("#/")}>
-          ← Flows
-        </button>
+        <div className="page-head">
+          <button className="ghost" onClick={() => go("#/")}>
+            ← Flows
+          </button>
+          <span className="spacer" />
+          <ReportEntry />
+        </div>
         {missing.kind === "failed" ? (
           <ErrorNote error={missing.error} alert>
             The list of flows could not be read, so the editor can't open this flow. Reload the page to try again.
@@ -376,6 +380,7 @@ function TopBar({ settings, onSettings, active }: { settings: Settings | null; o
       <span className="spacer" />
       <ProjectPicker settings={settings} onSettings={onSettings} />
       <ThemePicker />
+      <ReportEntry />
     </header>
   );
 }
@@ -964,6 +969,7 @@ function Editor({ initial, source, overrides, library, settings, onSettings, go,
         <button className="primary" disabled={!!issues.length} onClick={() => setRunDialog(true)}>
           Run…
         </button>
+        <ReportEntry />
       </header>
       {overrides.map((o) => (
         <div key={o.file} className="save-note small warning" role="alert">
@@ -1279,12 +1285,23 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   useEffect(() => {
     setTimeout(() => focus(rf), 250);
   }, [laidOut, flow?.id, active]);
-  if (!detail || !flow) return <div className="home muted">Loading run…</div>;
+  if (!detail || !flow)
+    return (
+      <div className="home">
+        <div className="page-head">
+          <span className="muted">Loading run…</span>
+          <span className="spacer" />
+          <ReportEntry />
+        </div>
+      </div>
+    );
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const chain = library.get("implement-chain");
   const rerun = canRerun(detail.run)
     ? Object.fromEntries(flow.inputs.filter((i) => detail.run.input?.[i.id] != null).map((i) => [i.id, String(detail.run.input![i.id])]))
     : undefined;
+  // Every action runEndActions can list needs its click here: the type refuses one left out.
+  const endActionClicks: Record<RunEndAction, () => void> = { "Run again": () => setRerunning(true), "Edit flow": () => go(`#/flow/${flow.id}`), "Report a problem": () => setReporting(true) };
   const plan = result?.ending === "planned" ? /\/\S+\/plan\.md/.exec(result.message ?? "")?.[0] : undefined;
   return (
     <div className="editor">
@@ -1324,7 +1341,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
           </button>
         )}
         {runEndActions(detail.run).map((a) => (
-          <button key={a} className="ghost" onClick={{ "Run again": () => setRerunning(true), "Edit flow": () => go(`#/flow/${flow.id}`), "Report a problem": () => setReporting(true) }[a]}>
+          <button key={a} className="ghost" onClick={endActionClicks[a]}>
             {a}
           </button>
         ))}

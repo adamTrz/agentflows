@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, type ReportDraft } from "./report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, settledWhat, cutNotice, openedNote, WHAT_LIMIT, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser = browserOf(navigator.clipboard, window, typeof ClipboardItem === "undefined" ? null : ClipboardItem);
 
 /**
- * "Report a problem" (#338): the run's scrubbed report (serve builds it, SPEC.md 7.2) with a checkbox per item, each shown
- * as it will be sent. Open on GitHub opens the pre-filled issue form in a new tab; nothing is sent from here.
+ * "Report a problem" (#338): the run's scrubbed report (serve builds it, SPEC.md 7.2), or with no run (`runId` null,
+ * #339) the general one, which holds the kind, what happened, version and OS only. A checkbox per item, each shown as it
+ * will be sent. Open on GitHub opens the pre-filled issue form in a new tab; nothing is sent from here.
  */
-export function ReportDialog({ runId, onClose }: { runId: string; onClose: () => void }) {
+export function ReportDialog({ runId, onClose }: { runId: string | null; onClose: () => void }) {
   const [report, setReport] = useState<Report>();
   const [draft, setDraft] = useState<ReportDraft>();
   const [error, setError] = useState<ShownError | null>(null);
@@ -33,19 +34,22 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
   // Returns the draft with what happened as it will be sent, for the buttons, whose click is also the box's blur; a scrub
   // already on its way for the same text is reused.
   const needsScrub = (d: ReportDraft) => !!d.what.trim() && d.what !== scrubbedWhat.current;
-  const pending = useRef<{ what: string; clean: Promise<string> } | null>(null);
+  const pending = useRef<{ what: string; clean: Promise<{ what: string; cut: boolean }> } | null>(null);
   const scrubWhat = async (d: ReportDraft): Promise<ReportDraft> => {
     if (!needsScrub(d)) return d;
     if (pending.current?.what !== d.what) {
-      const clean = api.report(runId, { kind: d.kind, what: d.what }).then((r) => r.parts.find((p) => p.id === "what")?.text ?? d.what);
+      const clean = api.report(runId, { kind: d.kind, what: d.what }).then((r) => settledWhat(r.parts.find((p) => p.id === "what") ?? { text: d.what }));
       pending.current = { what: d.what, clean };
       clean.catch(() => pending.current?.clean === clean && (pending.current = null));
     }
-    const clean = await pending.current!.clean;
-    scrubbedWhat.current = clean;
+    // Scrubbing can lengthen the text (a name becomes <project>); serve keeps WHAT_LIMIT characters after it and flags the cut.
+    const { what, cut } = await pending.current!.clean;
+    scrubbedWhat.current = what;
+    const notice = cutNotice({ whatCut: cut });
+    if (notice) setNote(notice);
     setError(null);
-    setDraft((now) => (now && now.what === d.what ? { ...now, what: clean } : now));
-    return { ...d, what: clean };
+    setDraft((now) => (now && now.what === d.what ? { ...now, what, whatCut: cut } : now));
+    return { ...d, what, whatCut: cut };
   };
   const now = report && draft ? draftReport(report, draft) : null;
   const logs = report?.parts.find((p) => p.id === "logs");
@@ -58,7 +62,7 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
           {SEND_WARNING}
         </p>
         <p className="small">{NOTHING_SENT}</p>
-        {!report && !error && <p className="muted small">Reading the run…</p>}
+        {!report && !error && <p className="muted small">{runId ? "Reading the run…" : "Reading the version…"}</p>}
         {report && draft && now && (
           <>
             {report.shipped === false && (
@@ -78,7 +82,7 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
             </label>
             <label className="field">
               <span className="field-label">What happened</span>
-              <textarea rows={4} value={draft.what} placeholder="What you did, what you expected, and what happened instead" onChange={(e) => set({ what: e.target.value })} onBlur={() => draft && scrubWhat(draft).catch((e) => setError(shown(e)))} />
+              <textarea rows={4} value={draft.what} placeholder="What you did, what you expected, and what happened instead" onChange={(e) => set({ what: e.target.value, whatCut: false })} maxLength={WHAT_LIMIT} onBlur={() => draft && scrubWhat(draft).catch((e) => setError(shown(e)))} />
             </label>
             <fieldset className="report-items">
               <legend className="field-label">Sent with the report</legend>
@@ -132,6 +136,7 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
               if (!report || !draft) return;
               try {
                 setNote(await copyReport(report, draft, browser.copy, needsScrub(draft) ? scrubWhat : undefined));
+                setError(null);
               } catch (e) {
                 setError(shown(e));
               }
@@ -148,7 +153,8 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
               try {
                 // Settle only when what happened still needs scrubbing: a settled draft lets the logs be copied as text, at once.
                 const done = await openOnGitHub(report, draft, browser, needsScrub(draft) ? scrubWhat : undefined);
-                setNote(done.note ?? "Opened on GitHub: add any attachments there, then submit.");
+                setNote(openedNote(done));
+                setError(null);
               } catch (e) {
                 setError(shown(e));
               }
@@ -159,5 +165,18 @@ export function ReportDialog({ runId, onClose }: { runId: string; onClose: () =>
         </div>
       </div>
     </div>
+  );
+}
+
+/** The general Report a problem entry (#339), for the app's pages other than a run's: the editor, the flow list, usage. */
+export function ReportEntry() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className="ghost" onClick={() => setOpen(true)}>
+        Report a problem
+      </button>
+      {open && <ReportDialog runId={null} onClose={() => setOpen(false)} />}
+    </>
   );
 }
