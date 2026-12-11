@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, type Browser } from "../web/src/report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, browserOf, type Browser } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -188,4 +188,51 @@ test("logs that fit before the scrub but not after are still copied, and the wor
   assert.deepEqual(seen.slice(0, 2), ["open", "copy"]);
   assert.equal(copied.length, 1);
   assert.equal(new URL(done.url).searchParams.get("logs"), LOGS_COPIED);
+});
+
+/** A clipboard and window that record the order of the browser calls themselves, as they are made. */
+function realish(o: { item?: boolean } = {}) {
+  const calls: string[] = [];
+  const clipboard = {
+    writeText: (t: string) => (calls.push(`writeText:${t.length}`), Promise.resolve()),
+    write: (items: unknown[]) => (calls.push(`write:${items.length}`), Promise.resolve()),
+  };
+  const win = { open: () => (calls.push("window.open"), { opener: {}, location: { href: "" }, close: () => calls.push("close") }) };
+  const Item = o.item ? (class {
+        parts: Record<string, Promise<Blob>>;
+        constructor(parts: Record<string, Promise<Blob>>) {
+          this.parts = parts;
+        }
+      } as unknown as typeof ClipboardItem) : null;
+  return { calls, b: browserOf(clipboard as unknown as Clipboard, win as unknown as Window, Item) };
+}
+
+test("the browser adapter writes overflowing logs before window.open is called, not on a later tick", async () => {
+  const long = Array.from({ length: 50 }, (_, i) => `line ${i} ${"x".repeat(300)}`).join("\n");
+  const r = report({ logs: long });
+  const d = { ...draftOf(r), included: { ...draftOf(r).included, logs: true } };
+  const { calls, b } = realish();
+  await openOnGitHub(r, d, b, async (x) => (calls.push("settled"), x));
+  assert.deepEqual(calls.slice(0, 3), [`writeText:${d.logs.trim().length}`, "window.open", "settled"]);
+});
+
+test("Copy report hands the clipboard a ClipboardItem inside the click, before the scrub answers", async () => {
+  const r = report();
+  const { calls, b } = realish({ item: true });
+  let answer!: () => void;
+  const scrubbed = new Promise<void>((res) => (answer = res));
+  const done = copyReport(r, draftOf(r), b.copy, async (x) => (await scrubbed, calls.push("settled"), x));
+  assert.deepEqual(calls, ["write:1"]);
+  answer();
+  assert.equal(await done, "Report copied.");
+});
+
+test("logs that overflow before the scrub but fit after it stay in the link, and the note says they were copied too", async () => {
+  const r = report();
+  const d = { ...draftOf(r), what: "w ".repeat(3000), included: { ...draftOf(r).included, logs: true } };
+  const { b, copied } = browser();
+  const done = await openOnGitHub(r, d, b, async (x) => ({ ...x, what: "short" }));
+  assert.equal(copied.length, 1);
+  assert.match(new URL(done.url).searchParams.get("logs")!, /Tests fail\./);
+  assert.match(done.note!, /fit in the link once what happened was scrubbed, so they're in it; they're on your clipboard too/);
 });

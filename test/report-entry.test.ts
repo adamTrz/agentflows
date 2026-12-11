@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { RunStatus } from "../src/model/run.ts";
 import { buildReport, NO_SCRUB, reportText } from "../src/report.ts";
-import { copyReport, draftOf, draftReport, reportPath } from "../web/src/report-popup.ts";
+import { copyReport, draftOf, draftReport, reportPath, runEndActions } from "../web/src/report-popup.ts";
 
 const general = () => buildReport({ version: "0.10.0", os: "macOS 26.1 (arm64)", run: null, logs: [] }, NO_SCRUB, {});
 
@@ -56,5 +57,9 @@ test("every page of the served app offers Report a problem: flow list, usage, ed
   assert.match(body("NoFlow"), /<ReportEntry \/>/);
   // A run's page: the run's own entry in its header once loaded (#338), the general one while it loads.
   assert.match(body("RunView"), /Loading run…[\s\S]*<ReportEntry \/>/);
-  assert.match(body("RunView"), /runEndActions\(detail\.run\)/);
+  // Once loaded, the run's own: runEndActions lists it on any run, the header draws that list, and its click opens the run's pop-up.
+  for (const status of ["running", "paused", "stopped", "completed"] satisfies RunStatus[]) assert.ok(runEndActions({ status, parentRunId: null, input: {} }).includes("Report a problem"), status);
+  assert.match(body("RunView"), /runEndActions\(detail\.run\)\.map\(\(a\) => \(\s*<button key=\{a\} className="ghost" onClick=\{endActionClicks\[a\]\}>/);
+  assert.match(body("RunView"), /endActionClicks: Record<RunEndAction, \(\) => void> = \{[^\n]*"Report a problem": \(\) => setReporting\(true\)/);
+  assert.match(body("RunView"), /\{reporting && <ReportDialog runId=\{runId\} /);
 });

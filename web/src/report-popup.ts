@@ -15,6 +15,7 @@ export const canRerun = (run: HeaderRun) => !run.parentRunId && !!run.input && !
  * but did the wrong thing" is a real report.
  */
 export const runEndActions = (run: HeaderRun) => [...(canRerun(run) ? (["Run again"] as const) : []), "Edit flow", "Report a problem"] as const;
+export type RunEndAction = ReturnType<typeof runEndActions>[number];
 
 /** Serve's report route: a run's (#338), or with no run the general one (#339), which holds the kind, what happened, version and OS only. */
 export const reportPath = (runId: string | null) => (runId ? `/api/runs/${encodeURIComponent(runId)}/report` : "/api/report");
@@ -64,10 +65,35 @@ export const logsScrubNote = (r: Report) => scrubNote(r.parts.find((p) => p.id =
  * the click's activation is spent on an await (a promise goes to it as a ClipboardItem).
  */
 export type Browser = { copy: (text: string | Promise<string>) => Promise<void>; open: () => { go: (url: string) => void; close: () => void } | null };
+type ClipboardLike = Pick<Clipboard, "writeText" | "write">;
+type ClipboardItemLike = new (items: Record<string, Promise<Blob>>) => ClipboardItem;
+/**
+ * The browser's clipboard and tabs as the pop-up uses them. A string is written at once, in the click's own task, so it
+ * starts before `open` moves focus to the new tab; a promise goes to the clipboard as a ClipboardItem when the browser has
+ * one, else is written once it resolves.
+ */
+export function browserOf(clipboard: ClipboardLike, win: Pick<Window, "open">, Item: ClipboardItemLike | null): Browser {
+  return {
+    copy: (text) =>
+      typeof text === "string"
+        ? clipboard.writeText(text)
+        : Item
+          ? clipboard.write([new Item({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })])
+          : text.then((t) => clipboard.writeText(t)),
+    open: () => {
+      // A blank tab first, straight from the click, so no pop-up blocker stops it; it loads the link once the draft settles.
+      const tab = win.open("about:blank", "_blank");
+      if (!tab) return null;
+      tab.opener = null;
+      return { go: (url) => void (tab.location.href = url), close: () => tab.close() };
+    },
+  };
+}
 /** Settles a draft: what happened is scrubbed by serve when the box loses focus, which the button's click also does. */
 export type Settle = (d: ReportDraft) => Promise<ReportDraft>;
 
 const LOGS_ON_CLIPBOARD = "The logs didn't fit in the link, so they're on your clipboard: paste them into the Logs field on GitHub.";
+const LOGS_IN_LINK_TOO = "The logs fit in the link once what happened was scrubbed, so they're in it; they're on your clipboard too.";
 const LOGS_NOT_COPIED = "The logs didn't fit in the link and couldn't be copied: use Copy report and paste them into the Logs field on GitHub.";
 
 /**
@@ -99,7 +125,7 @@ export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle
     const copied = await (copying ?? b.copy(report.logs).then(() => true, () => false));
     if (copied) report = draftReport(r, settled, { logsCopied: true });
     note = copied ? LOGS_ON_CLIPBOARD : LOGS_NOT_COPIED;
-  }
+  } else if (copying && (await copying)) note = LOGS_IN_LINK_TOO;
   if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
   if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
   tab.go(report.url);

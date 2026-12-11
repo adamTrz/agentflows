@@ -38,7 +38,7 @@ import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { ReportDialog, ReportEntry } from "./ReportDialog.tsx";
-import { canRerun, runEndActions } from "./report-popup.ts";
+import { canRerun, runEndActions, type RunEndAction } from "./report-popup.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { canHandOff } from "./handoff.ts";
 
@@ -1300,6 +1300,8 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   const rerun = canRerun(detail.run)
     ? Object.fromEntries(flow.inputs.filter((i) => detail.run.input?.[i.id] != null).map((i) => [i.id, String(detail.run.input![i.id])]))
     : undefined;
+  // Every action runEndActions can list needs its click here: the type refuses one left out.
+  const endActionClicks: Record<RunEndAction, () => void> = { "Run again": () => setRerunning(true), "Edit flow": () => go(`#/flow/${flow.id}`), "Report a problem": () => setReporting(true) };
   const plan = result?.ending === "planned" ? /\/\S+\/plan\.md/.exec(result.message ?? "")?.[0] : undefined;
   return (
     <div className="editor">
@@ -1339,7 +1341,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
           </button>
         )}
         {runEndActions(detail.run).map((a) => (
-          <button key={a} className="ghost" onClick={{ "Run again": () => setRerunning(true), "Edit flow": () => go(`#/flow/${flow.id}`), "Report a problem": () => setReporting(true) }[a]}>
+          <button key={a} className="ghost" onClick={endActionClicks[a]}>
             {a}
           </button>
         ))}

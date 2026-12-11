@@ -2,22 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { copyReport, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, type Browser, type ReportDraft } from "./report-popup.ts";
+import { copyReport, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
-const browser: Browser = {
-  copy: (text) =>
-    typeof text === "string" || typeof ClipboardItem === "undefined"
-      ? Promise.resolve(text).then((t) => navigator.clipboard.writeText(t))
-      : navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]),
-  open: () => {
-    // A blank tab first, straight from the click, so no pop-up blocker stops it; it loads the link once the logs are copied.
-    const tab = window.open("about:blank", "_blank");
-    if (!tab) return null;
-    tab.opener = null;
-    return { go: (url) => void (tab.location.href = url), close: () => tab.close() };
-  },
-};
+const browser = browserOf(navigator.clipboard, window, typeof ClipboardItem === "undefined" ? null : ClipboardItem);
 
 /**
  * "Report a problem" (#338): the run's scrubbed report (serve builds it, SPEC.md 7.2), or with no run (`runId` null,
@@ -55,6 +43,8 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
     }
     const clean = await pending.current!.clean;
     scrubbedWhat.current = clean;
+    // Scrubbing can lengthen the text (a name becomes <project>); serve keeps WHAT_LIMIT characters after it and marks the cut.
+    if (clean.endsWith(" [cut]") && !d.what.endsWith(" [cut]")) setNote(`What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.`);
     setError(null);
     setDraft((now) => (now && now.what === d.what ? { ...now, what: clean } : now));
     return { ...d, what: clean };
