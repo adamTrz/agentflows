@@ -55,3 +55,16 @@ Agreed by Adam on 2026-12-11: "12 point summary loops valley" (read as "looks va
 | #360 | Label PRs by type and by door | |
 
 #347, #349, #352 and #353 edit `.github/workflows/`, so Adam merges each.
+
+## Spike: plain docker vs Sandcastle behind the Apex proxy (#348)
+
+Status: in progress. This section is filled in as the playground runs finish.
+
+### Decision rule (written 2026-12-11, before the first run)
+
+The security gate is scored per job. This spike scores it for the verify job (#349), which needs no commits. A later fix-agent spike scores the fix job (#352) again.
+
+- An arm with any allowed escape probe is out. The probes are listed under "Probes" below. A probe that is allowed by design still counts.
+- If plain docker and Sandcastle both pass, pick plain docker, unless Sandcastle cuts the lines of code (workflow plus wrapper) by at least 40% and by at least 150 lines, and its releases are stable: version 1.0 or later, with no breaking change in the last 90 days.
+- A tie on security goes to the arm with fewer new dependencies, so a smaller supply chain.
+- The negative control (no sandbox on the runner) must show escapes, at least the key via `sudo` and open egress. If it shows none, the probes are broken and no arm is scored.
