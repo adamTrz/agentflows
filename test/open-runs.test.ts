@@ -142,6 +142,9 @@ test("an id that can't name a run folder is no run: every run-source call refuse
   assert.deepEqual(await refused(Promise.resolve().then(() => runs.noteRetry("../x", "run-1"))), noRun);
   assert.deepEqual(asked, []);
   assert.equal(existsSync(join(runsDir, "retries.json")), false);
+  // A retry's `of` is only a value in retries.json, so an odd one is kept as serve kept it, after the run it names started.
+  runs.noteRetry("run-2", "../x");
+  assert.deepEqual(JSON.parse(readFileSync(join(runsDir, "retries.json"), "utf8")), { "run-2": "../x" });
 });
 
 test("the run view gives a run folder for a simulated run, as for any Flows runner run, and none for a T3 run", async () => {

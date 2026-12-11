@@ -178,8 +178,8 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     },
     /** Notes that `runId` retries `of`, for the run views of both. */
     noteRetry(runId: string, of: string) {
+      // Only the new run's id is checked: `of` is stored as a value, never joined into a path, as serve always stored it.
       known(runId);
-      known(of);
       writeFileSync(retriesFile, JSON.stringify({ ...readRetries(), [runId]: of }, null, 2));
     },
   };
