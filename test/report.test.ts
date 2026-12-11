@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { newToken } from "../src/server/token.ts";
 import { assembleFields, buildReport, issueTitle, issueUrl, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, scrubNote, scrubText, URL_LIMIT, type ReportFacts, type ScrubContext } from "../src/report.ts";
-import { isShipped, logEvents, ownerName, reportFacts, reportInputs, runReportInputs, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
+import { isShipped, LINE_TOO_LONG, logEvents, ownerName, reportFacts, reportInputs, runReportInputs, scrubContext, secretEnvValues, shippedFlowIds, transcriptText } from "../src/report-facts.ts";
 import type { RunDetail } from "../src/model/run.ts";
 import { runnerRunFolder } from "./report-fixture.ts";
 
@@ -431,4 +431,47 @@ test("reportInputs gives the general report's facts with no run, and the token s
   const { facts: f, ctx: c } = reportInputs(null, "Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG");
   assert.equal(f.run, null);
   assert.ok(c.secrets.includes("Zk3pQ9vL2mXr7TnB4wYd8HcA6sJe1UfG"));
+});
+
+// Fix round 4: the 256 KB log window never starts inside a line. Secrets are built at run time (push protection).
+
+const WINDOW = 256 * 1024;
+const runnerLog = (content: string) => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-report-window-"));
+  writeFileSync(join(dir, "runner.log"), content);
+  const detail = { run: { runId: "r", workflow: "flow-x", version: 1, status: "stopped", detail: null, input: {} }, steps: [] } as unknown as RunDetail;
+  const f = reportFacts({ detail, engine: "runner", folder: dir }, { logs: true, version: "1", os: "o" });
+  return { raw: f.logs.find((l) => l.title === "runner.log")?.text ?? "", report: buildReport(f, { ...NO_SCRUB, homes: ["/Users/jane.doe"] }, { include: { logs: true } }) };
+};
+/** A one-line log whose last WINDOW bytes start `inside` characters into `secret` (all ASCII, so bytes are characters). */
+const straddling = (secret: string, inside: number, tail = "") => {
+  const after = `${secret.slice(inside)}${"z".repeat(WINDOW - (secret.length - inside) - tail.length)}${tail}`;
+  return `${"a".repeat(5000)}${secret.slice(0, inside)}${after}`;
+};
+
+test("(a) a token across the window's start, with no line break in the window, leaves no fragment", () => {
+  const token = ["gh", "p_", "R3aLlyL00kingF4keT0ken", "AbCdEfGhIj1234"].join("");
+  const { raw, report } = runnerLog(straddling(token, 4));
+  assert.equal(raw, LINE_TOO_LONG);
+  const all = JSON.stringify(report);
+  for (let i = 0; i + 6 <= token.length; i++) assert.ok(!all.includes(token.slice(i, i + 6)), `fragment ${token.slice(i, i + 6)}`);
+  assert.ok(report.fields.logs.includes(LINE_TOO_LONG));
+});
+
+test("(b) a home path across the window's start leaves no fragment; a cut line is dropped up to the next break", () => {
+  const path = ["/Us", "ers/jane.doe/code/private-thing"].join("");
+  const one = runnerLog(straddling(path, 7));
+  assert.equal(one.raw, LINE_TOO_LONG);
+  for (const leak of ["jane", "private-thing"]) assert.ok(!JSON.stringify(one.report).includes(leak), leak);
+  const broken = runnerLog(straddling(path, 7, "\nlast whole line\n"));
+  assert.equal(broken.raw, "last whole line\n");
+});
+
+test("(c) a normal multi-line log is unchanged by the window", () => {
+  const log = Array.from({ length: 30 }, (_, i) => `step ${i} ok`).join("\n") + "\n";
+  assert.equal(runnerLog(log).raw, log);
+  const big = Array.from({ length: 150 }, (_, i) => `${i} ${"m".repeat(2000)}`).join("\n") + "\n";
+  const raw = runnerLog(big).raw;
+  assert.ok(raw.endsWith(`149 ${"m".repeat(2000)}\n`));
+  assert.ok(raw.split("\n").filter(Boolean).every((l) => /^\d+ m{2000}$/.test(l)), "every kept line is whole");
 });

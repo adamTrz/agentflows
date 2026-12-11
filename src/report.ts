@@ -68,7 +68,8 @@ export type ReportFacts = {
   } | null;
   /**
    * The opt-in logs, unscrubbed: the failed step's output, log.jsonl and runner.log, each its last 200 lines (at most
-   * the last 256 KB of the file). That cut is on whole lines only, never inside one, so it can't split a secret.
+   * the last 256 KB of the file). That cut is on whole lines only, never inside one, so it can't split a secret: a 256 KB
+   * window that starts inside a line drops that line, and one with no whole line left holds "[log line too long, left out]".
    * `buildReport` scrubs each log whole, then takes its last LOG_TAIL lines and cuts long ones.
    */
   logs: { title: string; text: string }[];
