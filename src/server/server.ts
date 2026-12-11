@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
@@ -17,7 +17,7 @@ import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitut
 import { orphans, spawnRunner } from "../runner/runner.ts";
 import { startSim } from "../sim/run.ts";
 import { trustNeeded, trustProject, untrusted, type TrustAsk } from "../trust.ts";
-import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
+import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
 import { CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
 import { noteStartedFrom, requestedStart } from "../runs/started-from.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
