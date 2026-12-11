@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { copyReport, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, type ReportDraft } from "./report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, settledWhat, WHAT_CUT_NOTE, WHAT_LIMIT, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser = browserOf(navigator.clipboard, window, typeof ClipboardItem === "undefined" ? null : ClipboardItem);
@@ -33,21 +33,22 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
   // What happened is the person's own text: serve scrubs it as it does the run's (a path, a token) once they leave the box.
   // Returns the draft with what happened as it will be sent, for the buttons, whose click is also the box's blur; a scrub
   // already on its way for the same text is reused.
-  const pending = useRef<{ what: string; clean: Promise<string> } | null>(null);
+  const needsScrub = (d: ReportDraft) => !!d.what.trim() && d.what !== scrubbedWhat.current;
+  const pending = useRef<{ what: string; clean: Promise<{ what: string; cut: boolean }> } | null>(null);
   const scrubWhat = async (d: ReportDraft): Promise<ReportDraft> => {
-    if (!d.what.trim() || d.what === scrubbedWhat.current) return d;
+    if (!needsScrub(d)) return d;
     if (pending.current?.what !== d.what) {
-      const clean = api.report(runId, { kind: d.kind, what: d.what }).then((r) => r.parts.find((p) => p.id === "what")?.text ?? d.what);
+      const clean = api.report(runId, { kind: d.kind, what: d.what }).then((r) => settledWhat(r.parts.find((p) => p.id === "what") ?? { text: d.what }));
       pending.current = { what: d.what, clean };
       clean.catch(() => pending.current?.clean === clean && (pending.current = null));
     }
-    const clean = await pending.current!.clean;
-    scrubbedWhat.current = clean;
-    // Scrubbing can lengthen the text (a name becomes <project>); serve keeps WHAT_LIMIT characters after it and marks the cut.
-    if (clean.endsWith(" [cut]") && !d.what.endsWith(" [cut]")) setNote(`What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.`);
+    // Scrubbing can lengthen the text (a name becomes <project>); serve keeps WHAT_LIMIT characters after it and flags the cut.
+    const { what, cut } = await pending.current!.clean;
+    scrubbedWhat.current = what;
+    if (cut) setNote(WHAT_CUT_NOTE);
     setError(null);
-    setDraft((now) => (now && now.what === d.what ? { ...now, what: clean } : now));
-    return { ...d, what: clean };
+    setDraft((now) => (now && now.what === d.what ? { ...now, what, whatCut: cut } : now));
+    return { ...d, what, whatCut: cut };
   };
   const now = report && draft ? draftReport(report, draft) : null;
   const logs = report?.parts.find((p) => p.id === "logs");
@@ -80,7 +81,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
             </label>
             <label className="field">
               <span className="field-label">What happened</span>
-              <textarea rows={4} value={draft.what} placeholder="What you did, what you expected, and what happened instead" onChange={(e) => set({ what: e.target.value })} maxLength={WHAT_LIMIT} onBlur={() => draft && scrubWhat(draft).catch((e) => setError(shown(e)))} />
+              <textarea rows={4} value={draft.what} placeholder="What you did, what you expected, and what happened instead" onChange={(e) => set({ what: e.target.value, whatCut: false })} maxLength={WHAT_LIMIT} onBlur={() => draft && scrubWhat(draft).catch((e) => setError(shown(e)))} />
             </label>
             <fieldset className="report-items">
               <legend className="field-label">Sent with the report</legend>
@@ -131,9 +132,9 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
             className="ghost"
             disabled={!now}
             onClick={async () => {
-              if (!report) return;
+              if (!report || !draft) return;
               try {
-                setNote(await copyReport(report, draft!, browser.copy, scrubWhat));
+                setNote(await copyReport(report, draft, browser.copy, needsScrub(draft) ? scrubWhat : undefined));
                 setError(null);
               } catch (e) {
                 setError(shown(e));
@@ -149,7 +150,8 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
             onClick={async () => {
               if (!report || !draft) return;
               try {
-                const done = await openOnGitHub(report, draft, browser, scrubWhat);
+                // Settle only when what happened still needs scrubbing: a settled draft lets the logs be copied as text, at once.
+                const done = await openOnGitHub(report, draft, browser, needsScrub(draft) ? scrubWhat : undefined);
                 setNote(done.note ?? "Opened on GitHub: add any attachments there, then submit.");
                 setError(null);
               } catch (e) {

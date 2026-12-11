@@ -1,11 +1,14 @@
 // "Report a problem" (#338): the run page's pop-up, as plain logic so tests can drive it. Serve builds the scrubbed report
-// (GET /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
+// (POST /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
 // edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
 import { isActiveRun, type RunDetail } from "../../src/model/run.ts";
-import { assembleFields, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
+import { addCounts, assembleFields, CUT_MARK, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportPart, type ReportItem, type ReportKind } from "../../src/report.ts";
 
-/** The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. */
-export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string };
+/**
+ * The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. `whatCut` says serve cut
+ * what happened after scrubbing it (a name became <project> and pushed it past WHAT_LIMIT); an edit clears it.
+ */
+export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string; whatCut?: boolean };
 
 type HeaderRun = Pick<RunDetail["run"], "status" | "parentRunId" | "input">;
 /** A finished top-level run with its inputs can be started again with them. */
@@ -25,6 +28,22 @@ export const reportPath = (runId: string | null) => (runId ? `/api/runs/${encode
  * the scrubbed text replaces the box's, so a longer text would lose its end there.
  */
 export const WHAT_LIMIT = TEXT_LIMIT;
+export const WHAT_CUT_NOTE = `What happened came to more than ${WHAT_LIMIT} characters once scrubbed, so its end was cut. Shorten it if the end matters.`;
+
+/**
+ * What happened as serve scrubbed it, for the box: serve's cut mark taken off (it is serve's, not the person's words, so it
+ * isn't sent as theirs) and kept to the box's maxLength (WHAT_LIMIT UTF-16 units, which a scrubbed text of WHAT_LIMIT code
+ * points can pass). `cut` says its end is gone, from serve's flag or from that fit.
+ */
+export function settledWhat(part: Pick<ReportPart, "text" | "cut">): { what: string; cut: boolean } {
+  const text = part.cut && part.text.endsWith(CUT_MARK) ? part.text.slice(0, -CUT_MARK.length) : part.text;
+  let what = "";
+  for (const c of text) {
+    if (what.length + c.length > WHAT_LIMIT) break;
+    what += c;
+  }
+  return { what, cut: !!part.cut || what.length < text.length };
+}
 
 /** The own-flow note, shown instead of the shipped-flow kind for a flow agentflows didn't ship. */
 export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
@@ -50,9 +69,9 @@ export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean
   const parts = draftParts(r, d);
   const fields = assembleFields(parts, d.kind);
   const linked = issueUrl(fields, o);
-  const logs = parts.find((p) => p.id === "logs");
-  // The logs' count stands for the scrubbed tails serve sent; an edit can only take more out.
-  const scrubbed = logs?.included ? logs.scrubbed : { paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 };
+  // What scrubbing took out of the items that go, as buildReport counts it. The logs' count stands for the tails serve
+  // sent; an edit can only take more out.
+  const scrubbed = addCounts(parts.filter((p) => p.included).map((p) => p.scrubbed));
   return { ...r, parts, kind: d.kind, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
 }
 
@@ -62,7 +81,7 @@ export const logsScrubNote = (r: Report) => scrubNote(r.parts.find((p) => p.id =
 /**
  * What the pop-up needs from the browser: the clipboard and a new tab. `copy` takes the text or a promise of it, and must
  * start its write when called: Chrome refuses a write once the page has lost focus (the new tab takes it), and Safari once
- * the click's activation is spent on an await (a promise goes to it as a ClipboardItem).
+ * the click's activation is spent on an await (a promise goes to it as a ClipboardItem). A promise that rejects writes nothing.
  */
 export type Browser = { copy: (text: string | Promise<string>) => Promise<void>; open: () => { go: (url: string) => void; close: () => void } | null };
 type ClipboardLike = Pick<Clipboard, "writeText" | "write">;
@@ -89,43 +108,48 @@ export function browserOf(clipboard: ClipboardLike, win: Pick<Window, "open">, I
     },
   };
 }
+
 /** Settles a draft: what happened is scrubbed by serve when the box loses focus, which the button's click also does. */
 export type Settle = (d: ReportDraft) => Promise<ReportDraft>;
 
 const LOGS_ON_CLIPBOARD = "The logs didn't fit in the link, so they're on your clipboard: paste them into the Logs field on GitHub.";
-const LOGS_IN_LINK_TOO = "The logs fit in the link once what happened was scrubbed, so they're in it; they're on your clipboard too.";
 const LOGS_NOT_COPIED = "The logs didn't fit in the link and couldn't be copied: use Copy report and paste them into the Logs field on GitHub.";
+/** The logs to copy when they don't fit in the link, else a refusal, so the clipboard is written only for a report that exists and needs it. */
+const overflowLogs = (r: Report, d: ReportDraft) => {
+  const report = draftReport(r, d);
+  return report.logsLeftOut ? Promise.resolve(report.logs) : Promise.reject(new Error("The logs fit in the link."));
+};
 
 /**
- * Open on GitHub. When the logs don't fit in the link they go to the clipboard first, while the page still has focus,
- * and the link's logs field says so; a failed copy keeps the "left out" wording and points at Copy report. Then the new
- * tab opens, still straight from the click (a pop-up blocker allows nothing later), the draft settles, and the tab loads
- * the link. Returns the link and the line the pop-up shows.
+ * Open on GitHub. When the logs don't fit in the link they go to the clipboard, and the link's logs field says so; a
+ * failed copy keeps the "left out" wording and points at Copy report. The copy starts before the new tab opens, while the
+ * page still has focus and the click's activation: as text when the draft is settled, else as a promise of the logs that
+ * rejects (writing nothing) when the draft can't be made or the logs fit after all. Then the tab opens, still straight from
+ * the click (a pop-up blocker allows nothing later), the draft settles, and the tab loads the link. Pass `settle` only when
+ * the draft needs it. Returns the link and the line the pop-up shows.
  */
 export async function openOnGitHub(r: Report, d: ReportDraft, b: Browser, settle?: Settle): Promise<{ url: string; note: string | null; opened: boolean }> {
-  // Settling changes only what happened, never the logs, so whether they overflow is known now, give or take a few words.
-  const copying = draftReport(r, d).logsLeftOut
-    ? b.copy(d.logs.trim()).then(
-        () => true,
-        () => false,
-      )
-    : null;
+  const settled = settle ? settle(d) : Promise.resolve(d);
+  // Settling changes only what happened, so logs left unticked never need the clipboard.
+  const logsGo = !!draftParts(r, d).find((p) => p.id === "logs")?.included;
+  const now = settle ? null : draftReport(r, d);
+  const logs = !logsGo ? null : settle ? settled.then((x) => overflowLogs(r, x)) : now!.logsLeftOut ? now!.logs : null;
+  const copying = logs === null ? null : b.copy(logs).then(() => true, () => false);
   const tab = b.open();
-  let settled: ReportDraft;
+  let ready: ReportDraft;
   try {
-    settled = settle ? await settle(d) : d;
+    ready = await settled;
   } catch (e) {
     tab?.close(); // no blank tab left behind when the draft can't be made
     throw e;
   }
-  let report = draftReport(r, settled);
+  let report = draftReport(r, ready);
   let note: string | null = null;
   if (report.logsLeftOut) {
-    // A copy started only now (the scrubbed words tipped it over) may be refused; the wording follows what happened.
-    const copied = await (copying ?? b.copy(report.logs).then(() => true, () => false));
-    if (copied) report = draftReport(r, settled, { logsCopied: true });
+    const copied = !!copying && (await copying);
+    if (copied) report = draftReport(r, ready, { logsCopied: true });
     note = copied ? LOGS_ON_CLIPBOARD : LOGS_NOT_COPIED;
-  } else if (copying && (await copying)) note = LOGS_IN_LINK_TOO;
+  }
   if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
   if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
   tab.go(report.url);

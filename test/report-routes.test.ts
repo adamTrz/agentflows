@@ -27,8 +27,8 @@ async function serve(t: test.TestContext, runAdapters = [memoryRuns("t3", []).ad
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return async <T>(path: string, token: string | null = TOKEN, body?: unknown) => {
-    const headers = { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) };
-    const res = await fetch(base + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined });
+    const headers = { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) };
+    const res = await fetch(base + path, { method: body !== undefined ? "POST" : "GET", headers, body: body !== undefined ? JSON.stringify(body) : undefined });
     return { status: res.status, data: (await res.json()) as T };
   };
 }
@@ -56,7 +56,7 @@ test("GET /api/report is the general report: version and OS only, with the link"
 
 test("POST takes the same fields as a JSON body, so a long what-happened never goes in a URL, and needs the token", async (t) => {
   const get = await serve(t);
-  // About 20k characters that would be ~60 KB percent-encoded: past Node's 16 KB header limit as a query string.
+  // About 20k characters that would be ~60 KB percent-encoded: past Node's 16 KB header limit (a 431) as a query string.
   const what = `Zażółć gęślą jaźń ${"ł".repeat(20000)}`;
   const { status, data } = await get<Report>("/api/report", TOKEN, { what, kind: "the agent did something wrong" });
   assert.equal(status, 200);
@@ -64,6 +64,20 @@ test("POST takes the same fields as a JSON body, so a long what-happened never g
   assert.ok(data.parts.find((p) => p.id === "what")!.text.startsWith("Zażółć gęślą jaźń ł"));
   assert.equal((await get("/api/report", null, { what: "x" })).status, 401);
   assert.equal((await get("/api/runs/t3-run-1/report", null, { what: "x" })).status, 401);
+});
+
+test("POST refuses a body that isn't an object of strings with a 400 that says why, rather than dropping fields", async (t) => {
+  const get = await serve(t);
+  for (const body of [null, ["what"], "what"]) {
+    const res = await get<{ error: string }>("/api/report", TOKEN, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.match(res.data.error, /JSON object/);
+  }
+  const res = await get<{ error: string }>("/api/report", TOKEN, { what: "x", logs: true, exclude: ["os"] });
+  assert.equal(res.status, 400);
+  assert.equal(res.data.error, 'Report fields are strings; "logs", "exclude" aren\'t.');
+  const one = await get<{ error: string }>("/api/report", TOKEN, { what: 5 });
+  assert.equal(one.data.error, 'Report fields are strings; "what" isn\'t.');
 });
 
 test("GET /api/runs/<id>/report reports a T3 run, scrubbed, never with its inputs, logs unticked; a bad kind or item is a 400", async (t) => {
