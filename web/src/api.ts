@@ -10,6 +10,7 @@ import type { TrustAsk } from "../../src/model/trust.ts";
 import { refusal, unreachable, unreadable } from "./request-error.ts";
 import type { HandoffPreview, HandoffSent } from "./handoff.ts";
 import type { HandoffTarget } from "../../src/handoff.ts";
+import type { Report, ReportKind } from "../../src/report.ts";
 
 export type Usage = {
   available: boolean;
@@ -126,6 +127,9 @@ export const api = {
   /** "Continue in <App>" (#303): the brief and each app's state; then serve launches the app with the brief as edited. */
   handoffPreview: (id: string) => call<HandoffPreview>("GET", `/api/runs/${encodeURIComponent(id)}/handoff`),
   handoff: (id: string, target: HandoffTarget, brief: string) => call<HandoffSent>("POST", `/api/runs/${encodeURIComponent(id)}/handoff`, { target, brief }),
+  /** "Report a problem" (#338): the run's report, scrubbed by serve, with every item and the logs unticked. */
+  report: (id: string, q: { kind?: ReportKind; what?: string } = {}) =>
+    call<Report>("GET", `/api/runs/${encodeURIComponent(id)}/report?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])}`),
 };
 
 export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {

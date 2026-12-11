@@ -1,0 +1,73 @@
+// "Report a problem" (#338): the run page's pop-up, as plain logic so tests can drive it. Serve builds the scrubbed report
+// (GET /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
+// edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
+import { assembleFields, issueUrl, scrubNote, type Report, type ReportItem, type ReportKind } from "../../src/report.ts";
+
+/** The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. */
+export type ReportDraft = { kind: ReportKind; what: string; included: Partial<Record<ReportItem, boolean>>; logs: string };
+
+/** Every run offers Report a problem, whatever its status: "it said done but did the wrong thing" is a real report. */
+export const canReport = (_run: { status: string }) => true;
+
+/** The own-flow note, shown instead of the shipped-flow kind for a flow agentflows didn't ship. */
+export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
+export const SEND_WARNING = "Check what you send for private information. You are responsible for what you send.";
+export const NOTHING_SENT = "Nothing is sent until you submit on GitHub.";
+export const LOGS_PRIVATE = "Logs may still hold private text, so they're off unless you tick them.";
+export const LOGS_PARAPHRASE = "Logs can paraphrase or quote your prompts, inputs and files in words of their own, which scrubbing can't catch; read them before you include them.";
+
+/** The draft a fresh report starts from: its kind, what happened, each item as serve ticked it (logs off), the logs as scrubbed. */
+export function draftOf(r: Report): ReportDraft {
+  const text = (id: ReportItem) => r.parts.find((p) => p.id === id)?.text ?? "";
+  return { kind: r.kind, what: text("what"), included: Object.fromEntries(r.parts.map((p) => [p.id, p.included])), logs: text("logs") };
+}
+
+/** The report's parts as the draft has them: the kind and what happened as picked and typed, the logs as edited, each item ticked or not. */
+export function draftParts(r: Report, d: ReportDraft) {
+  const text = (p: Report["parts"][number]) => (p.id === "kind" ? d.kind : p.id === "what" ? d.what : p.id === "logs" ? d.logs : p.text);
+  return r.parts.map((p) => ({ ...p, text: text(p), included: d.included[p.id] ?? p.included }));
+}
+
+/** The report as the draft makes it, link and all, shaped like serve's so the CLI's text form prints it the same way. */
+export function draftReport(r: Report, d: ReportDraft, o: { logsCopied?: boolean } = {}): Report {
+  const parts = draftParts(r, d);
+  const fields = assembleFields(parts, d.kind);
+  const linked = issueUrl(fields, o);
+  const logs = parts.find((p) => p.id === "logs");
+  // The logs' count stands for the scrubbed tails serve sent; an edit can only take more out.
+  const scrubbed = logs?.included ? logs.scrubbed : { paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 };
+  return { ...r, parts, kind: d.kind, fields: linked.fields, url: linked.url, logsLeftOut: linked.logsLeftOut, cut: linked.cut, logs: fields.logs, scrubbed, scrubNote: scrubNote(scrubbed) };
+}
+
+/** The logs' scrub count, for the line by the logs box: "3 paths, 1 token removed". */
+export const logsScrubNote = (r: Report) => scrubNote(r.parts.find((p) => p.id === "logs")?.scrubbed ?? { paths: 0, names: 0, users: 0, inputs: 0, tokens: 0 });
+
+/** What Open on GitHub needs from the browser: the clipboard and a new tab. */
+export type Browser = { copy: (text: string) => Promise<void>; open: () => { go: (url: string) => void } | null };
+
+/**
+ * Open on GitHub: the new tab opens at once (a pop-up blocker allows it only straight from the click), then, when the
+ * logs don't fit in the link, they go to the clipboard and the link's logs field says so. A failed copy keeps the
+ * "left out" wording and points at Copy report. `draft` may be a promise of it, awaited after the tab opens. Returns the link it opened and the line the pop-up shows.
+ */
+export async function openOnGitHub(r: Report, draft: ReportDraft | (() => Promise<ReportDraft>), b: Browser): Promise<{ url: string; note: string | null; opened: boolean }> {
+  const tab = b.open();
+  // The draft may still be settling (what happened is scrubbed when the box loses focus, as the click does).
+  const d = typeof draft === "function" ? await draft() : draft;
+  let report = draftReport(r, d);
+  let note: string | null = null;
+  if (report.logsLeftOut) {
+    const copied = await b.copy(report.logs).then(
+      () => true,
+      () => false,
+    );
+    if (copied) {
+      report = draftReport(r, d, { logsCopied: true });
+      note = "The logs didn't fit in the link, so they're on your clipboard: paste them into the Logs field on GitHub.";
+    } else note = "The logs didn't fit in the link and couldn't be copied: use Copy report and paste them into the Logs field on GitHub.";
+  }
+  if (report.cut) note = `${note ? `${note} ` : ""}Some text was cut to fit the link; Copy report has all of it.`;
+  if (!tab) return { url: report.url, note: `${note ? `${note} ` : ""}The browser blocked the new tab: allow pop-ups for this page, or use Copy report.`, opened: false };
+  tab.go(report.url);
+  return { url: report.url, note, opened: true };
+}

@@ -37,6 +37,8 @@ import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
+import { ReportDialog } from "./ReportDialog.tsx";
+import { canReport } from "./report-popup.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { canHandOff } from "./handoff.ts";
 
@@ -1252,6 +1254,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   const [rerunning, setRerunning] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [handingOff, setHandingOff] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [handoffNote, setHandoffNote] = useState<HandoffNote | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   // Counts canvas clicks, so clicking the same step again opens and scrolls to its entry again.
@@ -1328,7 +1331,13 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
         <button className="ghost" onClick={() => go(`#/flow/${flow.id}`)}>
           Edit flow
         </button>
+        {canReport(detail.run) && (
+          <button className="ghost" onClick={() => setReporting(true)}>
+            Report a problem
+          </button>
+        )}
       </header>
+      {reporting && <ReportDialog runId={runId} onClose={() => setReporting(false)} />}
       {handingOff && <HandoffDialog runId={runId} onClose={() => setHandingOff(false)} onSent={(note) => (setHandingOff(false), setHandoffNote(note))} />}
       {rerunning && rerun && (
         <RunDialog flow={flow} source={sources[flow.id]} library={library} settings={settings} prefill={rerun} rerunOf={detail} onClose={() => setRerunning(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={false} save={async () => {}} />
