@@ -1,8 +1,8 @@
 import { fileUrl as rawFileUrl, linkLabel, outputsIn, splitVerdict } from "./outputs.ts";
 import { markdown } from "./markdown.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
-import { attemptOf, isLaunchStep, nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken } from "./api.ts";
@@ -11,7 +11,9 @@ import { shown, type ShownError } from "./request-error.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/server/run-source.ts";
-import { failedAttemptSteps, nodeRuns, shownExitOfStep } from "./graph.ts";
+import { failedAttemptSteps, shownExitOfStep } from "./graph.ts";
+import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
+import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
 import { MAX_RETRIES, retriesPatch, retryDelayPatch } from "./retry-fields.ts";
 import { KIND_LABEL } from "./nodes.tsx";
@@ -494,10 +496,14 @@ function Outputs({ paths }: { paths: string[] }) {
   );
 }
 
-export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow; detail: RunView; selected: FlowNode | null; onOpenRun: (id: string) => void }) {
-  const runs = nodeRuns(flow, detail);
+/**
+ * The run's right pane (#330): a summary card (how the run stands, its outcome, the question that waits on you), what it
+ * produced, and History: hand-offs, the ending, each step and the start, newest first, each one opening in place. A click on
+ * a step on the canvas opens that step's entry and scrolls only the pane to it.
+ */
+export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handoffNote }: { flow: Flow; detail: RunView; selected: FlowNode | null; clicks: number; onOpenRun: (id: string) => void; handoffNote: HandoffNote | null }) {
   const failedAttempts = failedAttemptSteps(detail.steps);
-  const open = detail.steps.filter((s) => s.kind === "ask" && s.status === "running");
+  const open = detail.steps.filter(isOpenAsk);
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const endingName = result?.ending && (flow.nodes.find((n) => n.id === result.ending)?.name ?? result.ending);
   const [report, setReport] = useState(false);
@@ -509,76 +515,216 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
   const produced = detail.produced ?? [];
   const mentioned = [...new Set(detail.steps.flatMap((s) => outputsIn(resultText(s))))].filter((p) => !produced.some((x) => x.target === p));
   const running = isOpenRun(detail.run.status);
+  const items = historyItems(flow, detail);
+  const summary = runSummary(flow, detail);
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(openAtFirst(items, detail)));
+  const [flash, setFlash] = useState<string | null>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  // A hand-off made while the page is open opens its entry, and so does the step the run moves on to.
+  const firstOpen = openAtFirst(items, detail).join(",");
+  useEffect(() => {
+    if (firstOpen) setOpened((o) => new Set([...o, ...firstOpen.split(",")]));
+  }, [firstOpen]);
+  const toggle = (key: string) => setOpened((o) => (o.has(key) ? new Set([...o].filter((k) => k !== key)) : new Set([...o, key])));
+  // A step clicked on the canvas: open its entry and scroll the pane, never the page, so the canvas stays put.
+  useEffect(() => {
+    if (!selected) return;
+    const key = entryKeyOf(selected.id, detail);
+    setOpened((o) => new Set([...o, key]));
+    setFlash(key);
+    const frame = requestAnimationFrame(() => {
+      const box = pane.current;
+      const entry = box?.querySelector(`[data-entry="${CSS.escape(key)}"]`);
+      if (!box || !entry) return;
+      box.scrollTo({ top: paneScrollTop({ top: box.getBoundingClientRect().top, scrollTop: box.scrollTop, clientHeight: box.clientHeight }, entry.getBoundingClientRect().top), behavior: "smooth" });
+    });
+    const done = setTimeout(() => setFlash(null), 1500);
+    return () => (cancelAnimationFrame(frame), clearTimeout(done));
+  }, [selected, clicks]);
   const reportDialog = report && result?.message && <ReportDialog title={`${detail.run.title}: ${endingName}`} text={result.message} onClose={() => setReport(false)} />;
-  if (!selected) {
-    return (
-      <div className="inspector">
-        <h2>{detail.run.title}</h2>
-        <p>
-          <span className={`status status-${detail.run.status}`}>{detail.run.status}</span> <span className="muted small">{sourceLabel(detail)} · {detail.run.runId}</span>
-        </p>
-        {detail.run.detail && <pre className="result">{detail.run.detail}</pre>}
-        {isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} />}
+  const notReached = selected && !items.some((i) => i.key === entryKeyOf(selected.id, detail));
+  const noteShown = handoffNote && items.some((i) => i.kind === "handoff" && i.newest && i.at === handoffNote.at);
+  const tookLine = running ? `running for ${duration(detail.run.startedAt, null)}` : detail.run.endedAt ? `took ${duration(detail.run.startedAt, detail.run.endedAt)}` : "";
+  return (
+    <div className="inspector" ref={pane}>
+      <section className={`run-summary tone-${summary.tone}`} aria-label="Run summary">
+        <div className="run-summary-kicker">
+          {summary.kicker}
+          {tookLine && ` · ${tookLine}`}
+        </div>
+        <div className="run-summary-headline">{summary.headline}</div>
+        <div className="run-summary-meta" title={detail.run.title}>
+          {detail.run.title}
+        </div>
+        <div className="muted small">
+          {sourceLabel(detail)} · <span className="mono">{detail.run.runId}</span>
+        </div>
+        {/* The headline holds the reason's first line; the rest shows below it. */}
+        {detail.run.detail && ["stopped", "cancelled", "paused"].includes(detail.run.status) && detail.run.detail.trim() !== summary.headline && <pre className="result">{detail.run.detail}</pre>}
         {open.map((s) => (
           <AskCard key={s.name} runId={detail.run.runId} step={s} />
         ))}
-        {endingName && (
-          <>
-            <h3>Ended at “{endingName}”</h3>
-            <Result title={`${detail.run.title}: ${endingName}`} text={result?.message ?? ""} />
-          </>
-        )}
-        {reportDialog}
-        {detail.models && Object.keys(detail.models).length > 0 && <ModelsUsed models={detail.models} steps={detail.steps} />}
-        <h3>Produced by this run</h3>
-        {detail.source !== "t3" && <p className="muted small">PRs found in step output</p>}
-        {produced.length ? (
-          <Produced items={produced} />
-        ) : (
-          <p className="muted small">{running ? "Nothing yet." : "Nothing. No agent made a file, pull request or work item it reported."}</p>
-        )}
-        {mentioned.length > 0 && (
-          <>
-            <h3>Other files mentioned</h3>
-            <Outputs paths={mentioned} />
-          </>
-        )}
-        <h3>Steps</h3>
-        <ol className="timeline">
-          {detail.steps.filter((s) => !isLaunchStep(s.name)).map((s) => {
-            const node = flow.nodes.find((n) => n.id === nodeIdOfStep(s.name));
-            const { step: retried, attempt } = attemptOf(s.name);
-            const visit = retried.match(/#(\d+)$/)?.[1];
-            const exit = node && shownExitOfStep(node, s, failedAttempts);
+        {endingName && <Result title={`${detail.run.title}: ${endingName}`} text={result?.message ?? ""} />}
+        {isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} />}
+      </section>
+      {reportDialog}
+      <h3>Produced by this run</h3>
+      {detail.source !== "t3" && <p className="muted small">PRs found in step output</p>}
+      {produced.length ? <Produced items={produced} /> : <p className="muted small">{running ? "Nothing yet." : "Nothing. No agent made a file, pull request or work item it reported."}</p>}
+      {mentioned.length > 0 && (
+        <>
+          <h3>Other files mentioned</h3>
+          <Outputs paths={mentioned} />
+        </>
+      )}
+      {detail.models && Object.keys(detail.models).length > 0 && <ModelsUsed models={detail.models} steps={detail.steps} />}
+      <div className="history-head">
+        <h3>History</h3>
+        <span className="muted small">newest first</span>
+        <span className="spacer" />
+        <button className="link small" onClick={() => setOpened(new Set(items.map((i) => i.key)))}>
+          Expand all
+        </button>
+        <button className="link small" onClick={() => setOpened(new Set())}>
+          Collapse all
+        </button>
+      </div>
+      {detail.handoffsProblem && <p className="small start-warning">Hand-offs not listed: {detail.handoffsProblem}</p>}
+      {handoffNote && !noteShown && (
+        <p className="small start-warning" role="status">
+          {handoffNote.text}
+        </p>
+      )}
+      {notReached && <p className="small muted">“{selected.name}” has not run yet.</p>}
+      <ol className="history" aria-label="History">
+        {items.map((item) => {
+          const isOpen = opened.has(item.key);
+          const entry = (cls: string, what: React.ReactNode, at: string, sub: React.ReactNode, body: () => React.ReactNode) => (
+            <li key={item.key} data-entry={item.key} className={`history-entry ${cls}${isOpen ? " open" : ""}${flash === item.key ? " flash" : ""}`}>
+              <button className="history-row" aria-expanded={isOpen} aria-describedby={sub ? `${item.key}-sub` : undefined} onClick={() => toggle(item.key)}>
+                <span className="chevron" aria-hidden="true">▶</span>
+                <span className="history-what">{what}</span>
+                <span className="history-when">{at}</span>
+              </button>
+              {sub && (
+                <div className="history-sub" id={`${item.key}-sub`}>
+                  {sub}
+                </div>
+              )}
+              {isOpen && <div className="history-body">{body()}</div>}
+            </li>
+          );
+          if (item.kind === "handoff") {
+            const h = item.handoff;
+            return entry("entry-handoff", `Continued in ${item.app}`, when(h.at), item.newest && noteShown ? handoffNote.text : null, () => (
+              <dl className="facts">
+                <dt>App</dt>
+                <dd>{item.app}</dd>
+                <dt>When</dt>
+                <dd>{new Date(h.at).toLocaleString()}</dd>
+                <dt>Thread</dt>
+                <dd>{h.threadId ? <span className="mono">{h.threadId}</span> : <span className="muted">the app reported none</span>}</dd>
+              </dl>
+            ));
+          }
+          if (item.kind === "end")
+            return entry("entry-end", `Ended at “${item.ending}”`, when(item.at), null, () => <p className="muted small">{result?.message ? "The message is in the summary at the top." : "The ending left no message."}</p>);
+          if (item.kind === "start")
+            return entry("entry-start", "Started", when(item.at), sourceLabel(detail), () => (
+              <dl className="facts">
+                <dt>Run</dt>
+                <dd className="mono">{detail.run.runId}</dd>
+                {Object.entries(detail.run.input ?? {})
+                  .filter(([, v]) => v != null && v !== "")
+                  .map(([k, v]) => (
+                    <Fragment key={k}>
+                      <dt>{k}</dt>
+                      <dd>{typeof v === "string" ? v : JSON.stringify(v)}</dd>
+                    </Fragment>
+                  ))}
+              </dl>
+            ));
+          const node = flow.nodes.find((n) => n.id === item.nodeId)!;
+          const visits = visitsOf(item.runs);
+          const last = lastAttempt(item.runs);
+          const status = item.runs.some(isOpenAsk) ? "waiting" : isQueued(last) ? "queued" : last.status;
+          const exit = shownExitOfStep(node, last, failedAttempts);
+          const sub = [exit && `→ ${exit}`, visits.length > 1 && `ran ${visits.length} times`].filter(Boolean).join(" · ");
+          return entry(
+            `entry-step${status === "waiting" ? " entry-waiting" : status === "failed" ? " entry-failed" : status === "running" ? " entry-running" : ""}`,
+            <>
+              {node.name} <span className="muted small">{KIND_LABEL[node.kind]}</span>
+              {status !== "completed" && <span className={`status status-${status}`}>{status}</span>}
+            </>,
+            last.endedAt ? duration(visits[visits.length - 1][0].startedAt, last.endedAt) : `running for ${duration(last.startedAt, null)}`,
+            sub,
+            () => <StepEntry node={node} visits={visits} detail={detail} failedAttempts={failedAttempts} onOpenRun={onOpenRun} />,
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+/** An opened step entry: its one run, or for a step that ran more than once, each run as a row of its own, the newest open. */
+function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: FlowNode; visits: RunStep[][]; detail: RunView; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
+  const [open, setOpen] = useState<Set<number>>(() => new Set([visits.length - 1]));
+  // A step that runs again while its entry is open: open the new run, the one being watched.
+  const seen = useRef(visits.length);
+  useEffect(() => {
+    if (visits.length > seen.current) setOpen((o) => new Set([...o, visits.length - 1]));
+    seen.current = visits.length;
+  }, [visits.length]);
+  const child = detail.children.find((c) => nodeIdOfStep(c.step) === node.id);
+  const subflow = node.kind === "subflow" && child && <button className="small" onClick={() => onOpenRun(child.runId)}>Open subflow run</button>;
+  if (visits.length === 1)
+    return (
+      <>
+        {subflow}
+        <Visit node={node} steps={visits[0]} detail={detail} failedAttempts={failedAttempts} />
+      </>
+    );
+  return (
+    <>
+      {subflow}
+      <div className="visits">
+        <div className="visits-title">Ran {visits.length} times · newest last</div>
+        <div role="list" aria-label={`Runs of ${node.name}`}>
+          {visits.map((steps, i) => {
+            const last = lastAttempt(steps);
+            const exit = shownExitOfStep(node, last, failedAttempts);
+            const isOpen = open.has(i);
             return (
-              <li key={s.name}>
-                {node?.name ?? s.name}
-                {visit && ` (run ${visit})`}
-                {attempt > 1 && ` (attempt ${attempt})`} <span className="muted small">{node ? KIND_LABEL[node.kind] : s.kind}</span>{" "}
-                <span className={`status status-${s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
-                <span className="muted small">
-                  {exit && ` → ${exit}`} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
-                </span>
-              </li>
+              <div key={steps[0].name} role="listitem" className={`visit-row${isOpen ? " open" : ""}`}>
+                <button className="history-row" aria-expanded={isOpen} onClick={() => setOpen((o) => (o.has(i) ? new Set([...o].filter((x) => x !== i)) : new Set([...o, i])))}>
+                  <span className="chevron" aria-hidden="true">▶</span>
+                  <span className="history-what">
+                    Run {i + 1} {exit && <span className="muted small">→ {exit}</span>}
+                  </span>
+                  <span className="history-when">
+                    {clock(steps[0].startedAt)} · {last.endedAt ? duration(steps[0].startedAt, last.endedAt) : `running for ${duration(last.startedAt, null)}`}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div className="visit-body">
+                    <Visit node={node} steps={steps} detail={detail} failedAttempts={failedAttempts} />
+                  </div>
+                )}
+              </div>
             );
           })}
-        </ol>
+        </div>
       </div>
-    );
-  }
-  const run = runs.get(selected.id);
-  const child = detail.children.find((c) => nodeIdOfStep(c.step) === selected.id);
+    </>
+  );
+}
+
+/** One run of a step: each attempt and permission question it journaled, with its result, usage and transcript. */
+function Visit({ node, steps, detail, failedAttempts }: { node: FlowNode; steps: RunStep[]; detail: RunView; failedAttempts: Set<string> }) {
   return (
-    <div className="inspector">
-      <h2>
-        {selected.name} <span className="muted small">{KIND_LABEL[selected.kind]}</span>
-      </h2>
-      {!run && <p className="muted">Not reached yet.</p>}
-      {selected.kind === "subflow" && child && (
-        <button onClick={() => onOpenRun(child.runId)}>Open subflow run</button>
-      )}
-      {run?.steps.map((s) => {
-        const exit = shownExitOfStep(selected, s, failedAttempts);
+    <>
+      {steps.map((s) => {
+        const exit = shownExitOfStep(node, s, failedAttempts);
         return (
           <div key={s.name} className="visit">
             <div>
@@ -592,18 +738,17 @@ export function RunInspector({ flow, detail, selected, onOpenRun }: { flow: Flow
             {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
             {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
             {s.kind === "ask" && s.status === "running" ? (
-              <AskCard runId={detail.run.runId} step={s} />
+              <p className="muted small">The question is in the summary at the top.</p>
             ) : s.status === "failed" && s.result == null ? (
-              <Result title={`${selected.name}: ${s.name}`} text={stopNote(s, detail.run)} />
+              <Result title={`${node.name}: ${s.name}`} text={stopNote(s, detail.run)} />
             ) : (
-              <Result title={`${selected.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
+              <Result title={`${node.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
             )}
             {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
           </div>
         );
       })}
-      {reportDialog}
-    </div>
+    </>
   );
 }
 

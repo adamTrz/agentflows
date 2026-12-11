@@ -21,6 +21,9 @@ export const escapeBrief = (text: string) =>
     .map((part) => (part === "\n" || part === "\t" ? part : visible(part)))
     .join("");
 
+/** What the run view knows about the hand-off it just made: the message the dialog showed, and the record's time (null when it couldn't be recorded). */
+export type HandoffNote = { text: string; at: string | null };
+
 export const APP_NAMES: Record<HandoffTarget, string> = { t3: "T3 Code", claude: "Claude", copilot: "GitHub Copilot" };
 
 /** Where the page keeps the app last continued in, for a run started from the browser or the CLI. */

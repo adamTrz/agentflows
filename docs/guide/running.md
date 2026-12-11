@@ -32,7 +32,7 @@ The run canvas is read only and updates as the run goes. Each step gets a badge:
 
 ![A finished two-axis-review run: Read the change, both reviews, both claim checks, Merge findings and Verify against the codebase all Done, ending at Clean, with the taken wires green](assets/05-run-done.png)
 
-Click a step to see each visit's output on the right, and the files and links it produced. A subflow step opens its child run. The run's own panel (nothing selected) shows its status, its ending and the final message.
+The panel on the right starts with a summary card: how the run stands (ended, needs you, running or stopped), its ending and final message, or the question waiting for you. Below it are the files and links the run produced, then History: hand-offs, the ending, each step and the start, newest first. Open an entry to see its output; a step that ran more than once lists each run, and each run opens on its own. **Expand all** and **Collapse all** open or close every entry. Click a step on the canvas to open its entry: only the panel scrolls, so the canvas stays where it is. An opened subflow step has **Open subflow run**.
 
 ## Answer a Human step
 
