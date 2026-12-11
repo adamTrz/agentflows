@@ -30,7 +30,7 @@ import { openT3RunFolders, t3Command, t3Runs } from "./t3-runs.ts";
 import { readT3Db, t3LinkedPrs, t3RunInputs } from "./t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "./token.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
-import { reportFacts, scrubContext } from "../report-facts.ts";
+import { reportFacts, runReportInputs, scrubContext } from "../report-facts.ts";
 
 export type ServerOptions = {
   home: Home;
@@ -481,15 +481,9 @@ export function startServer(opts: ServerOptions) {
     const opts = { kind, what: q.get("what") ?? "", include };
     if (!runId) return buildReport(reportFacts(null), scrubContext({ token }), opts);
     const detail = await getDetail(runId);
-    const project = (detail.run.input as Record<string, unknown> | null)?.project;
-    const lib = libraryFor(typeof project === "string" && project.startsWith("/") && existsSync(project) ? project : active);
-    const folder = detail.source !== "t3" && existsSync(join(runsDir, runId)) ? join(runsDir, runId) : null;
-    const facts = reportFacts(
-      { detail, engine: detail.engine, flow: detail.flows[detail.flowId], layer: lib.sourceOf(detail.flowId), agents: detail.agents, folder },
-      // The logs are always read for the pop-up, which shows them unticked; the link carries them only when ticked.
-      { logs: true },
-    );
-    return buildReport(facts, scrubContext({ run: detail, token, origin: originOf }), opts);
+    // The logs are always read for the pop-up, which shows them unticked; the link carries them only when ticked.
+    const { facts, ctx } = runReportInputs({ detail, engine: detail.engine, runsDir, library: (project) => libraryFor(project ?? active), token });
+    return buildReport(facts, ctx, opts);
   };
 
   const retriesFile = join(runsDir, "retries.json");

@@ -32,7 +32,7 @@ import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitFor
 import { newToken, readToken, tokenFile } from "./server/token.ts";
 import { isCI } from "./ci.ts";
 import { buildReport } from "./report.ts";
-import { reportFacts, scrubContext } from "./report-facts.ts";
+import { reportFacts, runReportInputs, scrubContext, stepError } from "./report-facts.ts";
 import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
 import { hashesOf, trustNeeded, trustProject, trustText } from "./trust.ts";
 
@@ -193,8 +193,6 @@ async function callServer(path: string, init: RequestInit = {}) {
   if (!res.ok) throw Object.assign(new Error(out.error), { trust: out.trust });
   return out;
 }
-/** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
-const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
 /**
  * The `--input` values for a run of `flowId`, with the defaults of required inputs filled in (#282). Refuses a run that
  * still lacks a required input before anything is written; an unknown flow fails later, as before.
@@ -319,10 +317,10 @@ async function gateTrust(lib: Library, flowId: string) {
   console.error(`Trusted. ${ask.files.length} file(s) recorded in ${home().configFile}; a change to any of them asks again.`);
 }
 /** A run to hand off: a runner run from the runs folder, else a T3 run through the T3 CLI, with what T3's database adds. */
-async function handoffRun(runId: string): Promise<{ detail: RunDetail; source: "runner" | "t3"; linked: { step: string; url: string }[] }> {
+async function handoffRun(runId: string, verb = "hand off"): Promise<{ detail: RunDetail; source: "runner" | "t3"; linked: { step: string; url: string }[] }> {
   const { runsDir } = home();
   // The id names the folder handoffs.json goes in, so one that can't is refused before anything is shown or opened.
-  if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can hand off: ${JSON.stringify(runId)}`);
+  if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can ${verb}: ${JSON.stringify(runId)}`);
   const local = existsSync(join(runsDir, runId, "run.json")) ? readRun(join(runsDir, runId)) : undefined;
   if (local) return { detail: local, source: "runner", linked: [] };
   const t3Cli = t3CliOf();
@@ -709,14 +707,8 @@ try {
       let build: (what: string) => ReturnType<typeof buildReport>;
       if (!rest[0]) build = (what) => buildReport(reportFacts(null), scrubContext({ token }), { kind, what, include });
       else {
-        const { detail, source } = await handoffRun(rest[0]);
-        const input = (detail.run.input ?? {}) as Record<string, unknown>;
-        const folder = typeof input.project === "string" && input.project.startsWith("/") && existsSync(input.project) ? input.project : null;
-        const lib = loadLibrary(flowLayers(home(), folder));
-        const flowId = flowIdOf(detail.run.workflow);
-        const runFolder = source === "runner" ? join(home().runsDir, rest[0]) : null;
-        const facts = reportFacts({ detail, engine: source, flow: lib.get(flowId), layer: lib.sourceOf(flowId), folder: runFolder }, { logs: include.logs });
-        const ctx = scrubContext({ run: detail, token, origin: originOf });
+        const { detail, source } = await handoffRun(rest[0], "report on");
+        const { facts, ctx } = runReportInputs({ detail, engine: source, runsDir: home().runsDir, library: (project) => loadLibrary(flowLayers(home(), project)), token });
         build = (what) => buildReport(facts, ctx, { kind, what, include });
       }
       const terminal = Boolean(process.stdin.isTTY) && !isCI();

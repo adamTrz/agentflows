@@ -1,18 +1,18 @@
 // "Report a problem" (#337): what a run tells the report builder (src/report.ts), read from the run's record, and what
 // the scrubber takes out. Serve's route and `agentflows report` both call this. It never reads the run's inputs into
 // the report (only into the scrubber, to take them out), never a prompt, and never a flow file.
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { arch, homedir, release, type as osType } from "node:os";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { arch, homedir, release, type as osType, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { stepSkills, type Flow } from "./model/flow.ts";
 import type { RunDetail } from "./model/run.ts";
-import { packageDir } from "./home.ts";
-import type { ReportFacts, ScrubContext } from "./report.ts";
+import { packageDir, originOf } from "./home.ts";
+import { flowIdOf, type Library } from "./compiler/compile.ts";
+import { isT3RunId } from "./server/t3-runs.ts";
+import { REPORT_REPO, type ReportFacts, type ScrubContext } from "./report.ts";
 
-/** About this many lines from the end of each log. */
-export const LOG_TAIL = 50;
-/** A log line longer than this is cut, so one huge line can't fill the report. */
-const LINE_LIMIT = 400;
+/** How much of the end of a log is read: whole lines only, so no secret is split before it is scrubbed. */
+const LOG_WINDOW = 256 * 1024;
 
 /** The version in the package's package.json. */
 export const agentflowsVersion = () => (JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as { version: string }).version;
@@ -32,14 +32,6 @@ export function shippedFlowIds(dir = join(packageDir, "flows")): Set<string> {
  */
 export const isShipped = (flowId: string, shipped: Set<string>, layer?: string) => shipped.has(flowId) && (layer === undefined || layer === "built-in");
 
-const tail = (text: string, n = LOG_TAIL) =>
-  text
-    .split("\n")
-    .filter((l, i, all) => l.trim() || i < all.length - 1)
-    .slice(-n)
-    .map((l) => (l.length > LINE_LIMIT ? `${l.slice(0, LINE_LIMIT)} [cut]` : l))
-    .join("\n");
-
 const readText = (file: string) => {
   try {
     return readFileSync(file, "utf8");
@@ -47,6 +39,28 @@ const readText = (file: string) => {
     return null;
   }
 };
+
+/** The end of a file, at most LOG_WINDOW bytes, starting at a whole line; null when it can't be read. */
+function readEnd(file: string) {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - LOG_WINDOW);
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    const text = buf.toString("utf8");
+    // A window that starts mid-file drops its first, partial line.
+    return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** The last `n` whole lines of a text, unscrubbed: buildReport scrubs them, then takes its own tail. */
+const lastLines = (text: string, n = 200) => text.split("\n").slice(-n - 1).join("\n");
 
 /**
  * log.jsonl as a list of events, keeping only what can't carry an input or a prompt: when, which event, which step and
@@ -119,7 +133,7 @@ function agentsOf(detail: RunDetail, folder: string | null, listed: string[]) {
   return [...versions].map(([id, version]) => ({ id, version }));
 }
 
-/** A step's failure as a person reads it: the error inside the journaled `Cause([Fail(Error: ...)])`. */
+/** A step's failure as a person reads it (shared with the CLI): the error inside the journaled `Cause([Fail(Error: ...)])`. */
 export const stepError = (detail: string) => detail.match(/Error: ([\s\S]*?)\)\]\)$/)?.[1] ?? detail;
 
 /** The step that failed: the last one with the failed status, by when it ended. */
@@ -140,11 +154,11 @@ export type RunFacts = {
 };
 
 /** The report's facts for a run, or for no run (version and OS only). Logs are read only when `logs` is set. */
-export function reportFacts(run: RunFacts | null, o: { logs?: boolean; shipped?: Set<string>; version?: string; os?: string } = {}): ReportFacts {
+export function reportFacts(run: RunFacts | null, o: { logs?: boolean; version?: string; os?: string } = {}): ReportFacts {
   const base = { version: o.version ?? agentflowsVersion(), os: o.os ?? osLine() };
   if (!run) return { ...base, run: null, logs: [] };
   const { detail, folder } = run;
-  const flowId = detail.run.workflow.replace(/^flow-/, "").split("--").pop()!;
+  const flowId = flowIdOf(detail.run.workflow);
   const failed = failedStep(detail.steps);
   const runError = detail.run.status === "stopped" && detail.run.detail ? stepError(detail.run.detail) : null;
   const error = failed?.detail ? stepError(failed.detail) : runError;
@@ -152,22 +166,22 @@ export function reportFacts(run: RunFacts | null, o: { logs?: boolean; shipped?:
   const logs: ReportFacts["logs"] = [];
   if (o.logs) {
     if (failed) {
-      const transcript = folder && failed.kind === "agent" ? readText(join(folder, "steps", `${failed.name}.jsonl`)) : null;
+      const transcript = folder && failed.kind === "agent" ? readEnd(join(folder, "steps", `${failed.name}.jsonl`)) : null;
       const output = (failed.result as { output?: unknown } | null)?.output;
       const text = transcript ? transcriptText(transcript) : typeof output === "string" ? output : failed.detail ?? "";
-      if (text.trim()) logs.push({ title: `end of ${failed.name}'s output`, text: tail(text) });
+      if (text.trim()) logs.push({ title: `end of ${failed.name}'s output`, text: lastLines(text) });
     }
-    const journal = folder ? readText(join(folder, "log.jsonl")) : null;
-    if (journal) logs.push({ title: "log.jsonl (events)", text: tail(logEvents(journal)) });
-    const runner = folder ? readText(join(folder, "runner.log")) : null;
-    if (runner?.trim()) logs.push({ title: "runner.log", text: tail(runner) });
+    const journal = folder ? readEnd(join(folder, "log.jsonl")) : null;
+    if (journal) logs.push({ title: "log.jsonl (events)", text: lastLines(logEvents(journal)) });
+    const runner = folder ? readEnd(join(folder, "runner.log")) : null;
+    if (runner?.trim()) logs.push({ title: "runner.log", text: lastLines(runner) });
   }
   return {
     ...base,
     run: {
       engine: run.engine,
       agents: agentsOf(detail, folder, run.agents ?? []),
-      flow: { id: flowId, version: detail.run.version, shipped: isShipped(flowId, o.shipped ?? shippedFlowIds(), run.layer) },
+      flow: { id: flowId, version: detail.run.version, shipped: isShipped(flowId, shippedFlowIds(), run.layer) },
       failed: failed ? { step: failed.name, kind: failed.kind } : null,
       error,
       skills,
@@ -185,18 +199,17 @@ const withReal = (p: string) => {
   }
 };
 
-/** A remote link's owner and repo name, on any host (Azure's `.../<project>/_git/<repo>` too). */
+/** A remote link's owner path and repo name, on any host (GitLab's nested groups and Azure's `<org>/<project>/_git/<repo>` too). */
 export function ownerName(origin: string): { owner: string; name: string } | null {
   const path = origin.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+\//i, "").replace(/^[^@\s]+@[^:\s]+:/, "").replace(/\.git\/?$|\/+$/g, "");
   const seg = path.split("/").filter(Boolean);
   if (seg.length < 2) return null;
-  const name = seg.at(-1)!;
-  const owner = seg.at(-2) === "_git" ? seg.at(-3) : seg.at(-2);
-  return owner ? { owner, name } : null;
+  // The whole path before the name: GitLab's grp/sub, Azure's org/proj/_git.
+  return { owner: seg.slice(0, -1).join("/"), name: seg.at(-1)! };
 }
 
 /** Environment variables whose names say they hold a secret. */
-const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE|CREDENTIAL|AUTH|_PAT\b|^PAT$|COOKIE|SESSION/i;
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|KEY|PRIVATE|CREDENTIAL|AUTH|_PAT$|^PAT$|COOKIE|SESSION|^DATABASE_URL$|_DSN$|_WEBHOOK_URL$/i;
 
 /** The secret-looking environment values: blanked by exact value wherever they show up. */
 export const secretEnvValues = (env: NodeJS.ProcessEnv) =>
@@ -212,19 +225,57 @@ const inputStrings = (v: unknown): string[] => (typeof v === "string" ? [v] : v 
  * input) and its origin's `owner/name`, serve's API token by its exact value, secret-looking environment values, and
  * the run's other input values.
  */
-export function scrubContext(o: { run?: RunDetail | null; token?: string | null; env?: NodeJS.ProcessEnv; home?: string; origin?: (folder: string) => string | null }): ScrubContext {
+export function scrubContext(o: { run?: RunDetail | null; token?: string | null; env?: NodeJS.ProcessEnv; home?: string; user?: string; origin?: (folder: string) => string | null }): ScrubContext {
   const home = o.home ?? homedir();
+  const user = o.user ?? osUser();
   const input = (o.run?.run.input ?? {}) as Record<string, unknown>;
   const project = typeof input.project === "string" && input.project.startsWith("/") ? input.project.replace(/\/+$/, "") : null;
   const origin = project && o.origin ? o.origin(project) : null;
-  const repo = origin ? ownerName(origin) : null;
+  const found = origin ? ownerName(origin) : null;
+  // agentflows' own repo is public and where the report goes: its name stays (the project's path still goes).
+  const repo = found && `${found.owner}/${found.name}`.toLowerCase() === REPORT_REPO.toLowerCase() ? null : found;
+  const own = !!found && !repo;
   const projects = project ? withReal(project) : [];
   return {
     homes: withReal(home),
     projects,
     repos: repo ? [{ owner: repo.owner, name: repo.name }] : [],
-    names: [...new Set([...(project ? [basename(project)] : []), ...(repo ? [repo.name] : [])])],
+    names: [...new Set([...(project && !own ? [basename(project)] : []), ...(repo ? [repo.name] : [])])],
+    users: user ? [user] : [],
     secrets: [...(o.token ? [o.token] : []), ...secretEnvValues(o.env ?? process.env)],
     inputs: inputStrings(input).filter((s) => !projects.includes(s.replace(/\/+$/, ""))),
   };
+}
+
+/** The OS user name, or "" when it can't be read. */
+function osUser() {
+  try {
+    return userInfo().username;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The report's facts and scrub context for a run, as serve's route and `agentflows report` both build them: the flow and
+ * its layer from the library of the run's project (`library(null)` when it names none that exists), the run's folder
+ * for a runner run with an id that can name one, and the logs always read (the report decides whether they go in).
+ */
+export function runReportInputs(o: {
+  detail: RunDetail & { agents?: string[] };
+  engine: "runner" | "t3";
+  runsDir: string;
+  library: (project: string | null) => Pick<Library, "get" | "sourceOf">;
+  token: string | null;
+  env?: NodeJS.ProcessEnv;
+  origin?: (folder: string) => string | null;
+}) {
+  const { detail } = o;
+  const runId = detail.run.runId;
+  const project = (detail.run.input as Record<string, unknown> | null | undefined)?.project;
+  const lib = o.library(typeof project === "string" && project.startsWith("/") && existsSync(project) ? project : null);
+  const flowId = flowIdOf(detail.run.workflow);
+  const folder = o.engine === "runner" && isT3RunId(runId) && existsSync(join(o.runsDir, runId)) ? join(o.runsDir, runId) : null;
+  const facts = reportFacts({ detail, engine: o.engine, flow: lib.get(flowId), layer: lib.sourceOf(flowId), agents: detail.agents, folder }, { logs: true });
+  return { facts, ctx: scrubContext({ run: detail, token: o.token, env: o.env, origin: o.origin ?? originOf }) };
 }
