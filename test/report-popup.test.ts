@@ -296,7 +296,7 @@ test("the pop-up's report counts what scrubbing took out of every item that goes
   assert.equal(draftReport(r, { ...d, included: { ...d.included, error: false } }).scrubNote, "Nothing scrubbed");
 });
 
-test("the count includes what serve's scrub took out of the text the person typed, across scrubs, and only while it goes", () => {
+test("the count includes what serve's scrub took out of the text the person typed, counted once, and only while it goes", () => {
   const scrub = { ...NO_SCRUB, homes: ["/Users/jane"], projects: ["/Users/jane/acme-app"] };
   // The pop-up opens on a report with no text of the person's, so its what-happened count is zero.
   const r = buildReport(facts(), scrub, {});
@@ -308,10 +308,32 @@ test("the count includes what serve's scrub took out of the text the person type
   assert.equal(once.what, "Broke in <project>/web with <token>");
   assert.equal(draftReport(r, once).scrubNote, "1 path, 1 token removed");
   assert.match(reportText(draftReport(r, once)), /1 path, 1 token removed/);
-  // An edit adds another path: the next scrub's count adds to the first's.
-  const again = `${once.what}, then in /Users/jane/acme-app/api`;
-  assert.equal(draftReport(r, settleDraft({ ...once, what: again }, answer(again))).scrubNote, "2 paths, 1 token removed");
+  // Undo back to the raw text, or type the same path again, and leave the box: serve counts the whole text, once.
+  const undone = settleDraft({ ...once, what: typed }, answer(typed));
+  assert.equal(draftReport(r, undone).scrubNote, "1 path, 1 token removed");
+  const path = "It broke in /Users/jane/acme-app/web";
+  const first = settleDraft({ ...draftOf(r), what: path }, answer(path));
+  assert.equal(draftReport(r, first).scrubNote, "1 path removed");
+  assert.equal(draftReport(r, settleDraft({ ...first, what: path }, answer(path))).scrubNote, "1 path removed");
+  // The logs keep their own count, from serve's logs part, beside it.
+  const withLogs = buildReport(facts({ logs: "in /Users/jane/acme-app/x" }), scrub, {});
+  const both = settleDraft({ ...draftOf(withLogs), included: { ...draftOf(withLogs).included, logs: true }, what: path }, answer(path));
+  assert.equal(draftReport(withLogs, both).scrubNote, "2 paths removed");
   assert.equal(draftReport(r, { ...once, included: { ...once.included, what: false } }).scrubNote, "Nothing scrubbed");
+});
+
+test("Copy report tells a draft serve couldn't make from a clipboard that refused the write", async () => {
+  const r = report();
+  const typed = { ...draftOf(r), what: "Broke in /Users/jane/acme-app" };
+  // Serve unreachable: the settle rejects, the write fails with it, and the request's error is what the pop-up shows.
+  for (const noItem of [false, true]) {
+    const { b, copied } = browser({ noItem });
+    await assert.rejects(copyReport(r, typed, b.copy, async () => Promise.reject(new Error("Can't reach serve"))), /Can't reach serve/);
+    assert.deepEqual(copied, []);
+  }
+  // The scrub answers but the clipboard refuses: that is the clipboard's message.
+  const refused = await copyReport(r, typed, browser({ copyFails: true }).b.copy, settling([], "Broke in <project>"));
+  assert.equal(refused, "The browser didn't let the page copy the report.");
 });
 
 test("the cut warning stays with Open on GitHub's and Copy report's own lines, from the draft's whatCut", async () => {
