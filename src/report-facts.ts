@@ -5,10 +5,9 @@ import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, 
 import { arch, homedir, release, type as osType, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { stepSkills, type Flow } from "./model/flow.ts";
-import type { RunDetail } from "./model/run.ts";
+import type { RunDetail, RunTags } from "./model/run.ts";
 import { packageDir, originOf } from "./home.ts";
 import { flowIdOf, type Library } from "./compiler/compile.ts";
-import { isT3RunId } from "./runs/t3-runs.ts";
 import { REPORT_REPO, type ReportFacts, type ScrubContext } from "./report.ts";
 
 /** How much of the end of a log is read: whole lines only, so no secret is split before it is scrubbed. */
@@ -271,22 +270,18 @@ function osUser() {
  * for a runner run with an id that can name one, and the logs always read (the report decides whether they go in).
  */
 export function runReportInputs(o: {
-  detail: RunDetail & { agents?: string[] };
-  engine: "runner" | "t3";
-  runsDir: string;
+  /** The run as the run source shows it (src/runs/open-runs.ts): its engine, agents and run folder come from there. */
+  view: RunDetail & RunTags & { flowId: string; runFolder: string | null };
   library: (project: string | null) => Pick<Library, "get" | "sourceOf">;
   token: string | null;
   env?: NodeJS.ProcessEnv;
   origin?: (folder: string) => string | null;
 }) {
-  const { detail } = o;
-  const runId = detail.run.runId;
-  const project = (detail.run.input as Record<string, unknown> | null | undefined)?.project;
+  const { view } = o;
+  const project = (view.run.input as Record<string, unknown> | null | undefined)?.project;
   const lib = o.library(typeof project === "string" && project.startsWith("/") && existsSync(project) ? project : null);
-  const flowId = flowIdOf(detail.run.workflow);
-  const folder = o.engine === "runner" && isT3RunId(runId) && existsSync(join(o.runsDir, runId)) ? join(o.runsDir, runId) : null;
-  const facts = reportFacts({ detail, engine: o.engine, flow: lib.get(flowId), layer: lib.sourceOf(flowId), agents: detail.agents, folder }, { logs: true });
-  return { facts, ctx: scrubContext({ run: detail, token: o.token, env: o.env, origin: o.origin ?? originOf }) };
+  const facts = reportFacts({ detail: view, engine: view.engine, flow: lib.get(view.flowId), layer: lib.sourceOf(view.flowId), agents: view.agents, folder: view.runFolder }, { logs: true });
+  return { facts, ctx: scrubContext({ run: view, token: o.token, env: o.env, origin: o.origin ?? originOf }) };
 }
 
 /**

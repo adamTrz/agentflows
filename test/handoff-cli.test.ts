@@ -23,7 +23,7 @@ const cli = (home: string, args: string[], env: Record<string, string> = {}) =>
     child.stdin?.end();
   });
 
-/** A data folder holding one finished Investigate and decide run, and a child run of it. */
+/** A data folder holding one finished Investigate and decide run. */
 function dataWithRun() {
   const home = mkdtempSync(join(tmpdir(), "flows-home-"));
   const project = mkdtempSync(join(tmpdir(), "flows-project-"));
@@ -53,8 +53,6 @@ function dataWithRun() {
     writeFileSync(join(home, "runs", runId, "run.json"), JSON.stringify(detail));
   };
   run("run-done");
-  run("run-done.chain", { parentRunId: "run-done", parentStep: "chain" });
-  run("run-moved", { input: { project: join(project, "moved-away") } });
   return home;
 }
 
@@ -163,20 +161,15 @@ test("handoff refuses a target that isn't available before it prints the brief",
   assert.equal(r.stdout, "");
 });
 
-test("handoff refuses a child run, an unknown target, a T3 run that has not ended, a project folder that is gone and an unknown run", async () => {
+// Which runs can be handed off is tested once, on the run source both front ends use (test/open-runs.test.ts).
+test("handoff refuses an unknown target, a T3 run that has not ended, an id that names no run folder and an unknown run", async () => {
   const home = dataWithRun();
-  const child = await cli(home, ["handoff", "run-done.chain", "--to", "claude"]);
-  assert.equal(child.code, 1);
-  assert.match(child.out, /^Run run-done\.chain is part of run run-done; hand off that run instead\.$/m);
   const bogus = await cli(home, ["handoff", "run-done", "--to", "cursor"]);
   assert.equal(bogus.code, 1);
   assert.match(bogus.out, /^Unknown target "cursor"\. Pick one of t3, claude, copilot\.$/m);
   const open = await cli(home, ["handoff", "t3-ask-1", "--to", "t3"]);
   assert.equal(open.code, 1);
   assert.match(open.out, /^Run t3-ask-1 has not ended yet \(waiting\)/m);
-  const moved = await cli(home, ["handoff", "run-moved", "--to", "claude", "--yes"]);
-  assert.equal(moved.code, 1);
-  assert.match(moved.out, /^The run's project folder .*moved-away no longer exists, so there is no project to open the app on\.$/m);
   const odd = await cli(home, ["handoff", "my run", "--to", "claude"]);
   assert.equal(odd.code, 1);
   assert.match(odd.out, /^Not a run id Flows can hand off: "my run"$/m);
