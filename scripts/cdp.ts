@@ -1,6 +1,8 @@
 // A minimal Chrome DevTools protocol client over Node's built-in WebSocket, for the screenshot scripts
 // (readme-screenshots.ts, docs-capture.ts). Needs Chrome: set CHROME to its binary when it is not at the macOS default path.
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -36,4 +38,37 @@ export async function chrome(dir: string, onSpawn: (p: ChildProcess) => void): P
   });
   const send: Send = (method, params = {}) => new Promise((resolve, reject) => (pending.set(++id, { resolve, reject }), ws.send(JSON.stringify({ id, method, params }))));
   return { send };
+}
+
+/**
+ * Runs `use` against a headless Chrome with a throwaway profile, then stops Chrome and removes the profile. Chrome
+ * writes to its profile until it exits, so the profile goes only after the exit.
+ */
+export async function withChrome<T>(prefix: string, use: (send: Send) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  let browser: ChildProcess | undefined;
+  try {
+    const { send } = await chrome(dir, (p) => (browser = p));
+    return await use(send);
+  } finally {
+    if (browser && browser.exitCode === null && browser.signalCode === null) await new Promise((r) => (browser!.once("exit", r), browser!.kill()));
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/**
+ * Resolves when it is safe to capture the page titled `title`: that page has replaced the previous one (Page.navigate
+ * returns before the new document commits) and reached readyState "complete", its fonts have loaded, and two frames
+ * have painted after that. Two, not one: the first may still be the frame the fonts' layout was scheduled in.
+ */
+export async function painted(send: Send, title: string, timeoutMs = 10_000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  const check = `document.title === ${JSON.stringify(title)} && document.readyState === "complete"`;
+  // An evaluate that lands while the old document is torn down fails ("Cannot find context ..."); that is just not loaded yet.
+  const ready = () => send("Runtime.evaluate", { expression: check, returnByValue: true }).then((r) => r.result.value === true, () => false);
+  while (!(await ready())) {
+    if (Date.now() > until) throw new Error(`the page titled ${title} did not load in ${timeoutMs / 1000}s`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await send("Runtime.evaluate", { expression: "document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))", awaitPromise: true });
 }

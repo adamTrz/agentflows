@@ -3,7 +3,7 @@
 // no longer matches. The npm package ships no web/src and a dist built from it, so it skips the check.
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 export const STAMP_FILE = ".source-stamp.json";
@@ -17,7 +17,7 @@ export type WebBuildState =
   | { kind: "packaged" }
   | { kind: "fresh" }
   | { kind: "missing" | "unstamped" }
-  | { kind: "stale"; missing: string[] }
+  | { kind: "stale"; missing: string[]; added?: string[] }
   | { kind: "unreadable"; error: string };
 
 const digest = (root: string, files: string[]): { hash: string; missing: string[] } => {
@@ -45,6 +45,22 @@ export const sourceFiles = (root: string, moduleIds: Iterable<string>): string[]
   return [...files].sort();
 };
 
+/**
+ * Every file under web/public, package-relative. Vite copies them into web/dist rather than bundling them, so the build
+ * stamps them by hand, and the check lists them again: a file added since the build is in no stamp, so the hash alone
+ * would miss it. So any file dropped into web/public, even an untracked one, makes web/dist stale (doctor then warns,
+ * or fails under AGENTFLOWS_NO_WEB_BUILD=1), and a test that builds a fake web/dist with a web/public must stamp
+ * these files, as fakeBuild in test/web-build.test.ts does.
+ */
+export const publicFiles = (root: string): string[] => {
+  const dir = join(root, "web", "public");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => relative(root, join(d.parentPath, d.name)).split(sep).join("/"))
+    .sort();
+};
+
 /** Called by the vite build once web/dist is written. */
 export const writeStamp = (root: string, distDir: string, files: string[]): void => {
   const stamp: Stamp = { files, hash: digest(root, files).hash };
@@ -63,8 +79,9 @@ export const webBuildState = (root: string): WebBuildState => {
     return { kind: "unstamped" };
   }
   const now = digest(root, stamp.files);
-  if (now.hash === stamp.hash) return { kind: "fresh" };
-  return { kind: "stale", missing: now.missing };
+  const added = publicFiles(root).filter((f) => !stamp.files.includes(f));
+  if (now.hash === stamp.hash && !added.length) return { kind: "fresh" };
+  return { kind: "stale", missing: now.missing, ...(added.length ? { added } : {}) };
 };
 
 export const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fresh" }>): string => {
@@ -74,7 +91,7 @@ export const staleReason = (s: Exclude<WebBuildState, { kind: "packaged" | "fres
     case "unstamped":
       return "web/dist has no source stamp, so it may predate the source";
     case "stale":
-      return `web/dist was built from other source${s.missing.length ? ` (gone since: ${s.missing.join(", ")})` : ""}`;
+      return `web/dist was built from other source${s.missing.length ? ` (gone since: ${s.missing.join(", ")})` : ""}${s.added?.length ? ` (new in web/public since: ${s.added.join(", ")})` : ""}`;
     case "unreadable":
       return `web/dist can't be checked against the source (${s.error})`;
   }

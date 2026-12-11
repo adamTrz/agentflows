@@ -95,7 +95,7 @@ export function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string
 
 /** On every HTML response: the page loads only its own scripts, styles and API, and shows no remote images (#136). */
 export const PAGE_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'";
-const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json" };
 const HTML_HEADERS = { "content-type": MIME[".html"], "content-security-policy": PAGE_CSP };
 // Files a step can point to that Flows shows. No SVG or HTML: they could run script on this origin.
 export const OUTPUT_MIME: Record<string, string> = {

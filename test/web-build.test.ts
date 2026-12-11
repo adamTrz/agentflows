@@ -8,7 +8,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { openHome, packageDir } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
-import { ensureWebBuild, sourceFiles, STAMP_FILE, webBuildState, writeStamp } from "../src/server/web-build.ts";
+import { ensureWebBuild, publicFiles, sourceFiles, staleReason, STAMP_FILE, webBuildState, writeStamp } from "../src/server/web-build.ts";
 
 /** A source checkout with web/src and the files a build stamps. */
 const checkout = () => {
@@ -27,7 +27,8 @@ const fakeBuild = (root: string) => {
   const dist = join(root, "web", "dist");
   mkdirSync(dist, { recursive: true });
   writeFileSync(join(dist, "index.html"), "<html></html>");
-  writeStamp(root, dist, sourceFiles(root, [join(root, "web", "src", "App.tsx"), join(root, "src", "model", "run.ts")]));
+  const copied = publicFiles(root).map((f) => join(root, f));
+  writeStamp(root, dist, sourceFiles(root, [join(root, "web", "src", "App.tsx"), join(root, "src", "model", "run.ts"), ...copied]));
 };
 
 test("a build's stamp lists its source files, without node_modules or virtual modules", () => {
@@ -70,6 +71,19 @@ test("web/dist is fresh after a build and stale once a bundled source file chang
 
   rmSync(join(root, "web", "src", "App.tsx"));
   assert.deepEqual(webBuildState(root), { kind: "stale", missing: ["web/src/App.tsx"] });
+});
+
+test("web/dist is stale once a file is added to web/public, which the build copies but never bundles", () => {
+  const root = checkout();
+  mkdirSync(join(root, "web", "public"), { recursive: true });
+  writeFileSync(join(root, "web", "public", "favicon.svg"), "<svg/>");
+  fakeBuild(root);
+  assert.equal(webBuildState(root).kind, "fresh");
+  mkdirSync(join(root, "web", "public", "icons"));
+  writeFileSync(join(root, "web", "public", "icons", "new.png"), "png");
+  const state = webBuildState(root);
+  assert.deepEqual(state, { kind: "stale", missing: [], added: ["web/public/icons/new.png"] });
+  assert.equal(staleReason(state as Parameters<typeof staleReason>[0]), "web/dist was built from other source (new in web/public since: web/public/icons/new.png)");
 });
 
 test("a web/dist built before stamps existed counts as stale", () => {
