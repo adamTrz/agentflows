@@ -17,6 +17,11 @@ export const LOGS_LEFT_OUT = "Logs left out (too long for the link): paste them 
  * or repo name in other spellings isn't chased (#357), so it is the person's to check.
  */
 export const CHECK_NAMES = "Check for your project or repo name before you submit.";
+/**
+ * GitHub issue forms can't pre-fill a dropdown (checked on the live form, by option text and by index), so the `kind`
+ * parameter is ignored there; the kind goes as the first line of `what` instead, and the person picks it again.
+ */
+export const PICK_KIND_AGAIN = "Pick the kind again on GitHub; it can't be pre-filled.";
 
 /** The issue form's `kind` options, as `.github/ISSUE_TEMPLATE/bug-report.yml` lists them. */
 export const REPORT_KINDS = ["agentflows itself misbehaved", "a flow agentflows ships misbehaved", "the agent did something wrong"] as const;
@@ -325,7 +330,7 @@ export function issueTitle(kind: ReportKind | "", what: string) {
 
 /**
  * The form's fields from a report's parts, honoring each part's `included`: `what` starts with the kind's line, since
- * the dropdown may not pre-fill; `environment` and `flow` are their items' lines; `logs` the included logs. The web
+ * GitHub can't pre-fill the dropdown (PICK_KIND_AGAIN); `environment` and `flow` are their items' lines; `logs` the included logs. The web
  * pop-up calls this after the person toggles an item or edits a text, then `issueUrl`.
  */
 export function assembleFields(parts: Pick<ReportPart, "id" | "text" | "included">[], kind: ReportKind): IssueFields {

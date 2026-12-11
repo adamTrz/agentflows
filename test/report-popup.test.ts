@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, REPORT_KINDS, reportText, URL_LIMIT, type ReportFacts } from "../src/report.ts";
 import type { RunStatus } from "../src/model/run.ts";
-import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, browserOf, cutNotice, openedNote, CHECK_NAMES, type Browser } from "../web/src/report-popup.ts";
+import { copyReport, draftOf, draftReport, logsScrubNote, openOnGitHub, runEndActions, browserOf, cutNotice, openedNote, CHECK_NAMES, PICK_KIND_AGAIN, type Browser } from "../web/src/report-popup.ts";
 
 const facts = (o: { shipped?: boolean; logs?: string } = {}): ReportFacts => ({
   version: "0.10.0",
@@ -256,6 +256,7 @@ test("the cut notice survives the buttons: Open on GitHub and Copy report keep i
 
 test("the pop-up's names line is the one agentflows report prints", () => {
   assert.equal(CHECK_NAMES, "Check for your project or repo name before you submit.");
+  assert.equal(PICK_KIND_AGAIN, "Pick the kind again on GitHub; it can't be pre-filled.");
 });
 
 test("the pop-up's report counts what scrubbing took out of every item that goes, not only the logs", () => {

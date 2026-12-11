@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
-import { CHECK_NAMES, copyReport, cutNotice, openedNote, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, type ReportDraft } from "./report-popup.ts";
+import { CHECK_NAMES, PICK_KIND_AGAIN, copyReport, cutNotice, openedNote, WHAT_LIMIT, draftOf, draftReport, logsScrubNote, LOGS_PARAPHRASE, LOGS_PRIVATE, NOTHING_SENT, openOnGitHub, OWN_FLOW_NOTE, SEND_WARNING, browserOf, type ReportDraft } from "./report-popup.ts";
 import { shown, type ShownError } from "./request-error.ts";
 
 const browser = browserOf(navigator.clipboard, window, typeof ClipboardItem === "undefined" ? null : ClipboardItem);
@@ -79,6 +79,7 @@ export function ReportDialog({ runId, onClose }: { runId: string | null; onClose
                   </option>
                 ))}
               </select>
+              <span className="field-hint">{PICK_KIND_AGAIN}</span>
             </label>
             <label className="field">
               <span className="field-label">What happened</span>

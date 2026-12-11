@@ -12,7 +12,7 @@ import test from "node:test";
 import { openHome, type Home } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
 import { browserOpener, kindArg, printReport, type ReportIo } from "../src/report-cli.ts";
-import { buildReport, CHECK_NAMES, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, type Report } from "../src/report.ts";
+import { buildReport, CHECK_NAMES, PICK_KIND_AGAIN, LOGS_COPIED, LOGS_LEFT_OUT, NO_SCRUB, type Report } from "../src/report.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 import { runnerRunFolder } from "./report-fixture.ts";
 
@@ -216,6 +216,9 @@ test("agentflows report tells the person to check for their project or repo name
   const shown = standIn();
   await printReport({ what: "w" }, (what) => tiny(what), shown.io);
   assert.ok(shown.calls.shown.includes("Check for your project or repo name before you submit."));
+  // GitHub can't pre-fill the form's Kind dropdown, so the CLI says to pick it again there.
+  assert.ok(shown.calls.shown.includes("Pick the kind again on GitHub; it can't be pre-filled."));
+  assert.equal(PICK_KIND_AGAIN, "Pick the kind again on GitHub; it can't be pre-filled.");
   assert.equal(CHECK_NAMES, "Check for your project or repo name before you submit.");
 });
 

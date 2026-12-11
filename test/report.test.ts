@@ -475,3 +475,49 @@ test("(c) a normal multi-line log is unchanged by the window", () => {
   assert.ok(raw.endsWith(`149 ${"m".repeat(2000)}\n`));
   assert.ok(raw.split("\n").filter(Boolean).every((l) => /^\d+ m{2000}$/.test(l)), "every kept line is whole");
 });
+
+// GitHub's issue forms leave a dropdown at "None" whatever the link says (checked on the live form by option text and by
+// index), so the chosen kind has to survive as the first line of `what`, through the overflow cuts too.
+test("the kind is the first line of what in the link, and survives logs leaving the link and what being cut", () => {
+  const facts: ReportFacts = {
+    version: "0.10.0",
+    os: "Darwin 25.6.0 arm64, Node v26.3.0",
+    run: {
+      engine: "runner",
+      agents: [{ id: "claude", version: "claude-agent-acp 0.31.0" }],
+      flow: { id: "implement-chain", version: 12, shipped: true },
+      failed: { step: "build", kind: "agent" },
+      error: "agent exited with code 1 after 3 attempts",
+      skills: ["tdd", "code-review"],
+    },
+    logs: [
+      { title: "build output", text: Array.from({ length: 50 }, (_, i) => `[build] npm test: suite ${i} failed: expected 200, got 500 at handler (src/api/orders.ts:${40 + i})`).join("\n") },
+      { title: "runner.log", text: Array.from({ length: 50 }, (_, i) => `2026-12-11T09:${String(i).padStart(2, "0")}:00Z step build attempt ${1 + (i % 3)} running`).join("\n") },
+    ],
+  };
+  const kind = "a flow agentflows ships misbehaved";
+  const what = "Build kept retrying after the tests failed, then the run stopped without naming the step.";
+  const fits = buildReport(facts, NO_SCRUB, { kind, what });
+  const q = new URL(fits.url).searchParams;
+  assert.equal(q.get("what")!.split("\n")[0], `Kind: ${kind}`);
+  assert.equal(q.get("what"), `Kind: ${kind}\n\n${what}`);
+  assert.equal(q.get("kind"), kind, "the parameter is still sent, though GitHub ignores it");
+  assert.ok(q.get("title")!.startsWith(`[${kind}] Build kept retrying`));
+
+  // With the logs ticked the link overflows: the logs leave it, the kind line stays first, and the link stays in bounds.
+  const over = buildReport(facts, NO_SCRUB, { kind, what, include: { logs: true } });
+  assert.equal(over.logsLeftOut, true);
+  assert.ok(over.url.length <= URL_LIMIT, `${over.url.length}`);
+  const oq = new URL(over.url).searchParams;
+  assert.equal(oq.get("logs"), LOGS_LEFT_OUT);
+  assert.ok(oq.get("what")!.startsWith(`Kind: ${kind}\n\n`));
+
+  // A what-happened long enough to be cut keeps its start, so the kind line is never what goes. A Japanese description
+  // (about 9 encoded characters a letter) passes the link limit within the 4000 characters serve keeps.
+  const long = buildReport(facts, NO_SCRUB, { kind, what: `${what}\n${"注文APIはテストスイートのすべてのリクエストに対して500エラーを返しました。".repeat(60)}` });
+  assert.equal(long.cut, true);
+  assert.ok(long.url.length <= URL_LIMIT, `${long.url.length}`);
+  const lq = new URL(long.url).searchParams;
+  assert.ok(lq.get("what")!.startsWith(`Kind: ${kind}\n\n${what}`));
+  assert.match(lq.get("what")!, /\[cut: too long for the link\]$/);
+});
