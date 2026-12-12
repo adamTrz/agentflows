@@ -90,3 +90,19 @@ test("a loaded session's replayed history is shown once, and user message chunks
     ],
   );
 });
+
+test("a T3 thread's messages read as the prompt and agent replies, and T3's error as a note", () => {
+  const entries = transcriptEntries([
+    { at, kind: "t3_message", role: "user", text: "Fix it." },
+    { at, kind: "t3_message", role: "assistant", text: "Looking at the test." },
+    { at, kind: "t3_error", text: "provider exited" },
+  ]);
+  assert.deepEqual(
+    entries.map((e) => [e.who, e.text]),
+    [
+      ["prompt", "Fix it."],
+      ["agent", "Looking at the test."],
+      ["note", "T3 reported: provider exited"],
+    ],
+  );
+});

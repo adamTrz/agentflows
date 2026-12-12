@@ -82,6 +82,13 @@ export function transcriptEntries(lines: Transcript["lines"]): Entry[] {
         add({ who: "note", text: said, at: l.at });
         break;
       }
+      // A T3 agent step's thread messages (#380): T3 gives whole messages, a user's as the prompt.
+      case "t3_message":
+        add({ who: l.role === "user" ? "prompt" : "agent", text: text(l.text), at: l.at });
+        break;
+      case "t3_error":
+        add({ who: "note", text: `T3 reported: ${text(l.text)}`, at: l.at });
+        break;
       case "resume_failed":
         add({ who: "note", text: `Could not resume session ${text(l.sessionId)}: ${text(l.error)}`, at: l.at });
         break;
