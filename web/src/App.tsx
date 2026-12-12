@@ -33,7 +33,7 @@ import { shown, type ShownError } from "./request-error.ts";
 import { brokenOverrides, noFlowView, noLoad, settleLoad, startLoad, type BrokenOverride, type LatestLoad } from "./missingFlow.ts";
 import { canvasCentre, freeSpot, NEW_BLOCK } from "./placement.ts";
 import * as undoHistory from "./history.ts";
-import { hostStatus, kindHint, startModes, usageNotes } from "./hostText.ts";
+import { hostStatus, hostTone, kindHint, startModes, usageNotes } from "./hostText.ts";
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
@@ -362,22 +362,32 @@ function ThemePicker() {
   );
 }
 
+function HostChip({ settings }: { settings: Settings | null }) {
+  const text = hostStatus(settings);
+  const tone = hostTone(settings);
+  if (!text || !tone) return null;
+  return (
+    <span className={`host-chip tone-${tone}`} title={text}>
+      <span className="host-chip-dot" aria-hidden="true" />
+      <span className="host-chip-text">{text}</span>
+    </span>
+  );
+}
+
 function TopBar({ settings, onSettings, active }: { settings: Settings | null; onSettings: (s: Settings) => void; active: "home" | "usage" }) {
   return (
-    <header className="topbar">
+    <header className="topbar topbar-tabs">
       <strong>Flows</strong>
-      <nav className="tabs">
-        <a href="#/" className={active === "home" ? "active" : ""}>
+      <nav className="tabs" aria-label="Pages">
+        <a href="#/" className={active === "home" ? "active" : ""} aria-current={active === "home" ? "page" : undefined}>
           Flows and runs
         </a>
-        <a href="#/usage" className={active === "usage" ? "active" : ""}>
+        <a href="#/usage" className={active === "usage" ? "active" : ""} aria-current={active === "usage" ? "page" : undefined}>
           Usage
         </a>
       </nav>
-      <span className="muted small">
-        {hostStatus(settings)}
-      </span>
       <span className="spacer" />
+      <HostChip settings={settings} />
       <ProjectPicker settings={settings} onSettings={onSettings} />
       <ThemePicker />
       <ReportEntry />

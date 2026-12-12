@@ -13,6 +13,13 @@ export function hostStatus(s: HostSettings | null): string {
   return defaultMode(s) === "sim" ? "Runs use the simulator" : "Runs use the Flows runner";
 }
 
+/** The colour of the header status chip's dot; the text from hostStatus says the same. */
+export function hostTone(s: HostSettings | null): "success" | "warning" | "info" | null {
+  if (!s) return null;
+  if (s.t3Cli) return s.t3 ? "success" : "warning";
+  return defaultMode(s) === "sim" ? "info" : "success";
+}
+
 /** The Start dialog's engine choices, in order. T3 is offered only when its CLI is set, and disabled while it does not answer. */
 export function startModes(s: HostSettings | null): { mode: RunSource; label: string; title?: string; disabled: boolean }[] {
   return [
