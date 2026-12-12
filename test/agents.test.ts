@@ -203,7 +203,7 @@ test("--agents limits the agent config: a step whose agent is left out stops the
   try {
     const out = await cli(["start", "one", "--agents", "claude", "--run-id", "r"], s.data, s.dir);
     assert.equal(out.code, 1);
-    assert.match(out.out, /one: a step uses "fakeInstance\/m2", and no agent in the config \(claude\) answers to "fakeInstance"; map it in \S+substitutions\.json, for example {2}\{ "fakeInstance\/m2": "claude" \}, or pick one with --agent/);
+    assert.match(out.out, /^  fakeInstance\/m2 \(a\): no agent in the agent config \(claude\) answers to "fakeInstance"\nTo run them, map it in \S+substitutions\.json, for example {2}\{ "fakeInstance\/m2": "claude" \}\.\nOr run every step on one agent with --agent <id>\. Nothing ran\.$/m);
     assert.ok(!existsSync(s.runDir));
     assert.match((await cli(["start", "one", "--agents", "fake,gemini"], s.data, s.dir)).out, /no agent gemini in the agent config/);
     assert.match((await cli(["start", "one", "--agents", ""], s.data, s.dir)).out, /--agents needs at least one agent id/);
@@ -290,7 +290,7 @@ test("two-axis-review runs with the agent config limited to claude: each agent s
     assert.match(unmapped.out, /warning runner needs_substitution at nodes\[2\]\.model: claude does not offer model "claude-opus-5-5" \(it offers default, opus, haiku\), so the run needs a substitution: map it in \S+, for example {2}\{ "claudeAgent\/claude-opus-5-5": "claude\/opus" \}/);
     const refused = await cli(["start", "two-axis-review", "--agents", "claude", "--run-id", "r0", ...input], data, dir);
     assert.equal(refused.code, 1);
-    assert.match(refused.out, /a step uses "acpRegistry_github_copilot\/gpt-6\.1-terra", and no agent in the config \(claude\) answers to "acpRegistry_github_copilot"; map it in/);
+    assert.match(refused.out, /acpRegistry_github_copilot\/gpt-6\.1-terra \(Standards review, Spec review\): no agent in the agent config \(claude\) answers to "acpRegistry_github_copilot"\nTo run them, map it in/);
     assert.ok(!existsSync(join(data, "runs", "r0")));
 
     writeFileSync(substitutionsFile(data), JSON.stringify({ "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus", "claudeAgent/claude-opus-5-5": "claude/opus", "claudeAgent/claude-opsu-5-5": "claude" }));
@@ -372,14 +372,14 @@ test("a flow that names only a missing agent gets the substitution warning in ch
     assert.match(check.out, /warning runner needs_substitution at nodes\[0\]\.model: copilot cannot run here: .*no-copilot does not exist.*, so the run needs a substitution: map it in \S+, for example {2}\{ "acpRegistry_github_copilot\/gpt": "fake\/m1" \}\./);
     const start = await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir);
     assert.equal(start.code, 1);
-    assert.match(start.out, /checking copilot before the run: .*no-copilot does not exist.*; or map it in \S+substitutions\.json, for example {2}\{ "acpRegistry_github_copilot\/gpt": "fake" \}; the run was not started/);
+    assert.match(start.out, /acpRegistry_github_copilot\/gpt \(a\): copilot cannot run here: .*no-copilot does not exist.*\nTo run them, map it in \S+substitutions\.json, for example {2}\{ "acpRegistry_github_copilot\/gpt": "fake" \}/);
     // With no other agent that can run here, start gives no example that would fail the same way.
     const alone = await cli(["start", "one", "--agents", "copilot", "--run-id", "r"], s.data, s.dir);
     assert.doesNotMatch(alone.out, /map it in/);
     // A mapping whose model the agent does not offer names the line to fix.
     writeFileSync(substitutionsFile(s.data), JSON.stringify({ "acpRegistry_github_copilot/gpt": "fake/m9" }));
     const wrong = await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir);
-    assert.match(wrong.out, /checking fake before the run: fake does not offer model m9; .*; fix "acpRegistry_github_copilot\/gpt" in \S+substitutions\.json; the run was not started/);
+    assert.match(wrong.out, /acpRegistry_github_copilot\/gpt \(a\): \S+substitutions\.json maps it to fake\/m9, but fake does not offer model m9;.*\nFix "acpRegistry_github_copilot\/gpt" in \S+substitutions\.json\./);
     // A broken store stops a run that needs it, and leaves --agent working.
     writeFileSync(substitutionsFile(s.data), "{");
     assert.match((await cli(["start", "one", "--agents", "fake,copilot", "--run-id", "r"], s.data, s.dir)).out, /substitutions\.json: .*; it holds an object such as/);
@@ -776,7 +776,8 @@ test("a missing claude-agent-acp names the tested version and the install comman
     assert.match(listed.out, new RegExp(`^missing claude: ${esc(hint)}$`, "m"));
     const start = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
     assert.equal(start.code, 1);
-    assert.match(start.out, new RegExp(`checking claude before the run: ${esc(hint)}(; or map it in \\S+substitutions\\.json, for example  \\{ "claudeAgent/opus": "copilot" \\})?; the run was not started`));
+    // The example is another agent whose command is here; with none (as on CI), mapping elsewhere would fail the same way.
+    assert.match(start.out, new RegExp(`claudeAgent/opus \\(a\\): claude cannot run here: ${esc(hint)}\n(To run them, map it in \\S+substitutions\\.json, for example  \\{ "claudeAgent/opus": "\\w+" \\}|No agent in the agent config can run here;)`));
     assert.ok(!existsSync(s.runDir));
     // Another agent's missing command names agents.json instead.
     writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: [join(empty, "copilot"), "--acp"] } }));

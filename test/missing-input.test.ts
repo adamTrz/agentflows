@@ -25,10 +25,9 @@ const flow = {
 
 test("a run that lacks a required input is refused, naming each one; an empty value counts as missing (#192)", () => {
   const f = { ...flow, inputs: flow.inputs.slice(0, 1) };
-  assert.equal(missingInputs(f, {}, "cli"), 'solo needs the input "project" (--input project=<value>)');
-  assert.equal(missingInputs(f, { project: "" }, "cli"), 'solo needs the input "project" (--input project=<value>)');
-  assert.equal(missingInputs(f, {}), 'Solo needs the input "project".');
-  assert.equal(missingInputs(flow, { note: "x" }, "cli"), 'solo needs the inputs "project", "ticket" (--input project=<value> --input ticket=<value>)');
+  assert.deepEqual(missingInputs(f, {}), { missing: ["project"], message: 'Solo needs the input "project".' });
+  assert.deepEqual(missingInputs(f, { project: "" }), { missing: ["project"], message: 'Solo needs the input "project".' });
+  assert.deepEqual(missingInputs(flow, { note: "x" }), { missing: ["project", "ticket"], message: 'Solo needs the inputs "project", "ticket".' });
   assert.equal(missingInputs(flow, { project: "/repo", ticket: "Fix it" }), undefined);
 });
 
@@ -38,12 +37,13 @@ test("a required input with a default takes the default when it has no value, an
   assert.deepEqual(withDefaults(f, {}), { verify: "npm test" });
   assert.deepEqual(withDefaults(f, { verify: "" }), { verify: "npm test" }, "an empty value counts as none");
   assert.deepEqual(withDefaults(f, { verify: "npm run verify", ticket: "Fix it" }), { verify: "npm run verify", ticket: "Fix it" });
-  assert.equal(missingInputs(f, withDefaults(f, {}), "cli"), 'solo needs the input "ticket" (--input ticket=<value>)');
+  assert.equal(missingInputs(f, withDefaults(f, {}))?.message, 'Solo needs the input "ticket".');
 });
 
 const cli = (args: string[], data: string) =>
   new Promise<{ code: number; out: string }>((done) =>
-    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args, "--root", data], { env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr })),
+    // Run outside any project: start and sim fill a missing `project` input from the current one (#367).
+    execFile(process.execPath, [join(repo, "src", "cli.ts"), ...args, "--root", data], { cwd: tmpdir(), env: { ...process.env, AGENTFLOWS_HOME: data } }, (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr })),
   );
 
 for (const command of ["sim", "start"])
@@ -53,7 +53,7 @@ for (const command of ["sim", "start"])
     writeFileSync(join(data, "flows", "solo.flow.json"), JSON.stringify(flow));
     const refused = await cli([command, "solo", "--input", "ticket=Fix it"], data);
     assert.equal(refused.code, 1, refused.out);
-    assert.match(refused.out, /^solo needs the input "project" \(--input project=<value>\)$/m);
+    assert.match(refused.out, /^Solo needs the input "project"\. Pass --input project=<value>\.$/m);
     const runs = join(data, "runs");
     assert.deepEqual(existsSync(runs) ? readdirSync(runs) : [], []);
   });
@@ -65,7 +65,7 @@ for (const command of ["sim", "start"])
     writeFileSync(join(data, "flows", "investigate-and-decide.flow.json"), "{ broken");
     const refused = await cli([command, "investigate-and-decide"], data);
     assert.equal(refused.code, 1, refused.out);
-    assert.match(refused.out, /^warning: .*investigate-and-decide\.flow\.json \(personal\) doesn't load[^\n]*\n(.*\n)*investigate-and-decide needs the input "project"/m);
+    assert.match(refused.out, /^warning: .*investigate-and-decide\.flow\.json \(personal\) doesn't load[^\n]*\n(.*\n)*Investigate and decide needs the input "project"/m);
   });
 
 // A subflow gets its caller's inputs; one the caller doesn't declare stopped the run inside the subflow with SchemaError (#283).

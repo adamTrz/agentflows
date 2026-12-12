@@ -8,18 +8,17 @@ import { extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
-import { missingInputs, withDefaults } from "../model/inputs.ts";
 import { checkReadiness, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
-import { agentsFile, checkModels, commandProblem, limitAgents, loadAgents, resolveOne, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask } from "../runner/agents.ts";
+import { agentsFile, loadAgents, type AgentConfig } from "../runner/agents.ts";
 import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
-import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, targetText, substitutionStore, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
+import { substitutionStore } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
-import { startSim } from "../sim/run.ts";
-import { trustNeeded, trustProject, untrusted, type TrustAsk } from "../trust.ts";
-import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, simScriptFile, writeConfig, writeProject, type Home } from "../home.ts";
+import { trustProject, untrusted, type TrustAsk } from "../trust.ts";
+import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, writeConfig, writeProject, type Home } from "../home.ts";
 import { CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
 import { noteStartedFrom, requestedStart } from "../runs/started-from.ts";
+import { checkStart, NAME, startRun } from "../runs/start-run.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
 import type { RunAdapter } from "../runs/run-source.ts";
 import { openRuns } from "../runs/open-runs.ts";
@@ -163,18 +162,6 @@ export function prOf(input: Record<string, unknown>, folder: string | null) {
   const base = folder ? originOf(folder) : null;
   return { number, url: base?.startsWith("https://") ? `${base}/${/\/_git\//.test(base) ? "pullrequest" : "pull"}/${number}` : null };
 }
-
-// Refuses a PR link from another repo than the project's origin; a bare number or an unknown origin passes.
-export function prRepoMismatch(input: Record<string, unknown>, folder: string | undefined) {
-  const pr = String(input.pr ?? "").trim();
-  const repo = /^(https?:\/\/.+?)\/pull(?:request)?\/\d+/.exec(pr)?.[1];
-  const origin = folder ? originOf(folder) : null;
-  if (!repo || !origin?.startsWith("https://") || repo.toLowerCase() === origin.toLowerCase()) return null;
-  return `PR ${prNumber(pr)} is in ${repo.split("/").pop()}, but the project is ${folder!.split("/").pop()}. Pick that repo's checkout as the project.`;
-}
-
-/** An agent or model name from a request: it ends up in an agent's argv, so never a flag, a space or a control character. */
-const NAME = /^[^\s\p{Cc}-][^\s\p{Cc}]*$/u;
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const hostname = (host: string) => {
@@ -611,37 +598,16 @@ export function startServer(opts: ServerOptions) {
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/runs$/,
       async (m, body, _req, res) => {
-        const lib = library();
-        const flow = lib.get(m[1]);
-        if (!flow) throw Object.assign(new Error("No such flow."), { status: 404 });
-        const issues = checkReadiness(flow, lib);
-        if (issues.length) throw Object.assign(new Error("The flow is not ready to run."), { status: 409, issues });
-        const ask = trustNeeded(opts.home, active, lib, flow.id);
-        if (ask) throw untrusted(ask);
-        // Every input value is text. A non-string would slip past withDefaults (false counts as missing) or reach the
-        // run's payload schema and pause the run with a raw SchemaError, so refuse it here, naming the input.
-        if (body.input != null && (typeof body.input !== "object" || Array.isArray(body.input))) throw Object.assign(new Error("The run's input must be an object of input ids to text values."), { status: 400 });
-        const nonString = Object.entries(body.input ?? {}).find(([, v]) => typeof v !== "string");
-        // Name only the value's type: the value itself can be as large as the request body.
-        const kind = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? "a list" : typeof v === "object" ? "an object" : `a ${typeof v}`);
-        if (nonString) throw Object.assign(new Error(`The input "${nonString[0]}" must be text, not ${kind(nonString[1])}.`), { status: 400 });
-        const input = Object.fromEntries(Object.entries(body.input ?? {}).filter(([, v]) => v !== "")) as Record<string, string>;
+        const ctx = { home: opts.home, library: library(), project: active };
         const startedFrom = requestedStart(body.startedFrom);
         const noteRetry = (runId: string) => {
           if (typeof body.retryOf === "string") runs.noteRetry(runId, body.retryOf);
           if (startedFrom) noteStartedFrom(runsDir, runId, startedFrom);
         };
-        // A flow's own default comes first, as on the CLI; the active project and the runs folder's plans stand in only for
-        // a `project` or `out` the flow declares with no default (an empty default is none, as in withDefaults).
-        Object.assign(input, withDefaults(flow, input));
-        const undefaulted = (id: string) => flow.inputs.some((i) => i.id === id && !i.default);
-        if (!input.project && active && undefaulted("project")) input.project = active;
-        if (!input.out && undefaulted("out")) input.out = join(runsDir, "plans");
-        const missing = missingInputs(flow, input);
-        if (missing) throw Object.assign(new Error(missing), { status: 400 });
-        const mismatch = prRepoMismatch(input, input.project);
-        if (mismatch) throw Object.assign(new Error(mismatch), { status: 400 });
+        // The rules before a run starts live in src/runs/start-run.ts (#367); a refusal carries the status and the
+        // `issues`, `trust` or `question` this route's error reply sends.
         if (body.mode === "t3") {
+          const { flow, input } = checkStart({ flowId: m[1], input: body.input }, ctx);
           await install(flow.id, body.force === true);
           // An agent step pauses when its folder is not a registered T3 project; adding an existing one fails, which is fine.
           const project = (flow.project ?? "").replace(/\{\{\s*input\.([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => input[k] ?? flow.inputs.find((i) => i.id === k)?.default ?? "");
@@ -673,64 +639,24 @@ export function startServer(opts: ServerOptions) {
           const model = name(body.model, "model");
           const limit: string[] | undefined =
             body.agents === undefined ? undefined : Array.isArray(body.agents) ? body.agents.map((a: unknown) => name(a, "Each of agents") ?? bad("agents lists agent names, such as [\"claude\"].")) : bad("agents lists agent names, such as [\"claude\"].");
-          const runId = `run-${flow.id}-${Date.now().toString(36)}`;
-          // The same start as `agentflows start`: models checked up front, a flow that continues a session refused.
-          // A config, agent or model problem is the caller's (400), as is an agent that opens no session within the
-          // check's own timeout; a failure writing the run folder is the server's. A caller that goes away during the
-          // check cancels it, which closes the agent it opened.
+          // A caller that goes away during the agent check cancels it, which closes the agent it opened.
           const gone = new AbortController();
           res.on("close", () => res.writableEnded || gone.abort());
-          // Without a named agent, a step this machine cannot run as written is a question (409, `question`). Answers sent
-          // back in `substitutions` are tried in memory and saved to the store once the start's check passes with them,
-          // so they apply to every later start of any flow and a model the agent lacks is never saved.
-          let config: AgentConfig = {};
-          const ask = (asks: Ask[], store: { file: string }): never => {
-            throw Object.assign(new Error("Some steps need an agent to run on here."), {
-              status: 409,
-              question: { file: store.file, asks, agents: Object.keys(config).map((id) => ({ id, problem: commandProblem(id, config[id]) ?? null })) },
-            });
-          };
-          try {
-            config = limitAgents(loadAgents(agentsFile(opts.home.dir)), limit);
-            if (agent && body.substitutions !== undefined) bad("substitutions answer the question of a start without an agent; with agent, every step runs on it.");
-            const saved = agent ? NO_SUBSTITUTIONS : substitutionStore(opts.home.dir);
-            const steps = stepsByKey(flow.id, lib);
-            const answers = !agent && body.substitutions !== undefined ? answersOf(body.substitutions, steps, config, bad) : {};
-            await askedFor(flow.id, lib, config, saved, answers, gone.signal, bad);
-            const store = { ...saved, map: { ...saved.map, ...answers } };
-            if (!agent) {
-              const asks = substitutionAsks(flow.id, lib, config, store.map);
-              if (asks.length) ask(asks, store);
-            }
-            try {
-              await startAgents(flow.id, lib, input, runsDir, runId, runtimeModeOf(opts.home), config, { ...(agent ? { agent } : {}), ...(model ? { model } : {}) }, gone.signal, store);
-            } catch (e) {
-              const needs = (e as { needs?: Ask[] }).needs;
-              if (!needs) throw e;
-              // A saved entry that fails is shown with its value, so the dialog can fix it; a failed answer is only re-asked.
-              const kept = (key: string) => (saved.map[key] && !answers[key] ? { saved: targetText(saved.map[key]), why: needs.find((n) => n.key === key)!.why.replace(/^it maps/, `${saved.file} maps it`) } : {});
-              ask(needs.map((n) => ({ ...n, steps: steps.get(n.key) ?? [], ...kept(n.key) })), store);
-            }
-            saveSubstitutions(saved.file, answers);
-          } catch (e) {
-            if (e instanceof FlowIssues || (e as NodeJS.ErrnoException).code || (e as { status?: number }).status || existsSync(join(runsDir, runId, "start.json"))) throw e;
-            bad((e as Error).message);
-          }
+          const pick = { ...(agent ? { agent } : {}), ...(model ? { model } : {}) };
+          const substitutions = body.substitutions !== undefined ? { substitutions: body.substitutions } : {};
+          const { runId } = await startRun({ flowId: m[1], input: body.input, engine: "runner", agents: { pick, limit, ...substitutions }, signal: gone.signal }, ctx);
           noteRetry(runId);
           started.set(runId, Date.now());
           // The canvas opens the run at once; until the runner writes run.json no adapter has it.
           for (const until = Date.now() + 5000; !existsSync(join(runsDir, runId, "run.json")) && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
-          watchRun(runId, flow, "runner");
+          watchRun(runId, ctx.library.get(m[1])!, "runner");
           return { runId };
         }
-        const scriptFile = simScriptFile(flow.id, active, lib.sourceOf(flow.id));
-        const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
-        const runId = `sim-${flow.id}-${Date.now().toString(36)}`;
+        const { runId } = await startRun({ flowId: m[1], input: body.input, engine: "sim" }, ctx);
         noteRetry(runId);
-        startSim(flow.id, lib, input, script, runsDir, runId, runtimeModeOf(opts.home));
         started.set(runId, Date.now());
         await new Promise((r) => setTimeout(r, 300));
-        watchRun(runId, flow, "sim");
+        watchRun(runId, ctx.library.get(m[1])!, "sim");
         return { runId };
       },
     ],
@@ -1051,42 +977,4 @@ export function startServer(opts: ServerOptions) {
   setTimeout(sweep, 10_000).unref();
   setInterval(sweep, SWEEP_EVERY_MS).unref();
   return server;
-}
-
-/** The Start dialog's answers, `{ "<instanceId>/<model>": "<agent>[/<model>]" }`, each for a model this flow uses and an agent in the config. */
-function answersOf(raw: unknown, steps: Map<string, string[]>, config: AgentConfig, bad: (m: string) => never): Substitutions {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) bad('substitutions maps a flow model to an agent, such as { "acpRegistry_github_copilot/gpt-6.1-terra": "claude/opus" }.');
-  const out: Substitutions = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!steps.has(key) || key === "default") bad(`substitutions: no step of this flow uses "${key}".`);
-    const target = typeof value === "string" ? parseTarget(value) : undefined;
-    if (!target || !Object.hasOwn(config, target.agent)) bad(`substitutions: "${key}" must map to an agent in the config (${Object.keys(config).join(", ")}), as "<agent>" or "<agent>/<model>".`);
-    const problem = commandProblem(target!.agent, config[target!.agent]);
-    if (problem) bad(`substitutions: "${key}" maps to ${target!.agent}, which cannot run here: ${problem}`);
-    if (target!.model !== undefined && (!NAME.test(target!.model) || target!.model.length > 200)) bad(`substitutions: the model for "${key}" is a name such as opus, at most 200 characters, with no spaces, that does not start with "-".`);
-    out[key] = target!;
-  }
-  return out;
-}
-
-/**
- * Refuses an answer for a model the start would not ask about: one the store does not map, that resolves to an agent
- * here, and that the agent opens a session on. Only that last case needs a session, opened as the start's check does.
- */
-async function askedFor(flowId: string, library: Map<string, Flow>, config: AgentConfig, store: SubstitutionStore, answers: Substitutions, signal: AbortSignal, bad: (m: string) => never) {
-  const asked = new Set([...substitutionAsks(flowId, library, config, store.map).map((a) => a.key), ...Object.keys(store.map)]);
-  const native = Object.keys(answers).filter((k) => !asked.has(k));
-  if (!native.length) return;
-  const check = Object.fromEntries(native.flatMap((k) => {
-    const at = k.indexOf("/");
-    const resolved = resolveOne(config, { instanceId: k.slice(0, at), model: k.slice(at + 1) }, {}, store.map);
-    return resolved ? [[k, resolved]] : [];
-  }));
-  try {
-    await checkModels(config, check, signal, undefined, { ...store, config });
-  } catch (e) {
-    if ((e as { needs?: Ask[] }).needs?.length) return;
-    throw e;
-  }
-  bad(`substitutions: ${native.map((k) => `"${k}"`).join(", ")} already runs here as written, so there is nothing to answer.`);
 }
