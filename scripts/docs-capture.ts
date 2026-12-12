@@ -21,6 +21,13 @@ const VIEW = { width: 1280, height: 800 };
 const TALL = 1500;
 const FAKE = resolve("test/fixtures/fake-acp/agent.ts");
 const NEW_FLOW = "fix-and-test";
+// Stand-ins on PATH for babysit-ci's gh and `agentflows checks` (scene 8), and for the claude and copilot plugin CLIs.
+const BIN = join(DEMO_ROOT, "bin");
+// An empty home folder, so the skills note and anything else read from ~ shows the same on every machine, never yours.
+const USER_HOME = join(DEMO_ROOT, "home");
+// babysit-ci's demo PR: one branch with a failing test, checked out from the demo repo itself.
+const PR_BRANCH = "fix-slug-dashes";
+const FIXED_SLUGIFY = 'export const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");\n';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // The server and the CLI see no T3, and keep worktrees and T3 lookups inside the sandbox.
@@ -28,9 +35,19 @@ const env: NodeJS.ProcessEnv = {
   ...process.env,
   T3CODE_HOME: join(HOME, "no-t3"),
   AGENTFLOWS_WORKTREES: join(HOME, "worktrees"),
+  HOME: USER_HOME,
+  PATH: `${BIN}:${process.env.PATH}`,
+  // Your git config (core.hooksPath, templates) stays out of the demo repo and its worktrees, so its hooks run.
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+  GIT_AUTHOR_NAME: "demo",
+  GIT_AUTHOR_EMAIL: "demo@example.com",
+  GIT_COMMITTER_NAME: "demo",
+  GIT_COMMITTER_EMAIL: "demo@example.com",
 };
 for (const k of ["T3CODE_WORKFLOWS", "AGENTFLOWS_T3_CLI", "AGENTFLOWS_ALLOW_LIVE_T3", "AGENTFLOWS_HOME"]) delete env[k];
-const cli = (args: string[], cwd?: string) =>
+// Every command runs in the demo repo, as the CLI and serve take the project from the folder they start in.
+const cli = (args: string[], cwd = DEMO) =>
   spawn(process.execPath, [resolve("src/cli.ts"), ...args, "--root", HOME], {
     stdio: ["ignore", "ignore", "inherit"],
     env,
@@ -104,9 +121,22 @@ function setUp() {
   rmSync(DEMO_ROOT, { recursive: true, force: true });
   mkdirSync(join(HOME, "no-t3"), { recursive: true });
   mkdirSync(join(HOME, "runs"), { recursive: true });
+  mkdirSync(USER_HOME, { recursive: true });
+  mkdirSync(BIN, { recursive: true });
+  const stub = (name: string, body: string) => writeFileSync(join(BIN, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  // No plugin CLI, so the skills check falls back to the (empty) plugin folders in USER_HOME.
+  stub("claude", "exit 1");
+  stub("copilot", "exit 1");
+  // gh answers only `gh pr view` for the demo PR, with the line babysit-ci's prepare step asks for.
+  stub("gh", `[ "$1 $2" = "pr view" ] || exit 1\necho "7 OPEN false ${PR_BRANCH} $(cat ${join(BIN, "pr-head")})"`);
+  // `agentflows checks` says one check fails, as on GitHub; every other command goes to the real CLI.
+  stub(
+    "agentflows",
+    `if [ "$1" = checks ]; then printf 'checks: failing\\ntest (node 26)\\tfailure\\thttps://github.com/adamTrz/agentflows-playground/actions/runs/1234567890/job/987\\n'; exit 1; fi\nexec "${process.execPath}" "${resolve("src/cli.ts")}" "$@"`,
+  );
   // The demo repo: one commit, one uncommitted change for the reviews to read, a test that passes, and the playground as its remote.
   mkdirSync(DEMO, { recursive: true });
-  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=demo", "-c", "user.email=demo@example.com", ...a], { cwd: DEMO, stdio: "ignore" });
+  const git = (...a: string[]) => execFileSync("git", a, { cwd: DEMO, stdio: "ignore", env });
   git("init", "-q", "-b", "main");
   writeFileSync(join(DEMO, "slugify.js"), "export const slugify = (s) => s.toLowerCase();\n");
   writeFileSync(
@@ -117,6 +147,15 @@ function setUp() {
   git("add", ".");
   git("commit", "-qm", "init");
   git("remote", "add", "origin", "https://github.com/adamTrz/agentflows-playground.git");
+  // The PR for babysit-ci: a test that the current slugify fails.
+  git("checkout", "-q", "-b", PR_BRANCH);
+  writeFileSync(
+    join(DEMO, "slugify.test.js"),
+    'import test from "node:test";\nimport assert from "node:assert";\nimport { slugify } from "./slugify.js";\n\ntest("lowercases", () => assert.equal(slugify("Hi"), "hi"));\ntest("trims dashes", () => assert.equal(slugify("Hello, World!"), "hello-world"));\n',
+  );
+  git("commit", "-qam", "test: slugify trims dashes");
+  writeFileSync(join(BIN, "pr-head"), execFileSync("git", ["rev-parse", "HEAD"], { cwd: DEMO, encoding: "utf8" }));
+  git("checkout", "-q", "main");
   writeFileSync(join(DEMO, "slugify.js"), 'export const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");\n');
   // The demo repo is the only project; nothing is scanned from your folders.
   writeFileSync(join(HOME, "config.json"), JSON.stringify({ projectDirs: [], knownProjects: [DEMO], project: DEMO }, null, 2));
@@ -126,6 +165,18 @@ function setUp() {
     models: ["claude-opus-5-5", "claude-sonnet-5-5"],
     options: { mode: ["default", "auto"] },
     sessions: [
+      {
+        name: "babysit",
+        match: "CI fails on the pull request",
+        turns: [
+          {
+            say: "The new test expects no dash at either end, and slugify kept one. slugify.js now trims them.",
+            submit: [{ exit: "proposed", message: "slugify trims leading and trailing dashes, so `trims dashes` passes. One file: slugify.js." }],
+            usage: { inputTokens: 42100, outputTokens: 1630, totalTokens: 43730 },
+            cost: 0.184,
+          },
+        ],
+      },
       {
         name: "fix",
         turns: [
@@ -318,6 +369,13 @@ const written = new Set<string>();
 let server: ChildProcess | undefined;
 let browser: ChildProcess | undefined;
 const sims: ChildProcess[] = [];
+const PLAYGROUND = "https://github.com/adamTrz/agentflows-playground.git";
+const BABYSIT_HOOK = join(DEMO, ".git", "hooks", "post-checkout");
+// Scene 8 points origin at the demo repo and adds a hook; this puts both back, even when the scene fails.
+const restoreDemo = () => {
+  rmSync(BABYSIT_HOOK, { force: true });
+  if (existsSync(join(DEMO, ".git"))) execFileSync("git", ["remote", "set-url", "origin", PLAYGROUND], { cwd: DEMO, env });
+};
 try {
   setUp();
   mkdirSync(OUT, { recursive: true });
@@ -338,6 +396,7 @@ try {
 
   server = spawn(process.execPath, [resolve("src/cli.ts"), "serve", "--port", String(PORT), "--root", HOME], {
     stdio: ["ignore", "ignore", "inherit"],
+    cwd: DEMO,
     env: { ...env, AGENTFLOWS_NO_WEB_BUILD: "1" },
   });
   const { send } = await chrome(HOME, (p) => (browser = p));
@@ -367,6 +426,8 @@ try {
   await p.shot("02-step-settings");
   await p.click(node("verify"));
   await p.shot("02-command-settings", `document.querySelector(".body > :last-child")`, 0);
+  await p.click(node("review"));
+  await p.shot("02-subflow");
 
   // Scene 3: a new flow, saved to the project.
   await p.go("#/", `document.querySelector('input[aria-label="New flow id"]')`);
@@ -391,7 +452,7 @@ try {
 
   // Scene 4: `check --runner` names what a flow lacks here, then the Start dialog asks which model to use for one the agent lacks.
   // check exits non-zero when a flow is not ready, which is the point here, so its output is read either way.
-  const check = spawnSync(process.execPath, [resolve("src/cli.ts"), "check", "implement-chain", "--runner", "--root", HOME], { env, encoding: "utf8" });
+  const check = spawnSync(process.execPath, [resolve("src/cli.ts"), "check", "implement-chain", "--runner", "--root", HOME], { env, cwd: DEMO, encoding: "utf8" });
   await p.tall(() => p.terminal("04-check", "agentflows check implement-chain --runner", check.stdout + check.stderr));
   // Scene 4: the Start dialog asks which model to use for one the agent lacks.
   await p.go("#/flow/implement-chain", node("build"));
@@ -418,15 +479,22 @@ try {
   });
   await p.go(`#/run/${waiting.id}`, node("approve-ship"));
   await p.fit();
-  await p.click(node("approve-ship"));
+  // Nothing selected: the panel opens on the summary card with the waiting question.
   await p.shot("05-run-waiting");
   await exited(cli(["answer", waiting.id, "approve-ship", "approve"]));
   await until(waiting.id, (r) => r.status === "completed", "completed");
   await p.go(`#/run/${finished.id}`, node("report"));
   await p.fit(1);
   await p.shot("05-run-done");
+  await p.click(p.byText("button", "Continue in…"));
+  await p.shot("05-continue", dialog);
+  await p.go(`#/run/${finished.id}`, node("report"));
+  await p.tall(async () => {
+    await p.click(p.byText("header button", "Report a problem"));
+    await p.shot("07-report", dialog);
+  });
   // A runner run on the fake Claude, for an agent step's transcript.
-  const start = cli(["start", NEW_FLOW, "--input", `project=${DEMO}`, "--input", "bug=slugify leaves a dash at each end", "--agent", "claude", "--model", "claude-opus-5-5"], DEMO);
+  const start = cli(["start", NEW_FLOW, "--trust", "--input", `project=${DEMO}`, "--input", "bug=slugify leaves a dash at each end", "--agent", "claude", "--model", "claude-opus-5-5"], DEMO);
   await exited(start);
   const runnerRun = readdirSync(join(HOME, "runs")).find((d) => d.startsWith(`run-${NEW_FLOW}-`) && !d.includes("."));
   if (!runnerRun || runJson(runnerRun)?.status !== "completed") throw new Error(`${NEW_FLOW} on the fake agent: ${runnerRun} ${JSON.stringify(runnerRun && runJson(runnerRun))}`);
@@ -440,9 +508,33 @@ try {
   // Scene 6: the project's flows on the home page.
   await p.go("#/", p.byText(".card strong", "Fix and test"));
   await p.shot("06-project-flows");
+
+  // Scene 8: babysit-ci on the fake Claude, waiting at "Push this fix?". The demo repo is its own origin, gh and
+  // `agentflows checks` are the stand-ins in BIN, and a post-checkout hook plays the fix the fake agent can't write.
+  execFileSync("git", ["remote", "set-url", "origin", DEMO], { cwd: DEMO, env });
+  writeFileSync(join(BIN, "slugify.fixed.js"), FIXED_SLUGIFY);
+  writeFileSync(BABYSIT_HOOK, `#!/bin/sh\n[ "$2" = "$(cat ${join(BIN, "pr-head")})" ] && [ "$2" != "$1" ] && cp ${join(BIN, "slugify.fixed.js")} slugify.js\nexit 0\n`, { mode: 0o755 });
+  const babysit = cli(["start", "babysit-ci", "--trust", "--input", `project=${DEMO}`, "--input", "pr=7", "--agent", "claude", "--model", "claude-opus-5-5"], DEMO);
+  sims.push(babysit);
+  let babysitRun: string | undefined;
+  for (let i = 0; i < 120 && !babysitRun; i++) {
+    await sleep(250);
+    babysitRun = readdirSync(join(HOME, "runs")).find((d) => d.startsWith("run-babysit-ci-") && !d.includes("."));
+  }
+  if (!babysitRun) throw new Error("babysit-ci: no run started");
+  await until(babysitRun, (r) => r.status === "waiting" && /^question approve-push/.test(r.detail ?? ""), "waited at approve-push");
+  restoreDemo();
+  await p.go(`#/run/${babysitRun}`, node("approve-push"));
+  await p.fit();
+  await p.shot("08-babysit-push");
+
+  // Scene 9: what each flow spent, from the fake agents' token counts and costs.
+  await p.go("#/usage", `document.querySelector("table.usage tbody tr")`);
+  await p.shot("09-usage");
   // Only now, after every shot worked, drop the ones this script no longer makes; a failed run leaves the old set in place.
   for (const f of readdirSync(OUT)) if (f.endsWith(".png") && !/^(rec|real)-/.test(f) && !written.has(f)) rmSync(join(OUT, f));
 } finally {
+  restoreDemo();
   for (const s of sims) s.kill();
   browser?.kill();
   server?.kill();

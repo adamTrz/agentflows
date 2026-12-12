@@ -2,7 +2,7 @@
 
 ## Install
 
-Flows needs Node 26. The npm package is `agentflows-studio`, and its command is `agentflows`. Use 0.5.0 or later: in 0.4.0, agent steps fail when the package comes from npm (#174).
+Flows needs Node 26. The npm package is `agentflows-studio`, and its command is `agentflows`.
 
 ```sh
 npm i -g agentflows-studio@latest     # then run `agentflows <command>`
@@ -23,12 +23,13 @@ agentflows serve                      # prints http://127.0.0.1:4747/#token=…
 
 Open the link `serve` prints. It ends in `#token=…`, the API token, which changes on every start, so a bookmark from an earlier start stops working. The home page lists the flows, and the runs under them.
 
-![The home page: nine built-in flow cards, a new-flow field set to save to project my-app, and two simulated runs in the Runs table, one ended Clean and one waiting with "Needs you: Approve commit, push and PR?"](assets/01-home.png)
+![The home page: ten built-in flow cards, a new-flow field set to save to project my-app, and two simulated runs in the Runs table, one ended Clean and one waiting with "Needs you: Approve commit, push and PR?". The top bar has the Flows and runs and Usage tabs, and the "Runs use the Flows runner" chip](assets/01-home.png)
 
 - **Flows:** each card names its layer. `built-in` flows ship with the package. Your own flows are `personal`, and flows committed in a repo are `project` ([Use Flows in your repo](your-repo.md)).
 - **Project** (top right): the repo runs work in. It lists the repos you ran `agentflows init` in, then the git repos in `~/Documents/GitHub` (set `projectDirs` in `config.json` for other folders), then "Other folder…".
 - **Runs:** every run with its status. `needs you` means a Human step waits for an answer. Click a run to open its canvas.
-- The header says where new runs go: "Runs use the Flows runner", or "Runs use the simulator" when `agents.json` is there but doesn't load.
+- **Usage** (top bar): what each flow spent. See [The Usage page](running.md#what-each-flow-costs-the-usage-page).
+- The chip in the header says where new runs go: "Runs use the Flows runner", or "Runs use the simulator" when `agents.json` is there but doesn't load.
 
 ## Try a flow without spending tokens
 

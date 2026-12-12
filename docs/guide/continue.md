@@ -17,6 +17,8 @@ You can hand off the same run more than once.
 
 ## The dialog
 
+![The Continue in T3 Code dialog on a finished two-axis-review run: T3 Code, Claude and GitHub Copilot to pick from, the brief with the flow, ending, summary, project, repo and run, and what confirming does](assets/05-continue.png)
+
 - **App:** T3 Code, Claude and GitHub Copilot. An app that can't work here is greyed out, with the reason next to it.
 - **Warnings:** a file the run listed that no longer exists (for example after `$TMPDIR` was cleared), and items left out of the brief.
 - **Brief:** editable text. What is in the box is exactly what is sent. Control and text-reordering characters that you type or paste are written out (`\x1b`, `\u202e`), as in the project trust prompt; newlines and tabs stay. Serve escapes the text again when it sends it.
