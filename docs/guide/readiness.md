@@ -76,7 +76,7 @@ Flows name exact models. `implement-chain`'s Plan step names Claude's `claude-fa
 
 The Start dialog asks when you start such a run on the Flows runner:
 
-![The Start dialog for implement-chain on the Flows runner. Under "Some steps cannot run here as written", it asks about claudeAgent/claude-fable-5-2 (Plan): claude doesn't offer that model, and offers claude-opus-5-5 and claude-sonnet-5-5. An agent picker (claude) and a model field are below, then Save and start](assets/04-substitution.png)
+![The Start dialog for implement-chain on the Flows runner. A note says Draft PR text relies on the pr skill, which copilot does not have installed, with the install command. Under "Some steps cannot run here as written", it asks about claudeAgent/claude-fable-5-2 (Plan): claude doesn't offer that model, and offers claude-opus-5-5 and claude-sonnet-5-5. An agent picker (claude) and a model field are below, then Save and start](assets/04-substitution.png)
 
 Pick an agent and, optionally, a model. Then **Save and start**. The answer is saved in `substitutions.json` in the data folder and used for every flow from then on:
 

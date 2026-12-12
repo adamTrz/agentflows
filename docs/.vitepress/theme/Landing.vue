@@ -5,10 +5,12 @@ import { h } from "vue";
 import { withBase } from "vitepress";
 import runVideo from "../../guide/assets/rec-05-run.mp4";
 import runPoster from "../../guide/assets/05-run-done.png";
-import drawShot from "../../guide/assets/03-new-flow-done.png";
-import realShot from "../../guide/assets/real-claude-run.png";
+import subflowShot from "../../guide/assets/02-subflow.png";
 import waitingShot from "../../guide/assets/05-run-waiting.png";
-import projectShot from "../../guide/assets/06-project-flows.png";
+import babysitShot from "../../guide/assets/08-babysit-push.png";
+import startShot from "../../guide/assets/04-substitution.png";
+import continueShot from "../../guide/assets/05-continue.png";
+import usageShot from "../../guide/assets/09-usage.png";
 
 // The hero diagram's blocks, drawn twice: one row on wide screens, stacked at phone width. Each block takes its kind's colour token.
 // `at` is a block's top-left corner (blocks are `w` wide, 50 high), or the condition diamond's centre and half-width
@@ -43,19 +45,30 @@ const steps = [
   { cmd: "agentflows start <flow>", title: "Run it on real agents", text: "Claude Code, Copilot or Codex over ACP, on the built-in Flows runner." },
 ];
 
+// Shipped features only: nothing in flight is advertised here. `pos` moves a tall shot's crop off its top.
 const feats = [
-  { color: "var(--flows-cmd)", title: "Draw a flow", text: "Drag blocks, wire their exits, set prompts and models. A flow is one JSON file you can review in a PR.", img: drawShot, alt: "The fix-and-test flow in the editor", link: "/guide/new-flow" },
-  { color: "var(--flows-agent)", title: "Run it on Claude, Copilot or Codex, no T3", text: "The built-in Flows runner drives Claude Code, Copilot and Codex over ACP. T3 Code is optional.", img: realShot, alt: "A real run on Claude: the Fix step done, with its transcript", link: "/guide/running#your-first-real-run" },
-  { color: "var(--flows-human)", title: "The Copilot app canvas", text: "The same editor and live canvas next to the Copilot chat. Its agent can start, follow and answer runs.", img: waitingShot, alt: "The run canvas in a browser, waiting on a Human step. The Copilot app canvas shows this same page", link: "/guide/copilot-app" },
-  { color: "var(--flows-end)", title: "Flows per repo", text: "agentflows init makes a repo a project. Its flows sit next to the built-ins and your own, and the project's copy wins.", img: projectShot, alt: "The home page with a project flow next to the built-in flows", link: "/guide/your-repo" },
+  { color: "var(--flows-cmd)", title: "Draw a flow, reuse flows inside it", text: "Drag blocks, wire their exits, set prompts and models, and drop in another flow as a Subflow. A flow is one JSON file you review in a PR.", img: subflowShot, alt: "The implement-chain flow in the editor, with its Two-axis review subflow selected", link: "/guide/tour" },
+  { color: "var(--flows-human)", title: "Watch it run. Answer only when asked", text: "The run page keeps status, outcome and what the run made in one pane. A long flow tells you the one thing it needs from you, and waits for it.", img: waitingShot, alt: "An implement-chain run waiting at \"Approve commit, push and PR?\", with the question at the top of the right pane", link: "/guide/running#watch-it-live" },
+  { color: "var(--flows-agent)", title: "Stop babysitting CI", text: "babysit-ci reads a PR's failing checks, has an agent fix them, and asks \"Push this fix?\" before each push. Three rounds at most, never a force push.", img: babysitShot, alt: "A babysit-ci run waiting at \"Push this fix?\" after the agent proposed a fix", link: "/guide/running#fix-failing-ci-babysit-ci" },
+  { color: "var(--flows-cond)", title: "Claude, Copilot or Codex, checked before you start", text: "The Start dialog checks each step's model and the skills the flow relies on, and asks what to run a missing model on.", img: startShot, pos: "left 49%", alt: "The Start dialog noting a missing skill and asking what to run a missing model on", link: "/guide/readiness" },
+  { color: "var(--vp-c-brand-1)", title: "Continue in T3, Claude or Copilot", text: "When a run ends, carry its work on in a new conversation in the app you use, from a brief you can read and edit first.", img: continueShot, alt: "The Continue in dialog with T3 Code, Claude and GitHub Copilot, and the brief", link: "/guide/continue" },
+  { color: "var(--flows-end)", title: "See what each flow costs", text: "The Usage page adds up agent steps, time, tokens and cost, by flow and by run.", img: usageShot, alt: "The Usage page: tokens and cost by flow and by run", link: "/guide/running#what-each-flow-costs-the-usage-page" },
+];
+
+const also = [
+  { text: "Flows per repo", link: "/guide/your-repo" },
+  { text: "The Copilot app canvas", link: "/guide/copilot-app" },
+  { text: "Report a problem, scrubbed", link: "/guide/report" },
+  { text: "The ten built-in flows", link: "/guide/reference#built-in-flows" },
 ];
 </script>
 
 <template>
   <div class="landing">
     <header class="hero">
-      <h1>Draw agent workflows.<br />Run them on Claude, Copilot or Codex.</h1>
-      <p class="lede">Flows is a visual editor for graphs of Agent, Human, Command, Condition, Join, Subflow and End blocks. Every run shows live on a canvas.</p>
+      <h1>Hand an agent the whole job.<br />Step in only when it needs you.</h1>
+      <p class="lede">Draw the steps once: agents, tests, your approvals. Flows runs them on Claude, Copilot or Codex, and shows you where every run is.</p>
+      <p class="proof">One software-factory flow turned three days of work into a 15 to 20 minute run.</p>
       <div class="cta">
         <a class="btn primary" :href="withBase('/guide/getting-started')">Get started</a>
         <a class="btn" href="https://github.com/adamTrz/agentflows">GitHub</a>
@@ -105,7 +118,7 @@ const feats = [
       <div>
         <div class="term"><code>npm i -g agentflows-studio</code></div>
         <div class="term"><code>agentflows serve</code></div>
-        <p class="note">Needs Node 26 and agentflows-studio 0.5.0 or later. Or skip the install: <code>npx agentflows-studio@latest serve</code>. With no agent installed yet, <code>serve</code> stops at its machine check; <code>agentflows serve --skip-doctor</code> opens it for the simulator.</p>
+        <p class="note">Needs Node 26. Or skip the install: <code>npx agentflows-studio@latest serve</code>. With no agent installed yet, <code>serve</code> stops at its machine check; <code>agentflows serve --skip-doctor</code> opens it for the simulator.</p>
       </div>
     </section>
 
@@ -129,9 +142,13 @@ const feats = [
         <a v-for="f in feats" :key="f.title" class="card" :href="withBase(f.link)" :style="{ '--c': f.color }">
           <h3><i></i>{{ f.title }}</h3>
           <p>{{ f.text }}</p>
-          <img :src="f.img" :alt="f.alt" loading="lazy" />
+          <img :src="f.img" :alt="f.alt" :style="f.pos && { objectPosition: f.pos }" loading="lazy" />
         </a>
       </div>
+      <p class="also">
+        Also:
+        <template v-for="(a, i) in also" :key="a.link"><a :href="withBase(a.link)">{{ a.text }}</a><span v-if="i < also.length - 1"> · </span></template>
+      </p>
     </section>
   </div>
 </template>
@@ -140,7 +157,8 @@ const feats = [
 .landing { max-width: 1040px; margin: 0 auto; padding: 0 24px 64px; }
 .hero { padding: 64px 0 32px; text-align: center; }
 h1 { font-size: clamp(32px, 6vw, 54px); line-height: 1.08; letter-spacing: -0.035em; margin: 0 auto 18px; max-width: 960px; font-weight: 700; border: 0; }
-.lede { color: var(--vp-c-text-2); font-size: 18px; max-width: 620px; margin: 0 auto 28px; line-height: 1.6; }
+.lede { color: var(--vp-c-text-2); font-size: 18px; max-width: 620px; margin: 0 auto 12px; line-height: 1.6; }
+.proof { color: var(--vp-c-text-2); font-size: 15px; font-style: italic; max-width: 620px; margin: 0 auto 28px; }
 .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 .btn { border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 600; text-decoration: none; border: 1px solid var(--vp-c-divider); color: var(--vp-c-text-1); }
 .btn.primary { background: var(--vp-c-brand-3); border-color: var(--vp-c-brand-3); color: #fff; }
@@ -175,6 +193,7 @@ h2 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 8px; font-weight: 700
 .card h3 { margin: 0 0 6px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .card h3 i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); flex: none; }
 .card p { margin: 0 0 16px; color: var(--vp-c-text-2); font-size: 14px; }
+.also { margin: 16px 0 0; color: var(--vp-c-text-2); font-size: 14px; }
 .card img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: left top; border-radius: 8px; border: 1px solid var(--vp-c-divider); }
 @media (max-width: 720px) {
   .hero { padding: 40px 0 24px; }

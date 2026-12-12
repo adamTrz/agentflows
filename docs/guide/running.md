@@ -38,7 +38,7 @@ The panel on the right starts with a summary card: how the run stands (ended, ne
 
 When a run reaches a Human step, its status turns to `needs you` and the step's badge to **Needs you**:
 
-![implement-chain waiting at "Approve commit, push and PR?": the step is marked Needs you, Draft PR text and Review rounds are Done, and the inspector shows the question with an "Open the question" button](assets/05-run-waiting.png)
+![implement-chain waiting at "Approve commit, push and PR?": the step is marked Needs you on the canvas, and the summary card at the top of the right pane says Needs you, with the question, an "Open the question" button and Cancel run](assets/05-run-waiting.png)
 
 Click **Open the question**, pick a choice, and add a reason when the choice asks for one. From a terminal:
 
@@ -65,6 +65,29 @@ On the Flows runner, select an agent step and click **Transcript (Flows)**. It s
 - **Continue in…** on a finished run hands it to a new conversation in T3 Code, Claude or the GitHub Copilot app, on macOS: [Continue a run in another app](continue.md).
 - `agentflows wait <run>` blocks until the run ends, pauses or needs you, then prints its summary.
 
+## Fix failing CI: babysit-ci
+
+`babysit-ci` takes a PR whose CI fails and works it to green, without pushing anything you haven't seen:
+
+```sh
+agentflows start babysit-ci --input project=$PWD --input pr=<number or link>
+```
+
+1. It checks out the PR's head in its own worktree and waits for CI (the `ci-gate` subflow).
+2. When a check fails, an agent reads the failing jobs and changes the files to fix them.
+3. **Push this fix?** shows you the exact diff. **Push** has an agent commit that change on top of the PR head and push it to the PR's own branch, never with `--force`. **Don't push** throws the change away and asks whether to try again, with your note, or stop.
+4. After a push it waits for CI again. It stops at green, or after 3 rounds with a write-up of what each round tried.
+
+![A babysit-ci run on PR #7 waiting at "Push this fix?": Check out the PR, Wait for CI and Propose a fix are done, Show the change passed, and the summary card asks Push this fix? with Open the question](assets/08-babysit-push.png)
+
+The PR must be open and its branch must be in this repo, not a fork.
+
+## What each flow costs: the Usage page
+
+**Usage** in the top bar adds up runs on the Flows runner with real agents: agent steps, agent time, tokens in and out, the largest context, cost and models, first by flow, then by run. Subflows count toward the run that started them. Every agent reports tokens; only Claude reports cost, and the others show n/a. Simulated runs aren't counted. **All projects** shows every project's runs, not only the current one's.
+
+![The Usage page: Usage by flow with Babysit CI and Fix and test, then Usage by run, each with agent steps, agent time, tokens in and out, largest context, cost and models](assets/09-usage.png)
+
 ## When Codex runs out of its ChatGPT plan's usage
 
 A Codex step signed in with a ChatGPT plan can run out of the plan's usage in the middle of a turn. Nothing hangs. Here is what happens:
@@ -87,8 +110,8 @@ agentflows start fix-and-test --input project=$PWD \
   --agent claude --model sonnet
 ```
 
-![The real run on the canvas: Fix done on claude (sonnet), cost $0.155, Command done, ended at Done. The Fix step's message says it trimmed the dashes with a .replace in slugify.js and added a test that fails without the fix](assets/real-claude-run.png)
+![The real run with the Fix step open in History: completed, tokens and cost $0.155, ran on claude (sonnet), and its message saying it trimmed the dashes with a .replace in slugify.js and added a test. Produced by this run lists slugify.js and slugify.test.js, and the run ended at Fixed](assets/real-claude-run.png)
 
-Claude fixed `slugify.js`, added a test that fails without the fix, and finished with the `done` exit. The tests passed, so the run ended at Done. It cost $0.16. The Fix box still shows the flow's model, Opus 5.5, but the step ran on Sonnet because `--model` overrode it. The inspector shows what actually ran.
+Claude fixed `slugify.js`, added a test that fails without the fix, and finished with the `fixed` exit. The tests passed, so the run ended at Fixed. It cost $0.16. The Fix box still shows the flow's model, Opus 5.5, but the step ran on Sonnet because `--model` overrode it. The inspector shows what actually ran.
 
 Next: [use Flows in your repo](your-repo.md).

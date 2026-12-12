@@ -48,6 +48,23 @@ Global flags:
 - `--trust` (on `sim`, `start`, `install` and `compile --out`): trust the project's flow and sim files without being asked ([Use Flows in your repo](your-repo.md)). With no terminal, or with `CI` set, these commands stop at an untrusted project unless you pass it.
 - `--agents id,...`: use only these agents. `--agent id [--model m]`: run every step on one agent.
 
+## Built-in flows
+
+Every flow below ships with the package, as a `built-in` card on the home page. Open one in the editor to read its steps, or save a copy to change it.
+
+| Flow | What it does |
+|---|---|
+| `implement-chain` | An agreed ticket or plan in, reviewed code and draft PR text out. Asks before building and before any commit. |
+| `ticket-to-fix` | A clear ticket in, a fix out: quick triage, you choose fix or drop, then `implement-chain` as a subflow. |
+| `investigate-and-decide` | An unclear ticket or problem in, a decision log and plan out. Use it before you know what to build. |
+| `two-axis-review` | Reviews a change on standards and on spec: a PR given in `pr`, or the local diff against `base`. Also runs inside `pr-review` and `implement-chain`. |
+| `pr-review` | Reviews one pull request. Read only; posts nothing. |
+| `babysit-ci` | Works a PR with failing CI to green, at most 3 rounds, asking "Push this fix?" before each push. See [Fix failing CI](running.md#fix-failing-ci-babysit-ci). |
+| `ci-gate` | Waits for a PR's or branch's CI and ends Pass, Fail or Timeout. A subflow to drop into your own flows. Read only. |
+| `verify-ticket` | Checks a work item against its PR, in code and on a simulator. Read only. |
+| `morning-digest` | PRs, board and bugs in one digest, then you pick the day's focus. Read only. |
+| `live-smoke` | Tests the runner with commands only: no agents, no tokens. For flow development. |
+
 ## The data folder
 
 Everything Flows writes goes to one folder: `--root <folder>`, else `AGENTFLOWS_HOME`, else `~/.agentflows`.

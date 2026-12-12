@@ -25,6 +25,10 @@ Open **Implement chain** from the home page. It takes an agreed ticket or plan, 
 
 Every step passes a **message** on along the exit it picks. The next step reads it as the incoming message, and prompts can quote any step's latest output with `{{nodes.<id>.message}}`. The [Reference](reference.md#templates) lists the templates.
 
+A **Subflow** runs another flow as a child run, and that flow's endings become its exits. `implement-chain` reviews its own work with `two-axis-review` this way:
+
+![The implement-chain editor with the Two-axis review subflow selected: the inspector shows its name, id and the flow it runs, Two-axis code review, whose end nodes become this node's exits](assets/02-subflow.png)
+
 In `implement-chain`, a failed **Verify** goes to **Fix attempts**, a condition that sends the build back to **Build** twice and to **Build is stuck** on the third failure. That's how a flow bounds a loop: every wire back to an earlier step has to pass a Condition or a Human step.
 
 ## Step settings

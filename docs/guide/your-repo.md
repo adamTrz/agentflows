@@ -38,7 +38,7 @@ my-app/.agentflows/
 
 Save a new flow **To project** and it goes to `.agentflows/flows/`. Its card on the home page says `project`:
 
-![The home page with project my-app picked: the nine built-in flows, plus Fix and test marked project. The Runs table shows a Fix and test run on "runner · claude" that ended Fixed](assets/06-project-flows.png)
+![The home page with project my-app picked: the ten built-in flows, plus Fix and test marked project. The Runs table shows a Fix and test run on "runner · claude" that ended Fixed](assets/06-project-flows.png)
 
 Commit the file like any other code. A project flow can also have a `<flow>.sim.json` in `.agentflows/sims/`, so it can run in the simulator.
 
