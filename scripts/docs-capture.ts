@@ -129,7 +129,9 @@ function setUp() {
   );
   // The demo repo: one commit, one uncommitted change for the reviews to read, a test that passes, and the playground as its remote.
   mkdirSync(DEMO, { recursive: true });
-  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=demo", "-c", "user.email=demo@example.com", ...a], { cwd: DEMO, stdio: "ignore" });
+  // Your global git config (hooks, templates) stays out of the demo repo.
+  const git = (...a: string[]) =>
+    execFileSync("git", ["-c", "user.name=demo", "-c", "user.email=demo@example.com", ...a], { cwd: DEMO, stdio: "ignore", env: { ...env, GIT_CONFIG_GLOBAL: "/dev/null" } });
   git("init", "-q", "-b", "main");
   writeFileSync(join(DEMO, "slugify.js"), "export const slugify = (s) => s.toLowerCase();\n");
   writeFileSync(

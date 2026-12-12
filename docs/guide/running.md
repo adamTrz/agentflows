@@ -84,7 +84,7 @@ The PR must be open and its branch must be in this repo, not a fork.
 
 ## What each flow costs: the Usage page
 
-**Usage** in the top bar adds up runs on the Flows runner with real agents: agent steps, agent time, tokens in and out, the largest context, cost and models, first by flow, then by run. Subflows count toward the run that started them. Every agent reports tokens; only Claude reports cost, and the others show n/a. Simulated runs aren't counted. **All projects** shows every project's runs, not only the current one's.
+**Usage** in the top bar adds up runs with real agents, on the Flows runner and, when T3 is set up, on T3: agent steps, agent time, tokens in and out, the largest context, cost and models, first by flow, then by run. Subflows count toward the run that started them. On the runner, every agent reports tokens, only Claude reports cost (the others show n/a), and the context size isn't read yet. Simulated runs aren't counted. **All projects** shows every project's runs, not only the current one's.
 
 ![The Usage page: Usage by flow with Babysit CI and Fix and test, then Usage by run, each with agent steps, agent time, tokens in and out, largest context, cost and models](assets/09-usage.png)
 
