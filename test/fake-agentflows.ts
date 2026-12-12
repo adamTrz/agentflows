@@ -63,7 +63,7 @@ const server = createServer(async (req, res) => {
   const p = url.pathname;
   let m: RegExpExecArray | null;
   if (req.method === "GET" && p === "/api/settings") return send(200, { workflowsDir: null, t3: false, projects: [], project: values.project ?? null });
-  if (req.method === "GET" && p === "/api/flows") return send(200, { flows: [flow], sources: { demo: "built-in" }, invalid: [] });
+  if (req.method === "GET" && p === "/api/flows") return send(200, { flows: [flow], sources: { demo: "built-in" }, invalid: [], overridesBuiltIn: [] });
   if (req.method === "POST" && (m = /^\/api\/flows\/([^/]+)\/runs$/.exec(p))) {
     if (m[1] !== "demo") return send(404, { error: "No such flow." });
     if (!body.input?.topic) return send(400, { error: "Missing input: topic" });

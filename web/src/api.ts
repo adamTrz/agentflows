@@ -1,6 +1,7 @@
 import type { InvalidFlow } from "../../src/compiler/compile.ts";
 import type { Flow, FlowSource, RuntimeMode } from "../../src/model/flow.ts";
 import type { SaveTarget } from "./layers.ts";
+import type { DeleteCheck } from "./delete-flow.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
@@ -34,7 +35,8 @@ export type Usage = {
 export type Tracker = { kind: "none" | "azure" | "github"; url: string };
 export type ProjectDefaults = { tickets: Tracker; code: { url: string } };
 export type Settings = { workflowsDir: string | null; t3: boolean; t3Cli: boolean; t3Detail: string; agents: string[]; agentsError: string | null; /** The mode of agent steps that set none; null when config.json names an unknown one. */ runtimeMode: RuntimeMode | null; /** Whether config.json names that mode, rather than the built-in default. */ runtimeModeSet: boolean; runtimeModeError: string | null; project: string | null; projectFile: string | null; projects: string[]; defaults: ProjectDefaults };
-export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; invalid: InvalidFlow[] };
+/** `overridesBuiltIn`: the personal flows that are copies of a built-in one, which go back to it instead of being deleted (#393). */
+export type FlowLibrary = { flows: Flow[]; sources: Record<string, FlowSource>; invalid: InvalidFlow[]; overridesBuiltIn: string[] };
 
 const TOKEN_KEY = "agentflows-token";
 let token: string | null = null;
@@ -114,6 +116,9 @@ export const api = {
   runnerNotes: (id: string, body: { mode?: "runner" | "t3"; agent?: string; project?: string }) => call<{ notes: Issue[] }>("POST", `/api/flows/${id}/runner-notes`, body),
   readiness: (flow: Flow) => call<{ issues: Issue[] }>("POST", `/api/flows/${flow.id}/readiness`, flow),
   compiled: (id: string) => call<{ fileName: string; source: string; hash: string }>("GET", `/api/flows/${id}/compiled`),
+  /** What deleting the flow would remove, and what stands in the way or depends on it (#393). */
+  deleteCheck: (id: string) => call<DeleteCheck>("GET", `/api/flows/${id}/delete-check`),
+  deleteFlow: (id: string) => call<DeleteCheck>("DELETE", `/api/flows/${id}`),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
   /** Trusts the project's flows and sims as the Start dialog showed them (#165). */
   trust: (ask: TrustAsk) => call<{ ok: true }>("POST", "/api/trust", { project: ask.project, files: Object.fromEntries(ask.files.map((f) => [f.file, f.hash])) }),
