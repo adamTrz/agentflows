@@ -330,3 +330,6 @@ button.link:hover:not(:disabled) { text-decoration: underline; }
 .visits-title { font-size: 11px; color: var(--muted-foreground); padding: 4px 8px; border-bottom: 1px solid var(--border); }
 .visit-row + .visit-row { border-top: 1px solid var(--border); }
 .visit-body { padding: 0 8px 6px 24px; }
+.why-failed { border: 1px solid color-mix(in srgb, var(--destructive) 45%, transparent); border-radius: 6px; padding: 8px; margin: 6px 0; }
+.why-failed-title { font-weight: 600; color: var(--destructive); }
+.why-failed .failure-error { white-space: pre-wrap; word-break: break-word; margin: 4px 0; font-size: 13px; }

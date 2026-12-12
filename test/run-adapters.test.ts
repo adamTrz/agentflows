@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createRunSource } from "../src/runs/run-source.ts";
 import { simRuns } from "../src/runs/sim-runs.ts";
-import { t3Runs, type T3Deps } from "../src/runs/t3-runs.ts";
+import { T3_MESSAGES, t3Runs, type T3Deps } from "../src/runs/t3-runs.ts";
 import { memoryRun } from "./memory-runs.ts";
 
 test("the sim adapter lists top-level runner runs and finds each run's direct children", async () => {
@@ -102,4 +102,39 @@ test("the T3 adapter answers and cancels through the CLI, and logs each state a 
   adapter.shown!({ ...shown, run: { ...shown.run, status: "completed" } });
   const log = readFileSync(join(logDir, "t-1", "log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).status);
   assert.deepEqual(log, ["running", "completed"]);
+});
+
+test("the T3 adapter reads an agent step's log from its thread's latest messages, a bounded number of them", async () => {
+  const show = { run: flowRun({ runId: "t-1" }), steps: [{ name: "fix", kind: "agent", status: "failed", detail: "timed out", threadId: "workflow:ab", endedAt: "2026-12-01T10:05:00Z" }] };
+  const thread = { thread: { model: "claude-opus" }, messages: [{ role: "user", text: "Fix it." }, { role: "assistant", text: "Looking at the test." }, { role: "assistant", text: "" }], error: { message: "provider exited" } };
+  const { adapter, calls } = fakeT3({ "workflow show": show, "thread show": thread });
+  const t = await adapter.transcript!("t-1", "fix");
+  assert.deepEqual(calls.at(-1), ["thread", "show", "--json", "--messages", String(T3_MESSAGES), "--", "workflow:ab"]);
+  assert.equal(t.model, "claude-opus");
+  assert.deepEqual(
+    t.lines.map((l) => [l.kind, l.role ?? null, l.text]),
+    [
+      ["t3_message", "user", "Fix it."],
+      ["t3_message", "assistant", "Looking at the test."],
+      ["t3_error", null, "provider exited"],
+    ],
+  );
+});
+
+test("a T3 agent step whose thread is gone says plainly that there is no log, or falls back to what T3 said it said", async () => {
+  const steps = [
+    { name: "gone", kind: "agent", status: "failed", threadId: "workflow:old" },
+    { name: "said", kind: "agent", status: "failed", threadId: "workflow:old", said: "I could not finish." },
+    { name: "nothread", kind: "agent", status: "failed", threadId: null },
+  ];
+  const { adapter } = fakeT3({}, {
+    cli: async (args) => {
+      if (args[0] === "workflow") return JSON.stringify({ run: flowRun({ runId: "t-1" }), steps });
+      throw new Error(`t3 ${args.join(" ")}: Thread workflow:old is no longer available.`);
+    },
+  });
+  await assert.rejects(adapter.transcript!("t-1", "gone"), { status: 404, message: "T3 has no log for this step: Thread workflow:old is no longer available." });
+  await assert.rejects(adapter.transcript!("t-1", "nothread"), { status: 404, message: "T3 has no log for this step: it recorded no thread for it." });
+  await assert.rejects(adapter.transcript!("t-1", "missing"), { status: 404 });
+  assert.deepEqual((await adapter.transcript!("t-1", "said")).lines.map((l) => l.text), ["I could not finish."]);
 });

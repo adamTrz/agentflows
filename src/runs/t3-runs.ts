@@ -4,7 +4,12 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isOpenRun, type RunDetail } from "../model/run.ts";
 import { runWorktree } from "../server/cleanup.ts";
-import type { RunAdapter } from "./run-source.ts";
+import type { RunAdapter, Transcript } from "./run-source.ts";
+
+const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+/** How many of a T3 agent step's latest thread messages its transcript reads (#380): enough for why it failed, bounded so the read stays quick. */
+export const T3_MESSAGES = 20;
 
 export type T3Deps = {
   /** Runs `t3 <args>` and resolves with its stdout. */
@@ -104,6 +109,35 @@ export function t3Runs(t3: T3Deps): RunAdapter {
         for (const r of await listRuns()) if (r.parentRunId === runId) children.push({ runId: r.runId, step: r.parentStep });
       }
       return { run: { ...run, input: run.input ?? t3.runInputs().get(runId) ?? null }, steps, children };
+    },
+    // A T3 agent step's log (#380) is its thread's latest messages, read on demand; T3 removes a workflow's threads in time,
+    // and then the step's own `said`, if T3 kept one, is all there is. A 404 says plainly that there is no log.
+    async transcript(runId, step): Promise<Transcript> {
+      const raw = await json(["workflow", "show", "--json", "--", runId]);
+      const s = (raw.steps ?? []).find((x: any) => x.name === step);
+      if (!s) throw httpError(404, `The run has no step "${step}".`);
+      const at = String(s.endedAt ?? s.startedAt ?? "");
+      const said = typeof s.said === "string" && s.said ? [{ at, kind: "t3_message", role: "assistant", text: s.said }] : [];
+      const base = { step, agent: null, model: null, sessionIds: [] };
+      const none = (why: string) => {
+        if (said.length) return { ...base, lines: said };
+        throw httpError(404, `T3 has no log for this step: ${why}`);
+      };
+      if (typeof s.threadId !== "string" || !s.threadId) return none("it recorded no thread for it.");
+      let shown: any;
+      try {
+        shown = await json(["thread", "show", "--json", "--messages", String(T3_MESSAGES), "--", s.threadId]);
+      } catch (e) {
+        // The CLI's error ends with what T3 said, such as "Thread … is no longer available."
+        return none(String((e as Error).message).split("\n")[0].replace(/^t3 thread show .*?: /, "").slice(0, 300));
+      }
+      const lines = (Array.isArray(shown?.messages) ? shown.messages : [])
+        .filter((m: any) => typeof m?.text === "string" && m.text.trim())
+        .map((m: any) => ({ at, kind: "t3_message", role: String(m.role ?? ""), text: m.text }));
+      const error = shown?.error && (typeof shown.error === "string" ? shown.error : (shown.error.message ?? JSON.stringify(shown.error)));
+      if (error) lines.push({ at, kind: "t3_error", text: String(error).slice(0, 2000) });
+      if (!lines.length) return none("its thread has no messages.");
+      return { ...base, model: typeof shown?.thread?.model === "string" ? shown.thread.model : null, lines };
     },
     answer: async (runId, step, value) => void (await t3.cli(["workflow", "signal", "--run", runId, "--wait", step, "--", JSON.stringify(value)])),
     cancel: async (runId, reason) => void (await t3.cli(["workflow", "cancel", "--reason", reason, "--", runId])),
