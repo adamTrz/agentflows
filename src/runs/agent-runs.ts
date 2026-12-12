@@ -80,13 +80,16 @@ export function agentRuns(runsDir: string): RunAdapter {
       });
 
   // The run view asks on every poll, so each transcript is read once and then only from where the last count ended.
-  const prompts = new Map<string, { at: number; count: number }>();
+  // By run folder, then step; a folder's entry goes once the folder does.
+  const prompts = new Map<string, Map<string, { at: number; count: number }>>();
   /** How many prompts a step's transcript holds, counted without parsing it; 0 when it has none yet. */
   const promptsIn = (runId: string, step: string) => {
     const file = join(runsDir, runId, "steps", `${step}.jsonl`);
     const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
     if (!size) return 0;
-    let seen = prompts.get(file) ?? { at: 0, count: 0 };
+    const ofRun = prompts.get(runId) ?? new Map<string, { at: number; count: number }>();
+    prompts.set(runId, ofRun);
+    let seen = ofRun.get(step) ?? { at: 0, count: 0 };
     if (size < seen.at) seen = { at: 0, count: 0 };
     if (size > seen.at) {
       const fresh = Buffer.alloc(size - seen.at);
@@ -103,13 +106,11 @@ export function agentRuns(runsDir: string): RunAdapter {
       // Whole lines only, so a prompt line half written is counted on the next read.
       const end = fresh.lastIndexOf(10) + 1;
       seen = { at: seen.at + end, count: seen.count + (fresh.subarray(0, end).toString("utf8").match(/"kind":"prompt"/g)?.length ?? 0) };
-      prompts.set(file, seen);
+      ofRun.set(step, seen);
     }
     return seen.count;
   };
 
-  /** The run folders of `runId` and its subflow runs (`<runId>.<…>`). */
-  const groupOf = (runId: string) => readdirSync(runsDir).filter((d) => (d === runId || d.startsWith(`${runId}.`)) && folders.has(d));
   /** When each run.json of the group last changed: a resumed run rewrites its own, so a kept total is read again. */
   // A run folder can be removed between the listing and this read (a cleanup, a person); it then reads as gone, never as an error.
   const changedAt = (file: string) => {
@@ -131,9 +132,10 @@ export function agentRuns(runsDir: string): RunAdapter {
       for (const s of detail?.steps ?? []) {
         if (s.kind !== "agent" || !s.usage) continue;
         const u = s.usage;
-        // A running step's last prompt is a turn in flight, whose tokens the journal doesn't have yet.
+        // A running step's last prompt is a turn in flight, whose tokens the journal doesn't have yet. With no transcript
+        // to count, the turns are unknown (0), and the heavy rule leaves the step out.
         const prompts = turns ? promptsIn(d, s.name) - (s.status === "running" ? 1 : 0) : 0;
-        steps.push({ runId: d, step: s.name, turns: turns ? Math.max(1, prompts) : 0, inputTokens: u.inputTokens, outputTokens: u.outputTokens, totalTokens: u.totalTokens || u.inputTokens + u.outputTokens, cost: u.cost ?? null });
+        steps.push({ runId: d, step: s.name, turns: Math.max(0, prompts), inputTokens: u.inputTokens, outputTokens: u.outputTokens, totalTokens: u.totalTokens || u.inputTokens + u.outputTokens, cost: u.cost ?? null });
       }
     }
     return { steps, ended };
@@ -143,8 +145,15 @@ export function agentRuns(runsDir: string): RunAdapter {
 
   return {
     ...folders,
-    costs: async (runIds, { turns }) =>
-      new Map(
+    costs: async (runIds, { turns }) => {
+      // One listing of the runs folder per call: it finds each run's subflow runs, and what was kept for a removed run goes.
+      const names = readdirSync(runsDir);
+      const present = new Set(names);
+      for (const key of endedCosts.keys()) if (!present.has(key.slice(1))) endedCosts.delete(key);
+      for (const d of prompts.keys()) if (!present.has(d)) prompts.delete(d);
+      /** The run folders of `runId` and its subflow runs (`<runId>.<…>`). */
+      const groupOf = (runId: string) => names.filter((d) => (d === runId || d.startsWith(`${runId}.`)) && folders.has(d));
+      return new Map(
         runIds.map((runId) => {
           const key = `${turns ? "t" : "-"}${runId}`;
           const group = groupOf(runId);
@@ -156,7 +165,8 @@ export function agentRuns(runsDir: string): RunAdapter {
           else endedCosts.delete(key);
           return [runId, steps];
         }),
-      ),
+      );
+    },
     list: async () => {
       const listed = await folders.list();
       return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })) };

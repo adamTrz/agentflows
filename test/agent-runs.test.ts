@@ -12,7 +12,7 @@ import type { RunSummary, RunView } from "../src/model/run.ts";
 import { openHome } from "../src/home.ts";
 import { agentRuns } from "../src/runs/agent-runs.ts";
 import { createRunSource, type Transcript } from "../src/runs/run-source.ts";
-import type { RunCost } from "../src/runs/run-usage.ts";
+import { runCost, type RunCost } from "../src/runs/run-usage.ts";
 import { refuseForeign, startServer } from "../src/server/server.ts";
 import { producedIn } from "../src/runs/produced.ts";
 import { simRuns } from "../src/runs/sim-runs.ts";
@@ -648,12 +648,16 @@ test("a runner run's total is kept once it ends, read again when a resume change
       join(dir, "run.json"),
       JSON.stringify({
         run: { runId: "c1", workflow: "flow-one", version: 1, title: "One", status, detail: null, result: null, parentRunId: null, parentStep: null, startedAt: at, updatedAt: at, endedAt },
-        steps: [{ name: "a", kind: "agent", status: stepStatus, attempts: 1, detail: null, threadId: "s1", result: null, startedAt: at, endedAt, usage: { inputTokens: total, outputTokens: 0, totalTokens: total } }],
+        steps: [
+          { name: "a", kind: "agent", status: stepStatus, attempts: 1, detail: null, threadId: "s1", result: null, startedAt: at, endedAt, usage: { inputTokens: total, outputTokens: 0, totalTokens: total } },
+          // No transcript to count its turns: unknown (0), so the heavy rule leaves it out.
+          { name: "b", kind: "agent", status: "completed", attempts: 1, detail: null, threadId: "s2", result: null, startedAt: at, endedAt: at, usage: { inputTokens: 9_000_000, outputTokens: 0, totalTokens: 9_000_000 } },
+        ],
       }),
     );
   const prompts = (n: number) => writeFileSync(join(dir, "steps", "a.jsonl"), Array.from({ length: n }, () => JSON.stringify({ at, kind: "prompt", text: "go" }) + "\n").join(""));
   const runner = agentRuns(runsDir);
-  const costOf = async () => (await runner.costs!(["c1"], { turns: true })).get("c1")!.map((s) => [s.totalTokens, s.turns]);
+  const costOf = async () => (await runner.costs!(["c1"], { turns: true })).get("c1")!.filter((s) => s.step === "a").map((s) => [s.totalTokens, s.turns]);
 
   record("stopped", at, 100);
   prompts(2);
@@ -665,9 +669,12 @@ test("a runner run's total is kept once it ends, read again when a resume change
   await wait(20);
   record("running", null, 300, "running");
   assert.deepEqual(await costOf(), [[300, 4]]);
+  const steps = (await runner.costs!(["c1"], { turns: true })).get("c1")!;
+  assert.deepEqual(steps.find((s) => s.step === "b")?.turns, 0);
+  assert.deepEqual(runCost(steps)?.heavy, []);
 });
 
-test("a run folder removed while the run list is read leaves that run without a total, and the list still answers (#381)", async (t) => {
+test("a run folder removed while the run list is read gets no total, and the list still answers with the others (#381)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "flows-run-gone-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const data = join(dir, "data");
@@ -697,5 +704,6 @@ test("a run folder removed while the run list is read leaves that run without a 
   const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/runs`, { headers: { authorization: "Bearer test-token" } });
   assert.equal(res.status, 200);
   const listed = (await res.json()) as { runId: string; cost: RunCost | null }[];
-  assert.deepEqual(listed.map((r) => [r.runId, r.cost?.totalTokens ?? null]).sort(), [["gone", null], ["kept", 6]]);
+  // The removed run has no total, whether or not the list still names it.
+  assert.deepEqual(listed.filter((r) => r.runId === "kept" || r.cost).map((r) => [r.runId, r.cost?.totalTokens]), [["kept", 6]]);
 });

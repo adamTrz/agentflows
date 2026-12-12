@@ -32,4 +32,15 @@ test("T3's totals are read once for a run the list saw ended a minute ago or mor
   await t3.list();
   await t3.costs!(["done"], { turns: false });
   assert.deepEqual(asked.at(-1), ["done"]);
+  // A run T3 stops listing is forgotten: listed again, it is read again.
+  runs[0] = { ...runs[0], status: "completed", endedAt: "2026-01-01T10:00:00Z" };
+  await t3.list();
+  await t3.costs!(["done"], { turns: false });
+  const gone = runs.shift()!;
+  await t3.list();
+  runs.unshift(gone);
+  await t3.list();
+  const before = asked.length;
+  await t3.costs!(["done"], { turns: false });
+  assert.equal(asked.length, before + 1);
 });

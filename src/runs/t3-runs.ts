@@ -88,6 +88,9 @@ export function t3Runs(t3: T3Deps): RunAdapter {
         // A run T3 opened again is read afresh.
         else endedCosts.delete(r.runId);
       }
+      // A run T3 no longer lists is forgotten.
+      const listed = new Set(all.filter((r) => !r.parentRunId).map((r) => r.runId));
+      for (const id of endedCosts.keys()) if (!listed.has(id)) endedCosts.delete(id);
       return {
         runs: all.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((run) => ({ run, input: inputs.get(run.runId) })),
         // A parent can miss its child's end and wait forever.
