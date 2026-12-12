@@ -37,7 +37,10 @@ import { hostStatus, hostTone, kindHint, startModes, usageNotes } from "./hostTe
 import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
+import { DeleteFlowDialog } from "./DeleteFlowDialog.tsx";
+import { deleteLabel, withSaved, type DeleteCheck } from "./delete-flow.ts";
 import { ReportDialog, ReportEntry } from "./ReportDialog.tsx";
+import { runBack, runPage, type RunProblem } from "./run-page.ts";
 import { canRerun, runEndActions, type RunEndAction } from "./report-popup.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { canHandOff } from "./handoff.ts";
@@ -78,7 +81,7 @@ function newNode(kind: NodeKind, id: string, position: { x: number; y: number })
 
 export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
-  const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [] });
+  const [lib, setLib] = useState<FlowLibrary>({ flows: [], sources: {}, invalid: [], overridesBuiltIn: [] });
   const [latest, setLatest] = useState<LatestLoad>(noLoad);
   const flows = lib.flows;
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -113,8 +116,11 @@ export function App() {
   useEffect(() => void reload(), [settings?.project]);
   const library = useMemo(() => new Map(flows.map((f) => [f.id, f])), [flows]);
   const go = (hash: string) => (location.hash = hash);
-  const saved = (f: Flow, source: FlowSource) =>
-    setLib((l) => ({ ...l, flows: l.flows.some((x) => x.id === f.id) ? l.flows.map((x) => (x.id === f.id ? f : x)) : [...l.flows, f], sources: { ...l.sources, [f.id]: source } }));
+  // A new flow never takes a built-in's id, so it is never a copy of one.
+  const saved = (f: Flow, source: FlowSource, overridesBuiltIn = false) => setLib((l) => withSaved(l, f, source, overridesBuiltIn));
+  // Bumped once the library has the built-in back after a go-back, to open the editor afresh on it; a save that moves
+  // the flow to another layer keeps the editor, and its undo history, as it is.
+  const [reverted, setReverted] = useState(0);
 
   return (
     <ReactFlowProvider>
@@ -123,14 +129,16 @@ export function App() {
           {refusedBy}
         </div>
       )}
-      {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} />}
+      {route.view === "home" && <Home lib={lib} settings={settings} onSettings={setSettings} go={go} onCreated={saved} onDeleted={reload} />}
       {route.view === "usage" && <UsageView settings={settings} onSettings={setSettings} />}
       {route.view === "flow" && !library.get(route.id) && <NoFlow id={route.id} latest={latest} go={go} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
-          key={route.id}
+          key={`${route.id}:${reverted}`}
           initial={library.get(route.id)!}
           source={lib.sources[route.id]}
+          overridesBuiltIn={lib.overridesBuiltIn.includes(route.id)}
+          onDeleted={(check) => (check.action === "revert" ? reload().then(() => setReverted((n) => n + 1)) : (reload(), go("#/")))}
           overrides={brokenOverrides(route.id, lib.invalid)}
           library={library}
           settings={settings}
@@ -464,8 +472,9 @@ function TargetPicker({ target, onChange, project, label, source }: { target: Sa
   );
 }
 
-function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow, source: FlowSource) => void }) {
+function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: FlowLibrary; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow, source: FlowSource) => void; onDeleted: () => void }) {
   const { flows, sources, invalid } = lib;
+  const [deleting, setDeleting] = useState<string | null>(null);
   const project = settings?.project ?? null;
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [newId, setNewId] = useState("");
@@ -494,16 +503,26 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
       <section>
         <h2>Flows</h2>
         <div className="cards">
-          {flows.map((f) => (
-            <button key={f.id} className="card" onClick={() => go(`#/flow/${f.id}`)}>
-              <strong>{f.name}</strong>
-              <span className="muted small">
-                {f.nodes.length} nodes · v{f.version}
-                <SourceBadge source={sources[f.id]} project={project} />
-              </span>
-              <span className="small">{f.description}</span>
-            </button>
-          ))}
+          {flows.map((f) => {
+            const del = deleteLabel(sources[f.id], lib.overridesBuiltIn.includes(f.id));
+            return (
+              <div key={f.id} className="card-wrap">
+                <button className="card" onClick={() => go(`#/flow/${f.id}`)}>
+                  <strong>{f.name}</strong>
+                  <span className="muted small">
+                    {f.nodes.length} nodes · v{f.version}
+                    <SourceBadge source={sources[f.id]} project={project} />
+                  </span>
+                  <span className="small">{f.description}</span>
+                </button>
+                {del && (
+                  <button className="ghost small card-delete" aria-label={`${del.replace("…", "")}: ${f.name}`} onClick={() => setDeleting(f.id)}>
+                    {del}
+                  </button>
+                )}
+              </div>
+            );
+          })}
           <form
             className="card new"
             onSubmit={async (e) => {
@@ -557,6 +576,7 @@ function Home({ lib, settings, onSettings, go, onCreated }: { lib: FlowLibrary; 
             </ul>
           </div>
         )}
+        {deleting && <DeleteFlowDialog id={deleting} onClose={() => setDeleting(null)} onDeleted={() => (setDeleting(null), onDeleted())} />}
       </section>
       <section>
         <div className="section-head">
@@ -756,7 +776,9 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   );
 }
 
-function Editor({ initial, source, overrides, library, settings, onSettings, go, onSaved }: { initial: Flow; source: FlowSource | undefined; overrides: BrokenOverride[]; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void }) {
+function Editor({ initial, source, overridesBuiltIn, overrides, library, settings, onSettings, go, onSaved, onDeleted }: { initial: Flow; source: FlowSource | undefined; overridesBuiltIn: boolean; overrides: BrokenOverride[]; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource, overridesBuiltIn: boolean) => void; onDeleted: (check: DeleteCheck) => void }) {
+  const [deleting, setDeleting] = useState(false);
+  const del = deleteLabel(source, overridesBuiltIn);
   const [hist, setHist] = useState(() => undoHistory.start(initial));
   const flow = hist.present;
   // Server answers (save, install) swap the flow in place, without an undo step.
@@ -923,7 +945,7 @@ function Editor({ initial, source, overrides, library, settings, onSettings, go,
     try {
       const res = await api.save(flow, target);
       setFlow(res.flow);
-      onSaved(res.flow, res.source);
+      onSaved(res.flow, res.source, res.overridesBuiltIn);
       setDirty(false);
       setToast(`Saved to ${res.file}. ${res.issues.length ? `Not ready to run: ${res.issues.length} issue(s).` : "Ready to run."}`);
     } catch (e) {
@@ -979,6 +1001,11 @@ function Editor({ initial, source, overrides, library, settings, onSettings, go,
         <button className="primary" disabled={!!issues.length} onClick={() => setRunDialog(true)}>
           Run…
         </button>
+        {del && (
+          <button className="ghost danger" onClick={() => setDeleting(true)}>
+            {del}
+          </button>
+        )}
         <ReportEntry />
       </header>
       {overrides.map((o) => (
@@ -1068,6 +1095,7 @@ function Editor({ initial, source, overrides, library, settings, onSettings, go,
         </div>
         <EditInspector t3Cli={t3Cli} settings={settings} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
+      {deleting && <DeleteFlowDialog id={initial.id} onClose={() => setDeleting(false)} onDeleted={(check) => (setDeleting(false), onDeleted(check))} />}
       {runDialog && <RunDialog flow={flow} source={source} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
         <div className="toast" role="status" onClick={() => setToast("")}>
@@ -1276,7 +1304,11 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   // Counts canvas clicks, so clicking the same step again opens and scrolls to its entry again.
   const [clicks, setClicks] = useState(0);
   const rf = useReactFlow();
-  useEffect(() => watchRun(runId, setDetail), [runId]);
+  const [problem, setProblem] = useState<RunProblem | null>(null);
+  useEffect(() => {
+    setProblem(null);
+    return watchRun(runId, setDetail, setProblem);
+  }, [runId]);
   // The run's own flows, from its project, so a project switch does not lose its canvas.
   const runFlows = JSON.stringify(detail?.flows ?? {});
   const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
@@ -1295,16 +1327,33 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   useEffect(() => {
     setTimeout(() => focus(rf), 250);
   }, [laidOut, flow?.id, active]);
-  if (!detail || !flow)
+  // Loading, or why the run can't show, with a way back: never "Loading run…" for good (#378).
+  const page = runPage(runId, detail, !!flow, problem);
+  if (page.kind !== "ready" || !detail || !flow) {
+    const back = runBack(runId, detail);
     return (
       <div className="home">
         <div className="page-head">
-          <span className="muted">Loading run…</span>
+          {page.kind === "problem" ? (
+            <button className="ghost" onClick={() => go(back.href)}>
+              ← {back.label}
+            </button>
+          ) : (
+            <span className="muted">Loading run…</span>
+          )}
           <span className="spacer" />
           <ReportEntry />
         </div>
+        {page.kind === "problem" && (
+          <section className="run-problem" role="alert">
+            <h2>{page.title}</h2>
+            <p>{page.message}</p>
+            <p className="muted small mono">{runId}</p>
+          </section>
+        )}
       </div>
     );
+  }
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const chain = library.get("implement-chain");
   const rerun = canRerun(detail.run)
