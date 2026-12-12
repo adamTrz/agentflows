@@ -12,6 +12,7 @@ import type { RunSummary, RunView } from "../src/model/run.ts";
 import { openHome } from "../src/home.ts";
 import { agentRuns } from "../src/runs/agent-runs.ts";
 import { createRunSource, type Transcript } from "../src/runs/run-source.ts";
+import { runCost, type RunCost } from "../src/runs/run-usage.ts";
 import { refuseForeign, startServer } from "../src/server/server.ts";
 import { producedIn } from "../src/runs/produced.ts";
 import { simRuns } from "../src/runs/sim-runs.ts";
@@ -236,6 +237,15 @@ test("a subflow's agent steps count in the usage of the run that started it, eac
   );
   const { data: transcript } = await call<Transcript>("GET", `/api/runs/${encodeURIComponent(child)}/transcript/b`);
   assert.equal(transcript.agent, "fake");
+
+  // #381: the run page and the run list show the run's total, its subflow run's steps included.
+  const both = { steps: 2, inputTokens: 20, outputTokens: 240, totalTokens: 2 * USAGE.totalTokens, costs: [{ amount: 0.024, currency: "USD" }], costMissing: false, heavy: [] };
+  const { data: listed } = await call<{ runId: string; cost: RunCost | null }[]>("GET", "/api/runs");
+  assert.deepEqual(listed.map((r) => [r.runId, r.cost]), [[started.runId, { ...both, turns: 0 }]]);
+  const { data: page } = await call<RunView & { cost: RunCost | null }>("GET", `/api/runs/${started.runId}`);
+  assert.deepEqual(page.cost, { ...both, turns: 2 });
+  const { data: childPage } = await call<RunView & { cost: RunCost | null }>("GET", `/api/runs/${encodeURIComponent(child)}`);
+  assert.deepEqual([childPage.cost?.steps, childPage.cost?.totalTokens], [1, USAGE.totalTokens]);
 });
 
 test("a caller that goes away during the check before the run closes the agent it started, and no run is made", async (t) => {
@@ -624,4 +634,76 @@ test("Start notes for another project reuse the plugin lists read for the last o
     assert.match((await post({ project })).notes[0].message, DECLARED_NOTE);
   }
   assert.deepEqual(post.calls.filter((c) => c.includes("plugin list")).sort(), ["claude plugin list --json", "copilot plugin list --json"], "each plugin list read once across projects");
+});
+
+test("a runner run's total is kept once it ends, read again when a resume changes its record, and leaves out a turn in flight (#381)", async (t) => {
+  const runsDir = mkdtempSync(join(tmpdir(), "flows-run-cost-"));
+  t.after(() => rmSync(runsDir, { recursive: true, force: true }));
+  const dir = join(runsDir, "c1");
+  mkdirSync(join(dir, "steps"), { recursive: true });
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ flowId: "one", agents: { fake: {} }, models: { default: { agent: "fake" } } }));
+  const at = "2026-12-12T10:00:00.000Z";
+  const record = (status: string, endedAt: string | null, total: number, stepStatus = "completed") =>
+    writeFileSync(
+      join(dir, "run.json"),
+      JSON.stringify({
+        run: { runId: "c1", workflow: "flow-one", version: 1, title: "One", status, detail: null, result: null, parentRunId: null, parentStep: null, startedAt: at, updatedAt: at, endedAt },
+        steps: [
+          { name: "a", kind: "agent", status: stepStatus, attempts: 1, detail: null, threadId: "s1", result: null, startedAt: at, endedAt, usage: { inputTokens: total, outputTokens: 0, totalTokens: total } },
+          // No transcript to count its turns: unknown (0), so the heavy rule leaves it out.
+          { name: "b", kind: "agent", status: "completed", attempts: 1, detail: null, threadId: "s2", result: null, startedAt: at, endedAt: at, usage: { inputTokens: 9_000_000, outputTokens: 0, totalTokens: 9_000_000 } },
+        ],
+      }),
+    );
+  const prompts = (n: number) => writeFileSync(join(dir, "steps", "a.jsonl"), Array.from({ length: n }, () => JSON.stringify({ at, kind: "prompt", text: "go" }) + "\n").join(""));
+  const runner = agentRuns(runsDir);
+  const costOf = async () => (await runner.costs!(["c1"], { turns: true })).get("c1")!.filter((s) => s.step === "a").map((s) => [s.totalTokens, s.turns]);
+
+  record("stopped", at, 100);
+  prompts(2);
+  assert.deepEqual(await costOf(), [[100, 2]]);
+  // Kept: a later prompt line alone doesn't change an ended run's total.
+  prompts(5);
+  assert.deepEqual(await costOf(), [[100, 2]]);
+  // A resume rewrites run.json: the total is read again, and the running step's last prompt is a turn in flight.
+  await wait(20);
+  record("running", null, 300, "running");
+  assert.deepEqual(await costOf(), [[300, 4]]);
+  const steps = (await runner.costs!(["c1"], { turns: true })).get("c1")!;
+  assert.deepEqual(steps.find((s) => s.step === "b")?.turns, 0);
+  assert.deepEqual(runCost(steps)?.heavy, []);
+});
+
+test("a run folder removed while the run list is read gets no total, and the list still answers with the others (#381)", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-run-gone-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const data = join(dir, "data");
+  const runsDir = join(data, "runs");
+  const at = "2026-12-12T10:00:00.000Z";
+  for (const runId of ["kept", "gone"]) {
+    mkdirSync(join(runsDir, runId, "steps"), { recursive: true });
+    writeFileSync(join(runsDir, runId, "start.json"), JSON.stringify({ flowId: "one", agents: { fake: {} }, models: { default: { agent: "fake" } } }));
+    writeFileSync(
+      join(runsDir, runId, "run.json"),
+      JSON.stringify({
+        run: { runId, workflow: "flow-one", version: 1, title: "One", status: "completed", detail: null, result: null, parentRunId: null, parentStep: null, startedAt: at, updatedAt: at, endedAt: at },
+        steps: [{ name: "a", kind: "agent", status: "completed", attempts: 1, detail: null, threadId: "s1", result: null, startedAt: at, endedAt: at, usage: { inputTokens: 5, outputTokens: 1, totalTokens: 6 } }],
+      }),
+    );
+  }
+  const runner = agentRuns(runsDir);
+  // The folder goes once the list has named it, before its total is read.
+  const vanishing = { ...runner, list: async () => {
+    const listed = await runner.list();
+    rmSync(join(runsDir, "gone"), { recursive: true, force: true });
+    return listed;
+  } };
+  const server = startServer({ home: openHome(data), token: "test-token", port: 0, workflowsDir: null, t3Cli: null, runAdapters: [vanishing], notify: () => {} });
+  await once(server, "listening");
+  t.after(() => server.close());
+  const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/runs`, { headers: { authorization: "Bearer test-token" } });
+  assert.equal(res.status, 200);
+  const listed = (await res.json()) as { runId: string; cost: RunCost | null }[];
+  // The removed run has no total, whether or not the list still names it.
+  assert.deepEqual(listed.filter((r) => r.runId === "kept" || r.cost).map((r) => [r.runId, r.cost?.totalTokens]), [["kept", 6]]);
 });
