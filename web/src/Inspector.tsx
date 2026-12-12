@@ -2,7 +2,7 @@ import { fileUrl as rawFileUrl, linkLabel, outputsIn, splitVerdict } from "./out
 import { markdown } from "./markdown.ts";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
-import { nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken, type ShownRun } from "./api.ts";
@@ -11,7 +11,8 @@ import { shown, type ShownError } from "./request-error.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
-import { failedAttemptSteps, shownExitOfStep } from "./graph.ts";
+import { failedAttemptSteps, retriedSteps, shownExitOfStep } from "./graph.ts";
+import { caughtErrorOf, childRunOf, cleanError, failingStep, isOwnStep, lastLines, lastStep, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
 import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
@@ -400,8 +401,16 @@ export const duration = (from: string, to: string | null) => {
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 // T3 only says "cancelled" or gives a short error; say how long the step ran and why the run stopped.
+/** What a failed step that journaled no result adds under "Why it failed": how long it ran, that the agent gave no answer, and why the run stopped. Its error is already shown. */
+function stopContext(s: RunStep, run: RunView["run"]): string | null {
+  const ran = s.endedAt ? `It ran ${duration(s.startedAt, s.endedAt)}${s.detail === "cancelled" ? " before it was cancelled" : ""}.` : "";
+  const answer = s.kind === "agent" ? "The agent had not returned an answer." : "";
+  const why = run.status === "cancelled" ? `The run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
+  return [ran, answer, why].filter(Boolean).join(" ") || null;
+}
+
 function stopNote(s: RunStep, run: RunView["run"]): string {
-  const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ?? "no error was given"})`;
+  const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ? cleanError(s.detail) : "no error was given"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
   const why = run.status === "cancelled" ? `\n\nThe run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
   // The runner's own timeout (decision 8) names its limit; T3 has none.
@@ -661,7 +670,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
             </>,
             last.endedAt ? duration(visits[visits.length - 1][0].startedAt, last.endedAt) : `running for ${duration(last.startedAt, null)}`,
             sub,
-            () => <StepEntry node={node} visits={visits} detail={detail} failedAttempts={failedAttempts} onOpenRun={onOpenRun} />,
+            () => <StepEntry flow={flow} node={node} visits={visits} detail={detail} failedAttempts={failedAttempts} onOpenRun={onOpenRun} />,
           );
         })}
       </ol>
@@ -670,7 +679,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
 }
 
 /** An opened step entry: its one run, or for a step that ran more than once, each run as a row of its own, the newest open. */
-function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: FlowNode; visits: RunStep[][]; detail: ShownRun; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
+function StepEntry({ flow, node, visits, detail, failedAttempts, onOpenRun }: { flow: Flow; node: FlowNode; visits: RunStep[][]; detail: ShownRun; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set([visits.length - 1]));
   // A step that runs again while its entry is open: open the new run, the one being watched.
   const seen = useRef(visits.length);
@@ -678,18 +687,9 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
     if (visits.length > seen.current) setOpen((o) => new Set([...o, visits.length - 1]));
     seen.current = visits.length;
   }, [visits.length]);
-  const child = detail.children.find((c) => nodeIdOfStep(c.step) === node.id);
-  const subflow = node.kind === "subflow" && child && <button className="small" onClick={() => onOpenRun(child.runId)}>Open subflow run</button>;
-  if (visits.length === 1)
-    return (
-      <>
-        {subflow}
-        <Visit node={node} steps={visits[0]} detail={detail} failedAttempts={failedAttempts} />
-      </>
-    );
+  if (visits.length === 1) return <Visit flow={flow} node={node} steps={visits[0]} detail={detail} failedAttempts={failedAttempts} onOpenRun={onOpenRun} />;
   return (
     <>
-      {subflow}
       <div className="visits">
         <div className="visits-title">Ran {visits.length} times · newest last</div>
         <div role="list" aria-label={`Runs of ${node.name}`}>
@@ -710,7 +710,7 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
                 </button>
                 {isOpen && (
                   <div className="visit-body">
-                    <Visit node={node} steps={steps} detail={detail} failedAttempts={failedAttempts} />
+                    <Visit flow={flow} node={node} steps={steps} detail={detail} failedAttempts={failedAttempts} onOpenRun={onOpenRun} />
                   </div>
                 )}
               </div>
@@ -723,13 +723,25 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
 }
 
 /** One run of a step: each attempt and permission question it journaled, with its result, usage and transcript. */
-function Visit({ node, steps, detail, failedAttempts }: { node: FlowNode; steps: RunStep[]; detail: ShownRun; failedAttempts: Set<string> }) {
+function Visit({ flow, node, steps, detail, failedAttempts, onOpenRun }: { flow: Flow; node: FlowNode; steps: RunStep[]; detail: ShownRun; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
+  const retried = useMemo(() => retriedSteps(detail.steps), [detail.steps]);
+  // Where the run stopped: the last step it journaled, not merely the last one that failed.
+  const stoppedAt = lastStep(detail.steps)?.name;
   return (
     <>
       {steps.map((s) => {
         const exit = shownExitOfStep(node, s, failedAttempts);
+        // This visit's own subflow run, so each run of a subflow in a loop opens and explains its own.
+        const childRunId = node.kind === "subflow" ? childRunOf(detail.children, s.name) : null;
+        // An attempt a retry replaced is not why the step failed; the last one is. Permission questions get no block of their own.
+        const failure = isOwnStep(s.name) && !retried.has(s.name) ? stepFailure(flow, node, s, detail.run, s.name === stoppedAt, childRunId, caughtErrorOf(detail.steps, s.name)) : null;
         return (
           <div key={s.name} className="visit">
+            {childRunId && (
+              <button className="small" onClick={() => onOpenRun(childRunId)}>
+                Open subflow run
+              </button>
+            )}
             <div>
               <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
               {exit && <span className="muted small"> → {exit}</span>}
@@ -737,22 +749,113 @@ function Visit({ node, steps, detail, failedAttempts }: { node: FlowNode; steps:
             <div className="muted small">
               started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
             </div>
+            {failure && <WhyFailed title={`${node.name}: ${s.name}`} failure={failure} detail={detail} step={s} context={s.result == null ? stopContext(s, detail.run) : null} />}
             {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
             {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
             {s.kind === "agent" && <HeavyMark heavy={heavyStep(detail.cost, detail.run.runId, s.name)} />}
             {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
             {s.kind === "ask" && s.status === "running" ? (
               <p className="muted small">The question is in the summary at the top.</p>
-            ) : s.status === "failed" && s.result == null ? (
+            ) : failure && (s.result == null || failure.log.kind === "output") ? null : s.status === "failed" && s.result == null ? (
               <Result title={`${node.name}: ${s.name}`} text={stopNote(s, detail.run)} />
             ) : (
               <Result title={`${node.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
             )}
-            {s.kind === "agent" && detail.source === "runner" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} />}
+            {s.kind === "agent" && detail.source !== "sim" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} t3={detail.source === "t3"} />}
           </div>
         );
       })}
     </>
+  );
+}
+
+type FailureLogText = { text: string; from: string | null; note: string | null; error?: ShownError };
+
+/** A failed step's fetched log, read once per finished step attempt: a re-render or a remount reads it from here, so a live canvas never runs `t3 thread show` again. */
+const failureLogs = new Map<string, Promise<FailureLogText>>();
+const MAX_FAILURE_LOGS = 50;
+
+function readFailureLog(kind: "transcript" | "child", detail: RunView, step: RunStep, childRunId: string | null): Promise<FailureLogText> {
+  const runId = detail.run.runId;
+  const t3 = detail.source === "t3";
+  const failed = (e: unknown): FailureLogText => ({ text: "", from: null, note: null, error: shown(e) });
+  if (kind === "transcript") {
+    if (detail.source === "sim") return Promise.resolve({ text: "", from: null, note: "A simulated run keeps no agent log." });
+    return api.transcript(runId, step.name).then((t) => {
+      const text = transcriptText(transcriptEntries(t.lines));
+      return { text, from: t3 ? "T3 thread" : "transcript", note: text ? null : t3 ? "T3 kept no messages for this step." : "The agent's session journaled nothing." };
+    }, failed);
+  }
+  if (!childRunId) return Promise.resolve({ text: "", from: null, note: "The subflow run could not be found." });
+  return api.run(childRunId).then(async (child): Promise<FailureLogText> => {
+    const at = failingStep(child.steps);
+    if (!at) return { text: "", from: null, note: "The subflow run journaled no steps." };
+    const out = stepOutput(at);
+    const from = `subflow step ${at.name} (${at.status})`;
+    // An agent step the subflow failed at: its transcript's last lines, where the engine keeps one.
+    if (at.kind !== "agent" || child.source === "sim") return { text: out, from, note: null };
+    const text = await api.transcript(childRunId, at.name).then((t) => transcriptText(transcriptEntries(t.lines)), () => "");
+    return text ? { text: `${out}\n\n${text}`, from: `${from} and its ${child.source === "t3" ? "T3 thread" : "transcript"}`, note: null } : { text: out, from, note: null };
+  }, failed);
+}
+
+/** A failed step's log as text: a command's output at once; an agent's transcript or a subflow's failing step fetched once per finished attempt, when the step is opened. */
+function useFailureLog(failure: Failure, detail: RunView, step: RunStep): FailureLogText | null {
+  const log = failure.log;
+  const [fetched, setFetched] = useState<{ key: string; log: FailureLogText } | null>(null);
+  const childRunId = log.kind === "child" ? log.runId : null;
+  const key = [log.kind, detail.source, detail.run.runId, step.name, step.endedAt ?? "", childRunId ?? ""].join("\n");
+  useEffect(() => {
+    if (log.kind !== "transcript" && log.kind !== "child") return;
+    let live = true;
+    let read = failureLogs.get(key);
+    if (!read) {
+      read = readFailureLog(log.kind, detail, step, childRunId);
+      // Only a finished attempt's log is final; one read while the step still runs is not kept.
+      if (step.endedAt) {
+        failureLogs.set(key, read);
+        if (failureLogs.size > MAX_FAILURE_LOGS) failureLogs.delete(failureLogs.keys().next().value!);
+      }
+    }
+    read.then((x) => live && setFetched({ key, log: x }));
+    return () => void (live = false);
+    // `key` holds everything the read depends on; detail and step are new objects on every poll.
+  }, [key]);
+  if (log.kind === "output") return { text: log.text, from: null, note: log.text.trim() ? null : "The command printed nothing." };
+  if (log.kind === "none") return { text: "", from: null, note: log.note };
+  return fetched?.key === key ? fetched.log : null;
+}
+
+/** "Why it failed" (#380): a failed step's error and its last output lines, first, with its full log one click away. */
+function WhyFailed({ title, failure, detail, step, context }: { title: string; failure: Failure; detail: RunView; step: RunStep; context: string | null }) {
+  const [full, setFull] = useState(false);
+  const log = useFailureLog(failure, detail, step);
+  const tail = log?.text ? lastLines(log.text) : null;
+  return (
+    <section className="why-failed" aria-label="Why it failed">
+      <div className="why-failed-title">Why it failed</div>
+      <pre className="failure-error">{failure.error}</pre>
+      {context && <p className="muted small">{context}</p>}
+      {!log && <p className="muted small">Reading the log…</p>}
+      {tail?.text && (
+        <>
+          <div className="muted small">
+            {tail.cut ? `Last ${TAIL_LINES} lines` : "Output"}
+            {log?.from ? ` of the ${log.from}` : ""}
+          </div>
+          <pre className="result failure-tail">{tail.text}</pre>
+          {(tail.cut || failure.log.kind === "output") && (
+            <button className="small" onClick={() => setFull(true)}>
+              {tail.cut ? "Full log" : "Open in window"}
+            </button>
+          )}
+        </>
+      )}
+      {log?.note && <p className="muted small">{log.note}</p>}
+      {failure.log.kind === "output" && <Outputs paths={outputsIn(failure.log.text)} />}
+      {log?.error && <ErrorNote className="muted small" error={log.error} />}
+      {full && log && <ReportDialog title={`${title}: full log`} text={log.text} raw onClose={() => setFull(false)} />}
+    </section>
   );
 }
 
@@ -802,7 +905,7 @@ function StepUsage({ step }: { step: RunStep }) {
 const WHO = { prompt: "prompt", agent: "agent", thought: "thinking", tool: "tool", note: "" } as const;
 
 /** "Transcript (Flows)": the step's session as the runner journaled it, with a command to resume it in the agent's CLI. */
-function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
+function TranscriptPanel({ runId, step, t3 }: { runId: string; step: RunStep; t3?: boolean }) {
   const [open, setOpen] = useState(false);
   const [t, setT] = useState<Transcript | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
@@ -812,16 +915,17 @@ function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
     if (!open) return;
     const load = () => api.transcript(runId, step.name).then((x) => (setT(x), setError(null)), (e) => setError(shown(e)));
     load();
-    if (!live) return;
+    // A T3 thread is read through the `t3` CLI, so it is read once per opening, not polled.
+    if (!live || t3) return;
     const timer = setInterval(load, 2000);
     return () => clearInterval(timer);
-  }, [open, runId, step.name, live]);
+  }, [open, runId, step.name, live, t3]);
   const entries = useMemo(() => (t ? transcriptEntries(t.lines) : []), [t]);
   const resume = t && resumeCommand(t.agent, t.sessionIds.at(-1));
   return (
     <div className="transcript">
       <button className="small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {open ? "Hide transcript" : "Transcript (Flows)"}
+        {open ? "Hide transcript" : t3 ? "Thread (T3)" : "Transcript (Flows)"}
       </button>
       {open && error && <ErrorNote className="muted small" error={error} />}
       {open && t && (

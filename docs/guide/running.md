@@ -51,9 +51,18 @@ The terminal checks an answer the way the run view does. It refuses a step that 
 
 Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve or deny. The one request they don't ask about is the step handing back its result through the runner's own `submit_output` tool.
 
+## See why a step failed
+
+Select a failed step. **Why it failed** comes first: the step's error and the last 12 lines of its log. **Full log** opens the whole log. The log depends on the step's kind:
+
+- **Command**: its output. A non-zero exit counts as a failure only when no edge leaves the step's `fail` exit, or the run stopped there. A `fail` exit the flow handles on purpose is not flagged.
+- **Agent**: its transcript on the Flows runner. On T3 it's the latest 20 messages of the step's thread, read through the `t3` CLI when you open the step. T3 removes a workflow's threads after a while, and then the step says that T3 has no log for it.
+- **Condition**: the error only, since a condition keeps no output.
+- **Subflow**: why the subflow didn't complete, and the error and output of the step it failed at. **Open subflow run** opens that run.
+
 ## Read an agent's transcript
 
-On the Flows runner, select an agent step and click **Transcript (Flows)**. It shows the agent, its model and session, the prompt it got, what it said, and the tools it called. It also gives the command to resume that session in the agent's own CLI, such as `claude --resume <session>`:
+On the Flows runner, select an agent step and click **Transcript (Flows)**. On T3, **Thread (T3)** shows the step's latest thread messages, while T3 still keeps them. It shows the agent, its model and session, the prompt it got, what it said, and the tools it called. It also gives the command to resume that session in the agent's own CLI, such as `claude --resume <session>`:
 
 ![A finished fix-and-test run with the Fix step selected: completed, tokens and cost, "ran on claude (claude-opus-5-5)", the step's message, and the open transcript with the resume command and the prompt](assets/05-transcript.png)
 
