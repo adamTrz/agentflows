@@ -35,6 +35,7 @@ import { buildReport } from "./report.ts";
 import { reportInputs, stepError } from "./report-facts.ts";
 import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
 import { hashesOf, trustProject, trustText, type TrustAsk } from "./trust.ts";
+import { parseOrigin } from "./model/brief.ts";
 import { checkStart, StartRefused, startRun, type StartRequest, type Started } from "./runs/start-run.ts";
 
 const USAGE = `agentflows <command>
@@ -63,7 +64,7 @@ const USAGE = `agentflows <command>
                                   only when none of them can run here
   compile <flow> [--out file] [--force] [--trust]   print or write the generated T3 workflow file; like install, it
                                   will not replace a changed file while T3 has open runs of it, unless --force
-  sim <flow> [--input k=v ...] [--trust]   run a flow in the simulator (<flow>.sim.json answers agents, from the
+  sim <flow> [--input k=v ...] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]   run a flow in the simulator (<flow>.sim.json answers agents, from the
                                   project's .agentflows/sims for a project flow, else the package's sims/).
                                   "save" is reserved here for sim save, so a flow with the id save can't be
                                   simulated by name
@@ -77,13 +78,25 @@ const USAGE = `agentflows <command>
                                   answers and command steps the same exit codes and output, since commands run
                                   for real
   answer <run> <step> <choice> [reason]   answer a run's open question
-  start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust]
+  start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]
                                   run a flow on real agents on the Flows runner and wait for it to end or
                                   pause. Each step's model resolves through substitutions.json in the data
                                   folder ({ "<instanceId>/<model>": "<agent>[/<model>]" }), then agents.json
                                   (defaults: claude, alias claudeAgent; copilot, alias acpRegistry_github_copilot;
                                   codex);
                                   --agents limits that config, --agent runs every step on one agent
+    --brief <file|-> [--origin <app>[:<sessionId>]]   (start and sim) hand a conversation's work to the flow:
+                                  the brief, from a file or from stdin with -, never an argument, is kept with the
+                                  run and given to its first step as the incoming message, after one header line
+                                  ("Hand-off brief from a <app> conversation, approved by the person who started
+                                  this run. ..."), control characters written out. An empty brief, or one over
+                                  16,000 characters, is refused, never cut. --origin names the conversation: app is
+                                  claude-code, claude-desktop, copilot-cli or copilot-app, and sessionId the app's
+                                  session id when it has one. A flow with an input named message takes no brief.
+                                  With --brief -, stdin can't answer the trust question, so pass --trust if asked
+    --detach                      (start and sim) start the run, print its id and its page on serve
+                                  (http://127.0.0.1:<--port, 4747>/#/run/<id>, no API token), and exit while the
+                                  run goes on; follow it with wait
   run <run> [--runs dir]          run or resume a run on the Flows runner, on the backend its start.json
                                   records (the server starts this)
   serve [--port 4747] [--skip-doctor]   editor and run canvas on http://127.0.0.1:<port>; runs doctor first
@@ -173,7 +186,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" }, brief: { type: "string" }, origin: { type: "string" }, detach: { type: "boolean" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -181,7 +194,9 @@ const home = () => (opened ??= openHome(resolveHome(values.root)));
 // shortcut: commands other than serve ignore the editor's last pick, since a pick can be stale for the folder you run from; add it if people ask.
 const project = () => (values.project ? checkProject(resolve(values.project), home()) : findProject(process.cwd(), home()));
 const library = () => loadLibrary(flowLayers(home(), project()));
-const server = `http://127.0.0.1:${values.port ?? 4747}`;
+/** serve's port: --port, else the default serve listens on. */
+const port = values.port ?? "4747";
+const server = `http://127.0.0.1:${port}`;
 /** Calls the running server with the token it wrote to the data folder (#130), and says what to do when that fails. */
 async function callServer(path: string, init: RequestInit = {}) {
   const dir = resolveHome(values.root);
@@ -204,10 +219,35 @@ async function callServer(path: string, init: RequestInit = {}) {
  */
 async function startHere(lib: Library, req: Omit<StartRequest, "input">) {
   try {
-    return await startRun({ ...req, input }, { home: home(), library: lib, project: project() });
+    return await startRun({ ...req, input, ...handoff() }, { home: home(), library: lib, project: project() });
   } catch (e) {
     throw e instanceof StartRefused ? new Error(refusalText(lib, req.flowId, e)) : e;
   }
+}
+/**
+ * `--brief <file|->` and `--origin <app>[:<sessionId>]` (#394), read once. The brief comes from a file or stdin, never
+ * from an argument, so it never shows in the process list. The start module checks it; a bad --origin is refused here.
+ */
+let readHandoff: { brief?: string; origin?: unknown } | undefined;
+function handoff() {
+  if (readHandoff) return readHandoff;
+  let brief: string | undefined;
+  if (values.brief !== undefined) {
+    if (values.brief === "-" && process.stdin.isTTY) throw new Error("--brief - reads the brief from stdin; pipe it in, or pass a file.");
+    try {
+      brief = readFileSync(values.brief === "-" ? 0 : values.brief, "utf8");
+    } catch (e) {
+      throw new Error(`Can't read the brief from ${values.brief === "-" ? "stdin" : values.brief}: ${(e as Error).message}`);
+    }
+  }
+  const origin = values.origin === undefined ? undefined : parseOrigin(values.origin);
+  return (readHandoff = { ...(brief !== undefined ? { brief } : {}), ...(origin ? { origin } : {}) });
+}
+/** `--detach`: the run's id and its page on serve (no API token), for an agent to hand to the person and move on. */
+function printDetached(runId: string) {
+  console.log(runId);
+  console.log(`${server}/#/run/${encodeURIComponent(runId)}`);
+  console.error(`Started; follow it with  agentflows wait ${runId}  or open the link while agentflows serve runs on this data folder.`);
 }
 /**
  * Asks for trust when the start would be refused for it, before `start` takes over Ctrl-C for the agent check, so a
@@ -216,7 +256,7 @@ async function startHere(lib: Library, req: Omit<StartRequest, "input">) {
  */
 async function trustBeforeStart(lib: Library, flowId: string) {
   try {
-    checkStart({ flowId, input }, { home: home(), library: lib, project: project() });
+    checkStart({ flowId, input, ...handoff() }, { home: home(), library: lib, project: project() });
   } catch (e) {
     if (e instanceof StartRefused && e.refusal.kind === "untrusted") await confirmTrust(e.refusal.ask);
   }
@@ -584,6 +624,10 @@ try {
       warnOverride(lib, rest[0]);
       await trustBeforeStart(lib, rest[0]);
       const { runId, child } = await startHere(lib, { flowId: rest[0], engine: "sim", ...(values["run-id"] ? { runId: values["run-id"] } : {}) });
+      if (values.detach) {
+        printDetached(runId);
+        break;
+      }
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
       child.ref();
       await once(child, "exit");
@@ -600,7 +644,7 @@ try {
       break;
     }
     case "start": {
-      if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
+      if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]");
       const lib = library();
       warnOverride(lib, rest[0]);
       const { runsDir } = home();
@@ -625,7 +669,12 @@ try {
         const limit = values.agents?.split(",").map((s) => s.trim()).filter(Boolean);
         started = await startHere(lib, { flowId: rest[0], engine: "runner", ...(values["run-id"] ? { runId: values["run-id"] } : {}), agents: { pick, limit }, signal: checking.signal });
         const { runId, child, substitutionsFile } = started;
-        for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${substitutionsFile})`);
+        for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") (values.detach ? console.error : console.log)(`substituted: ${key} -> ${targetText(m)} (${substitutionsFile})`);
+        // The runner is detached and unref'd, so this process can exit while the run goes on.
+        if (values.detach) {
+          printDetached(runId);
+          break;
+        }
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
         console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
         child.ref();
@@ -678,13 +727,13 @@ try {
         const warnings = findings.filter((f) => f.status === "warn");
         if (warnings.length) console.error(report(warnings));
       }
-      const port = Number(values.port ?? 4747);
+      const listen = Number(port);
       const token = newToken();
       const listening = startServer({
         home: home(),
         projectFlag: values.project,
         cwd: process.cwd(),
-        port,
+        port: listen,
         workflowsDir: process.env.T3CODE_WORKFLOWS ?? null,
         t3Cli: process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null,
         rebuildWeb: process.env.AGENTFLOWS_NO_WEB_BUILD === "1" ? undefined : () => ensureWebBuild(packageDir),

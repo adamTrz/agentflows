@@ -332,6 +332,9 @@ a.pr-badge:hover { text-decoration: underline; }
 .run-summary-meta { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .run-summary .ask { background: var(--card); }
 .run-summary .result { background: var(--card); }
+.run-brief { margin-top: 8px; }
+.run-brief summary { cursor: pointer; margin-top: 2px; }
+.run-brief .result { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .history-head { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 6px; }
 .history-head h3 { margin: 0; }
 button.link { background: none; border: 0; padding: 0; color: var(--primary); }

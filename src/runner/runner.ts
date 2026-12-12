@@ -5,7 +5,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { extname, join } from "node:path";
 import { Effect } from "effect";
 import { hashOf } from "../compiler/compile.ts";
-import { isActiveRun, type RunDetail } from "../model/run.ts";
+import { isActiveRun, type Origin, type RunDetail } from "../model/run.ts";
 import type { AgentBackend, RuntimeMode } from "./agent.ts";
 import type { AgentsStart } from "./agents.ts";
 import { alive, loadWorkflowFile, openJournal, readRun, runDefinition } from "./host.ts";
@@ -16,9 +16,14 @@ const CLI = new URL(`../cli${extname(import.meta.url)}`, import.meta.url).pathna
  * `runtimeMode` is the per-user default when the run started, so a resumed run keeps the policy it began with. `agent`
  * is "sim" for a simulated run; a real-agent run records its agents and each step model's resolved agent and model
  * instead, so `agentflows run` and the server's orphan restart resume it on the same backend. A run from before these
- * fields is a sim run.
+ * fields is a sim run. `brief` and `origin` are a start's hand-off brief (escaped, without its header) and where it came
+ * from (#394); the run gets the brief through `payload.message`, so these two are only the record the run view shows.
  */
-export type Start = { workflow: string; hash: string; payload: unknown; runtimeMode?: RuntimeMode; engine?: "runner"; agent?: string } & Partial<Omit<AgentsStart, "agent">>;
+export type Start = { workflow: string; hash: string; payload: unknown; runtimeMode?: RuntimeMode; engine?: "runner"; agent?: string; brief?: string; origin?: Origin } & Partial<
+  Omit<AgentsStart, "agent">
+>;
+/** A start's hand-off brief and its origin, as start.json records them. */
+export type Handoff = Pick<Start, "brief" | "origin">;
 
 export const readStart = (runsDir: string, runId: string): Start => JSON.parse(readFileSync(join(runsDir, runId, "start.json"), "utf8"));
 
@@ -62,6 +67,7 @@ export function prepareRun(
   payload: unknown,
   runtimeMode?: RuntimeMode,
   backend: Pick<Start, "agent" | "agents" | "models"> = { agent: "sim" },
+  handoff: Handoff = {},
 ) {
   const dir = join(runsDir, runId);
   mkdirSync(dir, { recursive: true });
@@ -69,7 +75,7 @@ export function prepareRun(
   const compiled = compile();
   writeFileSync(join(dir, "workflow.ts"), compiled.source);
   // Owner only: a real-agent run records its agents' env, which can hold keys.
-  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload, ...(runtimeMode ? { runtimeMode } : {}), engine: "runner", ...backend } satisfies Start, null, 2), { mode: 0o600 });
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ workflow, hash: compiled.hash, payload, ...(runtimeMode ? { runtimeMode } : {}), engine: "runner", ...backend, ...handoff } satisfies Start, null, 2), { mode: 0o600 });
 }
 
 /** Starts `agentflows run` for the run as a detached process with its output in runner.log. */

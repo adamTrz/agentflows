@@ -616,7 +616,10 @@ export function startServer(opts: ServerOptions) {
         };
         // The rules before a run starts live in src/runs/start-run.ts (#367); a refusal carries the status and the
         // `issues`, `trust` or `question` this route's error reply sends.
+        // A hand-off brief (#394) is kept in the run's folder, which a T3 run doesn't have.
+        const handoff = { brief: body.brief, origin: body.origin };
         if (body.mode === "t3") {
+          if ((body.brief ?? body.origin) != null) throw Object.assign(new Error("A brief starts a run on the Flows runner or the simulator; T3 runs don't take one yet."), { status: 400 });
           const { flow, input } = checkStart({ flowId: m[1], input: body.input }, ctx);
           await install(flow.id, body.force === true);
           // An agent step pauses when its folder is not a registered T3 project; adding an existing one fails, which is fine.
@@ -654,7 +657,7 @@ export function startServer(opts: ServerOptions) {
           res.on("close", () => res.writableEnded || gone.abort());
           const pick = { ...(agent ? { agent } : {}), ...(model ? { model } : {}) };
           const substitutions = body.substitutions !== undefined ? { substitutions: body.substitutions } : {};
-          const { runId } = await startRun({ flowId: m[1], input: body.input, engine: "runner", agents: { pick, limit, ...substitutions }, signal: gone.signal }, ctx);
+          const { runId } = await startRun({ flowId: m[1], input: body.input, engine: "runner", agents: { pick, limit, ...substitutions }, signal: gone.signal, ...handoff }, ctx);
           noteRetry(runId);
           started.set(runId, Date.now());
           // The canvas opens the run at once; until the runner writes run.json no adapter has it.
@@ -662,7 +665,7 @@ export function startServer(opts: ServerOptions) {
           watchRun(runId, ctx.library.get(m[1])!, "runner");
           return { runId };
         }
-        const { runId } = await startRun({ flowId: m[1], input: body.input, engine: "sim" }, ctx);
+        const { runId } = await startRun({ flowId: m[1], input: body.input, engine: "sim", ...handoff }, ctx);
         noteRetry(runId);
         started.set(runId, Date.now());
         await new Promise((r) => setTimeout(r, 300));

@@ -7,7 +7,7 @@ import type { Flow } from "../model/flow.ts";
 import type { RunDetail } from "../model/run.ts";
 import type { AgentBackend, RuntimeMode } from "../runner/agent.ts";
 import { readRun } from "../runner/host.ts";
-import { prepareRun, spawnRunner } from "../runner/runner.ts";
+import { prepareRun, spawnRunner, type Handoff } from "../runner/runner.ts";
 
 export type SimScript = {
   /** Per agent node id: one entry per attempt (a step without retries has one attempt per visit); the last entry repeats. With `fail`, `exit` and `message` are unused. */
@@ -53,8 +53,8 @@ export function simBackend(script: SimScript): AgentBackend {
 export const simOf = (runsDir: string, runId: string) => simBackend(JSON.parse(readFileSync(join(runsDir, runId, "sim.json"), "utf8")));
 
 /** Compiles `flowId` (once per run), saves the script and starts a detached runner on it. */
-export function startSim(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId: string, runtimeMode?: RuntimeMode) {
-  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode);
+export function startSim(flowId: string, library: Map<string, Flow>, payload: Record<string, string>, script: SimScript, runsDir: string, runId: string, runtimeMode?: RuntimeMode, handoff: Handoff = {}) {
+  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, undefined, handoff);
   writeFileSync(join(runsDir, runId, "sim.json"), JSON.stringify(script));
   return spawnRunner(runsDir, runId);
 }

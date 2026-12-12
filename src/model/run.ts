@@ -96,6 +96,15 @@ export type StartedFrom = "copilot" | "t3";
 /** What a start request may name as its origin; a T3 run is tagged by its engine, not by the request. */
 export const STARTS_FROM_REQUEST: readonly StartedFrom[] = ["copilot"];
 
+/** The agent app a hand-off brief was written in (#390, decision 7). */
+export const ORIGIN_APPS = ["claude-code", "claude-desktop", "copilot-cli", "copilot-app"] as const;
+export type OriginApp = (typeof ORIGIN_APPS)[number];
+/**
+ * The conversation a run with a hand-off brief was started from (#394): its app, and the app's session id when the app
+ * reports one (the CLIs do; the desktop apps don't). Recorded only as where the run came from; Flows never writes to it.
+ */
+export type Origin = { app: OriginApp; sessionId?: string };
+
 /** One hand-off of a run, as the run view lists it (src/handoff.ts keeps them in handoffs.json). */
 export type HandoffEntry = { target: HandoffTarget; threadId: string | null; at: string };
 
@@ -119,6 +128,10 @@ export type RunView = RunDetail & RunTags & {
   retries?: string[];
   /** Where the run was started from (#303); null for a browser or CLI start. */
   startedFrom?: StartedFrom | null;
+  /** The hand-off brief the run was started with (#394), escaped, without its header; null when it had none. */
+  brief?: string | null;
+  /** The conversation the brief came from, when the start named it (#394). */
+  origin?: Origin | null;
   /** The run's hand-offs to another app, oldest first. */
   handoffs?: HandoffEntry[];
   /** Why the run's handoffs.json couldn't be read, when it couldn't; its hand-offs are then not listed. */
