@@ -44,11 +44,28 @@ const issue = (over: Issue = {}): Issue => ({
   ...over,
 });
 
-const gate = (event: Record<string, unknown>, current: Issue) => {
+const PLAYGROUND = "adamTrz/agentflows-playground";
+const gate = (event: Record<string, unknown>, current: Issue, { repo = "owner/repo", testers = "" } = {}) => {
   const dir = tmp();
   writeFileSync(join(dir, "event.json"), JSON.stringify(event));
   writeFileSync(join(dir, "issue.json"), JSON.stringify(current));
-  return jq(["-r", "--slurpfile", "issue", join(dir, "issue.json"), envBlock("GATE_JQ"), join(dir, "event.json")]).trim();
+  return jq([
+    "-r",
+    "--slurpfile",
+    "issue",
+    join(dir, "issue.json"),
+    "--arg",
+    "repo",
+    repo,
+    "--arg",
+    "playground",
+    PLAYGROUND,
+    "--arg",
+    "testers",
+    testers,
+    envBlock("GATE_JQ"),
+    join(dir, "event.json"),
+  ]).trim();
 };
 
 const opened = { action: "opened", sender: outsider };
@@ -85,6 +102,40 @@ test("a person re-adding needs-triage re-runs the gate; a bot, the author or ano
   // event still triages it.
   for (const name of ["bug", "from-app"]) assert.match(gate(labeled(outsider, name), issue()), /^skip: another label/);
   assert.equal(gate(opened, issue({ labels: [{ name: "bug" }, { name: "from-app" }] })), "run");
+});
+
+test("OUTSIDER_TEST_LOGINS makes a listed maintainer an outsider only in the playground, on an [outsider-test] issue", () => {
+  assert.match(workflow, /\n  PLAYGROUND_REPO: adamTrz\/agentflows-playground\n/);
+  assert.equal(envBlock("GATE_JQ").includes("agentflows-playground"), false, "the repo name comes from PLAYGROUND_REPO");
+  const tester = issue({ user: adam, author_association: "OWNER", title: "[outsider-test] Crash on start" });
+  const testers = "someone-else, Maintainer ,";
+  assert.equal(gate(opened, tester, { repo: PLAYGROUND, testers }), "run");
+  assert.equal(gate(labeled({ login: "helper", type: "User" }), tester, { repo: PLAYGROUND, testers }), "run");
+  // Anywhere else, the variable does nothing.
+  for (const repo of ["owner/repo", "adamTrz/agentflows", "adamTrz/agentflows-playground-2", "other/agentflows-playground"]) {
+    assert.match(gate(opened, tester, { repo, testers }), /^skip: a maintainer/, repo);
+  }
+  // In the playground: no prefix, an unlisted login, or no variable at all.
+  assert.match(gate(opened, { ...tester, title: "Crash [outsider-test]" }, { repo: PLAYGROUND, testers }), /^skip: a maintainer/);
+  assert.match(gate(opened, { ...tester, title: null }, { repo: PLAYGROUND, testers }), /^skip: a maintainer/);
+  assert.match(gate(opened, tester, { repo: PLAYGROUND, testers: "someone-else" }), /^skip: a maintainer/);
+  assert.match(gate(opened, tester, { repo: PLAYGROUND, testers: "" }), /^skip: a maintainer/);
+  assert.match(gate(opened, tester, { repo: PLAYGROUND, testers: " , " }), /^skip: a maintainer/);
+  // The other rules still hold for a tester.
+  assert.match(gate(opened, { ...tester, state: "closed" }, { repo: PLAYGROUND, testers }), /^skip: the issue is closed/);
+  assert.match(gate(labeled(adam), tester, { repo: PLAYGROUND, testers }), /^skip: needs-triage was added by the author/);
+  // The gate step passes the variable through env:, never inlined into the script.
+  assert.match(job("gate"), /\n {10}TEST_LOGINS: \$\{\{ vars\.OUTSIDER_TEST_LOGINS \}\}\n/);
+  assert.match(job("gate"), /--arg repo "\$REPO" --arg playground "\$PLAYGROUND_REPO" \\\n\s+--arg testers "\$TEST_LOGINS" "\$GATE_JQ"/);
+});
+
+test("the gate never reads labels, so from-app is no trust signal", () => {
+  const labels = [{ name: "from-app" }, { name: "ready-for-agent" }];
+  for (const association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+    assert.match(gate(opened, issue({ author_association: association, labels })), /^skip: a maintainer/);
+  }
+  assert.equal(gate(opened, issue({ labels })), "run");
+  assert.doesNotMatch(envBlock("GATE_JQ"), /labels|from-app/);
 });
 
 test("the gate skips edits, closed issues and pull requests", () => {
@@ -141,10 +192,10 @@ const FORBIDDEN = ["ready-for-agent", "ready-for-human", "wontfix", "invalid", "
 const EVERY_LABEL = [...ALLOWED, ...FORBIDDEN];
 const RUN_URL = "https://github.com/owner/repo/actions/runs/1";
 
-type Finish = { ok: boolean; labels: string[]; body: string };
+type Finish = { ok: boolean; labels: string[]; body: string; auto: boolean };
 const finish = (
   result: unknown,
-  { found = [] as number[], existing = EVERY_LABEL, self = 7, job = "success" } = {},
+  { found = [] as number[], existing = EVERY_LABEL, self = 7, job = "success", auto = "", author = "someone" } = {},
 ): Finish => {
   const r = typeof result === "string" ? result : JSON.stringify(result);
   const out = jq([
@@ -167,7 +218,13 @@ const finish = (
     "--arg",
     "run_url",
     RUN_URL,
-    `${envBlock("FINISH_JQ")} finish($r; $found; $existing; $self; $job; $run_url)`,
+    "--arg",
+    "auto",
+    auto,
+    "--arg",
+    "author",
+    author,
+    `${envBlock("FINISH_JQ")} finish($r; $found; $existing; $self; $job; $run_url; $auto; $author)`,
   ]);
   return JSON.parse(out) as Finish;
 };
@@ -593,13 +650,41 @@ test("the raw issue and comment files are removed before the agent runs", () => 
  * A GitHub expression evaluated for an event (&&, || and == as in JS here). Property access is null-safe, as
  * GitHub's is, so a payload without `sender` reads `github.event.sender.type` as null instead of throwing.
  */
-const evaluate = (expression: string, event: Record<string, unknown>, runId = 99): unknown => {
+const evaluate = (
+  expression: string,
+  event: Record<string, unknown>,
+  runId = 99,
+  needs: Record<string, unknown> = {},
+  isCancelled = false,
+): unknown => {
   assert.doesNotMatch(expression, /\$\{\{|\}\}/);
   const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)]));
   const endsWith = (text: unknown, suffix: string) => String(text ?? "").toLowerCase().endsWith(suffix.toLowerCase());
-  const nullSafe = expression.replace(/(\w)\.(\w)/g, "$1?.$2");
+  const always = () => true;
+  const cancelled = () => isCancelled;
+  // A hyphenated job name (needs.repro-gate) becomes needs["repro-gate"]?.
+  const nullSafe = expression
+    .replace(/(\w)\.(\w)/g, "$1?.$2")
+    .replace(/needs\?\.([a-z]+(?:-[a-z]+)+)\?\./g, 'needs["$1"]?.');
   const github = { event, run_id: runId };
-  return new Function("github", "format", "endsWith", `return (${nullSafe});`)(github, format, endsWith);
+  return new Function("github", "format", "endsWith", "needs", "always", "cancelled", `return (${nullSafe});`)(
+    github,
+    format,
+    endsWith,
+    needs,
+    always,
+    cancelled,
+  );
+};
+
+/** A job's `if:`, on one line or folded with `>-`. */
+const jobIf = (name: string) => {
+  const text = job(name);
+  const folded = text.match(/\n    if: >-\n((?: {6}.*\n)+)/);
+  if (folded) return folded[1].replace(/\s*\n\s*/g, " ").trim();
+  const line = text.match(/\n    if: (.*)\n/);
+  assert.ok(line, `${name} has no if:`);
+  return line[1].trim();
 };
 
 /** The workflow's concurrency group for an event, evaluated as GitHub would. */
@@ -680,7 +765,8 @@ test("every action is pinned to a full commit SHA, and the repo comes from githu
   assert.ok(uses.length > 0);
   for (const use of uses) assert.match(use, /@[0-9a-f]{40}$/);
   assert.match(workflow, /REPO: \$\{\{ github\.repository \}\}/);
-  assert.doesNotMatch(workflow, /adamTrz\/agentflows/);
+  // The one repo name is the playground's, which only the trial override compares against.
+  assert.doesNotMatch(workflow.replace("\n  PLAYGROUND_REPO: adamTrz/agentflows-playground\n", "\n"), /adamTrz\/agentflows/);
 });
 
 // The sandboxed repro (#315) ------------------------------------------------------------------------------
@@ -731,10 +817,16 @@ test("the repro runs when a person other than the author adds needs-repro to an 
   assert.match(reproGate(labeled(adam, "needs-repro"), issue({ state: "closed" })), /^skip: .*closed/);
   assert.match(reproGate(labeled(adam, "needs-repro"), issue({ pull_request: {} })), /^skip: a pull request/);
   // The job's if: starts only for a needs-repro label; the gate job doesn't start for one.
-  const reproIf = job("repro-gate").match(/\n    if: (.*)\n/)?.[1] ?? "";
+  const reproIf = jobIf("repro-gate");
   assert.equal(evaluate(reproIf, labeled(adam, "needs-repro")), true);
   assert.equal(evaluate(reproIf, labeled(adam, "needs-triage")), false);
   assert.equal(evaluate(reproIf, opened), false);
+  // finish's claim starts it too.
+  assert.equal(evaluate(reproIf, opened, 99, { finish: { outputs: { auto: "true" } } }), true);
+  assert.equal(evaluate(reproIf, opened, 99, { finish: { outputs: { auto: "" } } }), false);
+  // A cancelled run starts nothing more, even after a claim.
+  assert.equal(evaluate(reproIf, opened, 99, { finish: { outputs: { auto: "true" } } }, true), false);
+  assert.equal(evaluate(reproIf, labeled(adam, "needs-repro"), 99, {}, true), false);
   assert.equal(gateJobStarts({ ...labeled(adam, "needs-repro"), issue: { number: 7, user: outsider } }), false);
 });
 
@@ -821,6 +913,8 @@ test("a repro with no script, a failed job or odd values gets a fixed comment wi
   for (const over of [{ job: "failure" }, { job: "cancelled" }, { code: "" }, { code: "1; rm" }, { took: "x" }] as Record<string, string>[]) {
     const body = result({ ...over, tail: "SECRET-LOOKING OUTPUT" });
     assert.match(body, /^<!-- issue-repro result=failed -->\n/, JSON.stringify(over));
+    // The remedy works for an automatic run too, where needs-repro was never added.
+    assert.match(body, /A maintainer can run it again by adding `needs-repro`, after removing it if the issue already has it\./);
     assert.doesNotMatch(body, /SECRET-LOOKING/);
   }
   // A URL that isn't a comment on this host's issue isn't linked.
@@ -858,4 +952,256 @@ test("the repro job runs the script with no network, no secrets and a read-only 
   assert.match(repro, /base64 -d <<<"\$SCRIPT" > "\$dir\/input\/repro\.sh"/);
   assert.doesNotMatch(repro, /cat "\$(?:dir\/out\.txt|out)"/);
   assert.match(repro, /2>&1 \| \{ head -c \d+ > "\$out"; cat > \/dev\/null; \}/);
+});
+
+// The automatic repro (#347) --------------------------------------------------------------------------------
+
+test("only a valid bug with a usable script asks for an automatic repro", () => {
+  const eligible = (over: Record<string, unknown>) =>
+    jq(["-rn", "--arg", "r", JSON.stringify(output(over)), `${envBlock("FINISH_JQ")} $r | auto_eligible`]).trim();
+  assert.equal(eligible({ repro_script: script }), "true");
+  assert.equal(eligible({ repro_script: script, kind: "enhancement" }), "false");
+  assert.equal(eligible({ repro_script: script, verdict: "needs-info" }), "false");
+  assert.equal(eligible({ repro_script: "" }), "false");
+  assert.equal(eligible({ repro_script: "echo a‮b" }), "false");
+  assert.equal(jq(["-rn", "--arg", "r", "not json", `${envBlock("FINISH_JQ")} $r | auto_eligible`]).trim(), "false");
+});
+
+test("finish writes a claim only when the limits said run, for a valid bug with a script", () => {
+  const claimed = finish(output({ repro_script: script }), { auto: "run" });
+  assert.equal(claimed.auto, true);
+  const b64 = Buffer.from(script).toString("base64");
+  assert.equal(claimed.body.split("\n")[0], `<!-- issue-triage verdict=valid repro=${b64} auto=someone -->`);
+  assert.match(claimed.body, /This script now runs by itself in a sandbox/);
+  assert.match(claimed.body, /<summary>Repro script, written by the triage agent<\/summary>/);
+  // An enhancement, a bug without a script, or an odd login: no claim, whatever $auto says.
+  for (const [over, opts] of [
+    [{ repro_script: script, kind: "enhancement" }, { auto: "run" }],
+    [{ repro_script: "" }, { auto: "run" }],
+    [{ repro_script: script }, { auto: "run", author: "bad login" }],
+    [{ repro_script: script }, { auto: "run", author: "" }],
+    [{ repro_script: script }, { auto: "" }],
+  ] as [Record<string, unknown>, { auto: string; author?: string }][]) {
+    const out = finish(output(over), opts);
+    assert.equal(out.auto, false, JSON.stringify([over, opts]));
+    assert.doesNotMatch(out.body.split("\n")[0], /auto=/);
+  }
+  assert.equal(finish("not json", { auto: "run" }).auto, false);
+});
+
+test("over a limit, the triage comment says why and points at needs-repro", () => {
+  for (const [word, why] of [
+    ["limit-issue", /it already ran by itself once on this issue/],
+    ["limit-author", /the reporter's automatic runs for today \(UTC\) are used up/],
+    ["limit-repo", /this repository's automatic runs for today \(UTC\) are used up/],
+  ] as const) {
+    const out = finish(output({ repro_script: script }), { auto: word });
+    assert.equal(out.auto, false, word);
+    assert.match(out.body, why, word);
+    assert.match(out.body, /It didn't run by itself: .*by adding `needs-repro`\./, word);
+    assert.match(out.body, /and not run<\/summary>/);
+  }
+});
+
+type Claim = { id: number; user: { login: string; type: string }; body: string; created_at: string; html_url: string; issue_url: string };
+const DAY = "2026-12-11";
+let nextId = 100;
+const claim = (author: string, { issue: n = 7, at = `${DAY}T10:00:00Z`, user = bot, id = nextId++ } = {}): Claim => ({
+  id,
+  user,
+  body: finish(output({ repro_script: "exit 10" }), { auto: "run", author, self: n }).body,
+  created_at: at,
+  html_url: `https://github.com/o/r/issues/${n}#issuecomment-${id}`,
+  issue_url: `https://api.github.com/repos/o/r/issues/${n}`,
+});
+const pages = (items: unknown[]) => `${JSON.stringify(items.slice(0, 2))}\n${JSON.stringify(items.slice(2))}`;
+const limit = (recent: Claim[], onIssue: Claim[], author: string, before: number | null = null) => {
+  const dir = tmp();
+  writeFileSync(join(dir, "recent.json"), pages(recent));
+  writeFileSync(join(dir, "comments.json"), pages(onIssue));
+  return jq([
+    "-nr",
+    "--slurpfile",
+    "recent",
+    join(dir, "recent.json"),
+    "--slurpfile",
+    "comments",
+    join(dir, "comments.json"),
+    "--arg",
+    "author",
+    author,
+    "--argjson",
+    "before",
+    JSON.stringify(before),
+    "--arg",
+    "day",
+    DAY,
+    `${envBlock("AUTO_REPRO_JQ")} limit($recent; $comments; $author; $before; $day)`,
+  ]).trim();
+};
+
+test("the limits: 1 automatic run per issue, 3 per author and 20 across the repo per UTC day", () => {
+  assert.equal(limit([], [], "someone"), "run");
+  // Per issue: any earlier claim on it, even from another day.
+  const old = claim("someone", { at: "2026-12-01T10:00:00Z" });
+  assert.equal(limit([], [old], "someone"), "limit-issue");
+  // Per author: 3 claims today on other issues, the login matched without case.
+  const three = [1, 2, 3].map((n) => claim("Someone", { issue: 10 + n }));
+  assert.equal(limit(three.slice(0, 2), [], "someone"), "run");
+  assert.equal(limit(three, [], "someone"), "limit-author");
+  assert.equal(limit(three, [], "other"), "run");
+  // Yesterday's claims don't count toward today's.
+  assert.equal(limit(three.map((c) => ({ ...c, created_at: "2026-12-10T23:59:59Z" })), [], "someone"), "run");
+  // Per repo: 20 claims today across authors.
+  const twenty = Array.from({ length: 20 }, (_, i) => claim(`user${i}`, { issue: 100 + i }));
+  assert.equal(limit(twenty.slice(0, 19), [], "someone"), "run");
+  assert.equal(limit(twenty, [], "someone"), "limit-repo");
+});
+
+test("only github-actions[bot]'s claims count, and a claim's marker must lead its first line", () => {
+  const real = [1, 2].map((n) => claim("someone", { issue: 20 + n }));
+  const forged = claim("someone", { issue: 23, user: { login: "someone", type: "User" } });
+  const fakeBot = claim("someone", { issue: 24, user: { login: "github-actions[bot]", type: "User" } });
+  const quoted: Claim = { ...claim("someone", { issue: 25 }), body: `> ${real[0].body}` };
+  assert.equal(limit([...real, forged, fakeBot, quoted], [forged], "someone"), "run");
+  // A triage comment without a claim (needs-repro only) doesn't count.
+  const plain: Claim = { ...real[0], id: 999, body: finish(output({ repro_script: "exit 10" })).body };
+  assert.equal(limit([...real, plain], [plain], "someone"), "run");
+});
+
+test("racing runs are ordered by claim id: only the claims before this one count", () => {
+  const burst = [1, 2, 3, 4].map((n) => claim("someone", { issue: 30 + n, id: 500 + n }));
+  // Each run counts again with every claim posted, but only those before its own.
+  const words = burst.map((c) => limit(burst, [c], "someone", c.id));
+  assert.deepEqual(words, ["run", "run", "run", "limit-author"]);
+});
+
+const autoPick = (own: Claim | null, recent: Claim[], onIssue: Claim[], n = 7) => {
+  const dir = tmp();
+  writeFileSync(join(dir, "claim.json"), own ? JSON.stringify(own) : "");
+  writeFileSync(join(dir, "recent.json"), pages(recent));
+  writeFileSync(join(dir, "comments.json"), pages(onIssue));
+  const out = jq([
+    "-nc",
+    "--slurpfile",
+    "claim",
+    join(dir, "claim.json"),
+    "--slurpfile",
+    "recent",
+    join(dir, "recent.json"),
+    "--slurpfile",
+    "comments",
+    join(dir, "comments.json"),
+    "--arg",
+    "issue",
+    String(n),
+    `${envBlock("AUTO_REPRO_JQ")} pick($claim; $recent; $comments; $issue)`,
+  ]);
+  return JSON.parse(out) as { script: string; url: string; reason: string };
+};
+
+test("the automatic run takes its script from finish's claim on this issue, within the limits", () => {
+  const own = claim("someone", { id: 700 });
+  assert.deepEqual(autoPick(own, [own], [own]), { script: Buffer.from("exit 10").toString("base64"), url: own.html_url, reason: "" });
+  // The claim must be the bot's, on this issue.
+  assert.equal(autoPick(own, [own], [own], 8).reason, "no-triage-comment");
+  assert.equal(autoPick({ ...own, user: { login: "someone", type: "User" } }, [], []).reason, "no-triage-comment");
+  assert.equal(autoPick(null, [], []).reason, "no-triage-comment");
+  // No claim id from finish: the newest claim on the issue is finish's own.
+  const plainComment = { ...own, id: 701, user: { login: "someone", type: "User" }, body: "thanks" };
+  assert.deepEqual(autoPick(null, [own], [own, plainComment]), { script: Buffer.from("exit 10").toString("base64"), url: own.html_url, reason: "" });
+  // A triage comment without a claim isn't one.
+  assert.equal(autoPick({ ...own, body: finish(output({ repro_script: "exit 10" })).body }, [], []).reason, "no-triage-comment");
+  // An earlier claim on the issue, or three by the author today: nothing runs, and no script goes out.
+  const earlier = claim("someone", { id: 600 });
+  assert.deepEqual(autoPick(own, [earlier, own], [earlier, own]), { script: "", url: own.html_url, reason: "limit-issue" });
+  const others = [1, 2, 3].map((n) => claim("someone", { issue: 40 + n, id: 650 + n }));
+  assert.equal(autoPick(own, [...others, own], [own]).reason, "limit-author");
+  // Claims after this one don't count against it.
+  const later = [1, 2, 3].map((n) => claim("someone", { issue: 50 + n, id: 800 + n }));
+  assert.equal(autoPick(own, [own, ...later], [own]).reason, "");
+});
+
+test("the needs-repro pick still reads a script from a triage comment that holds a claim", () => {
+  const c = claim("someone", { at: "2026-12-10T10:00:00Z" });
+  assert.equal(pick([c], ["2026-12-10T10:30:00Z"]).code, "exit 10");
+});
+
+test("a limit hit after finish posts a fixed comment pointing at needs-repro", () => {
+  for (const reason of ["limit-issue", "limit-author", "limit-repo"]) {
+    const body = result({ reason, code: "", tail: "SECRET-LOOKING OUTPUT" });
+    assert.match(body, /^<!-- issue-repro result=none -->\n/, reason);
+    assert.match(body, /A maintainer can run it by adding `needs-repro`\./, reason);
+    assert.doesNotMatch(body, /SECRET-LOOKING/);
+  }
+});
+
+test("not-reproduced asks for the missing steps from a fixed template", () => {
+  const body = result({ code: "0" });
+  assert.match(body, /^<!-- issue-repro result=not-reproduced -->\n/);
+  assert.match(body, /we need more to go on\. Please add:\n\n- Steps that reproduce it, from a fresh setup\.\n- The version or commit you ran\.\n- The full error output or logs\.\n/);
+  assert.doesNotMatch(result({ code: "10" }), /Please add/);
+});
+
+test("repro-finish adds reproduced or needs-info from the result's first line, only if the repo has the label", () => {
+  const finishJob = job("repro-finish");
+  assert.match(finishJob, /"<!-- issue-repro result=reproduced -->"\) label=reproduced ;;/);
+  assert.match(finishJob, /"<!-- issue-repro result=not-reproduced -->"\) label=needs-info ;;/);
+  assert.match(finishJob, /gh api "repos\/\$REPO\/labels\/\$label" >\/dev\/null 2>&1; then\n\s+gh api "repos\/\$REPO\/issues\/\$ISSUE\/labels" -f "labels\[\]=\$label"/);
+  // Run the case statement on real result bodies.
+  const caseBlock = /case "\$\(head -n 1 <<<"\$body"\)" in[\s\S]*?esac/.exec(finishJob)?.[0];
+  assert.ok(caseBlock, "case not found");
+  const labelFor = (body: string) => {
+    const r = spawnSync("bash", ["-c", `${caseBlock}\nprintf '%s' "$label"`], { encoding: "utf8", env: { ...process.env, body } });
+    return r.stdout;
+  };
+  assert.equal(labelFor(result({ code: "10" })), "reproduced");
+  assert.equal(labelFor(result({ code: "0" })), "needs-info");
+  for (const code of ["1", "124"]) assert.equal(labelFor(result({ code })), "", code);
+  assert.equal(labelFor(result({ reason: "limit-repo" })), "");
+  // The output can't forge the first line.
+  assert.equal(labelFor(`x\n${result({ code: "10" })}`), "");
+});
+
+test("finish's shell: a failed count starts nothing, and the claim id comes from the comment URL", () => {
+  const finishJob = job("finish");
+  // The count_claims fallback, run under the step's shell options with a gh that fails.
+  const fallback = /auto=\$\(count_claims\) \|\| \{[^\n]*\}/.exec(finishJob)?.[0];
+  assert.ok(fallback, "fallback not found");
+  const dir = tmp();
+  writeFileSync(join(dir, "gh"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(dir, "gh"), 0o755);
+  const fn = /count_claims\(\) \{[\s\S]*?\n {10}\}/.exec(finishJob)?.[0];
+  assert.ok(fn, "count_claims not found");
+  const r = spawnSync("bash", ["-euo", "pipefail", "-c", `${fn}\n${fallback}\nprintf 'auto=[%s]' "$auto"`], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, REPO: "o/r", ISSUE: "7", AUTO_REPRO_JQ: "" },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim().split("\n").pop(), "auto=[]");
+  // The id regex.
+  const idLine = /if \[\[ "\$url" =~ (.*) \]\]; then claim=\$\{BASH_REMATCH\[1\]\}; fi/.exec(finishJob);
+  assert.ok(idLine, "id regex not found");
+  const idOf = (url: string) =>
+    spawnSync("bash", ["-c", `url=$1; claim=""; ${idLine[0]}; printf '%s' "$claim"`, "_", url], { encoding: "utf8" }).stdout;
+  assert.equal(idOf("https://github.com/o/r/issues/7#issuecomment-123"), "123");
+  assert.equal(idOf("https://github.com/o/r/issues/7#issuecomment-123x"), "");
+});
+
+test("the automatic run's jobs: claims start repro-gate, and repro still runs when gate and finish were skipped", () => {
+  const finishJob = job("finish");
+  assert.match(finishJob, /\n    outputs:\n      auto: \$\{\{ steps\.finish\.outputs\.auto \}\}\n      claim: \$\{\{ steps\.finish\.outputs\.claim \}\}\n/);
+  // Limits are counted before the comment, and the claim's id is read from the posted comment's URL.
+  const counted = finishJob.indexOf("limit($recent; $comments; $author; null; $day)");
+  const posted = finishJob.indexOf('url=$(jq -r \'.body\' <<<"$out" | gh issue comment');
+  assert.ok(counted >= 0 && posted > counted, `counted ${counted}, posted ${posted}`);
+  assert.match(job("repro-gate"), /\n    needs: \[gate, finish\]\n/);
+  assert.match(job("repro-gate"), /pick\(\$claim; \$recent; \$comments; \$issue\)/);
+  const reproIf = jobIf("repro");
+  const gateOut = (run: string, script: string, result = "success") => ({ "repro-gate": { result, outputs: { run, script } } });
+  assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "ZXhpdCAx")), true);
+  assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "")), false);
+  assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "ZXhpdCAx", "failure")), false);
+  assert.equal(evaluate(reproIf, opened, 99, gateOut("true", "ZXhpdCAx"), true), false);
+  assert.match(reproIf, /^!cancelled\(\) && /);
 });
