@@ -112,6 +112,6 @@ agentflows start fix-and-test --input project=$PWD \
 
 ![The real run with the Fix step open in History: completed, tokens and cost $0.155, ran on claude (sonnet), and its message saying it trimmed the dashes with a .replace in slugify.js and added a test. Produced by this run lists slugify.js and slugify.test.js, and the run ended at Fixed](assets/real-claude-run.png)
 
-Claude fixed `slugify.js`, added a test that fails without the fix, and finished with the `fixed` exit. The tests passed, so the run ended at Fixed. It cost $0.16. The Fix box still shows the flow's model, Opus 5.5, but the step ran on Sonnet because `--model` overrode it. The inspector shows what actually ran.
+Claude fixed `slugify.js`, added a test that fails without the fix, and finished with the `fixed` exit. The tests passed, so the run ended at Fixed. It cost $0.155. The Fix box still shows the flow's model, Opus 5.5, but the step ran on Sonnet because `--model` overrode it. The inspector shows what actually ran.
 
 Next: [use Flows in your repo](your-repo.md).

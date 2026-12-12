@@ -37,6 +37,13 @@ const env: NodeJS.ProcessEnv = {
   AGENTFLOWS_WORKTREES: join(HOME, "worktrees"),
   HOME: USER_HOME,
   PATH: `${BIN}:${process.env.PATH}`,
+  // Your git config (core.hooksPath, templates) stays out of the demo repo and its worktrees, so its hooks run.
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+  GIT_AUTHOR_NAME: "demo",
+  GIT_AUTHOR_EMAIL: "demo@example.com",
+  GIT_COMMITTER_NAME: "demo",
+  GIT_COMMITTER_EMAIL: "demo@example.com",
 };
 for (const k of ["T3CODE_WORKFLOWS", "AGENTFLOWS_T3_CLI", "AGENTFLOWS_ALLOW_LIVE_T3", "AGENTFLOWS_HOME"]) delete env[k];
 // Every command runs in the demo repo, as the CLI and serve take the project from the folder they start in.
@@ -129,9 +136,7 @@ function setUp() {
   );
   // The demo repo: one commit, one uncommitted change for the reviews to read, a test that passes, and the playground as its remote.
   mkdirSync(DEMO, { recursive: true });
-  // Your global git config (hooks, templates) stays out of the demo repo.
-  const git = (...a: string[]) =>
-    execFileSync("git", ["-c", "user.name=demo", "-c", "user.email=demo@example.com", ...a], { cwd: DEMO, stdio: "ignore", env: { ...env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+  const git = (...a: string[]) => execFileSync("git", a, { cwd: DEMO, stdio: "ignore", env });
   git("init", "-q", "-b", "main");
   writeFileSync(join(DEMO, "slugify.js"), "export const slugify = (s) => s.toLowerCase();\n");
   writeFileSync(
@@ -364,6 +369,13 @@ const written = new Set<string>();
 let server: ChildProcess | undefined;
 let browser: ChildProcess | undefined;
 const sims: ChildProcess[] = [];
+const PLAYGROUND = "https://github.com/adamTrz/agentflows-playground.git";
+const BABYSIT_HOOK = join(DEMO, ".git", "hooks", "post-checkout");
+// Scene 8 points origin at the demo repo and adds a hook; this puts both back, even when the scene fails.
+const restoreDemo = () => {
+  rmSync(BABYSIT_HOOK, { force: true });
+  if (existsSync(join(DEMO, ".git"))) execFileSync("git", ["remote", "set-url", "origin", PLAYGROUND], { cwd: DEMO, env });
+};
 try {
   setUp();
   mkdirSync(OUT, { recursive: true });
@@ -499,10 +511,9 @@ try {
 
   // Scene 8: babysit-ci on the fake Claude, waiting at "Push this fix?". The demo repo is its own origin, gh and
   // `agentflows checks` are the stand-ins in BIN, and a post-checkout hook plays the fix the fake agent can't write.
-  execFileSync("git", ["remote", "set-url", "origin", DEMO], { cwd: DEMO });
+  execFileSync("git", ["remote", "set-url", "origin", DEMO], { cwd: DEMO, env });
   writeFileSync(join(BIN, "slugify.fixed.js"), FIXED_SLUGIFY);
-  const hook = join(DEMO, ".git", "hooks", "post-checkout");
-  writeFileSync(hook, `#!/bin/sh\n[ "$2" = "$(cat ${join(BIN, "pr-head")})" ] && [ "$2" != "$1" ] && cp ${join(BIN, "slugify.fixed.js")} slugify.js\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(BABYSIT_HOOK, `#!/bin/sh\n[ "$2" = "$(cat ${join(BIN, "pr-head")})" ] && [ "$2" != "$1" ] && cp ${join(BIN, "slugify.fixed.js")} slugify.js\nexit 0\n`, { mode: 0o755 });
   const babysit = cli(["start", "babysit-ci", "--trust", "--input", `project=${DEMO}`, "--input", "pr=7", "--agent", "claude", "--model", "claude-opus-5-5"], DEMO);
   sims.push(babysit);
   let babysitRun: string | undefined;
@@ -512,8 +523,7 @@ try {
   }
   if (!babysitRun) throw new Error("babysit-ci: no run started");
   await until(babysitRun, (r) => r.status === "waiting" && /^question approve-push/.test(r.detail ?? ""), "waited at approve-push");
-  rmSync(hook);
-  execFileSync("git", ["remote", "set-url", "origin", "https://github.com/adamTrz/agentflows-playground.git"], { cwd: DEMO });
+  restoreDemo();
   await p.go(`#/run/${babysitRun}`, node("approve-push"));
   await p.fit();
   await p.shot("08-babysit-push");
@@ -524,6 +534,7 @@ try {
   // Only now, after every shot worked, drop the ones this script no longer makes; a failed run leaves the old set in place.
   for (const f of readdirSync(OUT)) if (f.endsWith(".png") && !/^(rec|real)-/.test(f) && !written.has(f)) rmSync(join(OUT, f));
 } finally {
+  restoreDemo();
   for (const s of sims) s.kill();
   browser?.kill();
   server?.kill();
