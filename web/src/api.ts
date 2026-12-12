@@ -13,6 +13,7 @@ import type { HandoffPreview, HandoffSent } from "./handoff.ts";
 import type { HandoffTarget } from "../../src/handoff.ts";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { reportPath } from "./report-popup.ts";
+import { isNotFound, type RunProblem } from "./run-page.ts";
 
 export type Usage = {
   available: boolean;
@@ -138,19 +139,30 @@ export const api = {
   report: (id: string | null, q: { kind?: ReportKind; what?: string } = {}) => call<Report>("POST", reportPath(id), q),
 };
 
-export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {
+/** Streams a run's detail; `onProblem` gets why the server can't serve it: no such run, or a read that failed (#378). */
+export function watchRun(id: string, onDetail: (d: RunView) => void, onProblem: (p: RunProblem) => void): () => void {
   const url = withToken(`/api/runs/${encodeURIComponent(id)}/events`);
   const source = new EventSource(url);
   source.onmessage = (e) => onDetail(JSON.parse(e.data));
-  // EventSource gives up on a refused stream without its body; ask once more to say why (token, or the stream cap).
+  // The stream stays open and says why each read of the run failed.
+  source.addEventListener("problem", (e) => {
+    const message = String(JSON.parse((e as MessageEvent).data));
+    onProblem({ message, notFound: isNotFound(null, message) });
+  });
+  // EventSource gives up on a refused stream without its body; ask once more to say why (token, the stream cap, or no run).
   source.onerror = async () => {
     if (source.readyState !== EventSource.CLOSED) return;
     try {
       const res = await fetch(url);
       if (res.ok) return void res.body?.cancel();
-      const data = await res.json();
-      if ((res.status === 401 && data.auth === "token") || res.status === 429) refused(data.error);
-    } catch {}
+      const data = await res.json().catch(() => ({}));
+      // The app-wide refusal banner says why (token, or the stream cap); the run page keeps loading under it.
+      if ((res.status === 401 && data.auth === "token") || res.status === 429) return refused(data.error);
+      const message = typeof data.error === "string" && data.error ? data.error : `The server answered ${res.status}.`;
+      onProblem({ message, notFound: isNotFound(res.status, message) });
+    } catch {
+      onProblem({ message: "Flows can't reach its server. Is agentflows serve still running?", notFound: false });
+    }
   };
   return () => source.close();
 }
