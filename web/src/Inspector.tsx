@@ -5,7 +5,7 @@ import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
 import { nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
-import { api, withToken } from "./api.ts";
+import { api, withToken, type ShownRun } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
@@ -21,6 +21,8 @@ import { TemplateField } from "./TemplateField.tsx";
 import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
+import { heavyStep, heavyText, tokens } from "./run-cost.ts";
+import { HEAVY, type HeavyStep } from "../../src/runs/run-usage.ts";
 import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
 
 /** An output file's URL with the API token, since images, videos and links cannot send a header (#130). */
@@ -501,7 +503,7 @@ function Outputs({ paths }: { paths: string[] }) {
  * produced, and History: hand-offs, the ending, each step and the start, newest first, each one opening in place. A click on
  * a step on the canvas opens that step's entry and scrolls only the pane to it.
  */
-export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handoffNote }: { flow: Flow; detail: RunView; selected: FlowNode | null; clicks: number; onOpenRun: (id: string) => void; handoffNote: HandoffNote | null }) {
+export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handoffNote }: { flow: Flow; detail: ShownRun; selected: FlowNode | null; clicks: number; onOpenRun: (id: string) => void; handoffNote: HandoffNote | null }) {
   const failedAttempts = failedAttemptSteps(detail.steps);
   const open = detail.steps.filter(isOpenAsk);
   const result = detail.run.result as { ending?: string; message?: string } | null;
@@ -667,7 +669,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
 }
 
 /** An opened step entry: its one run, or for a step that ran more than once, each run as a row of its own, the newest open. */
-function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: FlowNode; visits: RunStep[][]; detail: RunView; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
+function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: FlowNode; visits: RunStep[][]; detail: ShownRun; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set([visits.length - 1]));
   // A step that runs again while its entry is open: open the new run, the one being watched.
   const seen = useRef(visits.length);
@@ -720,7 +722,7 @@ function StepEntry({ node, visits, detail, failedAttempts, onOpenRun }: { node: 
 }
 
 /** One run of a step: each attempt and permission question it journaled, with its result, usage and transcript. */
-function Visit({ node, steps, detail, failedAttempts }: { node: FlowNode; steps: RunStep[]; detail: RunView; failedAttempts: Set<string> }) {
+function Visit({ node, steps, detail, failedAttempts }: { node: FlowNode; steps: RunStep[]; detail: ShownRun; failedAttempts: Set<string> }) {
   return (
     <>
       {steps.map((s) => {
@@ -736,6 +738,7 @@ function Visit({ node, steps, detail, failedAttempts }: { node: FlowNode; steps:
             </div>
             {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
             {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
+            {s.kind === "agent" && <HeavyMark heavy={heavyStep(detail.cost, detail.run.runId, s.name)} />}
             {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
             {s.kind === "ask" && s.status === "running" ? (
               <p className="muted small">The question is in the summary at the top.</p>
@@ -776,7 +779,15 @@ function ModelsUsed({ models, steps }: { models: NonNullable<RunView["models"]>;
   );
 }
 
-export const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+/** The mark on a step whose turns use far more tokens than the run's other turns (#381). */
+function HeavyMark({ heavy }: { heavy: HeavyStep | undefined }) {
+  if (!heavy) return null;
+  return (
+    <div className="heavy-step small" title={`At least ${HEAVY.times}× the average turn of the run's other agent steps, and at least ${tokens(HEAVY.floor)} tokens a turn`}>
+      Heavy step: {heavyText(heavy)}
+    </div>
+  );
+}
 
 function StepUsage({ step }: { step: RunStep }) {
   if (!step.usage) return <div className="muted small">No usage reported yet.</div>;

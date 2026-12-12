@@ -289,6 +289,10 @@ a.pr-badge:hover { text-decoration: underline; }
 .pr-badge svg { align-self: center; }
 .produced { margin: 4px 0 8px; padding-left: 18px; }
 .tag.source-project { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--foreground); }
+/* A run's token and cost total, and its heavy steps (#381). */
+.run-total { color: var(--muted-foreground); white-space: nowrap; }
+.tag.warning { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--foreground); }
+.heavy-step { color: var(--warning); }
 .target-picker { width: auto; max-width: 220px; }
 .save-note { padding: 6px 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); background: var(--muted); }
 .save-note.warning { color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }

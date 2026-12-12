@@ -12,6 +12,7 @@ import type { RunSummary, RunView } from "../src/model/run.ts";
 import { openHome } from "../src/home.ts";
 import { agentRuns } from "../src/runs/agent-runs.ts";
 import { createRunSource, type Transcript } from "../src/runs/run-source.ts";
+import type { RunCost } from "../src/runs/run-usage.ts";
 import { refuseForeign, startServer } from "../src/server/server.ts";
 import { producedIn } from "../src/runs/produced.ts";
 import { simRuns } from "../src/runs/sim-runs.ts";
@@ -236,6 +237,15 @@ test("a subflow's agent steps count in the usage of the run that started it, eac
   );
   const { data: transcript } = await call<Transcript>("GET", `/api/runs/${encodeURIComponent(child)}/transcript/b`);
   assert.equal(transcript.agent, "fake");
+
+  // #381: the run page and the run list show the run's total, its subflow run's steps included.
+  const both = { steps: 2, inputTokens: 20, outputTokens: 240, totalTokens: 2 * USAGE.totalTokens, costs: [{ amount: 0.024, currency: "USD" }], costMissing: false, heavy: [] };
+  const { data: listed } = await call<{ runId: string; cost: RunCost | null }[]>("GET", "/api/runs");
+  assert.deepEqual(listed.map((r) => [r.runId, r.cost]), [[started.runId, { ...both, turns: 0 }]]);
+  const { data: page } = await call<RunView & { cost: RunCost | null }>("GET", `/api/runs/${started.runId}`);
+  assert.deepEqual(page.cost, { ...both, turns: 2 });
+  const { data: childPage } = await call<RunView & { cost: RunCost | null }>("GET", `/api/runs/${encodeURIComponent(child)}`);
+  assert.deepEqual([childPage.cost?.steps, childPage.cost?.totalTokens], [1, USAGE.totalTokens]);
 });
 
 test("a caller that goes away during the check before the run closes the agent it started, and no run is made", async (t) => {

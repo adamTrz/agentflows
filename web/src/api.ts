@@ -2,6 +2,7 @@ import type { InvalidFlow } from "../../src/compiler/compile.ts";
 import type { Flow, FlowSource, RuntimeMode } from "../../src/model/flow.ts";
 import type { SaveTarget } from "./layers.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
+import type { RunCost } from "../../src/runs/run-usage.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import type { Question } from "./substitution.ts";
@@ -12,6 +13,11 @@ import type { HandoffPreview, HandoffSent } from "./handoff.ts";
 import type { HandoffTarget } from "../../src/handoff.ts";
 import type { Report, ReportKind } from "../../src/report.ts";
 import { reportPath } from "./report-popup.ts";
+
+/** A run as the run list shows it, with its token and cost total (#381). */
+export type ListedRunSummary = RunSummary & { cost: RunCost | null };
+/** A run as the run page shows it, with its total and heavy steps (#381). */
+export type ShownRun = RunView & { cost?: RunCost | null };
 
 export type Usage = {
   available: boolean;
@@ -118,9 +124,9 @@ export const api = {
   /** Trusts the project's flows and sims as the Start dialog showed them (#165). */
   trust: (ask: TrustAsk) => call<{ ok: true }>("POST", "/api/trust", { project: ask.project, files: Object.fromEntries(ask.files.map((f) => [f.file, f.hash])) }),
   start: (id: string, body: { mode: RunSource; input: Record<string, string>; retryOf?: string; agent?: string; model?: string; substitutions?: Record<string, string> }) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, body),
-  runs: () => call<RunSummary[]>("GET", "/api/runs"),
+  runs: () => call<ListedRunSummary[]>("GET", "/api/runs"),
   usage: () => call<Usage>("GET", "/api/usage"),
-  run: (id: string) => call<RunView>("GET", `/api/runs/${encodeURIComponent(id)}`),
+  run: (id: string) => call<ShownRun>("GET", `/api/runs/${encodeURIComponent(id)}`),
   answer: (id: string, step: string, choice: string, reason?: string) =>
     call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/answer`, { step, choice, reason }),
   transcript: (id: string, step: string) => call<Transcript>("GET", `/api/runs/${encodeURIComponent(id)}/transcript/${encodeURIComponent(step)}`),
@@ -133,7 +139,7 @@ export const api = {
   report: (id: string | null, q: { kind?: ReportKind; what?: string } = {}) => call<Report>("POST", reportPath(id), q),
 };
 
-export function watchRun(id: string, onDetail: (d: RunView) => void): () => void {
+export function watchRun(id: string, onDetail: (d: ShownRun) => void): () => void {
   const url = withToken(`/api/runs/${encodeURIComponent(id)}/events`);
   const source = new EventSource(url);
   source.onmessage = (e) => onDetail(JSON.parse(e.data));
