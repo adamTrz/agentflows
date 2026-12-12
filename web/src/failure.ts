@@ -25,6 +25,9 @@ export function lastLines(text: string, n = TAIL_LINES): { text: string; cut: bo
 /** A transcript's entries as plain text, one line per entry, for its last lines and its full log. */
 export const transcriptText = (entries: Entry[]) => entries.map((e) => `${e.who === "note" ? "" : `${e.who}: `}${e.text.trim()}`).join("\n");
 
+/** An error as the runner journals it, `Cause([Fail(Error: <message>)])`, as its message alone; any other text as it is. */
+export const cleanError = (text: string) => text.replace(/^Cause\(\[(?:Fail|Die)\((?:Error: )?([\s\S]*)\)\]\)$/, "$1");
+
 const RUN_STOPPED: RunView["run"]["status"][] = ["paused", "stopped", "cancelled"];
 
 /**
@@ -37,7 +40,7 @@ export function stepFailure(flow: Flow, node: FlowNode, step: RunStep, run: Pick
   const stoppedHere = last && RUN_STOPPED.includes(run.status);
   switch (node.kind) {
     case "command": {
-      if (step.status === "failed") return { error: step.detail ?? "The command failed before it gave an exit code.", log: { kind: "none", note: "The command left no output." } };
+      if (step.status === "failed") return { error: step.detail ? cleanError(step.detail) : "The command failed before it gave an exit code.", log: { kind: "none", note: "The command left no output." } };
       if (typeof r?.code !== "number" || r.code === 0) return null;
       const handled = flow.edges.some((e) => e.from === node.id && e.exit === "fail");
       if (handled && !stoppedHere) return null;
@@ -45,15 +48,15 @@ export function stepFailure(flow: Flow, node: FlowNode, step: RunStep, run: Pick
     }
     case "condition":
       if (step.status !== "failed") return null;
-      return { error: step.detail ?? "no error was given", log: { kind: "none", note: "A condition keeps no output; the error above is all it recorded." } };
+      return { error: step.detail ? cleanError(step.detail) : "no error was given", log: { kind: "none", note: "A condition keeps no output; the error above is all it recorded." } };
     case "agent":
       if (step.status !== "failed") return null;
-      return { error: step.detail ?? "no error was given", log: { kind: "transcript" } };
+      return { error: step.detail ? cleanError(step.detail) : "no error was given", log: { kind: "transcript" } };
     case "subflow": {
       const outcome = typeof r?.outcome === "string" ? r.outcome : undefined;
       if (step.status !== "failed" && (!outcome || outcome === "completed")) return null;
       const reason = typeof r?.reason === "string" && r.reason ? r.reason : step.detail;
-      return { error: `The subflow ${outcome ?? "failed"}${reason ? `: ${reason}` : ""}`, log: { kind: "child", runId: childRunId } };
+      return { error: `The subflow ${outcome ?? "failed"}${reason ? `: ${cleanError(reason)}` : ""}`, log: { kind: "child", runId: childRunId } };
     }
     default:
       return null;
@@ -71,7 +74,7 @@ export function stepOutput(step: RunStep): string {
   const r = step.result as any;
   if (typeof r?.output === "string") return `exit code ${r.code}\n${r.output}`;
   if (typeof r?.value?.message === "string") return r.value.message;
-  if (typeof r?.reason === "string") return r.reason;
+  if (typeof r?.reason === "string") return cleanError(r.reason);
   if (typeof r === "string") return r;
-  return step.detail ?? "";
+  return step.detail ? cleanError(step.detail) : "";
 }

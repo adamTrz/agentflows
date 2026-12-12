@@ -12,7 +12,7 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import { failedAttemptSteps, retriedSteps, shownExitOfStep } from "./graph.ts";
-import { failingStep, lastLines, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
+import { cleanError, failingStep, lastLines, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
 import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
@@ -399,7 +399,7 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hou
 
 // T3 only says "cancelled" or gives a short error; say how long the step ran and why the run stopped.
 function stopNote(s: RunStep, run: RunView["run"]): string {
-  const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ?? "no error was given"})`;
+  const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ? cleanError(s.detail) : "no error was given"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
   const why = run.status === "cancelled" ? `\n\nThe run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
   // The runner's own timeout (decision 8) names its limit; T3 has none.
@@ -748,7 +748,7 @@ function Visit({ flow, node, steps, detail, failedAttempts }: { flow: Flow; node
               <p className="muted small">The question is in the summary at the top.</p>
             ) : s.status === "failed" && s.result == null ? (
               <Result title={`${node.name}: ${s.name}`} text={stopNote(s, detail.run)} />
-            ) : (
+            ) : failure?.log.kind === "output" ? null : (
               <Result title={`${node.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
             )}
             {s.kind === "agent" && detail.source !== "sim" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} t3={detail.source === "t3"} />}
@@ -789,7 +789,14 @@ function useFailureLog(failure: Failure, detail: RunView, step: RunStep): Failur
             const at = failingStep(child.steps);
             if (!at) return done({ text: "", from: null, note: "The subflow run journaled no steps." });
             const out = stepOutput(at);
-            done({ text: `${at.detail && !out.includes(at.detail) ? `${at.detail}\n` : ""}${out}`, from: `subflow step ${at.name} (${at.status})`, note: null });
+            const from = `subflow step ${at.name} (${at.status})`;
+            const plain = () => done({ text: out, from, note: null });
+            // An agent step the subflow failed at: its transcript's last lines, where the engine keeps one.
+            if (at.kind !== "agent" || child.source === "sim") return plain();
+            api.transcript(childRunId, at.name).then((t) => {
+              const text = transcriptText(transcriptEntries(t.lines));
+              done(text ? { text: `${out}\n\n${text}`, from: `${from} and its ${child.source === "t3" ? "T3 thread" : "transcript"}`, note: null } : { text: out, from, note: null });
+            }, plain);
           },
           (e) => done({ text: "", from: null, note: null, error: shown(e) }),
         );

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Flow, FlowNode } from "../src/model/flow.ts";
 import type { RunStep } from "../src/model/run.ts";
-import { failingStep, lastLines, stepFailure, stepOutput, transcriptText } from "../web/src/failure.ts";
+import { cleanError, failingStep, lastLines, stepFailure, stepOutput, transcriptText } from "../web/src/failure.ts";
 
 const at = "2026-12-12T10:00:00.000Z";
 const step = (over: Partial<RunStep>): RunStep => ({ name: "s", kind: "step", status: "completed", attempts: 1, detail: null, threadId: null, result: null, startedAt: at, endedAt: at, ...over });
@@ -81,4 +81,14 @@ test("a transcript reads as plain text, one line per entry, notes without a spea
     ]),
     "prompt: Do it.\nagent: Working\nCancel sent",
   );
+});
+
+test("an error the runner journals as an Effect cause reads as its message alone", () => {
+  assert.equal(cleanError("Cause([Fail(Error: the agent's turn was stopped: it was not done after 30s)])"), "the agent's turn was stopped: it was not done after 30s");
+  assert.equal(cleanError("Cause([Die(boom)])"), "boom");
+  assert.equal(cleanError("plain error"), "plain error");
+  const s = step({ name: "fix", kind: "agent", status: "failed", detail: "Cause([Fail(Error: Internal error)])" });
+  assert.equal(stepFailure(flowOf([]), fix, s, stopped, true)?.error, "Internal error");
+  const sub1 = step({ name: "impl", result: { outcome: "paused", reason: "Cause([Fail(Error: Internal error)])" } });
+  assert.equal(stepFailure(flowOf([]), sub, sub1, stopped, true)?.error, "The subflow paused: Internal error");
 });
