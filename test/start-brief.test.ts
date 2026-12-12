@@ -75,7 +75,7 @@ const refusal = async (req: StartRequest, ctx: ReturnType<typeof setup>["ctx"]) 
 };
 
 test("checkBrief writes out control and text-reordering characters (#288), keeps newlines and tabs, and trims", () => {
-  assert.equal(checkBrief("  Goal:\r\n\tfix it\x1b[31m and ‮flip\n"), "Goal:\n\tfix it\\x1b[31m and \\u202eflip");
+  assert.equal(checkBrief("  Goal:\r\n\tfix it\x1b[31m and \u202eflip\n"), "Goal:\n\tfix it\\x1b[31m and \\u202eflip");
 });
 
 test("checkBrief refuses an empty brief and one over the limit, naming the limit, and never cuts", () => {
@@ -86,6 +86,9 @@ test("checkBrief refuses an empty brief and one over the limit, naming the limit
   assert.throws(() => checkBrief("x".repeat(BRIEF_LIMIT + 1)), /^Error: The brief is 16,001 characters, over the limit of 16,000\. Shorten it; Flows never cuts a brief\.$/);
   // Characters are code points, so an emoji counts once.
   assert.equal(checkBrief("😀".repeat(BRIEF_LIMIT)).length, BRIEF_LIMIT * 2);
+  // The limit holds for the brief as stored and sent: written-out characters count at their written length.
+  assert.equal(checkBrief("\u202e".repeat(2666)).length, 15_996);
+  assert.throws(() => checkBrief("\u202e".repeat(BRIEF_LIMIT)), /^Error: The brief is 96,000 characters with its control characters written out, over the limit of 16,000\. Shorten it; Flows never cuts a brief\.$/);
 });
 
 test("checkOrigin takes { app, sessionId? } with a known app and a one-word session id", () => {

@@ -23,15 +23,19 @@ export const conversationOf = (origin?: Origin | null) => (origin ? `a ${ORIGIN_
 /**
  * The brief as the run keeps it: newlines made `\n`, trimmed, then #288's escape (control and text-reordering characters
  * written out, newlines and tabs kept). Throws when it is not text, is empty, or is over BRIEF_LIMIT characters (code
- * points, counted before the escape).
+ * points, counted after the escape, so the limit holds for what is stored and sent).
  */
 export function checkBrief(raw: unknown): string {
   if (typeof raw !== "string") throw new Error("The brief must be text.");
   const text = raw.replace(/\r\n/g, "\n").trim();
   if (!text) throw new Error("The brief is empty. Write the hand-off brief (goal, done so far, decisions made, files and links, open questions) and start again.");
-  const length = [...text].length;
-  if (length > BRIEF_LIMIT) throw new Error(`The brief is ${length.toLocaleString("en-US")} characters, over the limit of ${BRIEF_LIMIT.toLocaleString("en-US")}. Shorten it; Flows never cuts a brief.`);
-  return escapeBrief(text);
+  const escaped = escapeBrief(text);
+  const length = [...escaped].length;
+  if (length > BRIEF_LIMIT) {
+    const written = length > [...text].length ? " with its control characters written out" : "";
+    throw new Error(`The brief is ${length.toLocaleString("en-US")} characters${written}, over the limit of ${BRIEF_LIMIT.toLocaleString("en-US")}. Shorten it; Flows never cuts a brief.`);
+  }
+  return escaped;
 }
 
 /** An origin as a start request gives it, `{ app, sessionId? }`, checked. Throws naming what is wrong. */

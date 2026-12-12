@@ -194,7 +194,9 @@ const home = () => (opened ??= openHome(resolveHome(values.root)));
 // shortcut: commands other than serve ignore the editor's last pick, since a pick can be stale for the folder you run from; add it if people ask.
 const project = () => (values.project ? checkProject(resolve(values.project), home()) : findProject(process.cwd(), home()));
 const library = () => loadLibrary(flowLayers(home(), project()));
-const server = `http://127.0.0.1:${values.port ?? 4747}`;
+/** serve's port: --port, else the default serve listens on. */
+const port = values.port ?? "4747";
+const server = `http://127.0.0.1:${port}`;
 /** Calls the running server with the token it wrote to the data folder (#130), and says what to do when that fails. */
 async function callServer(path: string, init: RequestInit = {}) {
   const dir = resolveHome(values.root);
@@ -244,7 +246,7 @@ function handoff() {
 /** `--detach`: the run's id and its page on serve (no API token), for an agent to hand to the person and move on. */
 function printDetached(runId: string) {
   console.log(runId);
-  console.log(`http://127.0.0.1:${values.port ?? 4747}/#/run/${encodeURIComponent(runId)}`);
+  console.log(`${server}/#/run/${encodeURIComponent(runId)}`);
   console.error(`Started; follow it with  agentflows wait ${runId}  or open the link while agentflows serve runs on this data folder.`);
 }
 /**
@@ -725,13 +727,13 @@ try {
         const warnings = findings.filter((f) => f.status === "warn");
         if (warnings.length) console.error(report(warnings));
       }
-      const port = Number(values.port ?? 4747);
+      const listen = Number(port);
       const token = newToken();
       const listening = startServer({
         home: home(),
         projectFlag: values.project,
         cwd: process.cwd(),
-        port,
+        port: listen,
         workflowsDir: process.env.T3CODE_WORKFLOWS ?? null,
         t3Cli: process.env.AGENTFLOWS_T3_CLI ? process.env.AGENTFLOWS_T3_CLI.split(" ") : null,
         rebuildWeb: process.env.AGENTFLOWS_NO_WEB_BUILD === "1" ? undefined : () => ensureWebBuild(packageDir),
