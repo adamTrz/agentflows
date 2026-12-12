@@ -35,7 +35,7 @@ import { buildReport } from "./report.ts";
 import { reportInputs, stepError } from "./report-facts.ts";
 import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
 import { hashesOf, trustProject, trustText, type TrustAsk } from "./trust.ts";
-import { StartRefused, startRun, type StartRequest, type Started } from "./runs/start-run.ts";
+import { checkStart, StartRefused, startRun, type StartRequest, type Started } from "./runs/start-run.ts";
 
 const USAGE = `agentflows <command>
 
@@ -214,6 +214,17 @@ async function startHere(lib: Library, req: Omit<StartRequest, "input">) {
     });
   } catch (e) {
     throw e instanceof StartRefused ? new Error(refusalText(lib, req.flowId, e)) : e;
+  }
+}
+/**
+ * Asks for trust when the start would be refused for it, so `start` can ask before it takes over Ctrl-C for the agent
+ * check: a Ctrl-C at the prompt then stops the CLI at once, as before #367. Other refusals are left to the start.
+ */
+async function trustBeforeStart(lib: Library, flowId: string) {
+  try {
+    checkStart({ flowId, input }, { home: home(), library: lib, project: project() });
+  } catch (e) {
+    if (e instanceof StartRefused && e.refusal.kind === "untrusted") await confirmTrust(e.refusal.ask);
   }
 }
 /** A start refusal as the terminal shows it: the module's message, and what to do about it. */
@@ -589,6 +600,7 @@ try {
       warnOverride(lib, rest[0]);
       const { runsDir } = home();
       const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
+      await trustBeforeStart(lib, rest[0]);
       // A terminal Ctrl-C reaches neither the agents of the check before the run nor the detached runner, so it is passed on:
       // the check's signal aborts (its sessions close), then the runner is cancelled through cancel.json.
       const checking = new AbortController();
