@@ -165,6 +165,10 @@ h3 { font-size: 13px; margin: 14px 0 6px; }
 .home section { padding: 14px 16px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .card { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px; background: var(--card); border-radius: var(--radius); min-height: 110px; }
+.card-wrap { position: relative; display: flex; }
+.card-wrap > .card { flex: 1; }
+.card-delete { position: absolute; top: 6px; right: 6px; color: var(--destructive); opacity: 0; }
+.card-wrap:hover .card-delete, .card-delete:focus-visible { opacity: 1; }
 .card.new { justify-content: center; gap: 8px; border: 1px dashed var(--border); }
 .card.new button { align-self: flex-start; }
 .card.new .warning { color: var(--warning); }
