@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Flow, FlowNode } from "../src/model/flow.ts";
 import type { RunStep } from "../src/model/run.ts";
-import { childRunOf, cleanError, failingStep, lastLines, lastStep, stepFailure, stepOutput, transcriptText } from "../web/src/failure.ts";
+import { caughtErrorOf, childRunOf, cleanError, failingStep, isOwnStep, lastLines, lastStep, stepFailure, stepOutput, transcriptText } from "../web/src/failure.ts";
 
 const at = "2026-12-12T10:00:00.000Z";
 const step = (over: Partial<RunStep>): RunStep => ({ name: "s", kind: "step", status: "completed", attempts: 1, detail: null, threadId: null, result: null, startedAt: at, endedAt: at, ...over });
@@ -121,4 +121,22 @@ test("each visit of a subflow step reads its own subflow run, under its own name
 
 test("a result with output but no exit code reads as the output alone", () => {
   assert.equal(stepOutput(step({ result: { output: "just text" } })), "just text");
+});
+
+test("an agent attempt the run caught into its failed exit after retries shows the error its outcome journaled", () => {
+  const steps = [
+    step({ name: "fix", kind: "agent", status: "failed", detail: "timed out" }),
+    step({ name: "fix/outcome", result: { ok: false, error: "timed out" } }),
+    step({ name: "fix/attempt-2", kind: "agent", status: "completed" }),
+    step({ name: "fix/attempt-2/outcome", result: { ok: false, error: "Cause([Fail(Error: Internal error)])" } }),
+  ];
+  assert.equal(caughtErrorOf(steps, "fix/attempt-2"), "Cause([Fail(Error: Internal error)])");
+  assert.equal(caughtErrorOf(steps, "fix/attempt-3"), null);
+  assert.equal(caughtErrorOf([step({ name: "fix/outcome", result: { ok: true } })], "fix"), null);
+  const f = stepFailure(flowOf([]), fix, steps[2], running, false, null, caughtErrorOf(steps, "fix/attempt-2"));
+  assert.deepEqual(f, { error: "Internal error", log: { kind: "transcript" } });
+});
+
+test("permission questions and T3's bookkeeping rows are not a step of their own, so they get no failure block", () => {
+  assert.deepEqual(["fix", "fix#2", "fix/attempt-2", "fix/permission-1", "fix/attempt-2/permission-1", "fix/outcome", "impl/start"].map(isOwnStep), [true, true, true, false, false, false, false]);
 });

@@ -12,7 +12,7 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import { failedAttemptSteps, retriedSteps, shownExitOfStep } from "./graph.ts";
-import { childRunOf, cleanError, failingStep, lastLines, lastStep, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
+import { caughtErrorOf, childRunOf, cleanError, failingStep, isOwnStep, lastLines, lastStep, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
 import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
@@ -399,6 +399,14 @@ export const duration = (from: string, to: string | null) => {
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 // T3 only says "cancelled" or gives a short error; say how long the step ran and why the run stopped.
+/** What a failed step that journaled no result adds under "Why it failed": how long it ran, that the agent gave no answer, and why the run stopped. Its error is already shown. */
+function stopContext(s: RunStep, run: RunView["run"]): string | null {
+  const ran = s.endedAt ? `It ran ${duration(s.startedAt, s.endedAt)}${s.detail === "cancelled" ? " before it was cancelled" : ""}.` : "";
+  const answer = s.kind === "agent" ? "The agent had not returned an answer." : "";
+  const why = run.status === "cancelled" ? `The run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
+  return [ran, answer, why].filter(Boolean).join(" ") || null;
+}
+
 function stopNote(s: RunStep, run: RunView["run"]): string {
   const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ? cleanError(s.detail) : "no error was given"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
@@ -723,8 +731,8 @@ function Visit({ flow, node, steps, detail, failedAttempts, onOpenRun }: { flow:
         const exit = shownExitOfStep(node, s, failedAttempts);
         // This visit's own subflow run, so each run of a subflow in a loop opens and explains its own.
         const childRunId = node.kind === "subflow" ? childRunOf(detail.children, s.name) : null;
-        // An attempt a retry replaced is not why the step failed; the last one is.
-        const failure = !retried.has(s.name) ? stepFailure(flow, node, s, detail.run, s.name === stoppedAt, childRunId) : null;
+        // An attempt a retry replaced is not why the step failed; the last one is. Permission questions get no block of their own.
+        const failure = isOwnStep(s.name) && !retried.has(s.name) ? stepFailure(flow, node, s, detail.run, s.name === stoppedAt, childRunId, caughtErrorOf(detail.steps, s.name)) : null;
         return (
           <div key={s.name} className="visit">
             {childRunId && (
@@ -739,7 +747,7 @@ function Visit({ flow, node, steps, detail, failedAttempts, onOpenRun }: { flow:
             <div className="muted small">
               started {clock(s.startedAt)} · {s.endedAt ? `took ${duration(s.startedAt, s.endedAt)}` : `running for ${duration(s.startedAt, null)}`}
             </div>
-            {failure && <WhyFailed title={`${node.name}: ${s.name}`} failure={failure} detail={detail} step={s} />}
+            {failure && <WhyFailed title={`${node.name}: ${s.name}`} failure={failure} detail={detail} step={s} context={s.result == null ? stopContext(s, detail.run) : null} />}
             {s.threadId && <div className="muted small mono">{runThreadWord(detail.source)} {s.threadId}</div>}
             {s.kind === "agent" && detail.source === "runner" && <StepUsage step={s} />}
             {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
@@ -760,55 +768,63 @@ function Visit({ flow, node, steps, detail, failedAttempts, onOpenRun }: { flow:
 
 type FailureLogText = { text: string; from: string | null; note: string | null; error?: ShownError };
 
-/** A failed step's log as text: a command's output at once; an agent's transcript or a subflow's failing step fetched once, when the step is opened. */
-function useFailureLog(failure: Failure, detail: RunView, step: RunStep): FailureLogText | null {
-  const log = failure.log;
-  const [fetched, setFetched] = useState<FailureLogText | null>(null);
+/** A failed step's fetched log, read once per finished step attempt: a re-render or a remount reads it from here, so a live canvas never runs `t3 thread show` again. */
+const failureLogs = new Map<string, Promise<FailureLogText>>();
+const MAX_FAILURE_LOGS = 50;
+
+function readFailureLog(kind: "transcript" | "child", detail: RunView, step: RunStep, childRunId: string | null): Promise<FailureLogText> {
   const runId = detail.run.runId;
   const t3 = detail.source === "t3";
+  const failed = (e: unknown): FailureLogText => ({ text: "", from: null, note: null, error: shown(e) });
+  if (kind === "transcript") {
+    if (detail.source === "sim") return Promise.resolve({ text: "", from: null, note: "A simulated run keeps no agent log." });
+    return api.transcript(runId, step.name).then((t) => {
+      const text = transcriptText(transcriptEntries(t.lines));
+      return { text, from: t3 ? "T3 thread" : "transcript", note: text ? null : t3 ? "T3 kept no messages for this step." : "The agent's session journaled nothing." };
+    }, failed);
+  }
+  if (!childRunId) return Promise.resolve({ text: "", from: null, note: "The subflow run could not be found." });
+  return api.run(childRunId).then(async (child): Promise<FailureLogText> => {
+    const at = failingStep(child.steps);
+    if (!at) return { text: "", from: null, note: "The subflow run journaled no steps." };
+    const out = stepOutput(at);
+    const from = `subflow step ${at.name} (${at.status})`;
+    // An agent step the subflow failed at: its transcript's last lines, where the engine keeps one.
+    if (at.kind !== "agent" || child.source === "sim") return { text: out, from, note: null };
+    const text = await api.transcript(childRunId, at.name).then((t) => transcriptText(transcriptEntries(t.lines)), () => "");
+    return text ? { text: `${out}\n\n${text}`, from: `${from} and its ${child.source === "t3" ? "T3 thread" : "transcript"}`, note: null } : { text: out, from, note: null };
+  }, failed);
+}
+
+/** A failed step's log as text: a command's output at once; an agent's transcript or a subflow's failing step fetched once per finished attempt, when the step is opened. */
+function useFailureLog(failure: Failure, detail: RunView, step: RunStep): FailureLogText | null {
+  const log = failure.log;
+  const [fetched, setFetched] = useState<{ key: string; log: FailureLogText } | null>(null);
   const childRunId = log.kind === "child" ? log.runId : null;
+  const key = [log.kind, detail.source, detail.run.runId, step.name, step.endedAt ?? "", childRunId ?? ""].join("\n");
   useEffect(() => {
+    if (log.kind !== "transcript" && log.kind !== "child") return;
     let live = true;
-    const done = (x: FailureLogText) => live && setFetched(x);
-    if (log.kind === "transcript") {
-      if (detail.source === "sim") done({ text: "", from: null, note: "A simulated run keeps no agent log." });
-      else
-        api.transcript(runId, step.name).then(
-          (t) => {
-            const text = transcriptText(transcriptEntries(t.lines));
-            done({ text, from: t3 ? "T3 thread" : "transcript", note: text ? null : t3 ? "T3 kept no messages for this step." : "The agent's session journaled nothing." });
-          },
-          (e) => done({ text: "", from: null, note: null, error: shown(e) }),
-        );
-    } else if (log.kind === "child") {
-      if (!childRunId) done({ text: "", from: null, note: "The subflow run could not be found." });
-      else
-        api.run(childRunId).then(
-          (child) => {
-            const at = failingStep(child.steps);
-            if (!at) return done({ text: "", from: null, note: "The subflow run journaled no steps." });
-            const out = stepOutput(at);
-            const from = `subflow step ${at.name} (${at.status})`;
-            const plain = () => done({ text: out, from, note: null });
-            // An agent step the subflow failed at: its transcript's last lines, where the engine keeps one.
-            if (at.kind !== "agent" || child.source === "sim") return plain();
-            api.transcript(childRunId, at.name).then((t) => {
-              const text = transcriptText(transcriptEntries(t.lines));
-              done(text ? { text: `${out}\n\n${text}`, from: `${from} and its ${child.source === "t3" ? "T3 thread" : "transcript"}`, note: null } : { text: out, from, note: null });
-            }, plain);
-          },
-          (e) => done({ text: "", from: null, note: null, error: shown(e) }),
-        );
+    let read = failureLogs.get(key);
+    if (!read) {
+      read = readFailureLog(log.kind, detail, step, childRunId);
+      // Only a finished attempt's log is final; one read while the step still runs is not kept.
+      if (step.endedAt) {
+        failureLogs.set(key, read);
+        if (failureLogs.size > MAX_FAILURE_LOGS) failureLogs.delete(failureLogs.keys().next().value!);
+      }
     }
+    read.then((x) => live && setFetched({ key, log: x }));
     return () => void (live = false);
-  }, [log.kind, runId, step.name, childRunId, t3, detail.source]);
+    // `key` holds everything the read depends on; detail and step are new objects on every poll.
+  }, [key]);
   if (log.kind === "output") return { text: log.text, from: null, note: log.text.trim() ? null : "The command printed nothing." };
   if (log.kind === "none") return { text: "", from: null, note: log.note };
-  return fetched;
+  return fetched?.key === key ? fetched.log : null;
 }
 
 /** "Why it failed" (#380): a failed step's error and its last output lines, first, with its full log one click away. */
-function WhyFailed({ title, failure, detail, step }: { title: string; failure: Failure; detail: RunView; step: RunStep }) {
+function WhyFailed({ title, failure, detail, step, context }: { title: string; failure: Failure; detail: RunView; step: RunStep; context: string | null }) {
   const [full, setFull] = useState(false);
   const log = useFailureLog(failure, detail, step);
   const tail = log?.text ? lastLines(log.text) : null;
@@ -816,6 +832,7 @@ function WhyFailed({ title, failure, detail, step }: { title: string; failure: F
     <section className="why-failed" aria-label="Why it failed">
       <div className="why-failed-title">Why it failed</div>
       <pre className="failure-error">{failure.error}</pre>
+      {context && <p className="muted small">{context}</p>}
       {!log && <p className="muted small">Reading the log…</p>}
       {tail?.text && (
         <>
@@ -824,14 +841,15 @@ function WhyFailed({ title, failure, detail, step }: { title: string; failure: F
             {log?.from ? ` of the ${log.from}` : ""}
           </div>
           <pre className="result failure-tail">{tail.text}</pre>
-          {tail.cut && (
+          {(tail.cut || failure.log.kind === "output") && (
             <button className="small" onClick={() => setFull(true)}>
-              Full log
+              {tail.cut ? "Full log" : "Open in window"}
             </button>
           )}
         </>
       )}
       {log?.note && <p className="muted small">{log.note}</p>}
+      {failure.log.kind === "output" && <Outputs paths={outputsIn(failure.log.text)} />}
       {log?.error && <ErrorNote className="muted small" error={log.error} />}
       {full && log && <ReportDialog title={`${title}: full log`} text={log.text} raw onClose={() => setFull(false)} />}
     </section>

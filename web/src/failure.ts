@@ -1,6 +1,6 @@
 // Why a step failed (#380): the error and where its last output lines come from, for each step kind, so the Inspector can
 // put the cause first. Pure: the Inspector fetches a transcript or a subflow run only when the failed step is opened.
-import { isLaunchStep, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { isLaunchStep, isPermissionStep, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
 import type { Entry } from "./transcript.ts";
 
@@ -47,9 +47,19 @@ const RUN_STOPPED: RunView["run"]["status"][] = ["paused", "stopped", "cancelled
 /**
  * Why step `step` of node `node` failed, or null when it did not. `last` says whether it is the last step the run journaled,
  * so a run that stopped there counts it as the failure. A command's non-zero exit counts only when the flow does not
- * handle it: no edge leaves its fail exit, or the run stopped at it. Earlier attempts a retry replaced are the caller's to skip.
+ * handle it: no edge leaves its fail exit, or the run stopped at it. `caughtError` is the error of an agent attempt the run
+ * caught into the failed exit (#74), which its `<attempt>/outcome` step journals; see caughtErrorOf. Earlier attempts a retry
+ * replaced, and permission and bookkeeping rows, are the caller's to skip.
  */
-export function stepFailure(flow: Flow, node: FlowNode, step: RunStep, run: Pick<RunView["run"], "status">, last: boolean, childRunId: string | null = null): Failure | null {
+export function stepFailure(
+  flow: Flow,
+  node: FlowNode,
+  step: RunStep,
+  run: Pick<RunView["run"], "status">,
+  last: boolean,
+  childRunId: string | null = null,
+  caughtError: string | null = null,
+): Failure | null {
   const r = step.result as any;
   const stoppedHere = last && RUN_STOPPED.includes(run.status);
   switch (node.kind) {
@@ -64,8 +74,8 @@ export function stepFailure(flow: Flow, node: FlowNode, step: RunStep, run: Pick
       if (step.status !== "failed") return null;
       return { error: step.detail ? cleanError(step.detail) : "no error was given", log: { kind: "none", note: "A condition keeps no output; the error above is all it recorded." } };
     case "agent":
-      if (step.status !== "failed") return null;
-      return { error: step.detail ? cleanError(step.detail) : "no error was given", log: { kind: "transcript" } };
+      if (step.status !== "failed" && caughtError == null) return null;
+      return { error: step.detail ? cleanError(step.detail) : caughtError ? cleanError(caughtError) : "no error was given", log: { kind: "transcript" } };
     case "subflow": {
       const outcome = typeof r?.outcome === "string" ? r.outcome : undefined;
       if (step.status !== "failed" && (!outcome || outcome === "completed")) return null;
@@ -77,6 +87,9 @@ export function stepFailure(flow: Flow, node: FlowNode, step: RunStep, run: Pick
   }
 }
 
+/** Whether a journaled row is a node's own step: not a permission question or T3's launch and retry bookkeeping, which never get a failure block. */
+export const isOwnStep = (name: string) => !isLaunchStep(name) && !isPermissionStep(name);
+
 const ownSteps = (steps: RunStep[]) => steps.filter((s) => !isLaunchStep(s.name));
 
 /** The last step a run journaled, T3's launch and retry bookkeeping skipped: where a run that stopped, stopped (`last` of stepFailure). */
@@ -85,6 +98,13 @@ export const lastStep = (steps: RunStep[]): RunStep | undefined => ownSteps(step
 /** The step a subflow run failed at: the last failed step, else the last one it journaled; T3's launch and retry bookkeeping are skipped. */
 export function failingStep(steps: RunStep[]): RunStep | undefined {
   return ownSteps(steps).findLast((s) => s.status === "failed") ?? lastStep(steps);
+}
+
+/** The error an `<attempt>/outcome` step journaled for attempt `stepName` when the run caught its failure into the failed exit (#74); null when there is none. */
+export function caughtErrorOf(steps: RunStep[], stepName: string): string | null {
+  const outcome = steps.find((s) => s.name === `${stepName}/outcome` && s.status === "completed");
+  const r = outcome?.result as { ok?: boolean; error?: unknown } | null | undefined;
+  return r?.ok === false ? (typeof r.error === "string" && r.error ? r.error : "no error was given") : null;
 }
 
 /**
