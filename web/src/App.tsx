@@ -38,6 +38,7 @@ import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { ReportDialog, ReportEntry } from "./ReportDialog.tsx";
+import { runBack, runPage, type RunProblem } from "./run-page.ts";
 import { canRerun, runEndActions, type RunEndAction } from "./report-popup.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { canHandOff } from "./handoff.ts";
@@ -1266,7 +1267,11 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   // Counts canvas clicks, so clicking the same step again opens and scrolls to its entry again.
   const [clicks, setClicks] = useState(0);
   const rf = useReactFlow();
-  useEffect(() => watchRun(runId, setDetail), [runId]);
+  const [problem, setProblem] = useState<RunProblem | null>(null);
+  useEffect(() => {
+    setProblem(null);
+    return watchRun(runId, setDetail, setProblem);
+  }, [runId]);
   // The run's own flows, from its project, so a project switch does not lose its canvas.
   const runFlows = JSON.stringify(detail?.flows ?? {});
   const library = useMemo(() => new Map([...activeLibrary, ...Object.entries(JSON.parse(runFlows) as Record<string, Flow>)]), [activeLibrary, runFlows]);
@@ -1285,16 +1290,33 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
   useEffect(() => {
     setTimeout(() => focus(rf), 250);
   }, [laidOut, flow?.id, active]);
-  if (!detail || !flow)
+  // Loading, or why the run can't show, with a way back: never "Loading run…" for good (#378).
+  const page = runPage(runId, detail, !!flow, problem);
+  if (page.kind !== "ready" || !detail || !flow) {
+    const back = runBack(runId, detail);
     return (
       <div className="home">
         <div className="page-head">
-          <span className="muted">Loading run…</span>
+          {page.kind === "problem" ? (
+            <button className="ghost" onClick={() => go(back.href)}>
+              ← {back.label}
+            </button>
+          ) : (
+            <span className="muted">Loading run…</span>
+          )}
           <span className="spacer" />
           <ReportEntry />
         </div>
+        {page.kind === "problem" && (
+          <section className="run-problem" role="alert">
+            <h2>{page.title}</h2>
+            <p>{page.message}</p>
+            <p className="muted small mono">{runId}</p>
+          </section>
+        )}
       </div>
     );
+  }
   const result = detail.run.result as { ending?: string; message?: string } | null;
   const chain = library.get("implement-chain");
   const rerun = canRerun(detail.run)

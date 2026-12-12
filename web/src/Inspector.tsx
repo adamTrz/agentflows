@@ -22,6 +22,7 @@ import { modelGroups, pickerValue, withSaved } from "./model-picker.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
+import { cancelWording, topRunId } from "./run-page.ts";
 
 /** An output file's URL with the API token, since images, videos and links cannot send a header (#130). */
 const fileUrl = (path: string) => withToken(rawFileUrl(path));
@@ -565,7 +566,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
           <AskCard key={s.name} runId={detail.run.runId} step={s} />
         ))}
         {endingName && <Result title={`${detail.run.title}: ${endingName}`} text={result?.message ?? ""} />}
-        {isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} />}
+        {isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} subflow={!!detail.run.parentRunId} />}
       </section>
       {reportDialog}
       <h3>Produced by this run</h3>
@@ -847,10 +848,12 @@ function TranscriptPanel({ runId, step }: { runId: string; step: RunStep }) {
   );
 }
 
-function CancelRun({ runId }: { runId: string }) {
+// A subflow run's runner is its top-level run's, so its page cancels that whole run (#378).
+function CancelRun({ runId, subflow }: { runId: string; subflow: boolean }) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<ShownError | null>(null);
   const [sent, setSent] = useState(false);
+  const wording = cancelWording(subflow);
   return (
     <div className="ask">
       <input placeholder="Why cancel? (kept with the run)" value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -858,17 +861,18 @@ function CancelRun({ runId }: { runId: string }) {
         className="danger"
         disabled={sent}
         onClick={async () => {
-          if (!confirm("Cancel this run? Running agent steps stop and the run cannot be resumed.")) return;
+          if (!confirm(wording.confirm)) return;
           try {
             setSent(true);
-            await api.cancel(runId, reason.trim());
+            const top = subflow ? await topRunId(runId, async (id) => (await api.run(id)).run.parentRunId) : runId;
+            await api.cancel(top, reason.trim());
           } catch (e) {
             setSent(false);
             setError(shown(e));
           }
         }}
       >
-        {sent ? "Cancelling…" : "Cancel run"}
+        {sent ? "Cancelling…" : wording.label}
       </button>
       {error && <ErrorNote error={error} />}
     </div>
