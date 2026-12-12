@@ -383,7 +383,15 @@ const runs = () =>
 async function withRun<T>(runId: string, verb: string, use: (runs: Runs) => Promise<T>): Promise<T> {
   const { runsDir } = home();
   if (!isRecordableRunId(runId)) throw new Error(`Not a run id Flows can ${verb}: ${JSON.stringify(runId)}`);
-  if (runs().sourceOf(runId) !== "t3") return use(runs());
+  // With no T3 CLI, no adapter has a run outside the runs folder, so sourceOf refuses it (404): T3's case below says why.
+  const inRunsFolder = (() => {
+    try {
+      return runs().sourceOf(runId) !== "t3";
+    } catch {
+      return false;
+    }
+  })();
+  if (inRunsFolder) return use(runs());
   if (!t3CliOf()) throw new Error(`No run ${runId} in ${runsDir}, and AGENTFLOWS_T3_CLI is not set, so T3's runs can't be read.`);
   // Only a failed `t3 workflow show` means T3 has no such run (or is down); the run source's refusals and a failed
   // signal or cancel pass through as they are.

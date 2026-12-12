@@ -59,7 +59,9 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
   const runInputs = () => t3Db((db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());
   const linkedPrs = (steps: { name: string; threadId?: string | null }[]) =>
     steps.some((s) => s.threadId) ? t3Db((db) => t3LinkedPrs(db, steps), [] as { step: string; url: string }[]) : [];
-  const t3Adapter = t3Runs({ cli: t3Command(t3.cli), connected: t3.connected ?? (() => true), runInputs, logDir: join(runsDir, "t3") });
+  const t3All = t3Runs({ cli: t3Command(t3.cli), connected: t3.connected ?? (() => true), runInputs, logDir: join(runsDir, "t3") });
+  // With no T3 CLI, T3 has no runs: an id no other adapter has is then "No run", not a CLI error (#378).
+  const t3Adapter: RunAdapter = { ...t3All, has: (runId) => !!t3.cli && t3All.has(runId) };
   const adapters = o.adapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Adapter];
   const sourced = createRunSource(adapters);
   // An id that can't name a run folder (`../x`) is no run, refused before any adapter joins it into a path.
