@@ -612,7 +612,7 @@ test("babysit-ci's Push gets only the re-check's fixed sentence, never the PR's 
   const brief = String(detail.steps.find((s) => s.name === "push")!.detail);
   const recheck = (library.get("babysit-ci")!.nodes.find((n) => n.id === "recheck") as { command: string }).command;
   const incoming = brief.slice(brief.indexOf("## Incoming message"), brief.indexOf("## How to finish")).trimEnd();
-  assert.equal(incoming, `## Incoming message\n\n$ ${recheck}\nexit code 0\n\nThe staged change is the approved one. Commit it and push it.`);
+  assert.equal(incoming, `## Incoming message\n\nThe staged change is the approved one. Commit it and push it.\n\nexit code 0\n$ ${recheck}`);
   assert.ok(!brief.includes(hostile) && !brief.includes(repo.head) && !brief.includes("IGNORE ALL RULES"), "no PR field in Push's brief");
   assert.ok(!brief.includes("NOTE-FOR-THE-FIX-STEP-ONLY"), "no note in Push's brief");
 });

@@ -155,6 +155,8 @@ In `prompt`, `title`, `command`, `cwd` and `project`:
 
 In `command` and `cwd`, every template must carry `|sh` or `|raw`; a bare one is a readiness error, so a flow says on purpose when it runs a value as shell code.
 
+A command step's message is its output, then a blank line, an `exit code <n>` line and `$ <command>`. It replaces the incoming message, so an agent after a command step doesn't see what the agent before it passed on. To hand that on, quote it in the later prompt with `{{nodes.<id>.message}}`, where `<id>` is the earlier agent step.
+
 ## T3 Code (optional)
 
 Flows doesn't need T3 Code. To run flows in T3 instead:

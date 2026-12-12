@@ -307,6 +307,16 @@ test("a command step gets the server's whole environment, names the agent allowl
     if (value !== undefined && !value.includes("\n") && !shellSets.has(name)) assert.equal(env.get(name), value, `${name} is missing or changed`);
 });
 
+test("a command step's message is its output, then the exit code line, then the script (#377)", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const printed = await simulate("printed", lib(oneCommand("printed", "echo done; echo more")), {}, script({}), runsDir, "printed");
+  assert.equal((printed.run.result as { message: string }).message, "done\nmore\n\nexit code 0\n$ echo done; echo more");
+  // With no output the exit code line still starts after a newline, so a rule matching `\nexit code 4\n` still matches.
+  const silent = await simulate("silent", lib(oneCommand("silent", "exit 4")), {}, script({}), runsDir, "silent");
+  assert.equal((silent.run.result as { message: string }).message, "\n\nexit code 4\n$ exit 4");
+  assert.match((silent.run.result as { message: string }).message, new RegExp("\nexit code 4\n"));
+});
+
 test("a command timeout takes the fail exit with a timed out line", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
   const detail = await simulate("slow-cmd", lib(oneCommand("slow-cmd", "echo started; sleep 60", { timeout: "1 second" })), {}, script({}), runsDir, "slow-cmd");
@@ -314,7 +324,7 @@ test("a command timeout takes the fail exit with a timed out line", async () => 
   const { ending, message } = detail.run.result as { ending: string; message: string };
   assert.equal(ending, "failed");
   assert.match(message, /exit code 1/);
-  assert.match(message, /started\n\[timed out after 1 second\]$/);
+  assert.match(message, /started\n\[timed out after 1 second\]\n\nexit code 1\n\$ echo started; sleep 60$/);
 });
 
 test("a timed-out command ends even when a process that left its group holds the output pipe", { timeout: 15000 }, async () => {
@@ -322,7 +332,7 @@ test("a timed-out command ends even when a process that left its group holds the
   const pid = join(runsDir, "pid");
   try {
     const detail = await simulate("escape", lib(oneCommand("escape", escapeCommand(pid), { timeout: "1 second" })), {}, script({}), runsDir, "escape");
-    assert.match((detail.run.result as { message: string }).message, /exit code 1\n\n\[timed out after 1 second\]$/);
+    assert.match((detail.run.result as { message: string }).message, /^\[timed out after 1 second\]\n\nexit code 1\n\$ /);
   } finally {
     sweep(pidsIn(pid));
   }
