@@ -151,7 +151,8 @@ export function watchRun(id: string, onDetail: (d: RunView) => void, onProblem: 
       const res = await fetch(url);
       if (res.ok) return void res.body?.cancel();
       const data = await res.json().catch(() => ({}));
-      if ((res.status === 401 && data.auth === "token") || res.status === 429) refused(data.error);
+      // The app-wide refusal banner says why (token, or the stream cap); the run page keeps loading under it.
+      if ((res.status === 401 && data.auth === "token") || res.status === 429) return refused(data.error);
       const message = typeof data.error === "string" && data.error ? data.error : `The server answered ${res.status}.`;
       onProblem({ message, notFound: isNotFound(res.status, message) });
     } catch {
