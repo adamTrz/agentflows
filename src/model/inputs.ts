@@ -1,4 +1,4 @@
-// The inputs of a run before it starts, for the CLI's `sim` and `start` and the server's run route: the defaults that stand
+// The inputs of a run before it starts, for the run-start module (src/runs/start-run.ts): the defaults that stand
 // in for required inputs (#282), then the check that a run has every required input (#192), since a run that lacks one
 // would only pause at its first step with a raw SchemaError.
 import type { Flow } from "./flow.ts";
@@ -20,11 +20,11 @@ export function withDefaults(flow: Pick<Flow, "inputs">, input: Record<string, s
 /**
  * Why a run of `flow` on `input` can't start: the required inputs it lacks, by id (an empty value counts as missing), or
  * undefined when it has them all. Pass `input` through `withDefaults` first, so only a required input with no default
- * and no value is refused. `cli` names the flow by id and adds the `--input` flags that supply them.
+ * and no value is refused. The CLI adds the `--input` flags that supply them (#367).
  */
-export function missingInputs(flow: Pick<Flow, "id" | "name" | "inputs">, input: Record<string, string>, as: "cli" | "api" = "api"): string | undefined {
+export function missingInputs(flow: Pick<Flow, "name" | "inputs">, input: Record<string, string>): string | undefined {
   const missing = flow.inputs.filter((i) => i.required && !input[i.id]).map((i) => i.id);
   if (!missing.length) return undefined;
   const which = `${missing.length > 1 ? "inputs" : "input"} ${missing.map((id) => `"${id}"`).join(", ")}`;
-  return as === "cli" ? `${flow.id} needs the ${which} (${missing.map((id) => `--input ${id}=<value>`).join(" ")})` : `${flow.name} needs the ${which}.`;
+  return `${flow.name} needs the ${which}.`;
 }

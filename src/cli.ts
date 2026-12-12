@@ -1,24 +1,23 @@
 #!/usr/bin/env node
-import { spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compileFlow, FlowIssues, loadLibrary, type InvalidFlow, type Library } from "./compiler/compile.ts";
-import { missingInputs, withDefaults } from "./model/inputs.ts";
 import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels, t3SetUp } from "./model/models.ts";
 import { checkReadiness, type Issue } from "./model/validate.ts";
-import { NO_SUBSTITUTIONS, substitutionStore, targetText } from "./runner/substitutions.ts";
-import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, startAgents, unusedSubstitutions } from "./runner/agents.ts";
+import { NO_SUBSTITUTIONS, substitutionHint, substitutionStore, targetText } from "./runner/substitutions.ts";
+import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, unusedSubstitutions } from "./runner/agents.ts";
 import { checkDeclaredSkills, declaredSkills, detectSkills, skillNeeds, type SkillsHere } from "./skills.ts";
 import { declinedAgents, offerSkillInstalls } from "./skills-install.ts";
 import { modelOption } from "./runner/acp.ts";
 import { readStart, requestCancel } from "./runner/runner.ts";
 import { readRun } from "./runner/host.ts";
-import { simOf, simulate } from "./sim/run.ts";
+import { simOf } from "./sim/run.ts";
 import { simFromRun, writeSimScript } from "./sim/save.ts";
 import { startServer } from "./server/server.ts";
 import { installFlow } from "./t3-install.ts";
@@ -26,7 +25,7 @@ import { t3Home } from "./runs/t3-db.ts";
 import { openRuns, type Runs } from "./runs/open-runs.ts";
 import { escapeBrief, execNoShell, handOff, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
-import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf, simScriptFile } from "./home.ts";
+import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
 import { ensureWebBuild } from "./web-build.ts";
 import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK } from "./doctor.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
@@ -35,7 +34,8 @@ import { isCI } from "./ci.ts";
 import { buildReport } from "./report.ts";
 import { reportInputs, stepError } from "./report-facts.ts";
 import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
-import { hashesOf, trustNeeded, trustProject, trustText, type TrustAsk } from "./trust.ts";
+import { hashesOf, trustProject, trustText, type TrustAsk } from "./trust.ts";
+import { StartRefused, startRun, type StartRequest, type Started } from "./runs/start-run.ts";
 
 const USAGE = `agentflows <command>
 
@@ -199,17 +199,57 @@ async function callServer(path: string, init: RequestInit = {}) {
   return out;
 }
 /**
- * The `--input` values for a run of `flowId`, with the defaults of required inputs filled in (#282). Refuses a run that
- * still lacks a required input before anything is written; an unknown flow fails later, as before.
+ * Starts a run of `req.flowId` on the `--input` values through the run-start module (#367), the one serve's run route
+ * uses. An untrusted project flow is asked about here (confirmTrust), then the start is tried again; any other
+ * refusal becomes an error that says what to pass.
  */
-const runInput = (lib: Library, flowId: string) => {
-  const flow = lib.get(flowId);
-  if (!flow) return input;
-  const filled = withDefaults(flow, input);
-  const problem = missingInputs(flow, filled, "cli");
-  if (problem) throw new Error(problem);
-  return filled;
-};
+async function startHere(lib: Library, req: Omit<StartRequest, "input">) {
+  const ctx = { home: home(), library: lib, project: project() };
+  const attempt = () => startRun({ ...req, input }, ctx);
+  try {
+    return await attempt().catch(async (e) => {
+      if (!(e instanceof StartRefused) || e.refusal.kind !== "untrusted") throw e;
+      await confirmTrust(e.refusal.ask);
+      return attempt();
+    });
+  } catch (e) {
+    throw e instanceof StartRefused ? new Error(refusalText(lib, req.flowId, e)) : e;
+  }
+}
+/** A start refusal as the terminal shows it: the module's message, and what to do about it. */
+function refusalText(lib: Library, flowId: string, e: StartRefused) {
+  const r = e.refusal;
+  switch (r.kind) {
+    case "no-flow": {
+      // A flow whose only file doesn't load is on the invalid list, so say what is wrong with that file.
+      const broken = lib.invalid.find((f) => f.id === flowId);
+      return broken ? new FlowIssues(broken.file, broken.issues).message : `No flow "${flowId}" here; agentflows check lists the flows.`;
+    }
+    case "not-ready":
+      return [e.message, ...r.issues.map((i) => `${flowId}: ${i.code} at ${i.path}: ${i.message}`)].join("\n");
+    case "missing-input":
+      return `${e.message} Pass ${r.missing.map((id) => `--input ${id}=<value>`).join(" ")}.`;
+    case "needs-substitution": {
+      // The terminal can't ask it yet (#374), so it shows what the Start dialog would ask, with an agent that can run here.
+      const { file, asks, agents } = r.question;
+      // A saved mapping that fails is fixed where it is saved. A new mapping to an agent that can't run either would fail
+      // the same way, so with none that can, there is no example.
+      const example = agents.find((a) => !a.problem)?.id;
+      const unmapped = asks.filter((a) => !a.saved).map((a) => a.key);
+      const saved = asks.filter((a) => a.saved).map((a) => `"${a.key}"`);
+      const more = unmapped.length > 1 ? `, and likewise ${unmapped.slice(1).map((k) => `"${k}"`).join(", ")}` : "";
+      return [
+        e.message,
+        ...asks.map((a) => `  ${a.key} (${a.steps.join(", ")}): ${a.why}`),
+        ...(saved.length ? [`Fix ${saved.join(", ")} in ${file}.`] : []),
+        ...(!unmapped.length ? [] : example ? [`To run them, ${substitutionHint(file, unmapped[0], example)}${more}.`] : ["No agent in the agent config can run here; install one, or fix its command in agents.json."]),
+        "Or run every step on one agent with --agent <id>. Nothing ran.",
+      ].join("\n");
+    }
+    default:
+      return e.message;
+  }
+}
 const agentConfig = () => limitAgents(loadAgents(agentsFile(home().dir)), values.agents?.split(",").map((s) => s.trim()).filter(Boolean));
 /** Runs `detect` with a signal that Ctrl-C aborts, since the agents it starts run in their own process groups. */
 async function interruptible<T>(detect: (signal: AbortSignal) => Promise<T>) {
@@ -304,15 +344,10 @@ const warnOverride = (lib: Library, id: string) => {
   }
 };
 /**
- * Asks before a run, install or compile uses a project flow the user has not trusted as it is now (#165): it lists the
- * project's flows and sims with their command steps. --trust answers yes; with no terminal to ask on, it refuses.
+ * Asks before a run, install or compile uses a project flow the user has not trusted as it is now (#165): lists what
+ * `ask` asks to trust (the project's flows and sims with their command steps) and trusts it on --trust or a y; refuses
+ * with no terminal to ask on.
  */
-async function gateTrust(lib: Library, flowId: string) {
-  const proj = project();
-  const ask = proj && trustNeeded(home(), proj, lib, flowId);
-  if (ask) await confirmTrust(ask);
-}
-/** Lists what `ask` asks to trust and trusts it on --trust or a y; refuses with no terminal to ask on. */
 async function confirmTrust(ask: TrustAsk) {
   console.error(trustText(ask));
   if (!values.trust) {
@@ -532,14 +567,13 @@ try {
         if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
       }
       warnOverride(lib, rest[0]);
-      const filled = runInput(lib, rest[0]);
-      await gateTrust(lib, rest[0]);
-      const scriptFile = simScriptFile(rest[0], project(), lib.sourceOf(rest[0]));
-      const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
-      const { runsDir } = home();
-      const runId = values["run-id"] ?? `sim-${rest[0]}-${Date.now().toString(36)}`;
+      const { runId, child } = await startHere(lib, { flowId: rest[0], engine: "sim", ...(values["run-id"] ? { runId: values["run-id"] } : {}) });
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
-      const detail = await simulate(rest[0], lib, filled, script, runsDir, runId, runtimeModeOf(home()));
+      child.ref();
+      await once(child, "exit");
+      const { runsDir } = home();
+      const detail = readRun(join(runsDir, runId));
+      if (!detail) throw new Error(`runner did not start ${runId}: ${readFileSync(join(runsDir, runId, "runner.log"), "utf8").slice(-2000)}`);
       console.log(JSON.stringify(detail.run, null, 2));
       break;
     }
@@ -553,31 +587,28 @@ try {
       if (!rest[0]) throw new Error("Which flow? agentflows start <flow> [--agents id,...] [--agent id [--model m]]");
       const lib = library();
       warnOverride(lib, rest[0]);
-      const filled = runInput(lib, rest[0]);
-      await gateTrust(lib, rest[0]);
-      const config = agentConfig();
       const { runsDir } = home();
-      const runId = values["run-id"] ?? `run-${rest[0]}-${Date.now().toString(36)}`;
       const pick = { ...(values.agent ? { agent: values.agent } : {}), ...(values.model ? { model: values.model } : {}) };
-      const subs = pick.agent ? NO_SUBSTITUTIONS : substitutionStore(home().dir);
       // A terminal Ctrl-C reaches neither the agents of the check before the run nor the detached runner, so it is passed on:
       // the check's signal aborts (its sessions close), then the runner is cancelled through cancel.json.
       const checking = new AbortController();
-      let child: ChildProcess | undefined;
+      let started: Started | undefined;
       let stopping = false;
       const stop = () => {
         if (stopping) process.exit(130);
         stopping = true;
-        if (!child) return checking.abort();
+        if (!started) return checking.abort();
         // This process holds the live runner, so cancel.json alone reaches it; cancelRun could start a second runner before it takes its lock.
-        requestCancel(runsDir, runId, "cancelled from the terminal");
-        console.log(`cancelling ${runId}...`);
+        requestCancel(runsDir, started.runId, "cancelled from the terminal");
+        console.log(`cancelling ${started.runId}...`);
       };
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
       try {
-        child = await startAgents(rest[0], lib, filled, runsDir, runId, runtimeModeOf(home()), config, pick, checking.signal, subs);
-        for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${subs.file})`);
+        const limit = values.agents?.split(",").map((s) => s.trim()).filter(Boolean);
+        started = await startHere(lib, { flowId: rest[0], engine: "runner", ...(values["run-id"] ? { runId: values["run-id"] } : {}), agents: { pick, limit }, signal: checking.signal });
+        const { runId, child, substitutionsFile } = started;
+        for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") console.log(`substituted: ${key} -> ${targetText(m)} (${substitutionsFile})`);
         console.log(`run ${runId} in ${join(runsDir, runId)}: answer questions with  agentflows answer ${runId} <step> <choice>`);
         console.log("Ctrl-C cancels the run; a second Ctrl-C leaves it finishing its cancel in the background.");
         child.ref();
@@ -586,6 +617,7 @@ try {
         process.off("SIGINT", stop);
         process.off("SIGTERM", stop);
       }
+      const { runId } = started;
       const detail = readRun(join(runsDir, runId));
       if (!detail) throw new Error(`runner did not start ${runId}: ${readFileSync(join(runsDir, runId, "runner.log"), "utf8").slice(-2000)}`);
       console.log(JSON.stringify(detail.run, null, 2));

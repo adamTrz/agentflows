@@ -240,7 +240,7 @@ test("compile and sim in a repo use its project flow and its .agentflows/sims sc
   assert.match(sim.out, /"ending": "end"/);
 });
 
-test("sim of an untrusted project flow lists its files and commands and runs nothing without --trust; --trust records the hashes; a changed file asks again (#165)", async () => {
+test("sim of an untrusted project flow lists its files and commands and runs nothing without --trust; --trust records the hashes (#165)", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
   gitInit(root);
   mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
@@ -263,13 +263,7 @@ test("sim of an untrusted project flow lists its files and commands and runs not
   assert.ok(statSync(marker, { throwIfNoEntry: false }), "the trusted flow ran");
   const config = JSON.parse(readFileSync(join(data, "config.json"), "utf8"));
   assert.deepEqual(Object.keys(config.trustedProjects[root]), ["flows/ours.flow.json"]);
-  assert.equal((await inRepo(["sim", "ours"], root, data)).code, 0, "a trusted, unchanged project does not ask");
-
-  writeFileSync(file, JSON.stringify({ ...flow, description: "changed" }));
-  const changed = await inRepo(["sim", "ours"], root, data);
-  assert.equal(changed.code, 1, changed.out);
-  assert.match(changed.out, /changed since you trusted them \(flows\/ours\.flow\.json\)/);
-  assert.match(changed.out, /ours\.flow\.json \(new or changed\)/);
+  // When a trusted project asks again is a start rule: test/start-run.test.ts drives it (#367).
 });
 
 test("the CLI trust list writes out control characters, so a command cannot hide behind \\r and an erase-line escape (#165)", async () => {
@@ -291,7 +285,7 @@ test("the CLI trust list names each agent step that approves its own requests wi
   gitInit(root);
   mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
   const name = "Build\r\u001b[2K    agent \"Build\": approval-required";
-  const flow = { ...soloFlow, id: "ours", nodes: [{ ...soloFlow.nodes[0], name, runtimeMode: "full-access" }, { ...soloFlow.nodes[0], id: "tidy", name: "Tidy", runtimeMode: "auto-accept-edits" }, soloFlow.nodes[1]], edges: [...soloFlow.edges, { from: "tidy", exit: "done", to: "end" }] };
+  const flow = { ...soloFlow, id: "ours", start: ["think", "tidy"], nodes: [{ ...soloFlow.nodes[0], name, runtimeMode: "full-access" }, { ...soloFlow.nodes[0], id: "tidy", name: "Tidy", runtimeMode: "auto-accept-edits" }, soloFlow.nodes[1]], edges: [...soloFlow.edges, { from: "tidy", exit: "done", to: "end" }] };
   writeFileSync(join(root, ".agentflows", "flows", "ours.flow.json"), JSON.stringify(flow));
   const data = join(mkdtempSync(join(tmpdir(), "flows-home-")), "data");
   const refused = await inRepo(["sim", "ours", "--input", `project=${root}`], root, data);

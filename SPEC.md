@@ -103,7 +103,7 @@ Ids of the flow, its nodes and their exits are lowercase letters, digits and das
 
 **Models:** against T3's model caches (`src/model/models.ts`: `model_cache_missing`, `unknown_model`, `unknown_option`, ...), and with `check --runner`, against the agents detected on this machine (`src/runner/agents.ts`: `agent_unknown`, `needs_substitution`, `no_model_option`, `no_asking_mode`, `skill_missing`, ...). Plain `check` and `check --runner` both give `src/skills.ts`'s `skill_not_installed`: a declared skill the step's agent lacks, with its install command. Plain `check` resolves the agent from agents.json and substitutions, opens no session and gives no `skill_missing` notes.
 
-The editor runs readiness on every change ("Ready" or "Not ready · N", issue dots on nodes, a clickable list). The server checks again before compile, install and run, and the compiler refuses a flow that is not ready.
+The editor runs readiness on every change ("Ready" or "Not ready · N", issue dots on nodes, a clickable list). The server checks again before compile, install and run, `start` and `sim` check before a run (section 8), and the compiler refuses a flow that is not ready.
 
 ## 5. Run semantics
 
@@ -206,6 +206,8 @@ An outsider's form issue is triaged like any other: the form's labels are added 
 | `compile <flow> [--out file] [--force]`, `install <flow> [--force]` | T3 workflow file (section 9) |
 | `checks <pr\|branch>` | reads a PR's (number or link) or a branch's or SHA's CI checks on the project origin's GitHub host, now and read only. Prints `checks: passing`, `failing`, `pending` or `none`, then each failing or pending check (name, state, link). Exits 0, 1, 2 or 3 (none or error); skipped and neutral checks pass |
 | `checks <pr\|branch> --wait --timeout <dur> [--interval <dur>]` | while pending, sleeps `--interval` (default 30s, at least 10s, doubled up to 5m on a rate-limit reply) and reads again, until `passing`, `failing` or `none`. When `--timeout` (required, at most 6h; `90s`, `30m`, `2h`, `1h30m`) runs out while pending it prints `checks: timeout` and the pending checks and exits 4. If every read was rate-limited until then it ends as an error instead (exit 3, the last reply on stderr); a timeout whose last read was rate-limited says so on stderr. Ctrl-C or SIGTERM stops the sleep at once: it prints `checks: cancelled` and exits 130. A run cancelled on the Flows runner doesn't reach that handler: the runner SIGKILLs the step's process group, so the wait dies at once with no exit code and leaves no orphan, and the run ends cancelled. The `ci-gate` flow (section 10) wraps it |
+
+**Starting a run (#367):** `start`, `sim` and the editor's Start go through one run start (`src/runs/start-run.ts`), which checks in this order and refuses with the same words: the flow exists, it is ready (section 4), every input is text, required inputs are filled (the flow's own default first; a `project` or `out` input with no default takes the active project, or the runs folder's `plans`), a PR link names the project's repo, the project is trusted (section 11), and on real agents each step's model has an agent here. Inputs come before trust, so nobody is asked to trust a flow that is refused anyway. The CLI names the `--input` flags a missing input needs, and prints the substitution question and stops where the Start dialog asks it (#374). Run ids are `sim-<flow>-<time>` on simulated agents and `run-<flow>-<time>` on real ones; T3 names its own.
 
 ## 9. T3 Code (optional)
 
