@@ -42,6 +42,11 @@ agentflows check implement-chain --runner
 
 `check` also compares each step's model against T3's model lists, with or without `--runner`. When T3 has no model lists here and `AGENTFLOWS_T3_CLI` isn't set, `check` skips this and says so once, in a `note models_not_checked` line.
 
+`check` also warns about what a flow holds that Flows will ignore, and the Start dialog shows the same notes under **Run on the Flows runner** and **Run in T3**, for the flow you start (`check` also covers the subflows it calls). Neither stops a run:
+
+- `unrendered_template`: a `{{…}}` the renderer leaves as written, such as `{{nodes['x'].message}}`. The agent or the shell gets that text as is. The forms that render are `{{message}}`, `{{input.<id>}}`, `{{nodes.<id>.message}}` and `{{nodes.<id>.exit}}`, optionally with `|sh` or `|raw`.
+- `subflow_unknown_key`: a key a subflow block doesn't read, such as `inputs`. A subflow gets its caller's inputs by name, plus `message`, so to pass a value, give both flows an input with the same id.
+
 `--agent claude` checks as if every step ran on Claude, and `--agents claude,copilot` leaves the other agents out.
 
 ## Skills a flow relies on

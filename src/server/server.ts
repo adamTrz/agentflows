@@ -8,7 +8,7 @@ import { extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
-import { checkReadiness, validateFlow } from "../model/validate.ts";
+import { checkReadiness, flowWarnings, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentsFile, loadAgents, type AgentConfig } from "../runner/agents.ts";
 import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
@@ -559,10 +559,12 @@ export function startServer(opts: ServerOptions) {
       async (m, body) => {
         const lib = library();
         if (!lib.has(m[1])) throw Object.assign(new Error("No such flow."), { status: 404 });
+        // The same warnings `check` prints for this flow (#375, #376): what the flow holds that Flows will ignore.
+        const warned = flowWarnings(lib.get(m[1])!);
         const t3 = body.mode === "t3";
         const agent = !t3 && typeof body.agent === "string" && body.agent ? body.agent : undefined;
         const config = loadAgents(agentsFile(opts.home.dir));
-        if (agent && !Object.hasOwn(config, agent)) return { notes: [] };
+        if (agent && !Object.hasOwn(config, agent)) return { notes: warned };
         const subs = agent || t3 ? {} : substitutionStore(opts.home.dir).map;
         const project = typeof body.project === "string" && body.project.startsWith("/") ? body.project : (active ?? undefined);
         const pick = agent ? { agent } : {};
@@ -571,11 +573,11 @@ export function startServer(opts: ServerOptions) {
         try {
           here = await skillsFor(config, project, skillNeeds([m[1]], lib, config, pick, subs), t3 ? [] : Object.keys(config));
         } catch (e) {
-          // The notes never block a start, so a failed detection (say, a plugin folder removed mid-read) shows none.
+          // The notes never block a start, so a failed detection (say, a plugin folder removed mid-read) shows no skill notes.
           console.error(`Start notes for ${m[1]}: could not read the agents' skills: ${e instanceof Error ? e.message : e}`);
-          return { notes: [] };
+          return { notes: warned };
         }
-        return { notes: checkDeclaredSkills(m[1], lib, config, here, pick, subs, !t3) };
+        return { notes: [...warned, ...checkDeclaredSkills(m[1], lib, config, here, pick, subs, !t3)] };
       },
     ],
     ["GET", /^\/api\/flows\/([a-z0-9-]+)\/compiled$/, (m) => compileFlow(m[1], library(), "t3", runtimeModeOf(opts.home))],
