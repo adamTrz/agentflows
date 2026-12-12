@@ -9,7 +9,7 @@ import { compileFlow, FlowIssues, loadLibrary, type InvalidFlow, type Library } 
 import { overrideWarning } from "./model/override.ts";
 import { isActiveRun, type RunSummary } from "./model/run.ts";
 import { checkModels, t3SetUp } from "./model/models.ts";
-import { checkReadiness, type Issue } from "./model/validate.ts";
+import { checkReadiness, flowWarnings, type Issue } from "./model/validate.ts";
 import { NO_SUBSTITUTIONS, substitutionHint, substitutionStore, targetText } from "./runner/substitutions.ts";
 import { agentsFile, checkPick, checkRunner, detectAgents, detectForCheck, limitAgents, loadAgents, runRecorded, unusedSubstitutions } from "./runner/agents.ts";
 import { checkDeclaredSkills, declaredSkills, detectSkills, skillNeeds, type SkillsHere } from "./skills.ts";
@@ -494,7 +494,7 @@ try {
         bad += issues.length ? 1 : 0;
         console.log(`${issues.length ? "NOT READY" : "ready    "} ${flow.id} v${flow.version} (${lib.sourceOf(flow.id)})`);
         for (const i of issues) console.log(`  ${i.code} at ${i.path}: ${i.message}`);
-        for (const i of [...models.warnings, ...(onRunner?.warnings ?? []), ...(declared?.(flow) ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
+        for (const i of [...flowWarnings(flow), ...models.warnings, ...(onRunner?.warnings ?? []), ...(declared?.(flow) ?? [])]) console.log(`  warning ${i.code} at ${i.path}: ${i.message}`);
       }
       for (const flow of lib.invalid) {
         if (rest[0] && flow.id !== rest[0]) continue;
