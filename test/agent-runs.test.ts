@@ -666,3 +666,36 @@ test("a runner run's total is kept once it ends, read again when a resume change
   record("running", null, 300, "running");
   assert.deepEqual(await costOf(), [[300, 4]]);
 });
+
+test("a run folder removed while the run list is read leaves that run without a total, and the list still answers (#381)", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-run-gone-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const data = join(dir, "data");
+  const runsDir = join(data, "runs");
+  const at = "2026-12-12T10:00:00.000Z";
+  for (const runId of ["kept", "gone"]) {
+    mkdirSync(join(runsDir, runId, "steps"), { recursive: true });
+    writeFileSync(join(runsDir, runId, "start.json"), JSON.stringify({ flowId: "one", agents: { fake: {} }, models: { default: { agent: "fake" } } }));
+    writeFileSync(
+      join(runsDir, runId, "run.json"),
+      JSON.stringify({
+        run: { runId, workflow: "flow-one", version: 1, title: "One", status: "completed", detail: null, result: null, parentRunId: null, parentStep: null, startedAt: at, updatedAt: at, endedAt: at },
+        steps: [{ name: "a", kind: "agent", status: "completed", attempts: 1, detail: null, threadId: "s1", result: null, startedAt: at, endedAt: at, usage: { inputTokens: 5, outputTokens: 1, totalTokens: 6 } }],
+      }),
+    );
+  }
+  const runner = agentRuns(runsDir);
+  // The folder goes once the list has named it, before its total is read.
+  const vanishing = { ...runner, list: async () => {
+    const listed = await runner.list();
+    rmSync(join(runsDir, "gone"), { recursive: true, force: true });
+    return listed;
+  } };
+  const server = startServer({ home: openHome(data), token: "test-token", port: 0, workflowsDir: null, t3Cli: null, runAdapters: [vanishing], notify: () => {} });
+  await once(server, "listening");
+  t.after(() => server.close());
+  const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/runs`, { headers: { authorization: "Bearer test-token" } });
+  assert.equal(res.status, 200);
+  const listed = (await res.json()) as { runId: string; cost: RunCost | null }[];
+  assert.deepEqual(listed.map((r) => [r.runId, r.cost?.totalTokens ?? null]).sort(), [["gone", null], ["kept", 6]]);
+});

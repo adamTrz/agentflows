@@ -84,17 +84,21 @@ export function agentRuns(runsDir: string): RunAdapter {
   /** How many prompts a step's transcript holds, counted without parsing it; 0 when it has none yet. */
   const promptsIn = (runId: string, step: string) => {
     const file = join(runsDir, runId, "steps", `${step}.jsonl`);
-    if (!existsSync(file)) return 0;
-    const size = statSync(file).size;
+    const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+    if (!size) return 0;
     let seen = prompts.get(file) ?? { at: 0, count: 0 };
     if (size < seen.at) seen = { at: 0, count: 0 };
     if (size > seen.at) {
       const fresh = Buffer.alloc(size - seen.at);
-      const fd = openSync(file, "r");
       try {
-        readSync(fd, fresh, 0, fresh.length, seen.at);
-      } finally {
-        closeSync(fd);
+        const fd = openSync(file, "r");
+        try {
+          readSync(fd, fresh, 0, fresh.length, seen.at);
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        return seen.count;
       }
       // Whole lines only, so a prompt line half written is counted on the next read.
       const end = fresh.lastIndexOf(10) + 1;
@@ -107,7 +111,15 @@ export function agentRuns(runsDir: string): RunAdapter {
   /** The run folders of `runId` and its subflow runs (`<runId>.<…>`). */
   const groupOf = (runId: string) => readdirSync(runsDir).filter((d) => (d === runId || d.startsWith(`${runId}.`)) && folders.has(d));
   /** When each run.json of the group last changed: a resumed run rewrites its own, so a kept total is read again. */
-  const signatureOf = (group: string[]) => group.map((d) => `${d}:${statSync(join(runsDir, d, "run.json")).mtimeMs}`).join(",");
+  // A run folder can be removed between the listing and this read (a cleanup, a person); it then reads as gone, never as an error.
+  const changedAt = (file: string) => {
+    try {
+      return statSync(file).mtimeMs;
+    } catch {
+      return "gone";
+    }
+  };
+  const signatureOf = (group: string[]) => group.map((d) => `${d}:${changedAt(join(runsDir, d, "run.json"))}`).join(",");
 
   /** The agent steps that reported usage in the group's runs, and whether all of those runs ended. */
   const costsOf = (group: string[], turns: boolean) => {

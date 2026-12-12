@@ -67,8 +67,10 @@ export function t3Runs(t3: T3Deps): RunAdapter {
   const json = async (args: string[]) => JSON.parse(await t3.cli(args));
   const listRuns = () => listT3Runs(t3.cli);
   const lastSeen = new Map<string, string>();
-  // Top-level runs the last list saw ended, and the totals read for them: an ended run's turns no longer change.
+  // Top-level runs the last list saw ended a while ago, and the totals read for them: an ended run's turns no longer
+  // change, once T3 has had time to write its last turn's tokens.
   const ended = new Set<string>();
+  const SETTLED_MS = 60_000;
   const endedCosts = new Map<string, StepCost[]>();
   return {
     source: "t3",
@@ -79,7 +81,13 @@ export function t3Runs(t3: T3Deps): RunAdapter {
     async list() {
       const all = t3.connected() ? await listRuns().catch(() => []) : [];
       const inputs = t3.runInputs();
-      for (const r of all) if (!r.parentRunId && r.endedAt && typeof r.status === "string" && !isOpenRun(r.status)) ended.add(r.runId);
+      ended.clear();
+      for (const r of all) {
+        if (r.parentRunId) continue;
+        if (r.endedAt && typeof r.status === "string" && !isOpenRun(r.status) && Date.now() - Date.parse(r.endedAt) >= SETTLED_MS) ended.add(r.runId);
+        // A run T3 opened again is read afresh.
+        else endedCosts.delete(r.runId);
+      }
       return {
         runs: all.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((run) => ({ run, input: inputs.get(run.runId) })),
         // A parent can miss its child's end and wait forever.
