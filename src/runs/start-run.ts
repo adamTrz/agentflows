@@ -7,11 +7,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FlowIssues, type Library } from "../compiler/compile.ts";
 import { originOf, runtimeModeOf, simScriptFile, type Home } from "../home.ts";
+import { checkBrief, checkOrigin, framedBrief } from "../model/brief.ts";
 import { missingInputs, withDefaults } from "../model/inputs.ts";
 import type { Flow } from "../model/flow.ts";
 import { checkReadiness, type Issue } from "../model/validate.ts";
 import { prNumber } from "../run-about.ts";
 import { agentsFile, checkModels, commandProblem, limitAgents, loadAgents, resolveOne, startAgents, stepsByKey, substitutionAsks, type AgentConfig, type Ask, type Pick as AgentPick } from "../runner/agents.ts";
+import type { Handoff } from "../runner/runner.ts";
 import { NO_SUBSTITUTIONS, parseTarget, saveSubstitutions, substitutionStore, targetText, type SubstitutionStore, type Substitutions } from "../runner/substitutions.ts";
 import { startSim } from "../sim/run.ts";
 import { trustNeeded, untrusted, type TrustAsk } from "../trust.ts";
@@ -31,6 +33,13 @@ export type StartRequest = {
   agents?: { pick?: AgentPick; limit?: string[]; substitutions?: unknown };
   /** Aborts the agent check before a runner run (Ctrl-C, or the request closing); its sessions close. */
   signal?: AbortSignal;
+  /**
+   * A hand-off brief from an agent conversation (#394), as given: checked by checkBrief, then passed to the first step
+   * as its incoming message after the fixed header. Left out (undefined or null) for none.
+   */
+  brief?: unknown;
+  /** Where the brief came from, `{ app, sessionId? }`, as given; only with a brief. */
+  origin?: unknown;
 };
 
 /** The data folder, the flows a run can use, and the active project (serve's chosen one, the CLI's current one). */
@@ -45,6 +54,7 @@ export type Refusal =
   | { kind: "bad-input" }
   | { kind: "missing-input"; flowId: string; missing: string[] }
   | { kind: "pr-repo" }
+  | { kind: "bad-brief" }
   | { kind: "untrusted"; ask: TrustAsk }
   /** `example` is an agent for a sample mapping (the CLI shows one; serve's reply leaves it out): one whose command is
    * here, or, when no agent answers to any asked model at all, the config's first agent, as `start` named before #367.
@@ -104,6 +114,28 @@ function textInputs(raw: unknown): Record<string, string> {
   return Object.fromEntries(entries.filter(([, v]) => v !== "")) as Record<string, string>;
 }
 
+/** The request's brief and origin, checked: none when it gives no brief. Refuses an origin with no brief. */
+function handoffOf(req: Pick<StartRequest, "brief" | "origin">, flow: Flow, input: Record<string, string>): Required<Pick<Handoff, "brief">> & Handoff | undefined {
+  const none = (v: unknown) => v === undefined || v === null;
+  const bad = (message: string): never => refuse(message, 400, { kind: "bad-brief" });
+  if (none(req.brief)) return none(req.origin) ? undefined : bad("An origin goes with a brief; this start has no brief.");
+  let brief: string;
+  try {
+    brief = checkBrief(req.brief);
+  } catch (e) {
+    return bad((e as Error).message);
+  }
+  // The brief reaches the first step as `message`, the slot an input named message already fills.
+  if (Object.hasOwn(input, "message") || flow.inputs.some((i) => i.id === "message"))
+    bad(`${flow.id} takes an input named "message", which is where a brief goes, so it can't start with a brief. Put the text in that input instead.`);
+  if (none(req.origin)) return { brief };
+  try {
+    return { brief, origin: checkOrigin(req.origin) };
+  } catch (e) {
+    return bad((e as Error).message);
+  }
+}
+
 /**
  * The rules every start shares, in order: the flow exists and is ready, its inputs are text and complete (the flow's own
  * defaults first; the active project and the runs folder's plans stand in only for a `project` or `out` the flow
@@ -111,11 +143,13 @@ function textInputs(raw: unknown): Record<string, string> {
  * trust, so nobody is asked to trust a flow that would be refused anyway. Writes nothing. Serve's T3 start uses this
  * alone, since T3 makes its own run.
  */
-export function checkStart(req: Pick<StartRequest, "flowId" | "input">, ctx: StartContext): { flow: Flow; input: Record<string, string> } {
+export function checkStart(req: Pick<StartRequest, "flowId" | "input" | "brief" | "origin">, ctx: StartContext): { flow: Flow; input: Record<string, string>; handoff?: Handoff & { brief: string } } {
   const flow = ctx.library.get(req.flowId) ?? refuse("No such flow.", 404, { kind: "no-flow" });
   const issues = checkReadiness(flow, ctx.library);
   if (issues.length) refuse("The flow is not ready to run.", 409, { kind: "not-ready", issues });
-  const input = withDefaults(flow, textInputs(req.input));
+  const given = textInputs(req.input);
+  const handoff = handoffOf(req, flow, given);
+  const input = withDefaults(flow, given);
   const undefaulted = (id: string) => flow.inputs.some((i) => i.id === id && !i.default);
   if (!input.project && ctx.project && undefaulted("project")) input.project = ctx.project;
   if (!input.out && undefaulted("out")) input.out = join(ctx.home.runsDir, "plans");
@@ -128,7 +162,7 @@ export function checkStart(req: Pick<StartRequest, "flowId" | "input">, ctx: Sta
     const e = untrusted(ask);
     refuse(e.message, 409, { kind: "untrusted", ask });
   }
-  return { flow, input };
+  return { flow, input, ...(handoff ? { handoff } : {}) };
 }
 
 export type Started = {
@@ -142,14 +176,16 @@ export type Started = {
 
 /** Checks a start as checkStart does, then the agents (runner), and starts the run on a detached runner, or refuses it. */
 export async function startRun(req: StartRequest, ctx: StartContext): Promise<Started> {
-  const { flow, input } = checkStart(req, ctx);
+  const { flow, input, handoff } = checkStart(req, ctx);
+  // The brief reaches the run's first step as its incoming message; start.json also keeps it and its origin as a record.
+  const payload = handoff ? { ...input, message: framedBrief(handoff.brief, handoff.origin) } : input;
   const runId = req.runId ?? runIdFor(req.engine, flow.id);
   const runtimeMode = runtimeModeOf(ctx.home);
   const { runsDir } = ctx.home;
   if (req.engine === "sim") {
     const scriptFile = simScriptFile(flow.id, ctx.project, ctx.library.sourceOf(flow.id));
     const script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : { agents: {} };
-    return { runId, input, child: startSim(flow.id, ctx.library, input, script, runsDir, runId, runtimeMode) };
+    return { runId, input, child: startSim(flow.id, ctx.library, payload, script, runsDir, runId, runtimeMode, handoff) };
   }
   const pick = req.agents?.pick ?? {};
   try {
@@ -175,7 +211,7 @@ export async function startRun(req: StartRequest, ctx: StartContext): Promise<St
     }
     let child: ChildProcess;
     try {
-      child = await startAgents(flow.id, ctx.library, input, runsDir, runId, runtimeMode, config, pick, req.signal, store);
+      child = await startAgents(flow.id, ctx.library, payload, runsDir, runId, runtimeMode, config, pick, req.signal, store, handoff);
     } catch (e) {
       const needs = (e as { needs?: Ask[] }).needs;
       if (!needs) throw e;

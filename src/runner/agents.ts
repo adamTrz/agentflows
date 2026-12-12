@@ -8,7 +8,7 @@ import { DEFAULT_RUNTIME_MODE, RUNTIME_MODES, type AgentNode, type Flow, type Mo
 import { validateFlow, type Issue } from "../model/validate.ts";
 import { acpBackend, isModelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
 import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
-import { prepareRun, readStart, runRunner, spawnRunner } from "./runner.ts";
+import { prepareRun, readStart, runRunner, spawnRunner, type Handoff } from "./runner.ts";
 import { NO_SUBSTITUTIONS, substitutionHint, targetText, type SubstitutionStore, type Substitutions, type Target } from "./substitutions.ts";
 
 /** One agent as `agents.json` lists it, keyed by its id. */
@@ -212,13 +212,15 @@ export async function startAgents(
   /** Aborts the check before the run (the CLI's Ctrl-C); its sessions close. */
   signal?: AbortSignal,
   subs: SubstitutionStore = NO_SUBSTITUTIONS,
+  /** A start's hand-off brief and origin (#394), recorded in start.json. */
+  handoff: Handoff = {},
 ) {
   if (existsSync(join(runsDir, runId, "start.json"))) throw new Error(`run ${runId} already exists; resume it with  agentflows run ${runId}`);
   const models = resolveModels(flowId, library, config, pick, subs);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
   await checkModels(agents, models, signal, CHECK_TIMEOUT_MS, pick.agent ? undefined : { ...subs, config });
-  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, { ...(pick.agent ? { agent: pick.agent } : {}), agents, models });
+  prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, { ...(pick.agent ? { agent: pick.agent } : {}), agents, models }, handoff);
   return spawnRunner(runsDir, runId);
 }
 

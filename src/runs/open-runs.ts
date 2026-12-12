@@ -4,7 +4,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { flowIdOf, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
-import { isOpenRun, type RunView } from "../model/run.ts";
+import { isOpenRun, type Origin, type RunView } from "../model/run.ts";
+import { readStart } from "../runner/runner.ts";
 import { briefFromRun, handoffRefusal, isRecordableRunId, readHandoffs } from "../handoff.ts";
 import { originOf } from "../home.ts";
 import { projectOf, reportInputs } from "../report-facts.ts";
@@ -41,7 +42,7 @@ export type Retry = { childRunId: string; input: Record<string, string>; worktre
 
 /** A run as GET /api/runs/<id> serves it, and as `agentflows handoff` and `agentflows report` see it. */
 export type FullRunView = RunView &
-  Required<Pick<RunView, "flows" | "produced" | "retryOf" | "retries" | "startedFrom" | "handoffs" | "handoffsProblem">> & {
+  Required<Pick<RunView, "flows" | "produced" | "retryOf" | "retries" | "startedFrom" | "brief" | "origin" | "handoffs" | "handoffsProblem">> & {
     retry: Retry | null;
     /** The run's token and cost total, its subflow runs' included (#381); null with no agent step that reported usage. */
     cost: RunCost | null;
@@ -106,6 +107,17 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     return { handoffs: records.map(({ target, threadId, at }) => ({ target, threadId, at })), handoffsProblem: problem };
   };
 
+  /** The hand-off brief and origin a runner run's start.json records (#394); none for a T3 run or a run without one. */
+  const briefOf = (runId: string, engine: string): { brief: string | null; origin: Origin | null } => {
+    if (engine !== "runner" || !existsSync(join(runsDir, runId, "start.json"))) return { brief: null, origin: null };
+    try {
+      const start = readStart(runsDir, runId);
+      return { brief: typeof start.brief === "string" ? start.brief : null, origin: start.origin ?? null };
+    } catch {
+      return { brief: null, origin: null };
+    }
+  };
+
   /** The run as its adapter reads it, plus its flows, what it produced, its retries, its start and its hand-offs. */
   const view = async (runId: string): Promise<FullRunView> => {
     const detail = await source.detail(runId);
@@ -131,6 +143,7 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
       retryOf: retries[runId] ?? null,
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
       startedFrom: startedFromOf(runsDir, runId, detail.source),
+      ...briefOf(runId, detail.engine),
       ...handoffsOf(runId),
       cost: runCost((await source.costs([{ runId, source: detail.source }], { turns: true })).get(runId) ?? []),
       runFolder: detail.engine === "runner" && existsSync(folder) ? folder : null,

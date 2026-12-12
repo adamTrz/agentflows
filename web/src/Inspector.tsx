@@ -1,6 +1,7 @@
 import { fileUrl as rawFileUrl, linkLabel, outputsIn, splitVerdict } from "./outputs.ts";
 import { markdown } from "./markdown.ts";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { conversationOf } from "../../src/model/brief.ts";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
 import { nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
@@ -562,6 +563,16 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
         <div className="muted small">
           {sourceLabel(detail)} · <span className="mono">{detail.run.runId}</span>
         </div>
+        {detail.brief && (
+          <div className="run-brief">
+            <div className="small">Started from {conversationOf(detail.origin)}</div>
+            {/* Plain text: the brief is escaped when the run starts, and never rendered as markup. */}
+            <details>
+              <summary className="small">Hand-off brief</summary>
+              <pre className="result">{detail.brief}</pre>
+            </details>
+          </div>
+        )}
         {/* The headline holds the reason's first line; the rest shows below it. */}
         {detail.run.detail && ["stopped", "cancelled", "paused"].includes(detail.run.status) && detail.run.detail.trim() !== summary.headline && <pre className="result">{detail.run.detail}</pre>}
         {open.map((s) => (
@@ -638,7 +649,8 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
                 <dt>Run</dt>
                 <dd className="mono">{detail.run.runId}</dd>
                 {Object.entries(detail.run.input ?? {})
-                  .filter(([, v]) => v != null && v !== "")
+                  // A run with a brief carries it, framed, as `message`; the summary shows it already.
+                  .filter(([k, v]) => v != null && v !== "" && !(detail.brief && k === "message"))
                   .map(([k, v]) => (
                     <Fragment key={k}>
                       <dt>{k}</dt>
