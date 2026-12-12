@@ -68,7 +68,6 @@ const also = [
     <header class="hero">
       <h1>Hand an agent the whole job.<br />Step in only when it needs you.</h1>
       <p class="lede">Draw the steps once: agents, tests, your approvals. Flows runs them on Claude, Copilot or Codex, and shows you where every run is.</p>
-      <p class="proof">One software-factory flow turned three days of work into a 15 to 20 minute run.</p>
       <div class="cta">
         <a class="btn primary" :href="withBase('/guide/getting-started')">Get started</a>
         <a class="btn" href="https://github.com/adamTrz/agentflows">GitHub</a>
@@ -157,8 +156,7 @@ const also = [
 .landing { max-width: 1040px; margin: 0 auto; padding: 0 24px 64px; }
 .hero { padding: 64px 0 32px; text-align: center; }
 h1 { font-size: clamp(32px, 6vw, 54px); line-height: 1.08; letter-spacing: -0.035em; margin: 0 auto 18px; max-width: 960px; font-weight: 700; border: 0; }
-.lede { color: var(--vp-c-text-2); font-size: 18px; max-width: 620px; margin: 0 auto 12px; line-height: 1.6; }
-.proof { color: var(--vp-c-text-2); font-size: 15px; font-style: italic; max-width: 620px; margin: 0 auto 28px; }
+.lede { color: var(--vp-c-text-2); font-size: 18px; max-width: 620px; margin: 0 auto 28px; line-height: 1.6; }
 .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 .btn { border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 600; text-decoration: none; border: 1px solid var(--vp-c-divider); color: var(--vp-c-text-1); }
 .btn.primary { background: var(--vp-c-brand-3); border-color: var(--vp-c-brand-3); color: #fff; }
