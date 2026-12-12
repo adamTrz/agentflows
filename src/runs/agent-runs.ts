@@ -1,11 +1,13 @@
 // Run-source adapter for runs on the Flows runner with real agents (start.json records their agents and models).
 // Questions, cancel and the run record work as for simulated runs; this adds each run's agents, the agent steps'
 // transcripts (runs/<runId>/steps/<step>.jsonl) and their usage from the journal.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { isOpenRun } from "../model/run.ts";
 import { NOT_REPORTED } from "../runner/acp.ts";
 import { readRun } from "../runner/host.ts";
 import type { RunAdapter, Transcript, UsageAgent, UsageRun } from "./run-source.ts";
+import type { StepCost } from "./run-usage.ts";
 import { runnerFolders, startOf, topRunOf } from "../server/runner-folders.ts";
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -77,8 +79,72 @@ export function agentRuns(runsDir: string): RunAdapter {
         };
       });
 
+  // The run view asks on every poll, so each transcript is read once and then only from where the last count ended.
+  const prompts = new Map<string, { at: number; count: number }>();
+  /** How many prompts a step's transcript holds, counted without parsing it; 0 when it has none yet. */
+  const promptsIn = (runId: string, step: string) => {
+    const file = join(runsDir, runId, "steps", `${step}.jsonl`);
+    if (!existsSync(file)) return 0;
+    const size = statSync(file).size;
+    let seen = prompts.get(file) ?? { at: 0, count: 0 };
+    if (size < seen.at) seen = { at: 0, count: 0 };
+    if (size > seen.at) {
+      const fresh = Buffer.alloc(size - seen.at);
+      const fd = openSync(file, "r");
+      try {
+        readSync(fd, fresh, 0, fresh.length, seen.at);
+      } finally {
+        closeSync(fd);
+      }
+      // Whole lines only, so a prompt line half written is counted on the next read.
+      const end = fresh.lastIndexOf(10) + 1;
+      seen = { at: seen.at + end, count: seen.count + (fresh.subarray(0, end).toString("utf8").match(/"kind":"prompt"/g)?.length ?? 0) };
+      prompts.set(file, seen);
+    }
+    return seen.count;
+  };
+
+  /** The run folders of `runId` and its subflow runs (`<runId>.<…>`). */
+  const groupOf = (runId: string) => readdirSync(runsDir).filter((d) => (d === runId || d.startsWith(`${runId}.`)) && folders.has(d));
+  /** When each run.json of the group last changed: a resumed run rewrites its own, so a kept total is read again. */
+  const signatureOf = (group: string[]) => group.map((d) => `${d}:${statSync(join(runsDir, d, "run.json")).mtimeMs}`).join(",");
+
+  /** The agent steps that reported usage in the group's runs, and whether all of those runs ended. */
+  const costsOf = (group: string[], turns: boolean) => {
+    let ended = true;
+    const steps: StepCost[] = [];
+    for (const d of group) {
+      const detail = readRun(join(runsDir, d));
+      if (!detail || isOpenRun(detail.run.status) || !detail.run.endedAt) ended = false;
+      for (const s of detail?.steps ?? []) {
+        if (s.kind !== "agent" || !s.usage) continue;
+        const u = s.usage;
+        // A running step's last prompt is a turn in flight, whose tokens the journal doesn't have yet.
+        const prompts = turns ? promptsIn(d, s.name) - (s.status === "running" ? 1 : 0) : 0;
+        steps.push({ runId: d, step: s.name, turns: turns ? Math.max(1, prompts) : 0, inputTokens: u.inputTokens, outputTokens: u.outputTokens, totalTokens: u.totalTokens || u.inputTokens + u.outputTokens, cost: u.cost ?? null });
+      }
+    }
+    return { steps, ended };
+  };
+  // An ended run's usage no longer changes, so the run list's poll reads its journals once, until a resume changes one.
+  const endedCosts = new Map<string, { signature: string; steps: StepCost[] }>();
+
   return {
     ...folders,
+    costs: async (runIds, { turns }) =>
+      new Map(
+        runIds.map((runId) => {
+          const key = `${turns ? "t" : "-"}${runId}`;
+          const group = groupOf(runId);
+          const signature = signatureOf(group);
+          const kept = endedCosts.get(key);
+          if (kept?.signature === signature) return [runId, kept.steps];
+          const { steps, ended } = costsOf(group, turns);
+          if (ended) endedCosts.set(key, { signature, steps });
+          else endedCosts.delete(key);
+          return [runId, steps];
+        }),
+      ),
     list: async () => {
       const listed = await folders.list();
       return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })) };

@@ -22,6 +22,7 @@ import { checkStart, NAME, startRun } from "../runs/start-run.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
 import type { RunAdapter } from "../runs/run-source.ts";
 import { openRuns } from "../runs/open-runs.ts";
+import { runCost } from "../runs/run-usage.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { openT3RunFolders, t3Command } from "../runs/t3-runs.ts";
 import { readT3Db, t3Home, t3RunInputs } from "../runs/t3-db.ts";
@@ -672,7 +673,10 @@ export function startServer(opts: ServerOptions) {
           return { ...summarizeRun(run, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() }), engine, agents };
         });
         const counts = await producedCounts(all);
-        return all.map((r) => ({ ...r, produced: counts[r.runId] ?? null })).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+        // Each run's total (#381); turns are left uncounted here, so no transcript is read for the list.
+        // Ended runs' totals are kept by their adapters; open runs' are read again on every poll.
+        const costs = await runs.costs(all, { turns: false });
+        return all.map((r) => ({ ...r, produced: counts[r.runId] ?? null, cost: runCost(costs.get(r.runId) ?? []) })).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
       }),
     ],
     ["GET", /^\/api\/runs\/([^/]+)$/, (m) => getDetail(decodeURIComponent(m[1]))],
