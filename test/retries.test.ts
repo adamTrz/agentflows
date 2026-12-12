@@ -168,7 +168,7 @@ test("a command node retries a non-zero exit code, waiting retryDelay between at
   const passed = await run(flowOf(command(3, 3), edges), { agents: {} }, runsDir, "r1");
   assert.equal(passed.run.status, "completed", String(passed.run.detail));
   assert.equal((passed.run.result as { ending: string }).ending, "ok");
-  assert.match((passed.run.result as { message: string }).message, /exit code 0 \(attempt 3 of 4\)\n\ntry 3/);
+  assert.match((passed.run.result as { message: string }).message, /try 3\n\nexit code 0 \(attempt 3 of 4\)\n\$ /);
   assert.deepEqual(
     stepsOf(passed, "try").map((s) => [s.name, (s.result as { code?: number } | null)?.code ?? s.result]),
     [

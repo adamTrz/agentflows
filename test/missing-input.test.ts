@@ -148,12 +148,12 @@ for (const command of ["sim", "start"])
     const fallback = await cli([command, "defaulted"], data);
     assert.equal(fallback.code, 0, fallback.out);
     assert.match(fallback.out, /"status": "completed"/);
-    assert.match(fallback.out, /\\ngot-hello\\n/);
+    assert.match(fallback.out, /"got-hello\\n\\nexit code 0\\n/);
     // The default names the run, as a given --input does.
     assert.match(fallback.out, /"title": "Defaulted: hello"/);
     const given = await cli([command, "defaulted", "--input", "verify=bye"], data);
     assert.equal(given.code, 0, given.out);
-    assert.match(given.out, /\\ngot-bye\\n/);
+    assert.match(given.out, /"got-bye\\n\\nexit code 0\\n/);
     assert.match(given.out, /"title": "Defaulted: bye"/);
     // A required input given its default's value still names the run: it is what the run is about, not a leftover default.
     const same = await cli([command, "defaulted", "--input", "verify=hello"], data);
@@ -172,11 +172,11 @@ test("a subflow's required input with a default needs nothing from its caller, a
   const done = await cli(["sim", "parent"], data);
   assert.equal(done.code, 0, done.out);
   assert.match(done.out, /"status": "completed"/);
-  assert.match(done.out, /\\nfallback\\n/);
+  assert.match(done.out, /"fallback\\n\\nexit code 0\\n/);
   // A caller that declares the input but leaves it empty gets the default too, as a run's start does.
   writeFileSync(join(data, "flows", "parent.flow.json"), JSON.stringify(parent([{ id: "need" }])));
-  assert.match((await cli(["sim", "parent"], data)).out, /\\nfallback\\n/);
-  assert.match((await cli(["sim", "parent", "--input", "need=given"], data)).out, /\\ngiven\\n/);
+  assert.match((await cli(["sim", "parent"], data)).out, /"fallback\\n\\nexit code 0\\n/);
+  assert.match((await cli(["sim", "parent", "--input", "need=given"], data)).out, /"given\\n\\nexit code 0\\n/);
 });
 
 // The interpreter's subflow call repeats withDefaults' rule inline, since it can't import (#282). Each case runs a subflow
@@ -204,7 +204,7 @@ test("a subflow call fills defaults by the same rule as withDefaults, case by ca
       }
       assert.equal(done.code, 0, `${kind}, ${how}: ${done.out}`);
       // The interpreter reads an optional input that is missing from the payload as its default.
-      const got = done.out.match(/\\n\[([^\]]*)\]\\n/)?.[1];
+      const got = done.out.match(/"\[([^\]]*)\]\\n\\nexit code 0\\n/)?.[1];
       assert.equal(got, expected ?? (field.required ? "" : (field.default ?? "")), `${kind}, ${how}: ${done.out}`);
       compared.push(`${kind}, ${how}`);
     }
