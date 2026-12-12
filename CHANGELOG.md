@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/adamTrz/agentflows/compare/v0.11.0...v0.12.0) (2026-12-12)
+
+
+### Features
+
+* **web:** underline nav tabs and a runner status chip ([#399](https://github.com/adamTrz/agentflows/issues/399)) ([9be222f](https://github.com/adamTrz/agentflows/commit/9be222f3413d69c1824513ec2cb153447c9c2b42))
+
 ## [0.11.0](https://github.com/adamTrz/agentflows/compare/v0.10.0...v0.11.0) (2026-12-12)
 
 
