@@ -674,7 +674,7 @@ export function startServer(opts: ServerOptions) {
         });
         const counts = await producedCounts(all);
         // Each run's total (#381); turns are left uncounted here, so no transcript is read for the list.
-        // shortcut: T3's totals are queried on every poll; cache ended runs' if the list gets slow.
+        // Ended runs' totals are kept by their adapters; open runs' are read again on every poll.
         const costs = await runs.costs(all, { turns: false });
         return all.map((r) => ({ ...r, produced: counts[r.runId] ?? null, cost: runCost(costs.get(r.runId) ?? []) })).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
       }),

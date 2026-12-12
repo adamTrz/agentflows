@@ -635,3 +635,34 @@ test("Start notes for another project reuse the plugin lists read for the last o
   }
   assert.deepEqual(post.calls.filter((c) => c.includes("plugin list")).sort(), ["claude plugin list --json", "copilot plugin list --json"], "each plugin list read once across projects");
 });
+
+test("a runner run's total is kept once it ends, read again when a resume changes its record, and leaves out a turn in flight (#381)", async (t) => {
+  const runsDir = mkdtempSync(join(tmpdir(), "flows-run-cost-"));
+  t.after(() => rmSync(runsDir, { recursive: true, force: true }));
+  const dir = join(runsDir, "c1");
+  mkdirSync(join(dir, "steps"), { recursive: true });
+  writeFileSync(join(dir, "start.json"), JSON.stringify({ flowId: "one", agents: { fake: {} }, models: { default: { agent: "fake" } } }));
+  const at = "2026-12-12T10:00:00.000Z";
+  const record = (status: string, endedAt: string | null, total: number, stepStatus = "completed") =>
+    writeFileSync(
+      join(dir, "run.json"),
+      JSON.stringify({
+        run: { runId: "c1", workflow: "flow-one", version: 1, title: "One", status, detail: null, result: null, parentRunId: null, parentStep: null, startedAt: at, updatedAt: at, endedAt },
+        steps: [{ name: "a", kind: "agent", status: stepStatus, attempts: 1, detail: null, threadId: "s1", result: null, startedAt: at, endedAt, usage: { inputTokens: total, outputTokens: 0, totalTokens: total } }],
+      }),
+    );
+  const prompts = (n: number) => writeFileSync(join(dir, "steps", "a.jsonl"), Array.from({ length: n }, () => JSON.stringify({ at, kind: "prompt", text: "go" }) + "\n").join(""));
+  const runner = agentRuns(runsDir);
+  const costOf = async () => (await runner.costs!(["c1"], { turns: true })).get("c1")!.map((s) => [s.totalTokens, s.turns]);
+
+  record("stopped", at, 100);
+  prompts(2);
+  assert.deepEqual(await costOf(), [[100, 2]]);
+  // Kept: a later prompt line alone doesn't change an ended run's total.
+  prompts(5);
+  assert.deepEqual(await costOf(), [[100, 2]]);
+  // A resume rewrites run.json: the total is read again, and the running step's last prompt is a turn in flight.
+  await wait(20);
+  record("running", null, 300, "running");
+  assert.deepEqual(await costOf(), [[300, 4]]);
+});
