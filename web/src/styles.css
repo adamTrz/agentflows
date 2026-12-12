@@ -169,6 +169,7 @@ h3 { font-size: 13px; margin: 14px 0 6px; }
 .card-wrap > .card { flex: 1; }
 .card-delete { position: absolute; top: 6px; right: 6px; color: var(--destructive); opacity: 0; }
 .card-wrap:hover .card-delete, .card-delete:focus-visible { opacity: 1; }
+@media (hover: none) { .card-delete { opacity: 1; } }
 .card.new { justify-content: center; gap: 8px; border: 1px dashed var(--border); }
 .card.new button { align-self: flex-start; }
 .card.new .warning { color: var(--warning); }
