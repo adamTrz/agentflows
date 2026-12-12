@@ -28,7 +28,7 @@ import { readT3Db, t3Home, t3RunInputs } from "../runs/t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "../token.ts";
 import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
 import { installFlow } from "../t3-install.ts";
-import { saveFlow } from "../save-flow.ts";
+import { builtInOverrides, deleteCheck, deleteFlow, saveFlow } from "../save-flow.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
 
 export type ServerOptions = {
@@ -515,7 +515,8 @@ export function startServer(opts: ServerOptions) {
       /^\/api\/flows$/,
       () => {
         const lib = library();
-        return { flows: [...lib.values()], sources: Object.fromEntries([...lib.keys()].map((id) => [id, lib.sourceOf(id)])), invalid: lib.invalid };
+        // A personal copy of a built-in flow offers "Go back to the built-in" rather than a delete (#393).
+        return { flows: [...lib.values()], sources: Object.fromEntries([...lib.keys()].map((id) => [id, lib.sourceOf(id)])), invalid: lib.invalid, overridesBuiltIn: builtInOverrides(opts.home, lib) };
       },
     ],
     [
@@ -538,9 +539,15 @@ export function startServer(opts: ServerOptions) {
           throw Object.assign(new Error(`A ${taken.source} flow already uses the id "${body.id}" (${taken.file}), and a project flow cannot take it. Save it to the project under a new id, or to your flows.`), { status: 409 });
         const file = writeFlow(body, to, active);
         const lib = library();
-        return { flow: body, source: lib.sourceOf(body.id), file, issues: checkReadiness(body, lib) };
+        // A save can turn a built-in into a personal copy, whose delete then goes back to the built-in (#393).
+        return { flow: body, source: lib.sourceOf(body.id), file, issues: checkReadiness(body, lib), overridesBuiltIn: builtInOverrides(opts.home, lib).includes(body.id) };
       },
     ],
+    // Deleting a flow (#393): the check says what a delete would remove and what stands in the way, for the confirmation;
+    // the delete refuses while open runs we can see use the flow. T3's installed copy of a flow stays, so T3 not answering
+    // holds nothing.
+    ["GET", /^\/api\/flows\/([a-z0-9-]+)\/delete-check$/, async (m) => deleteCheck(opts.home, m[1], active, await runs.list())],
+    ["DELETE", /^\/api\/flows\/([a-z0-9-]+)$/, async (m) => deleteFlow(opts.home, m[1], active, await runs.list())],
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],
     [
       // Non-blocking notes for the Start dialog, read from files and the agents' plugin lists (no agent session), never
