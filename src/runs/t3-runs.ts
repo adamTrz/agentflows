@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { isOpenRun, type RunDetail } from "../model/run.ts";
 import { runWorktree } from "../server/cleanup.ts";
 import type { RunAdapter } from "./run-source.ts";
+import type { StepCost } from "./run-usage.ts";
 
 export type T3Deps = {
   /** Runs `t3 <args>` and resolves with its stdout. */
@@ -15,6 +16,8 @@ export type T3Deps = {
   runInputs: () => Map<string, Record<string, unknown>>;
   /** Where the local log of what a canvas saw goes: `<logDir>/<runId>/log.jsonl`. */
   logDir: string;
+  /** By run id, each run's agent threads' token use, its subflow runs' included, which the CLI does not report. */
+  stepCosts?: (runIds: string[]) => Map<string, StepCost[]>;
 };
 
 /** Runs `t3 <args>` through the configured CLI (e.g. ["node", "/path/bin.mjs"]) and resolves with its stdout. */
@@ -107,6 +110,8 @@ export function t3Runs(t3: T3Deps): RunAdapter {
     },
     answer: async (runId, step, value) => void (await t3.cli(["workflow", "signal", "--run", runId, "--wait", step, "--", JSON.stringify(value)])),
     cancel: async (runId, reason) => void (await t3.cli(["workflow", "cancel", "--reason", reason, "--", runId])),
+    // T3's database counts every turn, so `turns` costs nothing more here.
+    costs: async (runIds) => t3.stepCosts?.(runIds) ?? new Map(),
     // T3 keeps its own journal; this adds a local log of what the canvas saw change, for the run record.
     shown(detail: RunDetail) {
       const key = detail.run.runId;
