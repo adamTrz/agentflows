@@ -95,7 +95,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 h2 { font-size: 15px; margin: 0 0 10px; }
 h3 { font-size: 13px; margin: 14px 0 6px; }
 
-.topbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); min-height: 46px; flex-wrap: wrap; }
+.topbar { --topbar-pad-y: 8px; display: flex; align-items: center; gap: 10px; padding: var(--topbar-pad-y) 12px; border-bottom: 1px solid var(--border); min-height: 46px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .page-head { display: flex; align-items: center; gap: 8px; }
 .editor { display: flex; flex-direction: column; height: 100%; }
@@ -250,10 +250,33 @@ dialog.report h2 { margin: 0; font-size: 15px; }
 .runs th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted-foreground); padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .runs td.mono { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); }
-.tabs { display: flex; gap: 2px; }
-.tabs a { color: var(--muted-foreground); text-decoration: none; padding: 4px 10px; border-radius: calc(var(--radius) - 2px); }
-.tabs a:hover { background: var(--accent); }
-.tabs a.active { color: var(--foreground); background: var(--muted); }
+/* Home and Usage bar (#398): underline tabs that fill the bar's height, so the selected tab's
+   underline sits on the bar's bottom border. The negative margins cancel .topbar's padding. That
+   only holds on one line, so the wide bar never wraps (the chip shrinks instead), and below
+   1100px, where it can't fit, the tabs keep line 1 and their underline sits under the text. */
+.tabs { display: flex; gap: 4px; align-self: stretch; margin: calc(-1 * var(--topbar-pad-y)) 0; }
+.tabs a { display: flex; align-items: center; padding: 0 10px; font-size: 14px; font-weight: 500; color: var(--muted-foreground); text-decoration: none; border-top: 3px solid transparent; border-bottom: 3px solid transparent; }
+.tabs a:hover { color: var(--foreground); }
+.tabs a:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: calc(var(--radius) - 4px); }
+.tabs a.active { color: var(--foreground); font-weight: 600; border-bottom-color: var(--primary); }
+.host-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 360px; padding: 2px 10px; font-size: 12px; color: var(--muted-foreground); background: var(--muted); border: 1px solid var(--border); border-radius: 999px; }
+.host-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--chip-tone); }
+.host-chip.tone-success { --chip-tone: var(--success); }
+.host-chip.tone-warning { --chip-tone: var(--warning); }
+.host-chip.tone-info { --chip-tone: var(--info); }
+@media (min-width: 1100px) {
+  .topbar-tabs { flex-wrap: nowrap; }
+  .topbar-tabs > * { flex-shrink: 0; }
+  .topbar-tabs > .host-chip { flex-shrink: 1; }
+}
+/* Narrower: title and tabs keep the first line; the chip and pickers wrap below. */
+@media (max-width: 1099px) {
+  .topbar-tabs .spacer { flex-basis: 100%; }
+  .topbar-tabs .tabs { margin: 0; align-self: center; }
+  .tabs a { padding: 2px 10px; }
+  .host-chip { max-width: 100%; }
+}
 .theme-picker { width: auto; }
 .usage td { white-space: nowrap; }
 input[type="checkbox"] { width: auto; }

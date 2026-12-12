@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockThreadWord, hostStatus, idHint, KIND_HINT, kindHint, retriesHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
+import { blockThreadWord, hostStatus, hostTone, idHint, KIND_HINT, kindHint, retriesHint, startModes, threadWord, timeoutHint, usageNotes } from "../web/src/hostText.ts";
 
 const noT3 = { t3: false, t3Cli: false, t3Detail: "t3 not on PATH", agents: ["claude"], agentsError: null };
 const t3Up = { ...noT3, t3: true, t3Cli: true, t3Detail: "~/.t3/workflows" };
@@ -17,6 +17,14 @@ test("hostStatus without T3 names the engine new runs start on, not T3", () => {
 test("hostStatus with T3 configured keeps its T3 status", () => {
   assert.equal(hostStatus(t3Up), "T3 workflows: ~/.t3/workflows");
   assert.equal(hostStatus(t3Down), "T3 not connected: no answer");
+});
+
+test("hostTone colours the status chip's dot to match hostStatus's text (#398)", () => {
+  assert.equal(hostTone(noT3), "success");
+  assert.equal(hostTone({ ...noT3, agentsError: "bad JSON" }), "info");
+  assert.equal(hostTone(t3Up), "success");
+  assert.equal(hostTone(t3Down), "warning");
+  assert.equal(hostTone(null), null);
 });
 
 test("startModes without T3 offers the runner and Simulate, and no choice names T3", () => {
