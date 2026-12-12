@@ -542,6 +542,18 @@ test("runner notes name a skill the step's agent lacks, read from the server's s
   assert.deepEqual((await post({ agent: "claude" })).notes, []);
 });
 
+test("Start notes carry check's flow warnings: a template that never renders, an ignored subflow key (#375, #376)", async (t) => {
+  const s = setup(t);
+  const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+  writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify({ ...flow, nodes: flow.nodes.map((n: any) => (n.id === "a" ? { ...n, prompt: "Read {{nodes['x'].message}}." } : n)) }));
+  const post = await notesServer(t, s, join(s.dir, "home"));
+  for (const body of [{}, { mode: "t3" }, { agent: "no-such-agent" }]) {
+    const notes = (await post(body)).notes;
+    assert.deepEqual(notes.map((n) => [n.code, n.path]), [["unrendered_template", "nodes[0].prompt"]], JSON.stringify(body));
+    assert.match(notes[0].message, /has \{\{nodes\['x'\]\.message\}\} in its prompt, which Flows leaves as written/);
+  }
+});
+
 /**
  * A server whose plugin CLIs answer nothing (so detection reads the folders only), once `gate` resolves, and a poster
  * for flow one's Start notes; `calls` counts the CLI runs and `port` is the server's.

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0](https://github.com/adamTrz/agentflows/compare/v0.11.0...v0.12.0) (2026-12-12)
+
+
+### Features
+
+* delete a flow from the flow list and the editor ([#402](https://github.com/adamTrz/agentflows/issues/402)) ([88079ff](https://github.com/adamTrz/agentflows/commit/88079ff998cc82d73cd56bb7a4ec033148682b5f))
+* total tokens and cost per run on the run page and the run list ([#406](https://github.com/adamTrz/agentflows/issues/406)) ([514fca7](https://github.com/adamTrz/agentflows/commit/514fca7412b7d25fb63ed0ee1fa874deb920da6a))
+* **web:** underline nav tabs and a runner status chip ([#399](https://github.com/adamTrz/agentflows/issues/399)) ([9be222f](https://github.com/adamTrz/agentflows/commit/9be222f3413d69c1824513ec2cb153447c9c2b42))
+
+
+### Bug Fixes
+
+* **web:** show a missing or unreadable run instead of loading forever ([#405](https://github.com/adamTrz/agentflows/issues/405)) ([077ca11](https://github.com/adamTrz/agentflows/commit/077ca115b2f71f90cdb686308044efe8af8079a6))
+
 ## [0.11.0](https://github.com/adamTrz/agentflows/compare/v0.10.0...v0.11.0) (2026-12-12)
 
 

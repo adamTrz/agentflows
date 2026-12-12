@@ -6,7 +6,7 @@ import test from "node:test";
 import { compileFlow, FlowIssues } from "../src/compiler/compile.ts";
 import { stepSkills, type Flow } from "../src/model/flow.ts";
 import { checkModels, t3SetUp } from "../src/model/models.ts";
-import { checkReadiness, validateFlow } from "../src/model/validate.ts";
+import { checkReadiness, flowWarnings, validateFlow } from "../src/model/validate.ts";
 import { simulate } from "../src/sim/run.ts";
 import { issuesByNode, toReactFlow } from "../web/src/graph.ts";
 
@@ -418,4 +418,52 @@ test("the editor marks the command node that holds a bare placeholder", () => {
   const { nodes } = toReactFlow(flow, new Map(), { issuesByNode: issuesByNode(flow, checkReadiness(flow)), t3Cli: false });
   const count = (id: string) => (nodes.find((n) => n.id === id)!.data as { issueCount: number }).issueCount;
   assert.deepEqual([count("a"), count("post"), count("e")], [0, 1, 0]);
+});
+
+// #375: render fills in only {{message}}, {{input.<id>}} and {{nodes.<id>[.message|.exit]}}; anything else reaches the agent or the shell as written.
+test("flowWarnings names each template the renderer leaves as written, by node and field (#375)", () => {
+  const flow = (prompt: string, extra: Partial<Flow> = {}) =>
+    base({ start: ["a"], nodes: [{ ...agent("a"), prompt }], ...extra });
+  const warned = (f: Flow) => flowWarnings(f).filter((i) => i.code === "unrendered_template").map((i) => [i.path, i.message]);
+  for (const shape of ["{{nodes['x'].message}}", '{{nodes["x"].exit}}', "{{input[0]}}", "{{ nodes.x message }}", "{{foo}}", "{{message.text}}", "{{flow.unknown}}"]) {
+    const found = warned(flow(`Read ${shape} and go.`));
+    assert.equal(found.length, 1, shape);
+    assert.equal(found[0][0], "nodes[0].prompt", shape);
+    assert.ok(found[0][1].includes(`"a" has ${shape} in its prompt`), found[0][1]);
+    assert.match(found[0][1], /\{\{message\}\}, \{\{input\.<id>\}\}, \{\{nodes\.<id>\.message\}\} or \{\{nodes\.<id>\.exit\}\}/);
+  }
+  for (const ok of ["{{message}}", "{{ input.pr }}", "{{nodes.plan}}", "{{nodes.plan.exit}}", "{{input.pr|sh}}", "{{ nodes.x.message | raw }}", "{x}", "no template", "{{{message}}}", "{{ then {{message}}"])
+    assert.deepEqual(warned(flow(`Read ${ok}.`)), [], ok);
+  assert.equal(warned(flow("{{foo}} then {{foo}}")).length, 1, "one warning per shape and field, not per use");
+
+  const everywhere = base({
+    project: "/work/{{project}}",
+    start: ["h"],
+    nodes: [
+      { id: "h", kind: "human", name: "Ask", title: "OK {{nodes['a'].message}}?", choices: [{ id: "y", name: "y" }, { id: "n", name: "n" }] },
+      { id: "c", kind: "command", name: "Run", command: "echo {{ input['x'] }}", cwd: "/w/{{bad path}}" },
+    ],
+  });
+  assert.deepEqual(flowWarnings(everywhere).map((i) => i.path), ["project", "nodes[0].title", "nodes[1].command", "nodes[1].cwd"]);
+  assert.match(flowWarnings(everywhere)[0].message, /^The flow's project has \{\{project\}\}/);
+  assert.deepEqual(validateFlow(flow("{{nodes['x'].message}}")), [], "a warning, not a validation error");
+  assert.deepEqual(codes(flow("{{nodes['x'].message}}")), codes(flow("x")), "and not a readiness issue: the run still starts");
+});
+
+// #376: a subflow node takes only `flow`; the child gets the parent's inputs by name, so an `inputs` map does nothing.
+test("flowWarnings names each unknown key on a subflow node, and says how a subflow gets its inputs (#376)", () => {
+  const calling = (node: Record<string, unknown>) =>
+    base({ start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "Call", flow: "child", position: { x: 0, y: 0 }, notes: "n", ...node } as Flow["nodes"][number]] });
+  const warned = (f: Flow) => flowWarnings(f).filter((i) => i.code === "subflow_unknown_key");
+  assert.deepEqual(warned(calling({})), []);
+  const [inputs] = warned(calling({ inputs: { ticket: "{{input.issue}}" } }));
+  assert.equal(inputs.path, "nodes[0].inputs");
+  assert.match(inputs.message, /^"Call" has an "inputs" key, which Flows ignores: a subflow gets the parent's inputs by name, plus message\. /);
+  assert.match(inputs.message, /declare an input with the same id/);
+  const other = warned(calling({ prompt: "x", input: {} }));
+  assert.deepEqual(other.map((i) => i.path), ["nodes[0].prompt", "nodes[0].input"]);
+  assert.match(other[0].message, /^"Call" has a "prompt" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow\.$/);
+  assert.match(other[1].message, /a subflow gets the parent's inputs by name/, "input reads as an attempt to map inputs too");
+  assert.deepEqual(flowWarnings(base({ start: ["a"], nodes: [{ ...agent("a"), inputs: {} } as Flow["nodes"][number]] })), [], "only subflow nodes");
+  assert.deepEqual(flowWarnings({ ...calling({ inputs: {} }), nodes: "x" } as unknown as Flow), [], "an invalid flow gets its validation errors, not warnings");
 });

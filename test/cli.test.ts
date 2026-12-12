@@ -171,6 +171,33 @@ test("check reports a flow with retries or a wired failed exit as ready, with no
   assert.doesNotMatch(out, /t3_no_/);
 });
 
+test("check prints the flow warnings for templates that never render and subflow keys it ignores, and the flow stays ready (#375, #376)", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  gitInit(root);
+  mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
+  const child = { ...soloFlow, id: "solo-child" };
+  const parent = {
+    ...soloFlow,
+    id: "solo-parent",
+    nodes: [
+      { id: "think", kind: "agent", name: "Think", prompt: "Read {{nodes['plan'].message}}.", exits: [{ id: "done", name: "Done" }] },
+      { id: "call", kind: "subflow", name: "Call", flow: "solo-child", inputs: { project: "{{input.project}}" } },
+      { id: "end", kind: "end", name: "Thought" },
+    ],
+    edges: [
+      { from: "think", exit: "done", to: "call" },
+      { from: "call", exit: "end", to: "end" },
+    ],
+  };
+  writeFileSync(join(root, ".agentflows", "flows", "solo-child.flow.json"), JSON.stringify(child));
+  writeFileSync(join(root, ".agentflows", "flows", "solo-parent.flow.json"), JSON.stringify(parent));
+  const { out, code } = await inRepo(["check", "solo-parent"], root, join(mkdtempSync(join(tmpdir(), "flows-home-")), "data"));
+  assert.equal(code, 0, out);
+  assert.match(out, /^ready     solo-parent v1 \(project\)$/m);
+  assert.match(out, /^  warning unrendered_template at nodes\[0\]\.prompt: "Think" has \{\{nodes\['plan'\]\.message\}\} in its prompt/m);
+  assert.match(out, /^  warning subflow_unknown_key at nodes\[1\]\.inputs: "Call" has an "inputs" key, which Flows ignores/m);
+});
+
 test("check skips T3's model lists when T3 isn't set up, and checks them once T3 has a cache (#190)", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
   gitInit(root);

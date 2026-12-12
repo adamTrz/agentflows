@@ -264,6 +264,71 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
   return issues;
 }
 
+/**
+ * Warnings: shapes that pass validation and readiness, and so never stop a run, but that Flows does nothing with, so the
+ * flow likely does not do what its author meant. `check` prints them. A flow that fails validateFlow gets none.
+ */
+export function flowWarnings(flow: Flow): Issue[] {
+  if (validateFlow(flow).length) return [];
+  const issues: Issue[] = [];
+  const add = (code: string, path: string, message: string) => issues.push({ code, path, message });
+  const templates = (text: unknown, path: string, who?: string) => {
+    for (const shape of unrenderedTemplates(text))
+      add(
+        "unrendered_template",
+        path,
+        `${who ? `${who} has ${shape} in its ${path.split(".").at(-1)}` : `The flow's project has ${shape}`}, which Flows leaves as written: a template is {{message}}, {{input.<id>}}, {{nodes.<id>.message}} or {{nodes.<id>.exit}}, optionally with |sh or |raw.`,
+      );
+  };
+  templates(flow.project, "project");
+  flow.nodes.forEach((node, i) => {
+    const at = `nodes[${i}]`;
+    const who = `"${node.name}"`;
+    switch (node.kind) {
+      case "agent":
+        templates(node.prompt, `${at}.prompt`, who);
+        break;
+      case "human":
+        templates(node.title, `${at}.title`, who);
+        break;
+      case "command":
+        templates(node.command, `${at}.command`, who);
+        templates(node.cwd, `${at}.cwd`, who);
+        break;
+      case "subflow":
+        for (const key of Object.keys(node).filter((k) => !SUBFLOW_KEYS.has(k)))
+          add(
+            "subflow_unknown_key",
+            `${at}.${key}`,
+            /^inputs?$/.test(key)
+              ? `${who} has an "${key}" key, which Flows ignores: a subflow gets the parent's inputs by name, plus message. To pass a value, declare an input with the same id on both flows.`
+              : `${who} has a "${key}" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow.`,
+          );
+        break;
+    }
+  });
+  return issues;
+}
+
+/** The keys a subflow node is read with (SubflowNode in flow.ts); the interpreter reads none of the others. */
+const SUBFLOW_KEYS = new Set(["id", "kind", "name", "position", "notes", "flow"]);
+
+// The template shape render in src/runtime/interpreter.ts fills in; keep the two in step.
+const RENDERED = /^\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*([^}\s]*)\s*)?\}\}$/;
+/**
+ * The distinct `{{…}}` in `text` that render leaves as written (#375): a shape its pattern doesn't match, such as
+ * `{{nodes['x'].message}}`, or a path whose root isn't message, input or nodes. Each match starts at the last `{{` before
+ * its `}}`, as render's does, so `{{{message}}}` and `{{ then {{message}}` aren't flagged. An unknown filter isn't
+ * listed: render stops the run on it instead.
+ */
+const unrenderedTemplates = (text: unknown): string[] =>
+  [...new Set([...(isStr(text) ? text : "").matchAll(/\{\{(?!\{)(?:(?!\{\{)[\s\S])*?\}\}/g)].map((m) => m[0]))].filter((whole) => {
+    const path = RENDERED.exec(whole)?.[1];
+    if (path === undefined) return true;
+    const root = path.split(".")[0];
+    return !(path === "message" || root === "input" || root === "nodes");
+  });
+
 // A value an agent or a run's starter can steer: in a command it must say how it goes to the shell.
 const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 const barePlaceholders = (text: unknown): string[] =>
