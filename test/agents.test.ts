@@ -776,7 +776,8 @@ test("a missing claude-agent-acp names the tested version and the install comman
     assert.match(listed.out, new RegExp(`^missing claude: ${esc(hint)}$`, "m"));
     const start = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
     assert.equal(start.code, 1);
-    assert.match(start.out, new RegExp(`claudeAgent/opus \\(a\\): claude cannot run here: ${esc(hint)}\nTo run them, map it in \\S+substitutions\\.json, for example  \\{ "claudeAgent/opus": "\\w+" \\}`));
+    // The example is another agent whose command is here; with none (as on CI), mapping elsewhere would fail the same way.
+    assert.match(start.out, new RegExp(`claudeAgent/opus \\(a\\): claude cannot run here: ${esc(hint)}\n(To run them, map it in \\S+substitutions\\.json, for example  \\{ "claudeAgent/opus": "\\w+" \\}|No agent in the agent config can run here;)`));
     assert.ok(!existsSync(s.runDir));
     // Another agent's missing command names agents.json instead.
     writeFileSync(join(s.data, "agents.json"), JSON.stringify({ copilot: { command: [join(empty, "copilot"), "--acp"] } }));

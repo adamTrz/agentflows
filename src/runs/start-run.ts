@@ -46,7 +46,10 @@ export type Refusal =
   | { kind: "missing-input"; flowId: string; missing: string[] }
   | { kind: "pr-repo" }
   | { kind: "untrusted"; ask: TrustAsk }
-  | { kind: "needs-substitution"; question: SubstitutionQuestion }
+  /** `example` is an agent for a sample mapping (the CLI shows one; serve's reply leaves it out): one whose command is
+   * here, or, when no agent answers to any asked model at all, the config's first agent, as `start` named before #367.
+   * None when every agent here would fail the same way. */
+  | { kind: "needs-substitution"; question: SubstitutionQuestion; example?: string }
   | { kind: "bad-agent" };
 
 /**
@@ -117,7 +120,7 @@ export function checkStart(req: Pick<StartRequest, "flowId" | "input">, ctx: Sta
   if (!input.project && ctx.project && undefaulted("project")) input.project = ctx.project;
   if (!input.out && undefaulted("out")) input.out = join(ctx.home.runsDir, "plans");
   const missing = missingInputs(flow, input);
-  if (missing) refuse(missing, 400, { kind: "missing-input", flowId: flow.id, missing: flow.inputs.filter((i) => i.required && !input[i.id]).map((i) => i.id) });
+  if (missing) refuse(missing.message, 400, { kind: "missing-input", flowId: flow.id, missing: missing.missing });
   const mismatch = prRepoMismatch(input, input.project);
   if (mismatch) refuse(mismatch, 400, { kind: "pr-repo" });
   const ask = trustNeeded(ctx.home, ctx.project, ctx.library, flow.id);
@@ -160,11 +163,12 @@ export async function startRun(req: StartRequest, ctx: StartContext): Promise<St
     const answers = !pick.agent && subs !== undefined ? answersOf(subs, steps, config) : {};
     await askedFor(flow.id, ctx.library, config, saved, answers, req.signal);
     const store = { ...saved, map: { ...saved.map, ...answers } };
-    const ask = (asks: Ask[]): never =>
-      refuse("Some steps need an agent to run on here.", 409, {
-        kind: "needs-substitution",
-        question: { file: store.file, asks, agents: Object.keys(config).map((id) => ({ id, problem: commandProblem(id, config[id]) ?? null })) },
-      });
+    const ask = (asks: Ask[]): never => {
+      const agents = Object.keys(config).map((id) => ({ id, problem: commandProblem(id, config[id]) ?? null }));
+      const answersNone = (key: string) => !resolveOne(config, { instanceId: key.slice(0, key.indexOf("/")), model: key.slice(key.indexOf("/") + 1) }, {}, store.map);
+      const example = agents.find((a) => !a.problem)?.id ?? (asks.every((a) => answersNone(a.key)) ? agents[0]?.id : undefined);
+      return refuse("Some steps need an agent to run on here.", 409, { kind: "needs-substitution", question: { file: store.file, asks, agents }, ...(example ? { example } : {}) });
+    };
     if (!pick.agent) {
       const asks = substitutionAsks(flow.id, ctx.library, config, store.map);
       if (asks.length) ask(asks);

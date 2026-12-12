@@ -200,25 +200,19 @@ async function callServer(path: string, init: RequestInit = {}) {
 }
 /**
  * Starts a run of `req.flowId` on the `--input` values through the run-start module (#367), the one serve's run route
- * uses. An untrusted project flow is asked about here (confirmTrust), then the start is tried again; any other
- * refusal becomes an error that says what to pass.
+ * uses. Call trustBeforeStart first: a refusal here, untrusted included, becomes an error that says what to do.
  */
 async function startHere(lib: Library, req: Omit<StartRequest, "input">) {
-  const ctx = { home: home(), library: lib, project: project() };
-  const attempt = () => startRun({ ...req, input }, ctx);
   try {
-    return await attempt().catch(async (e) => {
-      if (!(e instanceof StartRefused) || e.refusal.kind !== "untrusted") throw e;
-      await confirmTrust(e.refusal.ask);
-      return attempt();
-    });
+    return await startRun({ ...req, input }, { home: home(), library: lib, project: project() });
   } catch (e) {
     throw e instanceof StartRefused ? new Error(refusalText(lib, req.flowId, e)) : e;
   }
 }
 /**
- * Asks for trust when the start would be refused for it, so `start` can ask before it takes over Ctrl-C for the agent
- * check: a Ctrl-C at the prompt then stops the CLI at once, as before #367. Other refusals are left to the start.
+ * Asks for trust when the start would be refused for it, before `start` takes over Ctrl-C for the agent check, so a
+ * Ctrl-C at the prompt stops the CLI at once. It runs only the checks that write nothing and open no agent (checkStart),
+ * so inputs still come before trust; other refusals are left to the start.
  */
 async function trustBeforeStart(lib: Library, flowId: string) {
   try {
@@ -242,10 +236,9 @@ function refusalText(lib: Library, flowId: string, e: StartRefused) {
       return `${e.message} Pass ${r.missing.map((id) => `--input ${id}=<value>`).join(" ")}.`;
     case "needs-substitution": {
       // The terminal can't ask it yet (#374), so it shows what the Start dialog would ask, with an agent that can run here.
-      const { file, asks, agents } = r.question;
-      // A saved mapping that fails is fixed where it is saved. A new mapping to an agent that can't run either would fail
-      // the same way, so with none that can, there is no example.
-      const example = agents.find((a) => !a.problem)?.id;
+      // A saved mapping that fails is fixed where it is saved; a new one gets the question's example, when it has one.
+      const { file, asks } = r.question;
+      const { example } = r;
       const unmapped = asks.filter((a) => !a.saved).map((a) => a.key);
       const saved = asks.filter((a) => a.saved).map((a) => `"${a.key}"`);
       const more = unmapped.length > 1 ? `, and likewise ${unmapped.slice(1).map((k) => `"${k}"`).join(", ")}` : "";
@@ -257,6 +250,9 @@ function refusalText(lib: Library, flowId: string, e: StartRefused) {
         "Or run every step on one agent with --agent <id>. Nothing ran.",
       ].join("\n");
     }
+    case "untrusted":
+      // Trusted a moment ago by trustBeforeStart, so a project file changed in between.
+      return `${trustText(r.ask)}\n\nNothing ran: the project's files changed after this command trusted them. Read the list above, then run again.`;
     default:
       return e.message;
   }
@@ -578,6 +574,7 @@ try {
         if (shadow) console.error(`warning: ${f.file} is not used: ${shadow.message}`);
       }
       warnOverride(lib, rest[0]);
+      await trustBeforeStart(lib, rest[0]);
       const { runId, child } = await startHere(lib, { flowId: rest[0], engine: "sim", ...(values["run-id"] ? { runId: values["run-id"] } : {}) });
       console.log(`run ${runId}: answer questions with  agentflows answer ${runId} <step> <choice>`);
       child.ref();

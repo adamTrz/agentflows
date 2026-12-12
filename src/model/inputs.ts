@@ -18,13 +18,13 @@ export function withDefaults(flow: Pick<Flow, "inputs">, input: Record<string, s
 }
 
 /**
- * Why a run of `flow` on `input` can't start: the required inputs it lacks, by id (an empty value counts as missing), or
- * undefined when it has them all. Pass `input` through `withDefaults` first, so only a required input with no default
- * and no value is refused. The CLI adds the `--input` flags that supply them (#367).
+ * Why a run of `flow` on `input` can't start: the required inputs it lacks, by id (an empty value counts as missing),
+ * and the message that names them; undefined when it has them all. Pass `input` through `withDefaults` first, so only a
+ * required input with no default and no value is refused. The CLI adds the `--input` flags that supply them (#367).
  */
-export function missingInputs(flow: Pick<Flow, "name" | "inputs">, input: Record<string, string>): string | undefined {
+export function missingInputs(flow: Pick<Flow, "name" | "inputs">, input: Record<string, string>): { missing: string[]; message: string } | undefined {
   const missing = flow.inputs.filter((i) => i.required && !input[i.id]).map((i) => i.id);
   if (!missing.length) return undefined;
   const which = `${missing.length > 1 ? "inputs" : "input"} ${missing.map((id) => `"${id}"`).join(", ")}`;
-  return `${flow.name} needs the ${which}.`;
+  return { missing, message: `${flow.name} needs the ${which}.` };
 }

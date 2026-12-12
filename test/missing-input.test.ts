@@ -25,9 +25,9 @@ const flow = {
 
 test("a run that lacks a required input is refused, naming each one; an empty value counts as missing (#192)", () => {
   const f = { ...flow, inputs: flow.inputs.slice(0, 1) };
-  assert.equal(missingInputs(f, {}), 'Solo needs the input "project".');
-  assert.equal(missingInputs(f, { project: "" }), 'Solo needs the input "project".');
-  assert.equal(missingInputs(flow, { note: "x" }), 'Solo needs the inputs "project", "ticket".');
+  assert.deepEqual(missingInputs(f, {}), { missing: ["project"], message: 'Solo needs the input "project".' });
+  assert.deepEqual(missingInputs(f, { project: "" }), { missing: ["project"], message: 'Solo needs the input "project".' });
+  assert.deepEqual(missingInputs(flow, { note: "x" }), { missing: ["project", "ticket"], message: 'Solo needs the inputs "project", "ticket".' });
   assert.equal(missingInputs(flow, { project: "/repo", ticket: "Fix it" }), undefined);
 });
 
@@ -37,7 +37,7 @@ test("a required input with a default takes the default when it has no value, an
   assert.deepEqual(withDefaults(f, {}), { verify: "npm test" });
   assert.deepEqual(withDefaults(f, { verify: "" }), { verify: "npm test" }, "an empty value counts as none");
   assert.deepEqual(withDefaults(f, { verify: "npm run verify", ticket: "Fix it" }), { verify: "npm run verify", ticket: "Fix it" });
-  assert.equal(missingInputs(f, withDefaults(f, {})), 'Solo needs the input "ticket".');
+  assert.equal(missingInputs(f, withDefaults(f, {}))?.message, 'Solo needs the input "ticket".');
 });
 
 const cli = (args: string[], data: string) =>

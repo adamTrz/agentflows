@@ -192,3 +192,10 @@ test("a trusted project flow starts without asking until one of the project's fi
   assert.deepEqual(e.trust?.changed, ["flows/ours.flow.json"]);
   assert.deepEqual(runFolders(home), [started.runId]);
 });
+
+test("the substitution question's example: an agent that can run here, else for a model no agent answers to the config's first agent (#367)", async () => {
+  const { ctx } = setup();
+  // Only claude, whose command is missing: nothing can run, but no agent answers to "nobody" either, so it is the example.
+  const e = await refusal({ flowId: "elsewhere", input: {}, engine: "runner", agents: { limit: ["claude"] } }, ctx);
+  assert.equal(e.refusal.kind === "needs-substitution" && e.refusal.example, "claude");
+});
