@@ -13,11 +13,13 @@ export function hostStatus(s: HostSettings | null): string {
   return defaultMode(s) === "sim" ? "Runs use the simulator" : "Runs use the Flows runner";
 }
 
-/** The colour of the header status chip's dot; the text from hostStatus says the same. */
+const ENGINE_TONE: Record<RunSource, "success" | "info"> = { t3: "success", runner: "success", sim: "info" };
+
+/** The colour of the header status chip's dot; the text from hostStatus says the same. T3 set but not answering warns; else the engine new runs start on picks it. */
 export function hostTone(s: HostSettings | null): "success" | "warning" | "info" | null {
   if (!s) return null;
-  if (s.t3Cli) return s.t3 ? "success" : "warning";
-  return defaultMode(s) === "sim" ? "info" : "success";
+  if (s.t3Cli && !s.t3) return "warning";
+  return ENGINE_TONE[defaultMode(s)];
 }
 
 /** The Start dialog's engine choices, in order. T3 is offered only when its CLI is set, and disabled while it does not answer. */
