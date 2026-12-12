@@ -46,8 +46,8 @@ export function t3LinkedPrs(db: DatabaseSync, steps: { name: string; threadId?: 
 
 /**
  * By run id, the token use of each of `runIds` and its subflow runs, one entry per agent thread: a thread that later
- * steps continue counts once, under the step that opened it. T3 reports tokens per turn (cached input included in its
- * input count) and no cost.
+ * steps continue counts once, under the step that opened it. Only turns that reported tokens count, so a turn still
+ * running is left out. T3 reports tokens per turn (cached input included in its input count) and no cost.
  */
 export function t3StepCosts(db: DatabaseSync, runIds: string[]): Map<string, StepCost[]> {
   const out = new Map<string, StepCost[]>(runIds.map((id) => [id, []]));
@@ -62,11 +62,11 @@ export function t3StepCosts(db: DatabaseSync, runIds: string[]): Map<string, Ste
          SELECT tree.root, s.thread_id, s.run_id, s.name, ROW_NUMBER() OVER (PARTITION BY tree.root, s.thread_id ORDER BY s.started_at, s.name) AS n
          FROM tree JOIN workflow_steps s ON s.run_id = tree.run_id WHERE s.kind = 'agent' AND s.thread_id IS NOT NULL)
        SELECT t.root, t.run_id AS runId, t.name AS step,
-         COUNT(p.provider_turn_id) AS turns,
+         COUNT(json_extract(p.payload_json, '$.turnTokenUsage.inputTokens')) AS turns,
          COALESCE(SUM(json_extract(p.payload_json, '$.turnTokenUsage.inputTokens')), 0) AS inputTokens,
          COALESCE(SUM(json_extract(p.payload_json, '$.turnTokenUsage.outputTokens')), 0) AS outputTokens
        FROM threads t LEFT JOIN orchestration_v2_projection_provider_turns p ON p.thread_id = t.thread_id
-       WHERE t.n = 1 GROUP BY t.root, t.thread_id HAVING COUNT(p.provider_turn_id) > 0 ORDER BY t.root, MIN(p.started_at)`,
+       WHERE t.n = 1 GROUP BY t.root, t.thread_id HAVING COUNT(json_extract(p.payload_json, '$.turnTokenUsage.inputTokens')) > 0 ORDER BY t.root, MIN(p.started_at)`,
     )
     .all(JSON.stringify(runIds)) as { root: string; runId: string; step: string; turns: number; inputTokens: number; outputTokens: number }[];
   for (const r of rows)

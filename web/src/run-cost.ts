@@ -11,10 +11,10 @@ export function runCostLabel(cost: RunCost | null | undefined): string {
   return `${tokens(cost.totalTokens)} tokens${costs ? ` · ${costs}${cost.costMissing ? " (some n/a)" : ""}` : ""}`;
 }
 
-/** The total's tooltip: tokens in and out, cached ones included, over how many agent steps. */
+/** The total's tooltip: tokens in and out over how many agent steps; the total also counts cached tokens where the agent reports them apart. */
 export function runCostTitle(cost: RunCost): string {
   const steps = `${cost.steps} agent step${cost.steps === 1 ? "" : "s"}`;
-  return `${tokens(cost.inputTokens)} in / ${tokens(cost.outputTokens)} out, cached tokens included, over ${steps}, subflow runs included${cost.costs.length ? "" : ". No agent reported a cost"}`;
+  return `${tokens(cost.inputTokens)} in / ${tokens(cost.outputTokens)} out over ${steps}, subflow runs included; the total counts cached tokens too${cost.costs.length ? "" : ". No agent reported a cost"}`;
 }
 
 /** "3.3M tokens a turn, 33× the run's other turns". */

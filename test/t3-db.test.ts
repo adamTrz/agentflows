@@ -70,6 +70,9 @@ test("T3's token use is read per run, its subflow runs included, once per agent 
   turn.run("t1", "th-plan", "2026-12-01T10:00:01Z", usage(1000, 100));
   turn.run("t2", "th-plan", "2026-12-01T10:05:01Z", usage(2000, 200));
   turn.run("t3", "th-build", "2026-12-01T10:10:01Z", usage(500_000, 5000));
+  // A turn still running has reported no tokens yet, so it doesn't count as a turn.
+  turn.run("t4", "th-build", "2026-12-01T10:12:01Z", JSON.stringify({}));
+  turn.run("t5", "th-idle", "2026-12-01T11:00:01Z", JSON.stringify({}));
   db.close();
 
   const costs = readT3Db(home, (d) => t3StepCosts(d, ["r1", "r2", "r-unknown"]), new Map());
