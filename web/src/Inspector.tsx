@@ -2,7 +2,7 @@ import { fileUrl as rawFileUrl, linkLabel, outputsIn, splitVerdict } from "./out
 import { markdown } from "./markdown.ts";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
-import { nodeIdOfStep, RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken } from "./api.ts";
@@ -12,7 +12,7 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import { failedAttemptSteps, retriedSteps, shownExitOfStep } from "./graph.ts";
-import { cleanError, failingStep, lastLines, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
+import { childRunOf, cleanError, failingStep, lastLines, lastStep, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
 import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
@@ -676,18 +676,9 @@ function StepEntry({ flow, node, visits, detail, failedAttempts, onOpenRun }: { 
     if (visits.length > seen.current) setOpen((o) => new Set([...o, visits.length - 1]));
     seen.current = visits.length;
   }, [visits.length]);
-  const child = detail.children.find((c) => nodeIdOfStep(c.step) === node.id);
-  const subflow = node.kind === "subflow" && child && <button className="small" onClick={() => onOpenRun(child.runId)}>Open subflow run</button>;
-  if (visits.length === 1)
-    return (
-      <>
-        {subflow}
-        <Visit flow={flow} node={node} steps={visits[0]} detail={detail} failedAttempts={failedAttempts} />
-      </>
-    );
+  if (visits.length === 1) return <Visit flow={flow} node={node} steps={visits[0]} detail={detail} failedAttempts={failedAttempts} onOpenRun={onOpenRun} />;
   return (
     <>
-      {subflow}
       <div className="visits">
         <div className="visits-title">Ran {visits.length} times · newest last</div>
         <div role="list" aria-label={`Runs of ${node.name}`}>
@@ -708,7 +699,7 @@ function StepEntry({ flow, node, visits, detail, failedAttempts, onOpenRun }: { 
                 </button>
                 {isOpen && (
                   <div className="visit-body">
-                    <Visit flow={flow} node={node} steps={steps} detail={detail} failedAttempts={failedAttempts} />
+                    <Visit flow={flow} node={node} steps={steps} detail={detail} failedAttempts={failedAttempts} onOpenRun={onOpenRun} />
                   </div>
                 )}
               </div>
@@ -721,18 +712,25 @@ function StepEntry({ flow, node, visits, detail, failedAttempts, onOpenRun }: { 
 }
 
 /** One run of a step: each attempt and permission question it journaled, with its result, usage and transcript. */
-function Visit({ flow, node, steps, detail, failedAttempts }: { flow: Flow; node: FlowNode; steps: RunStep[]; detail: RunView; failedAttempts: Set<string> }) {
+function Visit({ flow, node, steps, detail, failedAttempts, onOpenRun }: { flow: Flow; node: FlowNode; steps: RunStep[]; detail: RunView; failedAttempts: Set<string>; onOpenRun: (id: string) => void }) {
   const retried = useMemo(() => retriedSteps(detail.steps), [detail.steps]);
-  const stoppedAt = failingStep(detail.steps)?.name;
-  const childRunId = detail.children.find((c) => nodeIdOfStep(c.step) === node.id)?.runId ?? null;
+  // Where the run stopped: the last step it journaled, not merely the last one that failed.
+  const stoppedAt = lastStep(detail.steps)?.name;
   return (
     <>
       {steps.map((s) => {
         const exit = shownExitOfStep(node, s, failedAttempts);
+        // This visit's own subflow run, so each run of a subflow in a loop opens and explains its own.
+        const childRunId = node.kind === "subflow" ? childRunOf(detail.children, s.name) : null;
         // An attempt a retry replaced is not why the step failed; the last one is.
         const failure = !retried.has(s.name) ? stepFailure(flow, node, s, detail.run, s.name === stoppedAt, childRunId) : null;
         return (
           <div key={s.name} className="visit">
+            {childRunId && (
+              <button className="small" onClick={() => onOpenRun(childRunId)}>
+                Open subflow run
+              </button>
+            )}
             <div>
               <code>{s.name}</code> <span className={`status status-${s.kind === "ask" && s.status === "running" ? "waiting" : s.status}`}>{isQueued(s) ? "queued" : s.status}</span>
               {exit && <span className="muted small"> → {exit}</span>}
@@ -746,9 +744,9 @@ function Visit({ flow, node, steps, detail, failedAttempts }: { flow: Flow; node
             {s.kind === "agent" && ranLine(s.ran) && <div className="muted small">{ranLine(s.ran)}</div>}
             {s.kind === "ask" && s.status === "running" ? (
               <p className="muted small">The question is in the summary at the top.</p>
-            ) : s.status === "failed" && s.result == null ? (
+            ) : failure && (s.result == null || failure.log.kind === "output") ? null : s.status === "failed" && s.result == null ? (
               <Result title={`${node.name}: ${s.name}`} text={stopNote(s, detail.run)} />
-            ) : failure?.log.kind === "output" ? null : (
+            ) : (
               <Result title={`${node.name}: ${s.name}`} text={resultText(s)} raw={s.kind !== "agent"} />
             )}
             {s.kind === "agent" && detail.source !== "sim" && !isQueued(s) && <TranscriptPanel runId={detail.run.runId} step={s} t3={detail.source === "t3"} />}
@@ -825,9 +823,11 @@ function WhyFailed({ title, failure, detail, step }: { title: string; failure: F
             {log?.from ? ` of the ${log.from}` : ""}
           </div>
           <pre className="result failure-tail">{tail.text}</pre>
-          <button className="small" onClick={() => setFull(true)}>
-            Full log
-          </button>
+          {tail.cut && (
+            <button className="small" onClick={() => setFull(true)}>
+              Full log
+            </button>
+          )}
         </>
       )}
       {log?.note && <p className="muted small">{log.note}</p>}

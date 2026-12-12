@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Flow, FlowNode } from "../src/model/flow.ts";
 import type { RunStep } from "../src/model/run.ts";
-import { cleanError, failingStep, lastLines, stepFailure, stepOutput, transcriptText } from "../web/src/failure.ts";
+import { childRunOf, cleanError, failingStep, lastLines, lastStep, stepFailure, stepOutput, transcriptText } from "../web/src/failure.ts";
 
 const at = "2026-12-12T10:00:00.000Z";
 const step = (over: Partial<RunStep>): RunStep => ({ name: "s", kind: "step", status: "completed", attempts: 1, detail: null, threadId: null, result: null, startedAt: at, endedAt: at, ...over });
@@ -91,4 +91,34 @@ test("an error the runner journals as an Effect cause reads as its message alone
   assert.equal(stepFailure(flowOf([]), fix, s, stopped, true)?.error, "Internal error");
   const sub1 = step({ name: "impl", result: { outcome: "paused", reason: "Cause([Fail(Error: Internal error)])" } });
   assert.equal(stepFailure(flowOf([]), sub, sub1, stopped, true)?.error, "The subflow paused: Internal error");
+});
+
+test("a cause with several reasons reads as each reason's message, and text that only looks like a cause stays as it is", () => {
+  assert.equal(cleanError("Cause([Fail(Error: a), Fail(Error: b)])"), "a; b");
+  assert.equal(cleanError("Cause([Fail(Error: f(x) broke), Die(boom)])"), "f(x) broke; boom");
+  assert.equal(cleanError("Cause([something else])"), "Cause([something else])");
+});
+
+test("a run stopped where it journaled its last step, so a handled fail exit earlier in the run is not flagged as the stop", () => {
+  const flow = flowOf([{ from: "build", exit: "fail", to: "fix" }]);
+  const build1 = step({ name: "build", result: { code: 1, output: "1 test failed" } });
+  const steps = [build1, step({ name: "fix", kind: "agent", result: { value: { exit: "done", message: "ok" } } }), step({ name: "fix/outcome", result: { ok: true } })];
+  assert.equal(lastStep(steps)?.name, "fix");
+  // failingStep, for a subflow's log, falls back to the command; the stop check must not.
+  assert.equal(failingStep(steps.slice(0, 1))?.name, "build");
+  assert.equal(stepFailure(flow, build, build1, stopped, lastStep(steps)?.name === "build"), null);
+});
+
+test("each visit of a subflow step reads its own subflow run, under its own name or T3's launch step, never another visit's", () => {
+  const children = [
+    { runId: "r.impl", step: "impl" },
+    { runId: "r.impl_2", step: "impl#2/start" },
+  ];
+  assert.equal(childRunOf(children, "impl"), "r.impl");
+  assert.equal(childRunOf(children, "impl#2"), "r.impl_2");
+  assert.equal(childRunOf(children, "impl#3"), null);
+});
+
+test("a result with output but no exit code reads as the output alone", () => {
+  assert.equal(stepOutput(step({ result: { output: "just text" } })), "just text");
 });

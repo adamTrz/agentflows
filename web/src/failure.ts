@@ -25,8 +25,22 @@ export function lastLines(text: string, n = TAIL_LINES): { text: string; cut: bo
 /** A transcript's entries as plain text, one line per entry, for its last lines and its full log. */
 export const transcriptText = (entries: Entry[]) => entries.map((e) => `${e.who === "note" ? "" : `${e.who}: `}${e.text.trim()}`).join("\n");
 
-/** An error as the runner journals it, `Cause([Fail(Error: <message>)])`, as its message alone; any other text as it is. */
-export const cleanError = (text: string) => text.replace(/^Cause\(\[(?:Fail|Die)\((?:Error: )?([\s\S]*)\)\]\)$/, "$1");
+/**
+ * An error as the runner journals it, `Cause([Fail(Error: <message>)])`, as its message alone; a cause with several
+ * reasons as their messages joined with "; "; any other text as it is.
+ */
+export function cleanError(text: string): string {
+  const inner = /^Cause\(\[([\s\S]*)\]\)$/.exec(text)?.[1];
+  if (inner === undefined) return text;
+  const reasons = inner.split(/\), (?=(?:Fail|Die|Interrupt)\()/);
+  const messages = reasons.map((r, i) => {
+    const m = /^(?:Fail|Die|Interrupt)\((?:Error: )?([\s\S]*)$/.exec(r);
+    if (!m) return undefined;
+    // Every reason but the last lost its closing parenthesis to the split.
+    return i === reasons.length - 1 ? m[1].replace(/\)$/, "") : m[1];
+  });
+  return messages.every((m) => m !== undefined) ? messages.join("; ") : text;
+}
 
 const RUN_STOPPED: RunView["run"]["status"][] = ["paused", "stopped", "cancelled"];
 
@@ -63,16 +77,28 @@ export function stepFailure(flow: Flow, node: FlowNode, step: RunStep, run: Pick
   }
 }
 
+const ownSteps = (steps: RunStep[]) => steps.filter((s) => !isLaunchStep(s.name));
+
+/** The last step a run journaled, T3's launch and retry bookkeeping skipped: where a run that stopped, stopped (`last` of stepFailure). */
+export const lastStep = (steps: RunStep[]): RunStep | undefined => ownSteps(steps).at(-1);
+
 /** The step a subflow run failed at: the last failed step, else the last one it journaled; T3's launch and retry bookkeeping are skipped. */
 export function failingStep(steps: RunStep[]): RunStep | undefined {
-  const own = steps.filter((s) => !isLaunchStep(s.name));
-  return own.findLast((s) => s.status === "failed") ?? own.at(-1);
+  return ownSteps(steps).findLast((s) => s.status === "failed") ?? lastStep(steps);
+}
+
+/**
+ * The subflow run one visit of a subflow step started: the child the run lists under that step's own name, or under
+ * T3's launch step `<step>/start`. Null when it lists none, never another visit's run.
+ */
+export function childRunOf(children: RunView["children"], stepName: string): string | null {
+  return children.find((c) => c.step === stepName || c.step === `${stepName}/start`)?.runId ?? null;
 }
 
 /** A step's output as text, for a subflow's failing step: a command's output, an agent's message, else its error. */
 export function stepOutput(step: RunStep): string {
   const r = step.result as any;
-  if (typeof r?.output === "string") return `exit code ${r.code}\n${r.output}`;
+  if (typeof r?.output === "string") return typeof r.code === "number" ? `exit code ${r.code}\n${r.output}` : r.output;
   if (typeof r?.value?.message === "string") return r.value.message;
   if (typeof r?.reason === "string") return cleanError(r.reason);
   if (typeof r === "string") return r;
