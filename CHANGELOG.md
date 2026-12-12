@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.11.0](https://github.com/adamTrz/agentflows/compare/v0.10.0...v0.11.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** one run source for the CLI and serve (answer, handoff, report) ([#372](https://github.com/adamTrz/agentflows/issues/372))
+
+### Features
+
+* **ci:** sandboxed repro job in issue-triage, run on needs-repro ([#321](https://github.com/adamTrz/agentflows/issues/321)) ([17f34b2](https://github.com/adamTrz/agentflows/commit/17f34b2620e1da802c2c20108802d3f2de0de5be))
+* **cli:** one run source for the CLI and serve (answer, handoff, report) ([#372](https://github.com/adamTrz/agentflows/issues/372)) ([a5e0517](https://github.com/adamTrz/agentflows/commit/a5e0517330f9235fd0e448a10df0282f049ba5b1))
+* favicon for the served app and a link preview card for the docs site ([#327](https://github.com/adamTrz/agentflows/issues/327)) ([44818f2](https://github.com/adamTrz/agentflows/commit/44818f26f59a7290cee3039a52c3b5d3395d68e5))
+* **flows:** add babysit-ci, fixing failing CI with a "Push this fix?" approval before each push ([#281](https://github.com/adamTrz/agentflows/issues/281)) ([fa17ac0](https://github.com/adamTrz/agentflows/commit/fa17ac06d491b880fd669958da40c221c2e7bc13))
+* **handoff:** continue in T3 as an unsent draft in the project ([#322](https://github.com/adamTrz/agentflows/issues/322)) ([925a483](https://github.com/adamTrz/agentflows/commit/925a483254840a7d35a484ec68b100b61f386369))
+* Report a problem issue form (bug-report.yml) with from-app label ([#342](https://github.com/adamTrz/agentflows/issues/342)) ([cace65e](https://github.com/adamTrz/agentflows/commit/cace65e608ddd5457ba3ee21eeb128392267a440))
+* **report:** report builder with scrubbing, report API and agentflows report CLI ([#346](https://github.com/adamTrz/agentflows/issues/346)) ([336ca71](https://github.com/adamTrz/agentflows/commit/336ca71cc917e6504f523b3c670f8cb75d07cf66))
+* **skills:** check and doctor warn on declared skills an agent lacks, with the install command ([#318](https://github.com/adamTrz/agentflows/issues/318)) ([57d5dcd](https://github.com/adamTrz/agentflows/commit/57d5dcd8ad855d6b17338cd0f92a7681fa46c590))
+* **skills:** init and doctor offer to install each agent's missing declared skills ([#320](https://github.com/adamTrz/agentflows/issues/320)) ([e4e3490](https://github.com/adamTrz/agentflows/commit/e4e3490c549c7f3abc54ae0d263f3041b436cb42))
+* **web:** general Report a problem entry on every page of the app ([#361](https://github.com/adamTrz/agentflows/issues/361)) ([cf545dd](https://github.com/adamTrz/agentflows/commit/cf545ddcb614d682eb17efc6160cdb135e630c8a))
+* **web:** Report a problem button and pop-up on the run page ([#358](https://github.com/adamTrz/agentflows/issues/358)) ([a9c671e](https://github.com/adamTrz/agentflows/commit/a9c671e57631b6194d0cf58bba2b3189250afed8))
+* **web:** run page keeps status, outcome and handoffs in the right pane, with an expandable History ([#331](https://github.com/adamTrz/agentflows/issues/331)) ([9b969d3](https://github.com/adamTrz/agentflows/commit/9b969d3f4c86eb470ba333c457b8a3faa2bc9052))
+* **web:** Start dialog notes missing declared skills; skills docs ([#45](https://github.com/adamTrz/agentflows/issues/45)) ([#323](https://github.com/adamTrz/agentflows/issues/323)) ([2813c6d](https://github.com/adamTrz/agentflows/commit/2813c6d3a0376840a0a3b8cf4e23bdf333af45ec))
+
+
+### Bug Fixes
+
+* **inputs:** run a required input's default when no value is given ([#317](https://github.com/adamTrz/agentflows/issues/317)) ([199c240](https://github.com/adamTrz/agentflows/commit/199c2402d20e7bc1da21142be1e0938921e256a6))
+* **validate:** refuse a flow that doesn't pass a subflow's required input ([#313](https://github.com/adamTrz/agentflows/issues/313)) ([43e656c](https://github.com/adamTrz/agentflows/commit/43e656c8be7c9c9739596d34c8c5c29a3be396c9))
+
 ## [0.10.0](https://github.com/adamTrz/agentflows/compare/v0.9.0...v0.10.0) (2026-12-10)
 
 
