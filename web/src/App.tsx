@@ -38,7 +38,7 @@ import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { DeleteFlowDialog } from "./DeleteFlowDialog.tsx";
-import { deleteLabel, type DeleteCheck } from "./delete-flow.ts";
+import { deleteLabel, withSaved, type DeleteCheck } from "./delete-flow.ts";
 import { ReportDialog, ReportEntry } from "./ReportDialog.tsx";
 import { canRerun, runEndActions, type RunEndAction } from "./report-popup.ts";
 import type { HandoffNote } from "./handoff.ts";
@@ -115,8 +115,11 @@ export function App() {
   useEffect(() => void reload(), [settings?.project]);
   const library = useMemo(() => new Map(flows.map((f) => [f.id, f])), [flows]);
   const go = (hash: string) => (location.hash = hash);
-  const saved = (f: Flow, source: FlowSource) =>
-    setLib((l) => ({ ...l, flows: l.flows.some((x) => x.id === f.id) ? l.flows.map((x) => (x.id === f.id ? f : x)) : [...l.flows, f], sources: { ...l.sources, [f.id]: source } }));
+  // A new flow never takes a built-in's id, so it is never a copy of one.
+  const saved = (f: Flow, source: FlowSource, overridesBuiltIn = false) => setLib((l) => withSaved(l, f, source, overridesBuiltIn));
+  // Bumped once the library has the built-in back after a go-back, to open the editor afresh on it; a save that moves
+  // the flow to another layer keeps the editor, and its undo history, as it is.
+  const [reverted, setReverted] = useState(0);
 
   return (
     <ReactFlowProvider>
@@ -130,12 +133,11 @@ export function App() {
       {route.view === "flow" && !library.get(route.id) && <NoFlow id={route.id} latest={latest} go={go} />}
       {route.view === "flow" && library.get(route.id) && (
         <Editor
-          // Going back to the built-in changes the flow's source, which opens the editor afresh on the built-in.
-          key={`${route.id}:${lib.sources[route.id]}`}
+          key={`${route.id}:${reverted}`}
           initial={library.get(route.id)!}
           source={lib.sources[route.id]}
           overridesBuiltIn={lib.overridesBuiltIn.includes(route.id)}
-          onDeleted={(check) => (check.action === "revert" ? reload() : (reload(), go("#/")))}
+          onDeleted={(check) => (check.action === "revert" ? reload().then(() => setReverted((n) => n + 1)) : (reload(), go("#/")))}
           overrides={brokenOverrides(route.id, lib.invalid)}
           library={library}
           settings={settings}
@@ -773,7 +775,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   );
 }
 
-function Editor({ initial, source, overridesBuiltIn, overrides, library, settings, onSettings, go, onSaved, onDeleted }: { initial: Flow; source: FlowSource | undefined; overridesBuiltIn: boolean; overrides: BrokenOverride[]; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource) => void; onDeleted: (check: DeleteCheck) => void }) {
+function Editor({ initial, source, overridesBuiltIn, overrides, library, settings, onSettings, go, onSaved, onDeleted }: { initial: Flow; source: FlowSource | undefined; overridesBuiltIn: boolean; overrides: BrokenOverride[]; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource, overridesBuiltIn: boolean) => void; onDeleted: (check: DeleteCheck) => void }) {
   const [deleting, setDeleting] = useState(false);
   const del = deleteLabel(source, overridesBuiltIn);
   const [hist, setHist] = useState(() => undoHistory.start(initial));
@@ -942,7 +944,7 @@ function Editor({ initial, source, overridesBuiltIn, overrides, library, setting
     try {
       const res = await api.save(flow, target);
       setFlow(res.flow);
-      onSaved(res.flow, res.source);
+      onSaved(res.flow, res.source, res.overridesBuiltIn);
       setDirty(false);
       setToast(`Saved to ${res.file}. ${res.issues.length ? `Not ready to run: ${res.issues.length} issue(s).` : "Ready to run."}`);
     } catch (e) {

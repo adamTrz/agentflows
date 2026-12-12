@@ -48,9 +48,9 @@ async function serve(t: test.TestContext, o: { personal?: Flow[]; runs?: Adapter
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const call = async <T>(method: string, path: string, opts: { token?: string | null } = {}) => {
+  const call = async <T>(method: string, path: string, opts: { token?: string | null; body?: unknown } = {}) => {
     const token = opts.token === undefined ? "test-token" : opts.token;
-    const res = await fetch(base + path, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(method === "GET" ? {} : { "content-type": "application/json" }) }, body: method === "GET" ? undefined : "{}" });
+    const res = await fetch(base + path, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(method === "GET" ? {} : { "content-type": "application/json" }) }, body: method === "GET" ? undefined : JSON.stringify(opts.body ?? {}) });
     return { status: res.status, data: (await res.json()) as T & { error?: string } };
   };
   const listed = async () => (await call<FlowLibrary>("GET", "/api/flows")).data;
@@ -175,4 +175,16 @@ test("an unknown flow id is a 404", async (t) => {
   const { call } = await serve(t);
   assert.equal((await call("DELETE", "/api/flows/no-such-flow")).status, 404);
   assert.equal((await call("GET", "/api/flows/no-such-flow/delete-check")).status, 404);
+});
+
+test("saving a built-in flow as your own says it is now a copy of the built-in, so its delete goes back to it", async (t) => {
+  const { call, home, listed } = await serve(t);
+  const builtIn = (await listed()).flows.find((f) => f.id === "investigate-and-decide")!;
+  const saved = await call<{ source: string; overridesBuiltIn: boolean }>("PUT", "/api/flows/investigate-and-decide?to=personal", { body: { ...builtIn, name: "Mine" } });
+  assert.deepEqual([saved.status, saved.data.source, saved.data.overridesBuiltIn], [200, "personal", true]);
+  assert.equal((await call<DeleteCheck>("GET", "/api/flows/investigate-and-decide/delete-check")).data.action, "revert");
+  assert.deepEqual((await listed()).overridesBuiltIn, ["investigate-and-decide"]);
+  const own = await call<{ overridesBuiltIn: boolean }>("PUT", "/api/flows/scratch?to=personal&new=1", { body: flow("scratch") });
+  assert.deepEqual([own.status, own.data.overridesBuiltIn], [200, false]);
+  assert.ok(existsSync(join(home.flowsDir, "scratch.flow.json")));
 });
