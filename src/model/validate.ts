@@ -302,7 +302,7 @@ export function flowWarnings(flow: Flow): Issue[] {
             `${at}.${key}`,
             /^inputs?$/.test(key)
               ? `${who} has an "${key}" key, which Flows ignores: a subflow gets the parent's inputs by name, plus message. To pass a value, declare an input with the same id on both flows.`
-              : `${who} has a "${key}" key, which Flows ignores: a subflow node takes only flow.`,
+              : `${who} has a "${key}" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow.`,
           );
         break;
     }

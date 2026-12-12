@@ -462,7 +462,7 @@ test("flowWarnings names each unknown key on a subflow node, and says how a subf
   assert.match(inputs.message, /declare an input with the same id/);
   const other = warned(calling({ prompt: "x", input: {} }));
   assert.deepEqual(other.map((i) => i.path), ["nodes[0].prompt", "nodes[0].input"]);
-  assert.match(other[0].message, /^"Call" has a "prompt" key, which Flows ignores: a subflow node takes only flow\.$/);
+  assert.match(other[0].message, /^"Call" has a "prompt" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow\.$/);
   assert.match(other[1].message, /a subflow gets the parent's inputs by name/, "input reads as an attempt to map inputs too");
   assert.deepEqual(flowWarnings(base({ start: ["a"], nodes: [{ ...agent("a"), inputs: {} } as Flow["nodes"][number]] })), [], "only subflow nodes");
   assert.deepEqual(flowWarnings({ ...calling({ inputs: {} }), nodes: "x" } as unknown as Flow), [], "an invalid flow gets its validation errors, not warnings");
