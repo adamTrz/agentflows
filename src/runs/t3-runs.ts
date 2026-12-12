@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { isOpenRun, type RunDetail } from "../model/run.ts";
 import { runWorktree } from "../server/cleanup.ts";
 import type { RunAdapter } from "./run-source.ts";
+import type { StepCost } from "./run-usage.ts";
 
 export type T3Deps = {
   /** Runs `t3 <args>` and resolves with its stdout. */
@@ -15,6 +16,8 @@ export type T3Deps = {
   runInputs: () => Map<string, Record<string, unknown>>;
   /** Where the local log of what a canvas saw goes: `<logDir>/<runId>/log.jsonl`. */
   logDir: string;
+  /** By run id, each run's agent threads' token use, its subflow runs' included, which the CLI does not report. */
+  stepCosts?: (runIds: string[]) => Map<string, StepCost[]>;
 };
 
 /** Runs `t3 <args>` through the configured CLI (e.g. ["node", "/path/bin.mjs"]) and resolves with its stdout. */
@@ -64,6 +67,11 @@ export function t3Runs(t3: T3Deps): RunAdapter {
   const json = async (args: string[]) => JSON.parse(await t3.cli(args));
   const listRuns = () => listT3Runs(t3.cli);
   const lastSeen = new Map<string, string>();
+  // Top-level runs the last list saw ended a while ago, and the totals read for them: an ended run's turns no longer
+  // change, once T3 has had time to write its last turn's tokens.
+  const ended = new Set<string>();
+  const SETTLED_MS = 60_000;
+  const endedCosts = new Map<string, StepCost[]>();
   return {
     source: "t3",
     poll: { watch: 5000, canvas: 1500 },
@@ -73,6 +81,16 @@ export function t3Runs(t3: T3Deps): RunAdapter {
     async list() {
       const all = t3.connected() ? await listRuns().catch(() => []) : [];
       const inputs = t3.runInputs();
+      ended.clear();
+      for (const r of all) {
+        if (r.parentRunId) continue;
+        if (r.endedAt && typeof r.status === "string" && !isOpenRun(r.status) && Date.now() - Date.parse(r.endedAt) >= SETTLED_MS) ended.add(r.runId);
+        // A run T3 opened again is read afresh.
+        else endedCosts.delete(r.runId);
+      }
+      // A run T3 no longer lists is forgotten.
+      const listed = new Set(all.filter((r) => !r.parentRunId).map((r) => r.runId));
+      for (const id of endedCosts.keys()) if (!listed.has(id)) endedCosts.delete(id);
       return {
         runs: all.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((run) => ({ run, input: inputs.get(run.runId) })),
         // A parent can miss its child's end and wait forever.
@@ -107,6 +125,16 @@ export function t3Runs(t3: T3Deps): RunAdapter {
     },
     answer: async (runId, step, value) => void (await t3.cli(["workflow", "signal", "--run", runId, "--wait", step, "--", JSON.stringify(value)])),
     cancel: async (runId, reason) => void (await t3.cli(["workflow", "cancel", "--reason", reason, "--", runId])),
+    // T3's database counts every turn, so `turns` costs nothing more here.
+    async costs(runIds) {
+      const read = runIds.filter((id) => !endedCosts.has(id));
+      const fresh = read.length ? (t3.stepCosts?.(read) ?? new Map<string, StepCost[]>()) : new Map<string, StepCost[]>();
+      for (const [id, steps] of fresh) if (ended.has(id)) endedCosts.set(id, steps);
+      return new Map(runIds.flatMap((id): [string, StepCost[]][] => {
+        const steps = endedCosts.get(id) ?? fresh.get(id);
+        return steps ? [[id, steps]] : [];
+      }));
+    },
     // T3 keeps its own journal; this adds a local log of what the canvas saw change, for the run record.
     shown(detail: RunDetail) {
       const key = detail.run.runId;

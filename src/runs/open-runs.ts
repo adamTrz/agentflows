@@ -15,7 +15,8 @@ import { producedIn } from "./produced.ts";
 import { createRunSource, type RunAdapter } from "./run-source.ts";
 import { simRuns } from "./sim-runs.ts";
 import { startedFromOf } from "./started-from.ts";
-import { readT3Db, t3Home, t3LinkedPrs, t3RunInputs } from "./t3-db.ts";
+import { runCost, type RunCost } from "./run-usage.ts";
+import { readT3Db, t3Home, t3LinkedPrs, t3RunInputs, t3StepCosts } from "./t3-db.ts";
 import { t3Command, t3Runs } from "./t3-runs.ts";
 
 /** How to reach T3: its CLI (null when none is set). Its database, in `T3CODE_HOME` or `~/.t3`, adds what the CLI leaves out. */
@@ -42,6 +43,8 @@ export type Retry = { childRunId: string; input: Record<string, string>; worktre
 export type FullRunView = RunView &
   Required<Pick<RunView, "flows" | "produced" | "retryOf" | "retries" | "startedFrom" | "handoffs" | "handoffsProblem">> & {
     retry: Retry | null;
+    /** The run's token and cost total, its subflow runs' included (#381); null with no agent step that reported usage. */
+    cost: RunCost | null;
     /** The run's folder in the data folder: every Flows runner run has one, simulated or not; null on T3. */
     runFolder: string | null;
   };
@@ -59,7 +62,8 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
   const runInputs = () => t3Db((db) => t3RunInputs(db), new Map<string, Record<string, unknown>>());
   const linkedPrs = (steps: { name: string; threadId?: string | null }[]) =>
     steps.some((s) => s.threadId) ? t3Db((db) => t3LinkedPrs(db, steps), [] as { step: string; url: string }[]) : [];
-  const t3All = t3Runs({ cli: t3Command(t3.cli), connected: t3.connected ?? (() => true), runInputs, logDir: join(runsDir, "t3") });
+  const stepCosts = (runIds: string[]) => t3Db((db) => t3StepCosts(db, runIds), new Map());
+  const t3All = t3Runs({ cli: t3Command(t3.cli), connected: t3.connected ?? (() => true), runInputs, logDir: join(runsDir, "t3"), stepCosts });
   // With no T3 CLI, T3 has no runs: an id no other adapter has is then "No run", not a CLI error (#378).
   const t3Adapter: RunAdapter = { ...t3All, has: (runId) => !!t3.cli && t3All.has(runId) };
   const adapters = o.adapters ?? [simRuns(runsDir), agentRuns(runsDir), t3Adapter];
@@ -128,6 +132,7 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
       retries: Object.keys(retries).filter((k) => retries[k] === runId),
       startedFrom: startedFromOf(runsDir, runId, detail.source),
       ...handoffsOf(runId),
+      cost: runCost((await source.costs([{ runId, source: detail.source }], { turns: true })).get(runId) ?? []),
       runFolder: detail.engine === "runner" && existsSync(folder) ? folder : null,
     };
   };

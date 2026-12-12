@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { StepCost } from "./run-usage.ts";
 
 /** The T3 home this machine uses: `T3CODE_HOME`, or `~/.t3`. */
 export const t3Home = () => process.env.T3CODE_HOME ?? join(homedir(), ".t3");
@@ -41,4 +42,34 @@ export function t3RunInputs(db: DatabaseSync, runId?: string) {
 export function t3LinkedPrs(db: DatabaseSync, steps: { name: string; threadId?: string | null }[]) {
   const ask = db.prepare("SELECT url FROM projection_thread_pull_requests WHERE thread_id = ?");
   return steps.filter((s) => s.threadId).flatMap((s) => (ask.all(s.threadId!) as { url: string }[]).map((r) => ({ step: s.name, url: r.url })));
+}
+
+/**
+ * By run id, the token use of each of `runIds` and its subflow runs, one entry per agent thread: a thread that later
+ * steps continue counts once, under the step that opened it. Only turns that reported tokens count, so a turn still
+ * running is left out. T3 reports tokens per turn (cached input included in its input count) and no cost.
+ */
+export function t3StepCosts(db: DatabaseSync, runIds: string[]): Map<string, StepCost[]> {
+  const out = new Map<string, StepCost[]>(runIds.map((id) => [id, []]));
+  if (!runIds.length) return out;
+  const rows = db
+    .prepare(
+      `WITH RECURSIVE roots(root) AS (SELECT value FROM json_each(?)),
+       tree(root, run_id) AS (
+         SELECT root, root FROM roots
+         UNION ALL SELECT tree.root, r.run_id FROM workflow_runs r JOIN tree ON r.parent_run_id = tree.run_id),
+       threads AS (
+         SELECT tree.root, s.thread_id, s.run_id, s.name, ROW_NUMBER() OVER (PARTITION BY tree.root, s.thread_id ORDER BY s.started_at, s.name) AS n
+         FROM tree JOIN workflow_steps s ON s.run_id = tree.run_id WHERE s.kind = 'agent' AND s.thread_id IS NOT NULL)
+       SELECT t.root, t.run_id AS runId, t.name AS step,
+         COUNT(json_extract(p.payload_json, '$.turnTokenUsage.inputTokens')) AS turns,
+         COALESCE(SUM(json_extract(p.payload_json, '$.turnTokenUsage.inputTokens')), 0) AS inputTokens,
+         COALESCE(SUM(json_extract(p.payload_json, '$.turnTokenUsage.outputTokens')), 0) AS outputTokens
+       FROM threads t LEFT JOIN orchestration_v2_projection_provider_turns p ON p.thread_id = t.thread_id
+       WHERE t.n = 1 GROUP BY t.root, t.thread_id HAVING COUNT(json_extract(p.payload_json, '$.turnTokenUsage.inputTokens')) > 0 ORDER BY t.root, MIN(p.started_at)`,
+    )
+    .all(JSON.stringify(runIds)) as { root: string; runId: string; step: string; turns: number; inputTokens: number; outputTokens: number }[];
+  for (const r of rows)
+    out.get(r.root)!.push({ runId: r.runId, step: r.step, turns: r.turns, inputTokens: r.inputTokens, outputTokens: r.outputTokens, totalTokens: r.inputTokens + r.outputTokens, cost: null });
+  return out;
 }

@@ -15,12 +15,14 @@ import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { hostLabel } from "../../src/model/host.ts";
 import { overrideParts, type WarningPart } from "../../src/model/override.ts";
 import { type PullRequest, type RunSource, type RunSummary, type RunView, type Ticket } from "../../src/model/run.ts";
-import { api, onRefused, watchRun, type FlowLibrary, type ProjectDefaults, type Settings, type Usage } from "./api.ts";
+import { api, onRefused, watchRun, type FlowLibrary, type ListedRunSummary, type ProjectDefaults, type Settings, type ShownRun, type Usage } from "./api.ts";
+import type { RunCost } from "../../src/runs/run-usage.ts";
 import { canSaveToProject, defaultTarget, saveNote, sourceBadge, startNote, type SaveTarget } from "./layers.ts";
 import { sharedProject } from "./prefill.ts";
 import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
-import { duration, EditInspector, RunInspector, tokens } from "./Inspector.tsx";
+import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
+import { heavyText, runCostLabel, runCostTitle, tokens } from "./run-cost.ts";
 import { costOf, defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
@@ -453,6 +455,22 @@ function EngineTag({ run }: { run: Pick<RunSummary, "source" | "agents"> }) {
   );
 }
 
+/** The run's live token and cost total in the run page's top bar, and how many heavy steps it has (#381). */
+function RunTotal({ runId, cost }: { runId: string; cost: RunCost | null | undefined }) {
+  if (!cost) return null;
+  const heavy = cost.heavy;
+  return (
+    <span className="run-total small" title={runCostTitle(cost)}>
+      {runCostLabel(cost)}
+      {heavy.length > 0 && (
+        <span className="tag warning" title={heavy.map((h) => `${h.step}${h.runId === runId ? "" : ` in subflow run ${h.runId}`}: ${heavyText(h)}`).join("\n")}>
+          {heavy.length === 1 ? "1 heavy step" : `${heavy.length} heavy steps`}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function SourceBadge({ source, project }: { source: FlowSource | undefined; project: string | null }) {
   const badge = sourceBadge(source, project);
   return badge ? <span className={`tag source-${source}`} title={badge.title}>{badge.label}</span> : null;
@@ -476,7 +494,7 @@ function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: Fl
   const { flows, sources, invalid } = lib;
   const [deleting, setDeleting] = useState<string | null>(null);
   const project = settings?.project ?? null;
-  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [runs, setRuns] = useState<ListedRunSummary[]>([]);
   const [newId, setNewId] = useState("");
   const [newTarget, setNewTarget] = useState<SaveTarget | null>(null);
   const target = newTarget ?? defaultTarget(project, undefined);
@@ -609,6 +627,7 @@ function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: Fl
               <th>Outcome</th>
               <th>Started</th>
               <th>Took</th>
+              <th>Tokens · cost</th>
             </tr>
           </thead>
           <tbody>
@@ -633,6 +652,9 @@ function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: Fl
                   </td>
                   <td className="muted small">{new Date(r.startedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
                   <td className="muted small">{duration(r.startedAt, r.endedAt)}</td>
+                  <td className="muted small" title={r.cost ? runCostTitle(r.cost) : undefined}>
+                    {runCostLabel(r.cost)}
+                  </td>
                 </tr>
               ))}
             {!runs.length && (
@@ -1293,7 +1315,7 @@ function StepModes({ flow, library, settings }: { flow: Flow; library: Map<strin
 
 function RunView({ runId, library: activeLibrary, sources, settings, go }: { runId: string; library: Map<string, Flow>; sources: Record<string, FlowSource>; settings: Settings | null; go: (h: string) => void }) {
   const t3Cli = !!settings?.t3Cli;
-  const [detail, setDetail] = useState<RunView>();
+  const [detail, setDetail] = useState<ShownRun>();
   const [implementing, setImplementing] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -1373,6 +1395,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
         </strong>
         <span className={`status status-${shownStatus(detail.run.status)}`}>{shownStatus(detail.run.status)}</span>
         <span className="muted small">read only · live</span>
+        <RunTotal runId={detail.run.runId} cost={detail.cost} />
         <span className="spacer" />
         {plan && chain && (
           <button className="primary" onClick={() => setImplementing(true)}>

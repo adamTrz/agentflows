@@ -1,6 +1,7 @@
 // The run-source seam: list, detail, answer and cancel for runs, whoever runs them. The server's routes
 // call this module and never ask which kind a run is; each kind is an adapter (sim-runs.ts, agent-runs.ts, t3-runs.ts).
 import { engineOf, type ListedRun, type RunDetail, type RunSource, type RunTags, type RunView, type Usage } from "../model/run.ts";
+import type { StepCost } from "./run-usage.ts";
 
 /** A top-level run as an adapter lists it, with the input it started with and its agents when the adapter knows them. */
 export type AdapterListing = { run: ListedRun & { runId: string }; input: Record<string, unknown> | undefined; agents?: string[] };
@@ -40,6 +41,11 @@ export type RunAdapter = {
   transcript?(runId: string, step: string): Promise<Transcript>;
   /** Per top-level run, its agent steps' usage, where the adapter reads it from its own records. */
   usage?(): Promise<UsageRun[]>;
+  /**
+   * By run id, the agent steps' usage of each of `runIds` and of its subflow runs, where the adapter keeps it; `turns`
+   * also counts each step's prompts, which costs a read of its transcript.
+   */
+  costs?(runIds: string[], o: { turns: boolean }): Promise<Map<string, StepCost[]>>;
 };
 
 export type SourcedListing = AdapterListing & RunTags & { source: RunSource; childEnded: ReadonlySet<string> };
@@ -92,6 +98,16 @@ export function createRunSource(adapters: RunAdapter[]) {
     },
     /** Every adapter's usage that it reads from its own records. */
     usage: async () => (await Promise.all(adapters.map((a) => a.usage?.() ?? []))).flat(),
+    /** By run id, each run's agent steps' usage, its subflow runs' included; a run whose adapter keeps none is left out. */
+    costs: async (runs: { runId: string; source: RunSource }[], o: { turns: boolean }): Promise<Map<string, StepCost[]>> => {
+      const parts = await Promise.all(
+        adapters.map((a) => {
+          const ids = runs.filter((r) => r.source === a.source).map((r) => r.runId);
+          return ids.length && a.costs ? a.costs(ids, o) : new Map<string, StepCost[]>();
+        }),
+      );
+      return new Map(parts.flatMap((m) => [...m]));
+    },
     shown: (detail: SourcedDetail) => adapterFor(detail.source).shown?.(detail),
   };
 }
