@@ -1,6 +1,6 @@
 // The run view's "Continue in <App>" dialog (#303): what serve's preview sends, and which app the dialog preselects.
 // Plain logic with no Node imports, so the page and the CLI (src/cli.ts) share it.
-import type { HandoffEntry, RunView, StartedFrom } from "../../src/model/run.ts";
+import type { HandoffEntry, Origin, RunView, StartedFrom } from "../../src/model/run.ts";
 import type { HandoffTarget, TargetState } from "../../src/handoff.ts";
 import { visible } from "../../src/model/trust.ts";
 
@@ -37,6 +37,10 @@ export type HandoffPreview = {
   targets: TargetState[];
   disclaimers: Record<HandoffTarget, string>;
   startedFrom: StartedFrom | null;
+  /** The conversation the run's brief came from (#394), when its start named one; its app is preselected first (#397). */
+  origin: Origin | null;
+  /** The command that resumes that conversation, ready to copy (`resumeCommand`), or null. Flows never runs it. */
+  resume: string | null;
   project: string;
   /** The longest brief Claude takes. */
   claudeLimit: number;
@@ -50,12 +54,17 @@ export type HandoffPreview = {
 export type HandoffSent = { handoff: (HandoffEntry & { briefSha256: string }) | null; clipboard: boolean; notice?: string | null; warning: string | null };
 
 /**
- * The app to preselect: the one the run was started from (a T3-engine run counts as T3), else the one used last, else
- * the first that is available; each only when it is available here. None when no app is.
+ * The app to preselect: the first of `preferred` that is available here, in order (the app of the conversation the run
+ * came from, then the one it was started from, where a T3-engine run counts as T3), else the one used last, else the
+ * first that is available. None when no app is.
  */
-export function preselect(targets: Pick<TargetState, "target" | "available">[], startedFrom: StartedFrom | null | undefined, lastUsed?: string | null): HandoffTarget | null {
+export function preselect(targets: Pick<TargetState, "target" | "available">[], preferred: readonly (string | null | undefined)[], lastUsed?: string | null): HandoffTarget | null {
   const ok = (t: string | null | undefined) => targets.find((s) => s.target === t && s.available)?.target;
-  return ok(startedFrom) ?? ok(lastUsed) ?? targets.find((s) => s.available)?.target ?? null;
+  for (const t of preferred) {
+    const hit = ok(t);
+    if (hit) return hit;
+  }
+  return ok(lastUsed) ?? targets.find((s) => s.available)?.target ?? null;
 }
 
 /** Whether the run view offers "Continue in <App>": a top-level run that completed at one of its endings. */

@@ -8,6 +8,7 @@ import test from "node:test";
 import { briefFromRun, handOff, type HandoffIo } from "../src/handoff.ts";
 import { readRun } from "../src/runner/host.ts";
 import { noteStartedFrom, startedFromOf } from "../src/runs/started-from.ts";
+import type { Origin } from "../src/model/run.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 
@@ -62,7 +63,7 @@ function dataWithRun() {
  * OS. It does not go through `agentflows handoff`: the brief here is built in the test, without the run's flow, so the
  * CLI's own run loading, flow lookup and warnings are covered only by the CLI tests further down (refusals) and by hand.
  */
-async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: string; edit?: boolean; warnings?: string[]; to?: "t3" | "claude" | "copilot" | null; noted?: "copilot" } = {}) {
+async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: string; edit?: boolean; warnings?: string[]; to?: "t3" | "claude" | "copilot" | null; noted?: "copilot"; origin?: Origin } = {}) {
   const home = dataWithRun();
   const runsDir = join(home, "runs");
   // What a tagged start leaves in started-from.json, read back the way `agentflows handoff` reads it.
@@ -88,7 +89,7 @@ async function handOffRunDone(o: { yes?: boolean; terminal?: boolean; answer?: s
     show: (t) => void shown.push(t),
     note: (t) => void (notes.push(t), order.push(t)),
   };
-  const error = await handOff({ runId: "run-done", runsDir, source: "runner", startedFrom: startedFromOf(runsDir, "run-done", "runner"), folder, brief, warnings: o.warnings ?? warnings, to: o.to === null ? undefined : (o.to ?? "t3"), yes: o.yes, edit: o.edit }, io).then(
+  const error = await handOff({ runId: "run-done", runsDir, source: "runner", startedFrom: startedFromOf(runsDir, "run-done", "runner"), origin: o.origin, folder, brief, warnings: o.warnings ?? warnings, to: o.to === null ? undefined : (o.to ?? "t3"), yes: o.yes, edit: o.edit }, io).then(
     () => null,
     (e: Error) => e.message,
   );
@@ -106,6 +107,17 @@ test("handOff prints the brief and, with no terminal to ask on, stops without --
   assert.match(r.notes, /This opens T3 Code with a new conversation drafted from the brief in the project; you send it there\. If T3 Code can't draft it, Flows copies the brief to the clipboard, replacing what is on it/);
   assert.deepEqual(r.ran, []);
   assert.equal(existsSync(join(r.home, "runs", "run-done", "handoffs.json")), false);
+});
+
+test("without --to, the app of the conversation the run came from is preselected ahead of where it was started (#397)", async () => {
+  const r = await handOffRunDone({ to: null, noted: "copilot", terminal: true, answer: "n", origin: { app: "claude-code", sessionId: "4f1c-9a" } });
+  assert.deepEqual(r.asked, ["Continue in Claude? (y/N)"]);
+  // The resume command is only printed, before the question: nothing runs it and nothing is sent into that conversation.
+  assert.match(r.notes, /^This run came from a Claude Code conversation\. To continue there instead, run  claude --resume 4f1c-9a  and paste the brief\.$/m);
+  assert.deepEqual(r.ran, []);
+  const copilot = await handOffRunDone({ to: null, terminal: true, answer: "n", origin: { app: "copilot-app" } });
+  assert.deepEqual(copilot.asked, ["Continue in GitHub Copilot? (y/N)"]);
+  assert.doesNotMatch(copilot.notes, /--resume|came from/);
 });
 
 test("handOff asks y/N on a terminal and stops on anything but yes", async () => {

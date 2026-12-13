@@ -4,6 +4,8 @@ import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { APP_NAMES, escapeBrief, LAST_TARGET_KEY, preselect, type HandoffNote, type HandoffPreview } from "./handoff.ts";
 import { shown, type ShownError } from "./request-error.ts";
+import { ORIGIN_NAMES, preferredTargets } from "../../src/model/brief.ts";
+import { visible } from "../../src/model/trust.ts";
 
 
 const lastTarget = () => {
@@ -29,12 +31,13 @@ export function HandoffDialog({ runId, onClose, onSent }: { runId: string; onClo
   const [brief, setBrief] = useState("");
   const [error, setError] = useState<ShownError | null>(null);
   const [sending, setSending] = useState(false);
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     api.handoffPreview(runId).then(
       (p) => {
         setPreview(p);
         setBrief(p.brief);
-        setTarget(preselect(p.targets, p.startedFrom, lastTarget()));
+        setTarget(preselect(p.targets, preferredTargets(p.origin, p.startedFrom), lastTarget()));
       },
       (e) => setError(shown(e)),
     );
@@ -62,6 +65,27 @@ export function HandoffDialog({ runId, onClose, onSent }: { runId: string; onClo
                   <li key={w}>{w}</li>
                 ))}
               </ul>
+            )}
+            {preview.resume && preview.origin && (
+              // Only shown and copied: Flows never runs it, and never sends into that conversation (#303). The command is
+              // built only from a plain-token session id, and written out again here like any text from a run's files.
+              <div className="field" role="group" aria-label="Back to the conversation">
+                <span className="field-label">Back to the {ORIGIN_NAMES[preview.origin.app]} conversation</span>
+                <div className="resume">
+                  <code className="mono small">{visible(preview.resume)}</code>
+                  <button
+                    className="small"
+                    onClick={() =>
+                      navigator.clipboard
+                        ?.writeText(visible(preview.resume!))
+                        .then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => setError({ message: "Could not copy; select the command instead." }))
+                    }
+                  >
+                    {copied ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <span className="field-hint">The run came from this conversation. Run the command to reopen it, then paste the brief there.</span>
+              </div>
             )}
             <label className="field">
               <span className="field-label">Brief</span>

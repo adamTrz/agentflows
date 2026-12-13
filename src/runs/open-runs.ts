@@ -6,6 +6,7 @@ import { flowIdOf, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
 import { isOpenRun, type Origin, type RunView } from "../model/run.ts";
 import { readStart } from "../runner/runner.ts";
+import { readOrigin } from "../model/brief.ts";
 import { briefFromRun, handoffRefusal, isRecordableRunId, readHandoffs } from "../handoff.ts";
 import { originOf } from "../home.ts";
 import { projectOf, reportInputs } from "../report-facts.ts";
@@ -112,7 +113,7 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     if (engine !== "runner" || !existsSync(join(runsDir, runId, "start.json"))) return { brief: null, origin: null };
     try {
       const start = readStart(runsDir, runId);
-      return { brief: typeof start.brief === "string" ? start.brief : null, origin: start.origin ?? null };
+      return { brief: typeof start.brief === "string" ? start.brief : null, origin: readOrigin(start.origin) };
     } catch {
       return { brief: null, origin: null };
     }

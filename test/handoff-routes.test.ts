@@ -106,7 +106,31 @@ test("the hand-off preview gives the brief, each app's state and disclaimer, and
   assert.match(data.disclaimers.copilot, /replacing what is on it/);
   assert.doesNotMatch(data.disclaimers.t3, /as soon as you confirm/);
   assert.equal(data.startedFrom, null);
+  assert.equal(data.origin, null);
+  assert.equal(data.resume, null);
   assert.equal(data.project, project);
+});
+
+test("the preview gives the origin start.json records and its resume command; an origin the file was edited to break gives neither (#397)", async (t) => {
+  const project = temp("project");
+  const { handoff } = standIns();
+  const { call, home } = await serve(t, { runAdapters: [memoryRuns("runner", [finishedRun(project)]).adapter], handoff });
+  const start = (origin: unknown) => {
+    mkdirSync(join(home.runsDir, "run-done-1"), { recursive: true });
+    writeFileSync(join(home.runsDir, "run-done-1", "start.json"), JSON.stringify({ brief: "Goal: ship it.", origin }));
+  };
+  start({ app: "claude-code", sessionId: "4f1c-9a" });
+  const { data } = await call<HandoffPreview>("GET", "/api/runs/run-done-1/handoff");
+  assert.deepEqual(data.origin, { app: "claude-code", sessionId: "4f1c-9a" });
+  assert.equal(data.resume, "claude --resume 4f1c-9a");
+  start({ app: "claude-code", sessionId: "x; open -a Calculator" });
+  const broken = (await call<HandoffPreview>("GET", "/api/runs/run-done-1/handoff")).data;
+  assert.equal(broken.origin, null);
+  assert.equal(broken.resume, null);
+  start({ app: "claude-desktop" });
+  const desktop = (await call<HandoffPreview>("GET", "/api/runs/run-done-1/handoff")).data;
+  assert.deepEqual(desktop.origin, { app: "claude-desktop" });
+  assert.equal(desktop.resume, null);
 });
 
 test("launching a hand-off takes the target and brief from the request and the project from the run, then records it", async (t) => {

@@ -124,9 +124,13 @@ const USAGE = `agentflows <command>
                                   unless --yes. Claude and T3 open a draft you send (T3 falls back to the
                                   clipboard and opens the project when it can't draft); Copilot gets the brief
                                   on the clipboard (replacing what is there) and opens on the project, for you
-                                  to paste. Without --to: the app the run was started from (T3 for a T3 run,
-                                  Copilot for a Copilot start) when it is available, else the first app that
-                                  is. Each hand-off is added to <data>/runs/<run>/handoffs.json.
+                                  to paste. Without --to: the app of the conversation the run's brief came
+                                  from (start --origin: Claude for claude-*, Copilot for copilot-*), else the
+                                  app it was started from (T3 for a T3 run, Copilot for a Copilot start), each
+                                  when it is available, else the first app that is. With an origin session id
+                                  it also prints that app's resume command (claude --resume <id>) to run
+                                  yourself; Flows never sends into that conversation. Each hand-off is added to
+                                  <data>/runs/<run>/handoffs.json.
   report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]   report a problem to
                                   adamTrz/agentflows: prints a scrubbed report and a link to a pre-filled GitHub
                                   issue, and opens the link in a browser when there is one. You check the report
@@ -766,7 +770,7 @@ try {
       const { view, folder, brief, warnings } = await withRun(rest[0], "hand off", (r) => r.handoff(rest[0]));
       const terminal = Boolean(process.stdin.isTTY) && !isCI();
       await handOff(
-        { runId: rest[0], runsDir: home().runsDir, source: view.engine, startedFrom: view.startedFrom, folder, brief, warnings, to, edit: values.edit, yes: values.yes },
+        { runId: rest[0], runsDir: home().runsDir, source: view.engine, startedFrom: view.startedFrom, origin: view.origin, folder, brief, warnings, to, edit: values.edit, yes: values.yes },
         {
           probes: realProbes(),
           launch: { run: execNoShell, detach: launchDetached },
