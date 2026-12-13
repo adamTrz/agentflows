@@ -177,8 +177,16 @@ export function httpClient(base, fetchImpl = fetch, token = null) {
   return {
     listFlows: () => call("GET", "/api/flows"),
     // startedFrom tags the run as started from the Copilot app, so its "Continue in <App>" dialog preselects Copilot (#303).
-    startRun: (flowId, input, { mode, agent, model }) =>
-      call("POST", `/api/flows/${id(flowId)}/runs`, { mode, input, ...(agent ? { agent } : {}), ...(model ? { model } : {}), startedFrom: "copilot" }),
+    // A brief goes with origin copilot-app (#395), so the run page says it was started from a Copilot app conversation.
+    startRun: (flowId, input, { mode, agent, model, brief }) =>
+      call("POST", `/api/flows/${id(flowId)}/runs`, {
+        mode,
+        input,
+        ...(agent ? { agent } : {}),
+        ...(model ? { model } : {}),
+        ...(brief !== undefined ? { brief, origin: { app: "copilot-app" } } : {}),
+        startedFrom: "copilot",
+      }),
     getRun: (runId) => call("GET", `/api/runs/${id(runId)}`),
     answer: (runId, step, choice, reason) => call("POST", `/api/runs/${id(runId)}/answer`, { step, choice, reason }),
     cancel: (runId, reason) => call("POST", `/api/runs/${id(runId)}/cancel`, { reason }),
@@ -228,6 +236,9 @@ const optionalName = (input, key) => {
   return v;
 };
 
+/** The fixed sections of a hand-off brief (#390, decision 5). */
+const BRIEF_SECTIONS = ["Goal", "Done so far", "Decisions made", "Files and links", "Open questions"];
+
 const FLOW_ID = /^[a-z0-9-]+$/;
 const checkFlowId = (id) => {
   if (typeof id !== "string" || !FLOW_ID.test(id)) throw new ActionError("bad_input", `The flow id ${JSON.stringify(id ?? null)} is not allowed: flow ids use lowercase letters, digits and dashes.`);
@@ -276,8 +287,12 @@ export function makeActions(connect) {
     },
     {
       name: "launch_flow",
-      description:
+      description: [
         "Start a run of a flow on the agentflows runner (not in this chat). By default it runs on real agents (Claude, Copilot), which spend tokens; mode sim runs scripted agents instead. Returns the run id and its canvas URL; follow it with get_run.",
+        "To hand this conversation's work to a run, give a brief: the run's first agent step gets it as its incoming message.",
+        `Write it in these sections: ${BRIEF_SECTIONS.join(", ")}. Only what the run needs, at most 16,000 characters; agentflows refuses a longer or empty brief and says why, and never cuts one.`,
+        "Before you call this action, propose the flow, its inputs and the brief in the chat, then wait for the person's yes. Never launch without it.",
+      ].join(" "),
       inputSchema: {
         type: "object",
         properties: {
@@ -286,6 +301,10 @@ export function makeActions(connect) {
           mode: { type: "string", enum: ["runner", "sim"], description: "runner (default): real agents on the agentflows runner. sim: scripted agents, for trying a flow out." },
           agent: { type: "string", description: "runner only: run every step on this agent, such as claude or copilot. Left out, each step uses the agent its model resolves to." },
           model: { type: "string", description: "runner only, and only with agent: run every step on this model of that agent." },
+          brief: {
+            type: "string",
+            description: `The hand-off brief, in Markdown with these sections: ${BRIEF_SECTIONS.join(", ")}. Shown to the person in the chat, and approved by them, before this call. At most 16,000 characters.`,
+          },
         },
         required: ["flowId"],
         additionalProperties: false,
@@ -302,7 +321,9 @@ export function makeActions(connect) {
         }
         if (model && !agent) throw new ActionError("bad_input", "model needs agent too, because it sets the model of every step on that agent. Say which agent, such as claude or copilot.");
         const { client, base } = await connect(cwd);
-        const { runId } = await client.startRun(flowId, input.input ?? {}, { mode, agent, model });
+        // serve checks the brief (empty, too long, a flow with a message input) and its refusal reaches the agent as is.
+        const brief = input.brief ?? undefined;
+        const { runId } = await client.startRun(flowId, input.input ?? {}, { mode, agent, model, brief });
         return { runId, mode, canvasUrl: canvasUrl(base, { runId }) };
       },
     },

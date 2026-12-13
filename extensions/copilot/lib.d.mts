@@ -14,8 +14,9 @@ export function tokenFileOf(config: Pick<Config, "root">): string;
 export function readToken(config: Pick<Config, "root">): string | null;
 export function ensureServe(config: Config, opts?: { cwd?: string; fetchImpl?: typeof fetch; spawn?: Spawn; waitMs?: number }): Promise<Serve>;
 
-/** How a run starts: on real agents on serve's runner, or on scripted ones. agent and model are for runner only. */
-export type RunStart = { mode: "runner" | "sim"; agent?: string; model?: string };
+/** How a run starts: on real agents on serve's runner, or on scripted ones. agent and model are for runner only.
+ * brief, when given, is sent with origin copilot-app. */
+export type RunStart = { mode: "runner" | "sim"; agent?: string; model?: string; brief?: unknown };
 export type Client = {
   listFlows(): Promise<any>;
   startRun(flowId: string, input: Record<string, string>, start: RunStart): Promise<{ runId: string }>;
