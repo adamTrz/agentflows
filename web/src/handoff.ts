@@ -58,7 +58,7 @@ export type HandoffSent = { handoff: (HandoffEntry & { briefSha256: string }) | 
  * came from, then the one it was started from, where a T3-engine run counts as T3), else the one used last, else the
  * first that is available. None when no app is.
  */
-export function preselect(targets: Pick<TargetState, "target" | "available">[], preferred: readonly (string | null | undefined)[], lastUsed?: string | null): HandoffTarget | null {
+export function preselect(targets: Pick<TargetState, "target" | "available">[], preferred: readonly (HandoffTarget | null | undefined)[], lastUsed?: string | null): HandoffTarget | null {
   const ok = (t: string | null | undefined) => targets.find((s) => s.target === t && s.available)?.target;
   for (const t of preferred) {
     const hit = ok(t);

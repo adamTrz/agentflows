@@ -75,11 +75,12 @@ export function HandoffDialog({ runId, onClose, onSent }: { runId: string; onClo
                   <code className="mono small">{visible(preview.resume)}</code>
                   <button
                     className="small"
-                    onClick={() =>
-                      navigator.clipboard
-                        ?.writeText(visible(preview.resume!))
-                        .then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => setError({ message: "Could not copy; select the command instead." }))
-                    }
+                    onClick={() => {
+                      const failed = () => setError({ message: "Could not copy; select the command instead." });
+                      // No clipboard API (a page not served from localhost or https): say so rather than do nothing.
+                      if (!navigator.clipboard) return failed();
+                      navigator.clipboard.writeText(visible(preview.resume!)).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), failed);
+                    }}
                   >
                     {copied ? "Copied" : "Copy"}
                   </button>

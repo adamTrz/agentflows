@@ -2,7 +2,7 @@
 // serve's run route, that becomes the run's first step's incoming message after one fixed header line. Plain logic with
 // no Node imports, so the run page shares the app names.
 import { escapeBrief } from "../../web/src/handoff.ts";
-import { ORIGIN_APPS, type Origin, type OriginApp } from "./run.ts";
+import { ORIGIN_APPS, type Origin, type OriginApp, type StartedFrom } from "./run.ts";
 import type { HandoffTarget } from "../handoff.ts";
 import { resumeCommand as agentResume } from "../../web/src/transcript.ts";
 
@@ -73,7 +73,7 @@ export const ORIGIN_TARGETS: Record<OriginApp, HandoffTarget> = {
 };
 
 /** The apps "Continue in…" prefers for a run, in order (#397): the one its origin came from, then the one it was started from. */
-export const preferredTargets = (origin: Origin | null | undefined, startedFrom: string | null | undefined) => [origin ? ORIGIN_TARGETS[origin.app] : null, startedFrom ?? null];
+export const preferredTargets = (origin: Origin | null | undefined, startedFrom: StartedFrom | null | undefined): (HandoffTarget | null)[] => [origin ? ORIGIN_TARGETS[origin.app] : null, startedFrom ?? null];
 
 /** The agent CLI whose resume command goes back to an origin's session; the desktop apps have none. */
 const RESUME_AGENT: Partial<Record<OriginApp, string>> = { "claude-code": "claude", "copilot-cli": "copilot" };
