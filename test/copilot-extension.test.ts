@@ -123,6 +123,29 @@ test("launch_flow refuses a mode, agent or model it cannot pass on, before calli
   await assert.rejects(httpClient(first.url, fetch, first.token).startRun("demo", { topic: "x" }, { mode: "runner", model: "gpt-5" }), /--model needs --agent/);
 });
 
+test("launch_flow sends a brief with origin copilot-app, and its description carries the propose-then-wait rule (#395)", async () => {
+  const { actions, log } = await startedServe();
+  const launch = action(actions, "launch_flow");
+  await launch.run({ flowId: "demo", input: { topic: "x" }, mode: "sim", brief: "## Goal\nShip it." });
+  assert.deepEqual(log().find((l) => l.path === "/api/flows/demo/runs")?.body, {
+    mode: "sim",
+    input: { topic: "x" },
+    brief: "## Goal\nShip it.",
+    origin: { app: "copilot-app" },
+    startedFrom: "copilot",
+  });
+  // An empty brief still goes to serve, whose refusal names the reason; a null one is no brief.
+  await launch.run({ flowId: "demo", input: { topic: "x" }, mode: "sim", brief: "" });
+  await launch.run({ flowId: "demo", input: { topic: "x" }, mode: "sim", brief: null });
+  const bodies = log().filter((l) => l.path === "/api/flows/demo/runs").map((l) => l.body);
+  assert.deepEqual([bodies[1].brief, bodies[1].origin], ["", { app: "copilot-app" }]);
+  assert.ok(!("brief" in bodies[2]) && !("origin" in bodies[2]));
+
+  for (const text of [launch.description, (launch.inputSchema as any).properties.brief.description])
+    assert.match(text, /Goal, Done so far, Decisions made, Files and links, Open questions/);
+  assert.match(launch.description, /propose the flow, its inputs and the brief in the chat, then wait for the person's yes/);
+});
+
 test("launch_flow, get_run and answer_human take a sim run through its Human step", async () => {
   const { actions, log, config } = await startedServe();
   const base = `http://127.0.0.1:${config.port}`;

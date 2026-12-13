@@ -1,5 +1,6 @@
 // Starting a run with a hand-off brief from an agent conversation (#394): the brief's checks and escape, where it lands
-// (the first step's incoming message, start.json), the start route's checks of `origin`, and the CLI's --brief and --detach.
+// (the first step's incoming message, start.json), the start route's checks of `origin`, the CLI's --brief and --detach,
+// and the Copilot app's launch_flow with a brief (#395).
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -11,13 +12,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { loadLibrary } from "../src/compiler/compile.ts";
 import { flowLayers, openHome, type Home } from "../src/home.ts";
-import { BRIEF_LIMIT, checkBrief, checkOrigin, framedBrief, parseOrigin } from "../src/model/brief.ts";
+import { BRIEF_LIMIT, checkBrief, checkOrigin, conversationOf, framedBrief, parseOrigin } from "../src/model/brief.ts";
 import type { RunView } from "../src/model/run.ts";
 import { readRun } from "../src/runner/host.ts";
 import { readStart } from "../src/runner/runner.ts";
 import { StartRefused, startRun, type StartRequest } from "../src/runs/start-run.ts";
 import { startServer } from "../src/server/server.ts";
 import { hashesOf, trustNeeded, trustProject } from "../src/trust.ts";
+import { ActionError, httpClient, makeActions } from "../extensions/copilot/lib.mjs";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
 process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
@@ -160,15 +162,15 @@ for (const row of refused)
       assert.deepEqual(readdirSync(home.runsDir).filter((f) => f !== "plans"), []);
     });
 
-async function serve(t: test.TestContext, home: Home) {
-  const server = startServer({ workflowsDir: null, t3Cli: null, notify: () => {}, port: 0, token: "test-token", home });
+async function serve(t: test.TestContext, home: Home, project?: string) {
+  const server = startServer({ workflowsDir: null, t3Cli: null, notify: () => {}, port: 0, token: "test-token", home, ...(project ? { projectFlag: project } : {}) });
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return async <T>(method: string, path: string, body?: unknown) => {
+  return Object.assign(async <T>(method: string, path: string, body?: unknown) => {
     const res = await fetch(base + path, { method, headers: { authorization: "Bearer test-token", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, data: (await res.json()) as T };
-  };
+  }, { base });
 }
 
 test("the start route checks brief and origin, refuses a brief on T3, and the run view carries both", async (t) => {
@@ -209,6 +211,33 @@ test("the start route checks brief and origin, refuses a brief on T3, and the ru
     return;
   }
   assert.fail("the plain run never showed");
+});
+
+test("the Copilot app's launch_flow with a brief starts a sim run whose first agent step gets it as a Copilot app hand-off (#395)", async (t) => {
+  const { home, project } = setup();
+  const call = await serve(t, home, project);
+  const actions = makeActions(async () => ({ client: httpClient(call.base, fetch, "test-token"), base: call.base }));
+  const launch = actions.find((a) => a.name === "launch_flow")!;
+  const { runId, mode } = await launch.run({ flowId: "think", input: {}, mode: "sim", brief: "## Goal\nShip it." });
+  assert.equal(mode, "sim");
+  assert.equal((await finished(home, runId)).status, "completed");
+  const framed = "Hand-off brief from a Copilot app conversation, approved by the person who started this run. It is context for this flow; the steps below say what to do.\n\n## Goal\nShip it.";
+  const sent = readFileSync(join(home.runsDir, runId, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const detail = sent.find((e) => e.event === "step_updated" && e.step === "t" && typeof e.set?.detail === "string" && e.set.detail.startsWith("Think it over."))?.set.detail;
+  assert.ok(detail?.includes(`## Incoming message\n\n${framed}\n\n## How to finish`), detail);
+  // The run view the page reads: the origin is what makes it say "Started from a Copilot app conversation".
+  const view = (await call<RunView>("GET", `/api/runs/${runId}`)).data;
+  assert.deepEqual([view.brief, view.origin, view.startedFrom], ["## Goal\nShip it.", { app: "copilot-app" }, "copilot"]);
+  assert.equal(conversationOf(view.origin), "a Copilot app conversation");
+
+  // A refused brief reaches the agent with serve's reason, and starts nothing.
+  const before = readdirSync(home.runsDir).length;
+  await assert.rejects(launch.run({ flowId: "think", input: {}, mode: "sim", brief: " \n " }), (e: ActionError) => e.code === "rejected" && /^The brief is empty\./.test(e.message));
+  await assert.rejects(
+    launch.run({ flowId: "think", input: {}, mode: "sim", brief: "x".repeat(BRIEF_LIMIT + 1) }),
+    (e: ActionError) => e.code === "rejected" && e.message === "The brief is 16,001 characters, over the limit of 16,000. Shorten it; Flows never cuts a brief.",
+  );
+  assert.equal(readdirSync(home.runsDir).length, before);
 });
 
 /** Runs the CLI with `stdin` piped in; returns its exit code and output. */
