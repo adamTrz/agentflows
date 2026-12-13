@@ -3,6 +3,7 @@
 // reads the library and its structural readiness (as `check` shows it) only: no agent, no T3 model list, no server.
 import type { Library } from "./compiler/compile.ts";
 import type { FlowInput, FlowSource } from "./model/flow.ts";
+import { takesBrief } from "./model/brief.ts";
 import { checkReadiness } from "./model/validate.ts";
 
 export type ListedFlow = {
@@ -36,7 +37,7 @@ export function listFlows(lib: Library): ListedFlow[] {
       description: f.description ?? "",
       inputs: f.inputs.map(input),
       ready: checkReadiness(f, lib).length === 0,
-      takesBrief: !f.inputs.some((i) => i.id === "message"),
+      takesBrief: takesBrief(f.inputs),
     }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

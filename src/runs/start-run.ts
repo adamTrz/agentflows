@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FlowIssues, type Library } from "../compiler/compile.ts";
 import { originOf, runtimeModeOf, simScriptFile, type Home } from "../home.ts";
-import { checkBrief, checkOrigin, framedBrief } from "../model/brief.ts";
+import { BRIEF_SLOT, checkBrief, checkOrigin, framedBrief, takesBrief } from "../model/brief.ts";
 import { missingInputs, withDefaults } from "../model/inputs.ts";
 import type { Flow } from "../model/flow.ts";
 import { checkReadiness, type Issue } from "../model/validate.ts";
@@ -126,7 +126,7 @@ function handoffOf(req: Pick<StartRequest, "brief" | "origin">, flow: Flow, inpu
     return bad((e as Error).message);
   }
   // The brief reaches the first step as `message`, the slot an input named message already fills.
-  if (Object.hasOwn(input, "message") || flow.inputs.some((i) => i.id === "message"))
+  if (Object.hasOwn(input, BRIEF_SLOT) || !takesBrief(flow.inputs))
     bad(`${flow.id} takes an input named "message", which is where a brief goes, so it can't start with a brief. Put the text in that input instead.`);
   if (none(req.origin)) return { brief };
   try {

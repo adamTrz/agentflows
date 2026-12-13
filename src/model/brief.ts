@@ -4,6 +4,12 @@
 import { escapeBrief } from "../../web/src/handoff.ts";
 import { ORIGIN_APPS, type Origin, type OriginApp } from "./run.ts";
 
+/** The incoming-message slot a brief fills (#390, decision 1). A flow with an input of this name takes no brief. */
+export const BRIEF_SLOT = "message";
+
+/** Whether a flow with these inputs can start with a brief: none of them fills the brief's slot. */
+export const takesBrief = (inputs: readonly { id: string }[]) => !inputs.some((i) => i.id === BRIEF_SLOT);
+
 /** The most characters a brief may have. A longer one is refused, never cut. */
 export const BRIEF_LIMIT = 16_000;
 
