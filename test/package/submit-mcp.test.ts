@@ -2,7 +2,7 @@
 // agent step does from an install: the path comes from the installed acp.js, so a path to a file the tarball lacks fails (#174).
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -24,6 +24,9 @@ test("the installed package starts the submit_output server", { timeout: 180_000
   mkdirSync(app);
   npm(["init", "-y"], app);
   npm(["install", "--prefer-offline", "--no-audit", "--no-fund", "--ignore-scripts", join(dir, tarball)], app);
+
+  // The guide copies the hand-off skill out of the installed package (#396).
+  assert.ok(existsSync(join(app, "node_modules", "agentflows-studio", "skills", "hand-off-to-a-flow", "SKILL.md")), "the package ships the hand-off skill");
 
   const acpJs = join(app, "node_modules", "agentflows-studio", "dist", "src", "runner", "acp.js");
   const serverPath = execFileSync(process.execPath, ["--input-type=module", "-e", `console.log((await import(${JSON.stringify(acpJs)})).SUBMIT_MCP)`], {
