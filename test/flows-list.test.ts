@@ -47,8 +47,10 @@ test("listFlows gives each loaded flow's layer, inputs, readiness and whether it
   const flows = listFlows(loadLibrary(flowLayers(home, project)));
   assert.deepEqual(
     flows.map((f) => f.id),
-    [...flows.map((f) => f.id)].sort((a, b) => a.localeCompare(b)),
+    [...flows.map((f) => f.id)].sort(),
   );
+  const lib = loadLibrary(flowLayers(home, project));
+  assert.ok(lib.invalid.some((f) => f.id === "broken"), "the fixture's broken flow failed to load");
   assert.ok(!flows.some((f) => f.id === "broken"), "a flow that failed to load is left out");
   assert.equal(flows.find((f) => f.id === "implement-chain")?.source, "built-in");
   assert.deepEqual(flows.find((f) => f.id === "mine"), {
@@ -80,7 +82,9 @@ test("listFlows gives each loaded flow's layer, inputs, readiness and whether it
 test("flows --json prints the same list for an agent, from the layers of --root and --project", () => {
   const { home, project } = setup();
   const out = execFileSync(process.execPath, [join(repo, "src", "cli.ts"), "flows", "--json", "--root", home.dir, "--project", project], { encoding: "utf8" });
-  const { flows } = JSON.parse(out) as { flows: ReturnType<typeof listFlows> };
+  const parsed = JSON.parse(out);
+  assert.deepEqual(Object.keys(parsed), ["flows"]);
+  const flows = parsed.flows as ReturnType<typeof listFlows>;
   assert.deepEqual(flows, listFlows(loadLibrary(flowLayers(home, project))));
   assert.ok(flows.some((f) => f.id === "mine") && flows.some((f) => f.id === "ours"));
 });

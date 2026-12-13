@@ -25,7 +25,7 @@ const input = (i: FlowInput): ListedFlow["inputs"][number] => ({
   ...(i.default !== undefined ? { default: i.default } : {}),
 });
 
-/** The library's loaded flows, sorted by id. A flow that failed to load is left out; `check` lists it with why. */
+/** The library's loaded flows, sorted by id (code units, the same on every machine). A flow that failed to load is left out; `check` lists it with why. */
 export function listFlows(lib: Library): ListedFlow[] {
   return [...lib.values()]
     .map((f) => ({
@@ -38,7 +38,7 @@ export function listFlows(lib: Library): ListedFlow[] {
       ready: checkReadiness(f, lib).length === 0,
       takesBrief: !f.inputs.some((i) => i.id === "message"),
     }))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /** The human form: one block per flow, its inputs indented below it. */

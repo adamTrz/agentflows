@@ -35,7 +35,7 @@ mkdir -p ~/.copilot/skills && cp -R "$skill" ~/.copilot/skills/
 
 From a checkout of this repo, set `skill` to the checkout's `skills/hand-off-to-a-flow` instead. Copy it again after you update agentflows.
 
-- **Claude Code** picks up a new skill in `~/.claude/skills` in the running session. Check it with `/skills`.
+- **Claude Code** picks up a new skill in `~/.claude/skills` in the running session, once that folder exists; if you just created it, start a new session. Check it with `/skills`.
 - **Copilot CLI** loads it in a new session, or after `/skills reload`. Check it with `/skills info hand-off-to-a-flow`.
 
 To share it with everyone on a repo instead, copy it into the repo's `.claude/skills/` (both CLIs read it) and commit it.
@@ -46,6 +46,6 @@ Ask the agent to hand the work off: "hand this off to a flow", or name one, "run
 
 To try a hand-off without real agents, ask for a sim run: `agentflows sim` takes the same flags and answers the agent steps from the flow's sim script.
 
-The page link opens while `agentflows serve` runs on the same data folder. If you keep your data somewhere other than `~/.agentflows`, tell the agent the `--root` to use.
+The page link opens while `agentflows serve` runs on the same data folder. If you keep your data somewhere other than `~/.agentflows`, or serve listens on another port than 4747, tell the agent the `--root` or `--port` to use.
 
 A flow with an input named `message` takes no brief, and `agentflows flows` marks it. A project flow you haven't trusted yet stops the start; the agent shows you what to trust and passes `--trust` only after you say yes.

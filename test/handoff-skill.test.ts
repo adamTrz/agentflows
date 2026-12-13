@@ -36,7 +36,7 @@ function setup() {
     name: "Think",
     version: 1,
     project: "/tmp",
-    inputs: [],
+    inputs: [{ id: "note", default: "" }],
     start: ["t"],
     nodes: [
       { id: "t", kind: "agent", name: "Think", prompt: "Think it over.", exits: [{ id: "done", name: "Done" }] },
@@ -72,11 +72,15 @@ const BRIEF = [
   "None",
 ].join("\n");
 
+/** An input value a shell would change, single-quoted as the skill says, with its ' written as '\\''. */
+const NOTE = "it's $HOME; $(echo pwned)";
+const NOTE_QUOTED = `'note=${NOTE.replaceAll("'", "'\\''")}'`;
+
 /** The skill's command with its placeholders filled in, `sim` for `start`, run through sh. */
 function runSkillCommand(home: Home, project: string, runId: string, sessionId: string | undefined) {
   const cli = `${JSON.stringify(process.execPath)} ${JSON.stringify(join(repo, "src", "cli.ts"))}`;
   const script = startBlock
-    .replace("agentflows start <flow> --input <id>=<value> ...", `${cli} sim think --run-id ${runId} --root ${JSON.stringify(home.dir)} --project ${JSON.stringify(project)}`)
+    .replace("agentflows start <flow> --input '<id>=<value>' ...", `${cli} sim think --input ${NOTE_QUOTED} --run-id ${runId} --root ${JSON.stringify(home.dir)} --project ${JSON.stringify(project)}`)
     .replace("--origin <origin>", claudeOrigin)
     .replace("<the brief, exactly as the person approved it>", BRIEF);
   const env: NodeJS.ProcessEnv = { ...process.env, AGENTFLOWS_HOME: home.dir };
@@ -87,12 +91,13 @@ function runSkillCommand(home: Home, project: string, runId: string, sessionId: 
   });
 }
 
-test("the skill's start command passes the brief on stdin, never in an argument, with all five sections", () => {
+test("the skill's start command sends the brief on stdin, never in an argument, after a template of the five sections", () => {
   assert.ok(startBlock && claudeOrigin, "the skill has a start command block and a Claude Code origin");
-  assert.match(startBlock, /--brief - .*--detach .*<<'AGENTFLOWS_BRIEF'\n/);
-  assert.doesNotMatch(skill, /--brief (?!-[ \n`])/, "every --brief in the skill reads stdin");
-  for (const section of ["Goal", "Done so far", "Decisions made", "Files and links", "Open questions"]) assert.match(skill, new RegExp(`^ *## ${section}$`, "m"));
-  for (const app of skill.matchAll(/--origin "?([a-z-]+)/g)) assert.ok((ORIGIN_APPS as readonly string[]).includes(app[1]), app[1]);
+  assert.match(startBlock, /^agentflows start .* --brief - --detach .*<<'AGENTFLOWS_BRIEF'\n.*\nAGENTFLOWS_BRIEF\n$/);
+  for (const m of skill.matchAll(/--brief(\s+\S+)?/g)) assert.equal(m[1]?.trim().replace(/`$/, ""), "-", `every --brief in the skill reads stdin: ${m[0]}`);
+  const template = skill.match(/```markdown\n([\s\S]*?)```/)?.[1];
+  assert.equal(template, "## Goal\n## Done so far\n## Decisions made\n## Files and links\n## Open questions\n");
+  for (const m of skill.matchAll(/--origin "?([a-z-]+)/g)) assert.ok((ORIGIN_APPS as readonly string[]).includes(m[1]), m[1]);
 });
 
 test("run as the skill writes it, the command starts a detached run with the brief verbatim and Claude Code's session id", async () => {
@@ -105,6 +110,7 @@ test("run as the skill writes it, the command starts a detached run with the bri
   const start = readStart(home.runsDir, runId);
   assert.equal(start.brief, BRIEF);
   assert.deepEqual(start.origin, { app: "claude-code", sessionId: "0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6" });
+  assert.equal((start.payload as Record<string, string>).note, NOTE);
 });
 
 test("without a Claude Code session id, the skill's origin records the app alone", async () => {
