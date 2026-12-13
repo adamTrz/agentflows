@@ -2,7 +2,9 @@
 // serve's run route, that becomes the run's first step's incoming message after one fixed header line. Plain logic with
 // no Node imports, so the run page shares the app names.
 import { escapeBrief } from "../../web/src/handoff.ts";
-import { ORIGIN_APPS, type Origin, type OriginApp } from "./run.ts";
+import { ORIGIN_APPS, type Origin, type OriginApp, type StartedFrom } from "./run.ts";
+import type { HandoffTarget } from "../handoff.ts";
+import { resumeCommand as agentResume } from "../../web/src/transcript.ts";
 
 /** The incoming-message slot a brief fills (#390, decision 1). A flow with an input of this name takes no brief. */
 export const BRIEF_SLOT = "message";
@@ -57,6 +59,39 @@ export function checkOrigin(raw: unknown): Origin {
     throw new Error("origin.sessionId is the app's session id: up to 128 letters, digits, dots, colons, dashes and underscores, starting with a letter or digit.");
   return { app: app as OriginApp, sessionId };
 }
+
+/** An origin as start.json records it, checked again on read, since the file can be edited: null when it fails the check. */
+export function readOrigin(raw: unknown): Origin | null {
+  if (raw == null) return null;
+  try {
+    return checkOrigin(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** The "Continue in…" app that goes back to an origin's app (#397): Claude for Claude Code and Claude Desktop, GitHub Copilot for the Copilot CLI and app. */
+export const ORIGIN_TARGETS: Record<OriginApp, HandoffTarget> = {
+  "claude-code": "claude",
+  "claude-desktop": "claude",
+  "copilot-cli": "copilot",
+  "copilot-app": "copilot",
+};
+
+/** The apps "Continue in…" prefers for a run, in order (#397): the one its origin came from, then the one it was started from. */
+export const preferredTargets = (origin: Origin | null | undefined, startedFrom: StartedFrom | null | undefined): (HandoffTarget | null)[] => [origin ? ORIGIN_TARGETS[origin.app] : null, startedFrom ?? null];
+
+/** The agent CLI whose resume command goes back to an origin's session; the desktop apps have none. */
+const RESUME_AGENT: Partial<Record<OriginApp, string>> = { "claude-code": "claude", "copilot-cli": "copilot" };
+
+/**
+ * The command that takes a person back to the conversation a run came from (#397), for them to copy and run, such as
+ * `claude --resume <id>`, built as a step's transcript builds it (web/src/transcript.ts): null when the origin has no
+ * session id, its app has no resume command, or the id is not a plain token, so it never reads as an option or needs
+ * quoting. Flows never runs it and never sends into that conversation (#303).
+ */
+export const resumeCommand = (origin: Origin | null | undefined): string | null =>
+  origin ? agentResume(RESUME_AGENT[origin.app] ?? null, origin.sessionId) : null;
 
 /** The CLI's `--origin <app>[:<sessionId>]`. */
 export function parseOrigin(flag: string): Origin {

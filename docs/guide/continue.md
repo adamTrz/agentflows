@@ -32,11 +32,20 @@ After a hand-off, the run view's History, on the right, lists it at the top ("Co
 
 The dialog preselects, among the apps that are available:
 
-1. the app the run was started from: GitHub Copilot for a run started by the Copilot app extension, T3 Code for any run on T3's engine;
-2. else the app you continued in last from this browser;
-3. else the first available app.
+1. the app of the conversation the run's brief came from, when its start named one (`agentflows start --brief <file> --origin <app>[:<sessionId>]`, or `origin` in serve's start request): Claude for `claude-code` and `claude-desktop`, GitHub Copilot for `copilot-cli` and `copilot-app`;
+2. else the app the run was started from: GitHub Copilot for a run started by the Copilot app extension, T3 Code for any run on T3's engine;
+3. else the app you continued in last from this browser;
+4. else the first available app.
 
-You can switch before you confirm. The CLI does the same without step 2.
+You can switch before you confirm. The CLI does the same without step 3.
+
+### Back to the conversation it came from
+
+When the run's origin has a session id, the dialog also shows the command that reopens that conversation, with a **Copy** button: `claude --resume <id>` for Claude Code, `copilot --resume <id>` for the Copilot CLI. Run it in a terminal, then paste the brief into that conversation and send it. The CLI prints the same command before it asks `y/N`.
+
+- Flows only shows the command. It never runs it, and it never sends anything into an existing conversation on its own: confirming still opens a new conversation in the app you picked.
+- With no session id, or for the desktop apps (`claude-desktop`, `copilot-app`), which report none, nothing extra is shown.
+- The session id comes from the run's `start.json`, which can be edited, so it is checked again when it is read: only an id of letters, digits, `.`, `:`, `-` and `_`, starting with a letter or digit, up to 128 characters, goes into the command. Such an id can't read as an option and needs no quoting. Any other origin is ignored, as if the run had none.
 
 ## What the brief holds
 
@@ -99,7 +108,7 @@ agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]
 
 It prints the warnings, the brief and what confirming does, then asks `y/N`.
 
-- `--to`: the app. Without it, the app the run was started from when it is available, else the first available one.
+- `--to`: the app. Without it, the app of the conversation the run came from, else the app the run was started from, each when it is available, else the first available one. See [Which app is picked](#which-app-is-picked).
 - `--edit`: opens the brief in `$VISUAL` or `$EDITOR` (`vi` when neither is set) first. It needs a terminal.
 - `--yes`: hands off without asking. With no terminal, or with `CI` set, it stops after printing the brief unless `--yes` is given.
 

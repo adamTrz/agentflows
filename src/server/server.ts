@@ -17,6 +17,7 @@ import { orphans, spawnRunner } from "../runner/runner.ts";
 import { trustProject, untrusted, type TrustAsk } from "../trust.ts";
 import { activeProject, checkProject, withoutCredentials, flowLayers, mainRepo, migrateDefaults, originOf, packageDir, projectFile, projectRoot, readConfig, readProject, rememberProject, runtimeModeOf, writeConfig, writeProject, type Home } from "../home.ts";
 import { CLAUDE_PROMPT_LIMIT, escapeBrief, execNoShell, handoffDisclaimer, handoffTargets, HANDOFF_TARGETS, isHandoffTarget, launchAndRecord, launchDetached, realProbes, type LaunchDeps, type TargetProbes, type TargetState } from "../handoff.ts";
+import { resumeCommand } from "../model/brief.ts";
 import { noteStartedFrom, requestedStart } from "../runs/started-from.ts";
 import { checkStart, NAME, startRun } from "../runs/start-run.ts";
 import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from "./cleanup.ts";
@@ -699,7 +700,7 @@ export function startServer(opts: ServerOptions) {
         const runId = decodeURIComponent(m[1]);
         const { view: detail, folder, brief, warnings } = await runs.handoff(runId);
         const disclaimers = Object.fromEntries(HANDOFF_TARGETS.map((t) => [t, handoffDisclaimer(t)]));
-        return { brief, warnings, targets: await cachedTargets(), disclaimers, startedFrom: detail.startedFrom, project: folder, claudeLimit: CLAUDE_PROMPT_LIMIT };
+        return { brief, warnings, targets: await cachedTargets(), disclaimers, startedFrom: detail.startedFrom, origin: detail.origin ?? null, resume: resumeCommand(detail.origin), project: folder, claudeLimit: CLAUDE_PROMPT_LIMIT };
       },
     ],
     [

@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { visible } from "./model/trust.ts";
-import type { Produced, RunDetail, StartedFrom } from "./model/run.ts";
+import type { Origin, Produced, RunDetail, StartedFrom } from "./model/run.ts";
+import { ORIGIN_NAMES, preferredTargets, resumeCommand } from "./model/brief.ts";
 import { originOf, PRIVATE_DIR } from "./home.ts";
 import { repoOf } from "./checks.ts";
 import { PRODUCED_LINE } from "../web/src/outputs.ts";
@@ -380,17 +381,19 @@ export type HandoffIo = {
 
 /**
  * The CLI's hand-off once the run is loaded and its brief built: pick the target (`to`, else the dialog's `preselect`: the
- * app the run was started from, which is T3 for a T3 run, when it is available, else the first available app), refuse one that isn't available before anything is printed, show the brief and the disclaimer,
- * stop with no terminal unless `yes`, ask y/N, launch, and record the hand-off. It throws when nothing was handed off.
+ * app of the conversation the run came from (#397), then the app it was started from, which is T3 for a T3 run, each when
+ * it is available, else the first available app), refuse one that isn't available before anything is printed, show the
+ * brief, the command that resumes the origin's session when there is one, and the disclaimer, stop with no terminal
+ * unless `yes`, ask y/N, launch, and record the hand-off. It throws when nothing was handed off.
  */
 export async function handOff(
-  o: { runId: string; runsDir: string; source: "runner" | "t3"; startedFrom?: StartedFrom | null; folder: string; brief: string; warnings: string[]; to?: HandoffTarget; edit?: boolean; yes?: boolean },
+  o: { runId: string; runsDir: string; source: "runner" | "t3"; startedFrom?: StartedFrom | null; origin?: Origin | null; folder: string; brief: string; warnings: string[]; to?: HandoffTarget; edit?: boolean; yes?: boolean },
   io: HandoffIo,
 ) {
   // First, so --edit needs a terminal whatever else is passed, --yes included.
   if (o.edit && !io.terminal) throw new Error("--edit needs a terminal to open the editor in.");
   const targets = await handoffTargets(io.probes);
-  const target = o.to ?? preselect(targets, o.startedFrom ?? (o.source === "t3" ? "t3" : null));
+  const target = o.to ?? preselect(targets, preferredTargets(o.origin, o.startedFrom ?? (o.source === "t3" ? "t3" : null)));
   if (!target) throw new Error(`No app to continue in:\n${targets.map((t) => `  ${t.app}: ${t.reason}`).join("\n")}`);
   const state = targets.find((t) => t.target === target)!;
   if (!state.available) throw new Error(`${state.app} isn't available: ${state.reason}`);
@@ -399,6 +402,9 @@ export async function handOff(
   for (const w of o.warnings) io.note(`warning: ${w}`);
   if (o.edit) brief = io.edit(brief);
   io.show(brief);
+  // Only shown: Flows never runs it, and never sends into that conversation (#303).
+  const resume = resumeCommand(o.origin);
+  if (resume) io.note(`\nThis run came from a ${ORIGIN_NAMES[o.origin!.app]} conversation. To continue there instead, run  ${visible(resume)}  and paste the brief.`);
   io.note(`\n${handoffDisclaimer(target)}`);
   if (!o.yes && !io.terminal) throw new Error("Not handed off: there is no terminal to ask on. Read the brief above, then run again with --yes.");
   if (!o.yes && !/^y(es)?$/i.test(await io.ask(`Continue in ${APP_NAMES[target]}? (y/N)`))) throw new Error("Not handed off.");
