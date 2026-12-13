@@ -7,7 +7,7 @@ agent only starts, follows and answers them.
 | Action | Does |
 | --- | --- |
 | `list_flows` | The flows and their inputs; with `flowId`, that flow's whole JSON |
-| `launch_flow` | Start a run (`flowId`, `input`, optional `mode`, `agent`, `model`); returns the run id, its mode and its canvas URL |
+| `launch_flow` | Start a run (`flowId`, `input`, optional `mode`, `agent`, `model`, `brief`); returns the run id, its mode and its canvas URL |
 | `get_run` | Status, steps, who runs it (`source` runner or sim, and its `agents`) and the questions a run waits on |
 | `answer_human` | Answer a Human step (`runId`, `choice`, optional `step` and `reason`) |
 | `cancel_run` | Cancel a run, on real agents or sim |
@@ -16,6 +16,22 @@ agent only starts, follows and answers them.
 
 Opening the canvas (optionally with `runId` or `flowId`) reuses the `agentflows serve` already listening on
 the port, or starts one detached, and returns its `http://127.0.0.1:<port>` page.
+
+## Starting a run from the conversation
+
+`launch_flow` can carry this conversation's work into a run as a hand-off brief. Before it starts one, the
+agent:
+
+1. Writes the brief in these sections, with only what the run needs: **Goal**, **Done so far**, **Decisions
+   made**, **Files and links**, **Open questions**.
+2. Proposes the flow, its inputs and the brief in the chat.
+3. Waits for the person's yes, and only then calls `launch_flow` with `brief`.
+
+The run's first agent step gets the brief as its incoming message, after a header line saying it came from a
+Copilot app conversation and was approved by the person. The run page says "Started from a Copilot app
+conversation" and shows the brief. agentflows refuses an empty brief, one over 16,000 characters, and a brief
+for a flow that has an input named `message`; the refusal comes back to the agent with the reason, and nothing
+starts. agentflows never cuts a brief.
 
 ## Install
 

@@ -44,7 +44,7 @@ The chat's agent gets these actions:
 | Action | Does |
 |---|---|
 | `list_flows` | The flows and their inputs. With `flowId`, that flow's whole file |
-| `launch_flow` | Starts a run (`flowId`, `input`, and optionally `mode`, `agent`, `model`). It runs on real agents unless you say `mode: sim` |
+| `launch_flow` | Starts a run (`flowId`, `input`, and optionally `mode`, `agent`, `model`, `brief`). It runs on real agents unless you say `mode: sim` |
 | `get_run` | A run's status, its steps, and the questions it waits on |
 | `answer_human` | Answers a Human step (`runId`, `choice`, and optionally `step` and `reason`) |
 | `cancel_run` | Cancels a run |
@@ -52,6 +52,8 @@ The chat's agent gets these actions:
 | `edit_flow` | Saves a whole flow to `personal` or `project` |
 
 For example: "Open the Flows canvas, then run two-axis-review in sim mode on this repo and tell me when it needs me."
+
+To carry the conversation's work into a run, the agent writes a hand-off brief in five sections: Goal, Done so far, Decisions made, Files and links, Open questions. It shows you the flow, its inputs and the brief in the chat, and starts the run only after you say yes. The run's first agent step gets the brief as its incoming message, and the run page says "Started from a Copilot app conversation". Flows refuses an empty brief or one over 16,000 characters and tells the agent why; it never cuts one.
 
 ## Limits
 
