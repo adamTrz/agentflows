@@ -238,6 +238,8 @@ const optionalName = (input, key) => {
 
 /** The fixed sections of a hand-off brief (#390, decision 5). */
 const BRIEF_SECTIONS = ["Goal", "Done so far", "Decisions made", "Files and links", "Open questions"];
+/** The most characters serve takes in a brief; keep in step with BRIEF_LIMIT in src/model/brief.ts (D13: no import). */
+const BRIEF_LIMIT = (16_000).toLocaleString("en-US");
 
 const FLOW_ID = /^[a-z0-9-]+$/;
 const checkFlowId = (id) => {
@@ -290,7 +292,7 @@ export function makeActions(connect) {
       description: [
         "Start a run of a flow on the agentflows runner (not in this chat). By default it runs on real agents (Claude, Copilot), which spend tokens; mode sim runs scripted agents instead. Returns the run id and its canvas URL; follow it with get_run.",
         "To hand this conversation's work to a run, give a brief: the run's first agent step gets it as its incoming message.",
-        `Write it in these sections: ${BRIEF_SECTIONS.join(", ")}. Only what the run needs, at most 16,000 characters; agentflows refuses a longer or empty brief and says why, and never cuts one.`,
+        `Write it in these sections: ${BRIEF_SECTIONS.join(", ")}. Only what the run needs, at most ${BRIEF_LIMIT} characters; agentflows refuses a longer or empty brief and says why, and never cuts one.`,
         "Before you call this action, propose the flow, its inputs and the brief in the chat, then wait for the person's yes. Never launch without it.",
       ].join(" "),
       inputSchema: {
@@ -303,7 +305,7 @@ export function makeActions(connect) {
           model: { type: "string", description: "runner only, and only with agent: run every step on this model of that agent." },
           brief: {
             type: "string",
-            description: `The hand-off brief, in Markdown with these sections: ${BRIEF_SECTIONS.join(", ")}. Shown to the person in the chat, and approved by them, before this call. At most 16,000 characters.`,
+            description: `The hand-off brief, in Markdown with these sections: ${BRIEF_SECTIONS.join(", ")}. Shown to the person in the chat, and approved by them, before this call. At most ${BRIEF_LIMIT} characters.`,
           },
         },
         required: ["flowId"],
