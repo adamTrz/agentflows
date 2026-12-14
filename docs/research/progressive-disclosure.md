@@ -11,7 +11,7 @@
 - move the screenshot procedure into its own short doc, behind one line in the PR file;
 - have orchestrator briefs name the files a role needs.
 
-That brings the start-of-task load from about 12,300–15,800 tokens to 800–3,000 for every role but the merger and the orchestrator, which need about 4,500 and 8,400 (section 4).
+That brings the start-of-task load from about 12,300–15,800 tokens to 800–3,000 for every role but the merger and the orchestrator, which need about 3,500 and 7,400 (section 4).
 
 Sources: this repo at `main` (`1ca5830`), and the vendors' docs, cited inline. Read only: nothing was built or run, and no file other than this one changed.
 
@@ -221,12 +221,12 @@ Sections link to each other, as they do today: "condition 1 in Merging" becomes 
 
 A skill fits when a procedure is long, only some tasks reach it, and a word agents already use can trigger it. Project skills would live where all three CLIs find them (`.claude/skills/<name>/` for Claude Code, mirrored at `.agents/skills/<name>/` for Codex, as in 1.3; Copilot reads either).
 
-- **Not a skill: the screenshot procedure.** Adam's call (on #447): a plain doc is enough, since agents already know how to take a screenshot. The #446 rule (take, commit, link, remove, re-take after a rebase, check) moves to `docs/agents/pr-screenshots.md`, about 300 tokens. `pr.md` keeps one line: "A PR that changes how the web app looks: read `docs/agents/pr-screenshots.md`." That line keeps the rule visible to every PR author, and the steps load only for UI PRs. A doc works the same in all three CLIs and needs no mirrored skill folders.
-- **`merge-gate`** (model-invoked; optional, second phase). The merge snippets (`reviewed`, `sentinel_ok`, `route`, `code_owner_block`) as bundled scripts the skill runs. A script is "executed, not loaded", so about 1,000 tokens of shell in `merging.md` (and about 2,000 across today's `workflow.md`) leave the reader's context. The prose rules stay in `merging.md`. The skill could also be a plain `scripts/merge-gate.sh`, which needs no skill support; either way the shell leaves the docs. This changes code, so it's a later PR, after the doc split.
+- **Not a skill: the screenshot procedure.** Adam's call, in chat on 2026-12-14: a plain doc is enough, since "agents already should know how to do a screenshot". The #446 rule (take, commit, link, remove, re-take after a rebase, check) moves to `docs/agents/pr-screenshots.md`, about 300 tokens. `pr.md` keeps one line: "A PR that changes how the web app looks: read `docs/agents/pr-screenshots.md`." That line keeps the rule visible to every PR author, and the steps load only for UI PRs. A doc works the same in all three CLIs and needs no mirrored skill folders.
+- **Not a skill: the merge-gate shell, which moves to scripts.** Adam agreed in chat on 2026-12-14: "Yes, definitely. I don't like an idea that each agent is reading those scripts, even if they are not needed. So let's strip them definitely". The snippets are `sentinel_ok`, `reviewed`, `route`, `code_owner_block`, the Sentinel cap count, the thread queries and the sweep queries. They move into `scripts/` next to `read-ticket.sh` and `pickup-check.sh`. Each doc keeps one line per script: what it prints and when to run it. That takes about 2,000 tokens of shell out of the docs, with no skill and no mirrored folders.
 - **Not a skill: the `/pr` body rules.** `/pr` is a user-level skill we don't own, so the repo's additions (Door line, `Closes`, Evidence) stay in `pr.md`, which `pr.md`'s pointer already reaches at the right step.
 - **Not a skill: the orchestrator file.** The orchestrator is a role, not a task, and it needs the file for its whole session. A file named in its brief does the job without adding a description to every agent's listing.
 
-Each model-invoked skill would add its description to every session in every tool (1.1, 1.2), about 40 tokens each. That leaves `merge-gate` as the only skill candidate, and a plain script beats it there too.
+So the proposal adds no skills. Each model-invoked skill would add its description to every session in every tool (1.1, 1.2), and a doc behind a pointer or a script does each job here for less.
 
 ### 3.5 Orchestrator briefs
 
@@ -256,8 +256,8 @@ Split files drift less when each rule has one home and other files link to it, t
 | Reviewer (local review) | ~13,200: `AGENTS.md`, `workflow.md`, `review-rules.md` | ~2,000: core, `review-rules.md` 900, Local review 300 | same |
 | Researcher | ~12,300: `AGENTS.md`, `workflow.md` (the task is a ticket) | ~800: core | ~1,500 with `pr.md` for its docs PR |
 | PR author | ~12,300: `AGENTS.md`, `workflow.md` | ~1,500: core, `pr.md` | ~4,100 with `pr-reviews.md`; +300 with `pr-screenshots.md` on a UI PR |
-| Merger | ~12,300: `AGENTS.md`, `workflow.md` | ~4,500: core, `merging.md` | ~3,500 once its shell (about 1,000 tokens) moves to scripts |
-| Orchestrator | ~15,000: `AGENTS.md`, `workflow.md`, `issue-tracker.md`, `triage-labels.md` | ~8,400: core, `orchestrator.md`, `merging.md`, `tickets.md` | ~13,300 if it also reads `issue-tracker.md`, `triage-labels.md` and `pr-reviews.md` for the label table |
+| Merger | ~12,300: `AGENTS.md`, `workflow.md` | ~3,500: core, `merging.md` with its shell moved to scripts | same |
+| Orchestrator | ~15,000: `AGENTS.md`, `workflow.md`, `issue-tracker.md`, `triage-labels.md` | ~7,400: core, `orchestrator.md`, `merging.md`, `tickets.md`, with the shell in scripts | ~11,800 if it also reads `issue-tracker.md`, `triage-labels.md` and `pr-reviews.md` for the label table |
 | Flow step on this repo | 400–12,300, depending on whether it follows the Workflow line | ~800: core, with the line saying the pipeline doesn't apply | same |
 
 The PR author's end-of-task load is still about a third of today's start load, because it loads `pr-reviews.md` only after the PR is open.
@@ -270,14 +270,13 @@ How to check this after the split: run `/context` in Claude Code at the start of
 2. **Rewrite `AGENTS.md`** as the core plus the pointer list (3.2), with machine safety, flow writes and when unsure moved in.
 3. **Move the #446 sub-bullets to `docs/agents/pr-screenshots.md`**, leaving the one-line pointer in `pr.md`.
 4. **Brief table** (3.5) in `orchestrator.md`.
-5. **Later, with code:** move the merge-gate shell into scripts or a `merge-gate` skill.
+5. **Move the shell into `scripts/`** (agreed): the merge gate, Sentinel and thread snippets. This is a code PR. It can land before or after the split; landing it first makes the split smaller.
 
-Steps 1–4 are docs-only. Each touches `docs/agents/` or `AGENTS.md`, so each gets a full review (`review-rules.md`, Docs-only rounds).
+Steps 1–4 are docs-only; step 5 adds scripts, and `scripts/` is no one-way door. Each touches `docs/agents/` or `AGENTS.md`, so each gets a full review (`review-rules.md`, Docs-only rounds).
 
 ## 6. Open questions for Adam
 
-- Should `DECISIONS.md` itself (not `AGENTS.md`) get a one-line-per-entry index at its top, so agents can find the entries for their area without reading 15,900 tokens? It adds about 300 tokens to anyone who opens the file, and saves the rest.
-- Should the merge shell move to scripts now (a code PR) or after the split settles?
+- `DECISIONS.md`: Adam would rather replace it with ADRs (chat, 2026-12-14). Section 8 sorts its entries; the questions there are his.
 
 ## 7. Settling the unconfirmed points
 
@@ -299,3 +298,70 @@ Each is a small canary test: a throwaway folder under `$TMPDIR` (no `AGENTS.md` 
   - If that's unclear, add generated skills with 1,000-character descriptions to a throwaway repo until the 1.0.123 "shortened or omitted" warning appears.
 
 Only the first two bear on the proposal, and neither changes it: the proposal uses root pointers and briefs, which all three CLIs handle the same way. They matter only if we later want nested `AGENTS.md` files.
+
+## 8. Replacing `DECISIONS.md` with ADRs
+
+Adam doesn't want an index on `DECISIONS.md`; he'd rather move to ADRs (chat, 2026-12-14). This section sorts today's entries with the `domain-modeling` skill's test. An ADR is written only when a decision is all three of:
+
+- **hard to reverse**;
+- **surprising without context**;
+- **the result of a real trade-off**.
+
+The rest goes where its reader already looks:
+- SPEC for designed behaviour;
+- `docs/agents/` for how the repo is worked;
+- a code comment or the test docs for an implementation detail;
+- nowhere, once it's superseded.
+
+### 8.1 Why ADRs fit progressive disclosure
+
+- One decision per file (`docs/adr/0001-slug.md`). The file names are the index, so `ls docs/adr` costs about 10 tokens a decision and needs no upkeep.
+- An agent opens only the ADR its work touches: about 150–400 tokens, against 15,900 for `DECISIONS.md` today.
+- `domain.md` already expects `docs/adr/` and says to read "ADRs that touch the area you're about to work in". The folder just doesn't exist yet.
+
+### 8.2 Where each entry goes
+
+`DECISIONS.md` has D1–D27 (no D18; it was renumbered to D25). `docs/v2/agent-agnostic/decisions.md` has 14 more, confirmed by Adam on 2026-12-02. 19 of `DECISIONS.md`'s entries are still `Unconfirmed`.
+
+| Entry | Goes to | Why |
+|---|---|---|
+| D2 compile to T3 Workflows, with v2 1 (runner as its own process) and v2 3 (engine when T3 is present) | **ADR**: "The built-in runner by default; T3's engine when configured" | Architecture, real alternatives (fork T3, a separate engine), costly to undo. D2's T3-only part is superseded, so it becomes the ADR's history |
+| D3 one graph walker embedded in each generated file | **ADR** | Surprising (why not codegen?), a real trade-off, and step names depend on it |
+| D4 simulator runs the same generated file | **ADR** | A deliberate testing architecture someone would otherwise "simplify" |
+| D5 block set | **ADR** | The flow format is a one-way door (`workflow.md`, One-way doors) |
+| D8 implement chain never pushes, and D25 the `babysit-ci` exception | **ADR**, one for both: "Shipped flows don't push; `babysit-ci` pushes behind an approval each round" | A safety boundary users rely on. The exception belongs beside the rule |
+| D14 approval-required by default (superseding v2 5) | **ADR** | A security default, reversed once already |
+| D15 outsiders open issues, not PRs | **ADR** for the boundary (collaborator-only PRs, Adam's label hands issues on). The triage workflow mechanics stay in `workflow.md` | The "no" is the decision |
+| D16 environment allowlist for agents | **ADR** | Security, non-obvious, breaks users' agents if changed |
+| D17 `.env` copied only on opt-in | **ADR** | Security default, `project.json` is a one-way door |
+| D20 project flows ask for trust | **ADR** | Security model, nine choices worth keeping |
+| D22 runner allows its own `submit_output` | **ADR**, short | Surprising next to D14; someone will "fix" it |
+| D24 skills declared, never block a run | **ADR**, short | A deliberate "never block" a reader would assume the opposite of |
+| D26 report a problem as an issue the person submits | **ADR** for the "no automatic filing" boundary; the design is already SPEC 7.2 | The rejected alternative is the point |
+| v2 11 where flows live, v2 13 flows write only to the playground | **ADR** each | Layout users build on; an external-write constraint not visible in code |
+| D23 continue in another app, D27 hand off into a flow | **SPEC** 7.1 and 7.3 already hold them; fold any missing why into SPEC | Feature design, cheap to change, no lock-in |
+| D13 Copilot canvas extension | **SPEC** for the shape; a short **ADR** only if pinning a preview SDK counts as lock-in | Mostly prototype answers |
+| D12 CI agent review, D21 Sentinel first | **`docs/agents/`** (`pr-reviews.md`, `merging.md`), with one "why" line each | How the repo is worked, not the product, and easy to change: CI rounds have already stopped. `workflow.md` restates both today |
+| D6 isolated T3 home, D10 live-run fencing, D11 seed script, D1 fixture baseline commit, v2 12 and 14 test repos | **test docs** (`docs/v2/agent-agnostic/testing.md` or the scripts' headers) | Dev-environment setup, easy to change |
+| D7 a different model checks claims | **flow file** comment, or nowhere | One field to change |
+| D9 canvas answers through `t3 workflow signal`, D19 `agent.try` on T3 | **code comments** where they're built | The only supported way, so no trade-off; implementation detail |
+| v2 2, 4, 6–10 (timeouts, shipping the ACP agent, substitutions, late results, concurrency, skill note, cost) | **SPEC** sections 5–6 where not already there, else code comments | Behaviour, not decisions |
+
+That comes to about 15 ADRs from 41 entries.
+
+### 8.3 Status and approval
+
+The approval rule stays as it is: only Adam's own words approve a decision. It moves from the `DECISIONS.md` preamble into `docs/adr/README.md` (or into `domain.md`, which points at the folder):
+- each ADR starts at `Status: proposed`;
+- it becomes `accepted` only with Adam's exact quoted words, their date and where he wrote them, as `Agreed` requires today;
+- `Confirmed` becomes `accepted` with a link to his words;
+- `superseded by ADR-NNNN` replaces "Superseded in part".
+
+The brief sentence "(see DECISIONS.md)" then points at that README.
+
+### 8.4 Questions for Adam
+
+1. **Process decisions:** do D12, D21 and the triage half of D15 belong in `docs/agents/` with a one-line why (this note's recommendation), or as ADRs? Example: if Sentinel is swapped for another reviewer next month, is that a doc edit or a superseded ADR?
+2. **Unconfirmed entries:** migrate the 19 `Unconfirmed` entries as `proposed` ADRs, or use the migration to have you accept or drop each one?
+3. **The v2 log:** fold `docs/v2/agent-agnostic/decisions.md` into the same `docs/adr/` (this note's recommendation), or leave it as v2's history?
+4. **The old file:** delete `DECISIONS.md` after the move, or keep a stub that maps each `D<n>` to its new home? Commits, PRs and `workflow.md` cite `D15`, `D21` and others.
