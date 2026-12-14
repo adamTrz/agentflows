@@ -132,7 +132,7 @@ export const api = {
   skillsToRepo: (id: string, skills: string[]) => call<{ folder: string; readBy: string[]; copied: string[]; skipped: string[] }>("POST", `/api/flows/${id}/skills-to-repo`, { skills }),
   exportFlow: (id: string) => call<Exported>("GET", `/api/flows/${id}/export`),
   importPreview: (text: string, to: SaveTarget, as?: string) => call<ImportPreview>("POST", "/api/flows/import", { text, to, as, preview: true }),
-  importFlow: (text: string, to: SaveTarget, as: string | undefined, skills: string[]) => call<Imported>("POST", "/api/flows/import", { text, to, as, skills }),
+  importFlow: (text: string, to: SaveTarget, as: string | undefined, skills: string[]) => call<Imported>("POST", "/api/flows/import", { text, to, as, skills, confirm: true }),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
   /** Trusts the project's flows and sims as the Start dialog showed them (#165). */
   trust: (ask: TrustAsk) => call<{ ok: true }>("POST", "/api/trust", { project: ask.project, files: Object.fromEntries(ask.files.map((f) => [f.file, f.hash])) }),

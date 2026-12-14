@@ -1034,7 +1034,7 @@ function Editor({ initial, source, overridesBuiltIn, overrides, library, ids, se
         <button className="primary" disabled={!!issues.length} onClick={() => setRunDialog(true)}>
           Run…
         </button>
-        <button className="ghost" onClick={() => setSharing(true)} title="Copy to the project, or export to a file">
+        <button className="ghost" disabled={!source} onClick={() => setSharing(true)} title={source ? "Copy to the project, or export to a file" : "Save the flow first to share it"}>
           Share…
         </button>
         {del && (

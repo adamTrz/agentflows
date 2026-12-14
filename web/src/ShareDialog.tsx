@@ -7,10 +7,12 @@ import { shown, type ShownError } from "./request-error.ts";
 import { download, shareIdHint, shareNotes, skillOffer, suggestCopyId, type SkillShare } from "./share.ts";
 
 /** The personal-only skills of a copy or export, and the button that copies them into the repo: the yes (#432). */
-function SkillsOffer({ flowId, share, personalSubflows }: { flowId: string; share: SkillShare; personalSubflows: string[] }) {
+function SkillsOffer({ flowId, share, personalSubflows, onBusy }: { flowId: string; share: SkillShare; personalSubflows: string[]; onBusy: (busy: boolean) => void }) {
   const offer = skillOffer(share);
   const [copied, setCopied] = useState<{ copied: string[]; skipped: string[] } | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = (on: boolean) => (setBusy(on), onBusy(on));
   return (
     <>
       {shareNotes(share, personalSubflows).map((n) => (
@@ -24,11 +26,22 @@ function SkillsOffer({ flowId, share, personalSubflows }: { flowId: string; shar
           {copied ? (
             <p>
               Copied {copied.copied.map((c) => <code key={c}>{c}</code>)}; commit {copied.copied.length > 1 ? "them" : "it"}.
-              {copied.skipped.length > 0 && ` Left out (not text, a link, or too big): ${copied.skipped.join(", ")}.`}
+              {copied.skipped.length > 0 && ` Left out (a dot-file, a link, not text, or too big): ${copied.skipped.join(", ")}.`}
             </p>
           ) : (
             offer.button && (
-              <button onClick={() => api.skillsToRepo(flowId, share.personalOnly.map((s) => s.skill)).then(setCopied, (e) => setError(shown(e)))}>{offer.button}</button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  pending(true);
+                  api
+                    .skillsToRepo(flowId, share.personalOnly.map((s) => s.skill))
+                    .then(setCopied, (e) => setError(shown(e)))
+                    .finally(() => pending(false));
+                }}
+              >
+                {offer.button}
+              </button>
             )
           )}
         </div>
@@ -48,11 +61,14 @@ export function ShareDialog({ id, source, dirty, project, lib, onClose, onCopied
   const [exported, setExported] = useState<Awaited<ReturnType<typeof api.exportFlow>> | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
   const [busy, setBusy] = useState(false);
+  // Requests in flight (a copy, an export, a skills copy): the backdrop doesn't close the dialog meanwhile.
+  const [inFlight, setInFlight] = useState(0);
+  const track = (on: boolean) => setInFlight((n) => n + (on ? 1 : -1));
   const hint = shareIdHint(as, lib);
   const name = project?.split("/").pop();
   const canCopy = !!project && source !== "project";
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
+    <div className="dialog-backdrop" onClick={busy || inFlight ? undefined : onClose}>
       <div className="dialog" role="dialog" aria-label="Share flow" onClick={(e) => e.stopPropagation()}>
         <h2>Share flow</h2>
         {dirty && <p className="start-warning small">This shares the saved flow. Save first to share your changes.</p>}
@@ -73,7 +89,7 @@ export function ShareDialog({ id, source, dirty, project, lib, onClose, onCopied
               )}
               . Commit {copied.simFile ? "them" : "it"}. Before the first run, Flows asks you to trust the project's new files.
             </p>
-            <SkillsOffer flowId={copied.id} share={copied} personalSubflows={copied.personalSubflows} />
+            <SkillsOffer flowId={copied.id} share={copied} personalSubflows={copied.personalSubflows} onBusy={track} />
             <div className="dialog-buttons">
               <button onClick={() => onCopied(copied.id)}>Open the project copy</button>
             </div>
@@ -113,21 +129,25 @@ export function ShareDialog({ id, source, dirty, project, lib, onClose, onCopied
         {exported && (
           <>
             <p className="small">
-              Downloaded <code>{exported.fileName}</code>.{exported.skippedFiles.length ? ` Left out (not text, a link, or too big): ${exported.skippedFiles.join(", ")}.` : ""}
+              Downloaded <code>{exported.fileName}</code>.{exported.skippedFiles.length ? ` Left out (a dot-file, a link, not text, or too big): ${exported.skippedFiles.join(", ")}.` : ""}
             </p>
-            <SkillsOffer flowId={id} share={exported} personalSubflows={exported.personalSubflows} />
+            <SkillsOffer flowId={id} share={exported} personalSubflows={exported.personalSubflows} onBusy={track} />
           </>
         )}
         <div className="dialog-buttons">
           <button
+            disabled={inFlight > 0}
             onClick={async () => {
               setError(null);
+              track(true);
               try {
                 const res = await api.exportFlow(id);
                 download(res.fileName, res.export);
                 setExported(res);
               } catch (e) {
                 setError(shown(e));
+              } finally {
+                track(false);
               }
             }}
           >
@@ -136,7 +156,7 @@ export function ShareDialog({ id, source, dirty, project, lib, onClose, onCopied
         </div>
         {error && <ErrorNote error={error} />}
         <div className="dialog-buttons">
-          <button className="ghost" onClick={onClose}>
+          <button className="ghost" disabled={busy || inFlight > 0} onClick={onClose}>
             Close
           </button>
         </div>

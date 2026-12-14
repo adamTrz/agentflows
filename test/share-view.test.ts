@@ -2,7 +2,7 @@
 // say about the skills and subflows teammates won't have.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shareIdHint, shareNotes, skillOffer, suggestCopyId, type SkillShare } from "../web/src/share.ts";
+import { shareIdHint, shareNotes, sizeOf, skillOffer, suggestCopyId, type SkillShare } from "../web/src/share.ts";
 
 const lib = { sources: { mine: "personal" as const, "mine-team": "project" as const }, invalid: [{ id: "mine-team-2", file: "/x/mine-team-2.flow.json", source: "personal" as const, issues: [] }] };
 const share = (over: Partial<SkillShare> = {}): SkillShare => ({ personalOnly: [], nowhere: [], skillFolder: { folder: ".claude/skills", readBy: ["claude", "copilot"] }, ...over });
@@ -30,4 +30,8 @@ test("the skills offer names the personal-only skills and the repo folder; skill
     "Subflows only you have, which teammates won't: helper. Copy them to the project too.",
     "gone is declared but in no skill folder here. Flows knows no install source; commit it to the repo's skill folder so the whole team gets it.",
   ]);
+});
+
+test("the import's skill files show their sizes", () => {
+  assert.deepEqual([sizeOf(8), sizeOf(1023), sizeOf(1536), sizeOf(256 * 1024)], ["8 B", "1023 B", "1.5 KB", "256.0 KB"]);
 });

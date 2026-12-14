@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { visible } from "../../src/model/trust.ts";
 import { api, type FlowLibrary } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import type { SaveTarget } from "./layers.ts";
 import { cleanFlowId } from "./new-flow.ts";
 import { shown, type ShownError } from "./request-error.ts";
-import { shareIdHint, type ImportPreview } from "./share.ts";
+import { shareIdHint, sizeOf, type ImportPreview } from "./share.ts";
 
 /**
  * Import a flow (#432) from an export file or a flow JSON: reads it, shows what it runs without asking anyone, and
@@ -20,19 +20,23 @@ export function ImportDialog({ project, lib, onClose, onImported }: { project: s
   const [error, setError] = useState<ShownError | null>(null);
   const [busy, setBusy] = useState(false);
   const hint = preview ? shareIdHint(as, lib) : null;
+  // Only the newest file's preview counts: an older, slower answer would show another file than the one imported.
+  const latest = useRef(0);
   const read = async (body: string, target: SaveTarget) => {
+    const asked = ++latest.current;
     setError(null);
     setPreview(null);
     try {
       const p = await api.importPreview(body, target);
+      if (asked !== latest.current) return;
       setPreview(p);
       setAs((old) => old || p.flow.id);
     } catch (e) {
-      setError(shown(e));
+      if (asked === latest.current) setError(shown(e));
     }
   };
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
+    <div className="dialog-backdrop" onClick={busy ? undefined : onClose}>
       <div className="dialog" role="dialog" aria-label="Import flow" onClick={(e) => e.stopPropagation()}>
         <h2>Import flow</h2>
         <p className="small">An export file (.agentflows.json) or a flow file (.flow.json).</p>
@@ -43,6 +47,8 @@ export function ImportDialog({ project, lib, onClose, onImported }: { project: s
           onChange={async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
+            // Cleared, so picking the same file again (after editing it) reads it again.
+            e.target.value = "";
             const body = await file.text();
             setText(body);
             setAs("");
@@ -52,7 +58,12 @@ export function ImportDialog({ project, lib, onClose, onImported }: { project: s
         />
         <label className="small">
           Into{" "}
-          <select aria-label="Import into" value={to} onChange={(e) => setTo(e.target.value as SaveTarget)}>
+          <select aria-label="Import into" value={to} onChange={(e) => {
+              const next = e.target.value as SaveTarget;
+              setTo(next);
+              // Skills go into the repo; a personal import starts with none ticked.
+              if (next === "personal") setSkills([]);
+            }}>
             <option value="project" disabled={!project}>
               {project ? `Project ${project.split("/").pop()}` : "Project (choose one first)"}
             </option>
@@ -91,9 +102,18 @@ export function ImportDialog({ project, lib, onClose, onImported }: { project: s
                     Write its skills into {preview.skillFolder.folder} in the repo (read by {preview.skillFolder.readBy.join(", ")})? Agents follow them, so read them in the file first.
                   </legend>
                   {preview.skills.offered.map((s) => (
-                    <label key={s}>
-                      <input type="checkbox" checked={skills.includes(s)} onChange={(e) => setSkills((old) => (e.target.checked ? [...old, s] : old.filter((x) => x !== s)))} /> {s}
-                    </label>
+                    <div key={s}>
+                      <label>
+                        <input type="checkbox" checked={skills.includes(s)} onChange={(e) => setSkills((old) => (e.target.checked ? [...old, s] : old.filter((x) => x !== s)))} /> {s}
+                      </label>
+                      <ul className="muted">
+                        {(preview.skills.files[s] ?? []).map((f) => (
+                          <li key={f.path}>
+                            <code>{visible(f.path)}</code> ({sizeOf(f.bytes)})
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ))}
                 </fieldset>
               ) : (
@@ -103,7 +123,7 @@ export function ImportDialog({ project, lib, onClose, onImported }: { project: s
         )}
         {error && <ErrorNote error={error} />}
         <div className="dialog-buttons">
-          <button className="ghost" onClick={onClose}>
+          <button className="ghost" disabled={busy} onClick={onClose}>
             Close
           </button>
           <button

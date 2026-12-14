@@ -13,7 +13,8 @@ export type ImportPreview = {
   flow: { id: string; name: string };
   steps: { commands: { node: string; command: string }[]; agents: { node: string; mode: RuntimeMode }[] };
   sim: boolean;
-  skills: { offered: string[]; present: string[] };
+  /** The incoming skills: the ones offered, each with its files, and the ones already here. */
+  skills: { offered: string[]; present: string[]; files: Record<string, { path: string; bytes: number }[]> };
   skillFolder: SkillFolder | null;
   taken: { source: FlowSource; file: string } | null;
 };
@@ -59,6 +60,9 @@ export function skillOffer(share: SkillShare): { text: string; button: string } 
 }
 
 /** Downloads `data` as a JSON file named `fileName`. */
+/** A file size for people: bytes under 1 KB, else KB with one decimal. */
+export const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
+
 export function download(fileName: string, data: unknown) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: fileName });
