@@ -31,7 +31,7 @@ import { trustRefused } from "./trust-refused.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
 import { DEFAULT_RANGE, DEFAULT_UNIT, inProject, RANGES, UNITS, type UsageRange, type UsageTotals, type UsageUnit } from "../../src/runs/usage-history.ts";
-import { bucketLabel, METRIC_LABEL, RANGE_LABEL, totalCost, UNIT_LABEL, unpricedHint, type Metric, type Split } from "./usage-history.ts";
+import { bucketLabel, METRIC_LABEL, RANGE_LABEL, tokensText, totalCost, UNIT_LABEL, unpricedHint, type Metric, type Split } from "./usage-history.ts";
 import { UsageChart } from "./UsageChart.tsx";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
@@ -726,6 +726,8 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   useEffect(() => {
     let live = true;
     setPicked(null);
+    // No old range's numbers under the new range's button while it loads, or if it fails.
+    setUsage(undefined);
     api.usage({ range, by: unit, project }).then(
       (u) => live && (setUsage(u), setError(null)),
       (e) => live && setError(shown(e)),
@@ -831,9 +833,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
               </div>
               <div>
                 <span className="muted small">Tokens in / out</span>
-                <strong>
-                  {tokens(history.inputTokens)} / {tokens(history.outputTokens)}
-                </strong>
+                <strong>{tokensText(history, tokens)}</strong>
               </div>
               <div>
                 <span className="muted small">Cost</span>
@@ -868,9 +868,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
                     <td>{key}</td>
                     <td>{t.runs}</td>
                     <td>{t.ms ? hours(t.ms) : ""}</td>
-                    <td>
-                      {tokens(t.inputTokens)} / {tokens(t.outputTokens)}
-                    </td>
+                    <td>{tokensText(t, tokens)}</td>
                     <td>{costCell(t, split === "agent" ? [key] : undefined)}</td>
                   </tr>
                 ))}

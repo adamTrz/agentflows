@@ -44,6 +44,10 @@ export function totalCost(t: Pick<UsageTotals, "costs" | "unpriced" | "runs">): 
 }
 
 export type Metric = "tokens" | "cost" | "runs";
+/** "1.2M / 30k", or "not reported" when some runs' turns reported no tokens and none reported any. */
+export const tokensText = (t: Pick<UsageTotals, "inputTokens" | "outputTokens" | "untokened">, fmt: (n: number) => string) =>
+  !t.inputTokens && !t.outputTokens && t.untokened ? "not reported" : `${fmt(t.inputTokens)} / ${fmt(t.outputTokens)}`;
+
 export const METRIC_LABEL: Record<Metric, string> = { tokens: "Tokens", cost: "Cost", runs: "Runs" };
 
 /** The currency the cost chart draws: the one with the most reported cost over the range, USD when none. */
@@ -80,8 +84,12 @@ const rank = (agent: string) => {
   return i < 0 ? AGENT_ORDER.length : i;
 };
 
-/** A bucket's value per series; whatever isn't one of `series` goes to "Other". */
+/** The series the runs chart draws: one, as a run with two agents or models still counts once. */
+export const RUNS_SERIES = "Runs";
+
+/** A bucket's value per series; whatever isn't one of `series` goes to "Other". Runs aren't split: see RUNS_SERIES. */
 export function stackOf(b: SplitTotals, split: Split, series: string[], metric: Metric, currency: string): { key: string; value: number }[] {
+  if (metric === "runs") return [{ key: RUNS_SERIES, value: b.runs }];
   const by = split === "agent" ? b.byAgent : b.byModel;
   const out = new Map(series.map((k) => [k, 0]));
   for (const [k, t] of Object.entries(by)) {

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { UsageHistory } from "../../src/runs/usage-history.ts";
 import { costLabel } from "./transcript.ts";
 import { tokens } from "./run-cost.ts";
-import { bucketLabel, chartCurrency, METRIC_LABEL, niceMax, OTHER, seriesOf, stackOf, totalCost, type Metric, type Split } from "./usage-history.ts";
+import { bucketLabel, chartCurrency, METRIC_LABEL, niceMax, OTHER, RUNS_SERIES, seriesOf, stackOf, totalCost, type Metric, type Split } from "./usage-history.ts";
 
 const H = 220;
 const PAD = { top: 8, right: 8, bottom: 22, left: 48 };
@@ -31,7 +31,7 @@ export function UsageChart({ history, split, metric, picked, onPick }: { history
     seen.observe(el);
     return () => seen.disconnect();
   }, []);
-  const series = seriesOf(history, split);
+  const series = metric === "runs" ? [RUNS_SERIES] : seriesOf(history, split);
   const currency = chartCurrency(history);
   const stacks = history.buckets.map((b) => ({ b, parts: stackOf(b, split, series, metric, currency) }));
   const top = niceMax(Math.max(0, ...stacks.map((s) => s.parts.reduce((n, p) => n + p.value, 0))));
@@ -56,7 +56,7 @@ export function UsageChart({ history, split, metric, picked, onPick }: { history
         </ul>
       )}
       <div className="chart-box" ref={box}>
-        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={`${METRIC_LABEL[metric]} by ${history.unit}, split by ${split}`}>
+        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={`${METRIC_LABEL[metric]} by ${history.unit}${metric === "runs" ? "" : `, split by ${split}`}`}>
           {[0, 0.5, 1].map((f) => (
             <g key={f}>
               <line className="grid" x1={PAD.left} x2={W - PAD.right} y1={y(top * f)} y2={y(top * f)} />

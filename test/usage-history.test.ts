@@ -7,7 +7,7 @@ const at = (month: number, day: number, hour = 12) => new Date(2026, month - 1, 
 const now = new Date(2026, 11, 14, 12);
 const claude = (inputTokens: number, amount?: number, model = "opus") => ({ agent: "claude", model, ms: 60_000, inputTokens, outputTokens: 10, cost: amount === undefined ? null : { amount, currency: "USD" } });
 const codex = (inputTokens: number) => ({ agent: "codex", model: "gpt", ms: 30_000, inputTokens, outputTokens: 5, cost: null });
-const run = (runId: string, startedAt: string, agents: HistoryRun["agents"]): HistoryRun => ({ runId, startedAt, agents });
+const run = (runId: string, startedAt: string | null, agents: HistoryRun["agents"]): HistoryRun => ({ runId, startedAt, agents });
 
 test("the default history is the last 30 days by day, every day there even with no runs", () => {
   const h = usageHistory([], { now });
@@ -24,6 +24,28 @@ test("90 days groups by week from Monday, all time by month from the first run's
   const all = usageHistory([run("old", at(9, 3), [claude(1)])], { range: "all", now });
   assert.deepEqual(all.buckets.map((b) => b.key), ["2026-09", "2026-10", "2026-11", "2026-12"]);
   assert.deepEqual(usageHistory([], { range: "7d", unit: "month", now }).buckets.map((b) => b.key), ["2026-12"]);
+});
+
+test("a range grouped by a longer unit still counts only the range's own days, in a partial first bucket", () => {
+  const runs = [run("in", at(12, 8), [claude(1)]), run("before", at(12, 2), [claude(1)])];
+  const month = usageHistory(runs, { range: "7d", unit: "month", now });
+  assert.deepEqual([month.buckets[0].key, month.buckets[0].runIds, month.runs], ["2026-12", ["in"], 1]);
+  assert.equal(month.from, new Date(2026, 11, 8).toISOString(), "the range starts 6 days before today, not at the month's start");
+  assert.equal(bucketOf(month, at(12, 2)), null);
+  const weeks = usageHistory([run("day31", at(11, 14), [claude(1)]), run("day30", at(11, 15), [claude(1)])], { range: "30d", unit: "week", now });
+  assert.deepEqual(weeks.buckets.flatMap((b) => b.runIds), ["day30"]);
+});
+
+test("runs with no readable start or no agent steps are left out, and never break the history", () => {
+  const h = usageHistory([run("nostart", null, [claude(1)]), run("bad", "not a date", [claude(1)]), run("noagents", at(12, 14), []), run("ok", at(12, 14), [claude(5)])], { range: "all", now });
+  assert.deepEqual([h.buckets.map((b) => b.key), h.runs, h.inputTokens], [["2026-12"], 1, 5]);
+  assert.equal(bucketOf(h, null), null);
+});
+
+test("a run whose turns reported no tokens is counted as such, so its zero isn't read as no use", () => {
+  const silent = { agent: "copilot", model: "auto", ms: 1, inputTokens: 0, outputTokens: 0, cost: null, turns: 3, counted: 0 };
+  const h = usageHistory([run("a", at(12, 14), [silent]), run("b", at(12, 14), [{ ...claude(9), turns: 2, counted: 2 }])], { range: "7d", now });
+  assert.deepEqual([h.untokened, h.byAgent.copilot.untokened, h.byAgent.claude.untokened], [1, 1, 0]);
 });
 
 test("a bucket sums its runs by agent and by model, and leaves out runs outside the range", () => {

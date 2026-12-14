@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { usageHistory, type UsageTotals } from "../src/runs/usage-history.ts";
-import { chartCurrency, COLOURS, niceMax, OTHER, seriesOf, stackOf, totalCost, unpricedHint, USAGE_COMMANDS } from "../web/src/usage-history.ts";
+import { chartCurrency, COLOURS, niceMax, OTHER, RUNS_SERIES, seriesOf, stackOf, tokensText, totalCost, unpricedHint, USAGE_COMMANDS } from "../web/src/usage-history.ts";
 
-const t = (o: Partial<UsageTotals> = {}): UsageTotals => ({ runs: 1, ms: 0, inputTokens: 0, outputTokens: 0, costs: [], unpriced: 0, ...o });
+const t = (o: Partial<UsageTotals> = {}): UsageTotals => ({ runs: 1, ms: 0, inputTokens: 0, outputTokens: 0, costs: [], unpriced: 0, untokened: 0, ...o });
 
 test("a cost no agent reported is unknown, never estimated, and a partly priced total counts the runs with no price", () => {
   assert.equal(totalCost(t({ runs: 0 })), "");
@@ -33,6 +33,18 @@ test("agents keep their colour slot on every range: claude, copilot, codex first
     { key: "codex", value: 10 },
     { key: OTHER, value: 900 },
   ]);
+});
+
+test("the runs chart counts a run with two agents once, not once per agent", () => {
+  const bucket = { ...t({ runs: 1 }), byAgent: { claude: t(), codex: t() }, byModel: {} };
+  assert.deepEqual(stackOf(bucket, "agent", ["claude", "codex"], "runs", "USD"), [{ key: RUNS_SERIES, value: 1 }]);
+});
+
+test("tokens nobody reported read as not reported, not as zero", () => {
+  const fmt = String;
+  assert.equal(tokensText(t({ untokened: 2 }), fmt), "not reported");
+  assert.equal(tokensText(t({ inputTokens: 5, outputTokens: 1, untokened: 2 }), fmt), "5 / 1");
+  assert.equal(tokensText(t(), fmt), "0 / 0");
 });
 
 test("past five series the smallest fold into Other", () => {
