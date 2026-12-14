@@ -2,7 +2,7 @@
 // found nowhere. Every test uses its own temp data folder, fake home and temp repo, never a real one.
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -395,4 +395,57 @@ test("serve: the export holds no API token", async (t) => {
   const exported = await call("GET", "/api/flows/mine/export");
   assert.equal(exported.status, 200);
   assert.doesNotMatch(JSON.stringify(exported.data), /test-token/);
+});
+
+/** Runs `agentflows <args>` in `cwd` with a fake HOME, no terminal on stdin. */
+const cli = (args: string[], cwd: string, data: string, user: string) =>
+  new Promise<{ code: number; out: string }>((done) => {
+    const child = execFile(
+      process.execPath,
+      [join(dirname(new URL(import.meta.url).pathname), "..", "src", "cli.ts"), ...args],
+      { cwd, env: { ...process.env, HOME: user, AGENTFLOWS_HOME: data, T3CODE_HOME: join(user, ".t3") } },
+      (err, stdout, stderr) => done({ code: err ? Number(err.code ?? 1) : 0, out: stdout + stderr }),
+    );
+    child.stdin?.end();
+  });
+
+test("CLI: copy --as, export and import --yes share a flow and its personal skill through the repo", async (t) => {
+  const { home, repo, user } = setup(t, [flow("mine", { skills: ["house-style"], command: "npm test" })]);
+  skill(join(user, ".claude", "skills", "house-style"));
+  const run = (...args: string[]) => cli(args, repo, home.dir, user);
+
+  const noId = await run("copy", "mine");
+  assert.equal(noId.code, 1);
+  assert.match(noId.out, /Name the project copy: --as <id>/);
+
+  // No terminal: the copy is made, the skill offer is answered no and says how to say yes.
+  const copied = await run("copy", "mine", "--as", "team-mine");
+  assert.equal(copied.code, 0, copied.out);
+  assert.match(copied.out, /wrote .*\.agentflows\/flows\/team-mine\.flow\.json/);
+  assert.match(copied.out, /only in your personal skill folders[^\n]*\n {2}house-style {2}\(/);
+  assert.match(copied.out, /Copy them into \.claude\/skills in the repo \(read by claude\)\? \(y\/N\) No terminal to ask on, so no; pass --yes/);
+  assert.equal(existsSync(join(repo, ".claude", "skills", "house-style")), false);
+
+  const out = join(temp(t, "out"), "mine.agentflows.json");
+  const exported = await run("export", "mine", "--out", out, "--yes");
+  assert.equal(exported.code, 0, exported.out);
+  assert.match(exported.out, /the flow and the skills house-style/);
+  assert.match(exported.out, /copied \.claude\/skills\/house-style; commit it/);
+  assert.equal((await run("export", "mine", "--out", out)).code, 1, "an export never replaces a file unless --force");
+
+  // A teammate with no personal copy imports it; without --yes and no terminal nothing is written.
+  const mate = setup(t);
+  const asMate = (...args: string[]) => cli(args, mate.repo, mate.home.dir, mate.user);
+  const refused = await asMate("import", out);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /command "Build": npm test/);
+  assert.match(refused.out, /Nothing was imported/);
+  const imported = await asMate("import", out, "--yes");
+  assert.equal(imported.code, 0, imported.out);
+  assert.match(imported.out, /wrote .*\.agentflows\/flows\/mine\.flow\.json/);
+  assert.match(imported.out, /wrote \.claude\/skills\/house-style; commit it/);
+  assert.equal(readFileSync(join(mate.repo, ".claude", "skills", "house-style", "SKILL.md"), "utf8"), "# skill\n");
+  const again = await asMate("import", out, "--yes", "--to", "personal");
+  assert.equal(again.code, 1);
+  assert.match(again.out, /A project flow already uses the id "mine".*--as|Import it under another id/);
 });

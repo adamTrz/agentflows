@@ -37,6 +37,8 @@ import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts"
 import { hashesOf, trustProject, trustText, type TrustAsk } from "./trust.ts";
 import { parseOrigin } from "./model/brief.ts";
 import { flowsText, listFlows } from "./flows-list.ts";
+import { runCopy, runExport, runImport, type ShareDeps } from "./share-cli.ts";
+import type { FlowSource } from "./model/flow.ts";
 import { checkStart, StartRefused, startRun, type StartRequest, type Started } from "./runs/start-run.ts";
 
 const USAGE = `agentflows <command>
@@ -83,6 +85,28 @@ const USAGE = `agentflows <command>
                                   Replaying it with sim reaches the same ending when Human steps get the same
                                   answers and command steps the same exit codes and output, since commands run
                                   for real
+  copy <flow> --as <id> [--yes]   copy a personal or built-in flow into the project's .agentflows/flows as
+                                  <id>, with its sim script into .agentflows/sims. A project flow can't take a
+                                  built-in or personal id, so --as names a new one. Then lists the subflows
+                                  only you have, and the skills the flow declares that are only in your personal
+                                  skill folders (~/.claude/skills, ...), which teammates won't have, and offers
+                                  to copy those into the repo's skill folder (the one most of the flow's agents
+                                  read, .claude/skills by default); only a y (or --yes) copies them. A declared
+                                  skill in no skill folder gets the hint to commit it; Flows never guesses where
+                                  a skill comes from. Commit the files; the first run asks to trust them
+  export <flow> [--out file] [--force] [--yes]   write one file (default <flow>.agentflows.json, never
+                                  replaced unless --force) holding the flow, its sim script and the text files
+                                  of the skills it declares that are in a skill folder here; subflows and plugin
+                                  skills aren't in it. Then lists and offers the skills as copy does
+  import <file> [--to personal|project] [--as <id>] [--yes]   read an export, or a flow JSON file, into
+                                  your personal flows or the project's (default: the project, when there is
+                                  one). It lists the flow's command steps and its agent steps that approve
+                                  their own requests, and writes only on a y (or --yes; with no terminal it
+                                  stops). The id checks are a new flow's: an id any flow file already has is
+                                  refused, so pass --as. A sim script goes to .agentflows/sims for a project
+                                  flow; a personal flow takes none. Skills in the file that no skill folder here
+                                  has are written into the repo's skill folder only on another y. A project flow
+                                  it writes asks to be trusted before its first run, as any project flow does
   answer <run> <step> <choice> [reason]   answer a run's open question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]
                                   run a flow on real agents on the Flows runner and wait for it to end or
@@ -173,11 +197,11 @@ const USAGE = `agentflows <command>
                                   The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
-~/.agentflows). init, flows, check, agents, compile, sim, sim save, answer, start, run, serve, handoff, doctor and report use it; install and
+~/.agentflows). init, flows, check, agents, compile, sim, sim save, copy, export, import, answer, start, run, serve, handoff, doctor and report use it; install and
 wait talk to the running server, which uses the folder it was started with: they read its token from that
 folder, so pass the same --root.
 
---project <folder> is the repo to use. Without it, serve, flows, check, start, compile, install, sim, sim save and doctor use the git
+--project <folder> is the repo to use. Without it, serve, flows, check, start, compile, install, sim, sim save, copy, export, import and doctor use the git
 repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
 serve then falls back to the project last picked in the editor. Flows come from three layers: the
 built-in examples, your personal flows (<data>/flows) and the project's .agentflows/flows; on the same
@@ -196,7 +220,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" }, brief: { type: "string" }, origin: { type: "string" }, detach: { type: "boolean" }, json: { type: "boolean" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" }, brief: { type: "string" }, origin: { type: "string" }, detach: { type: "boolean" }, json: { type: "boolean" }, as: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -706,6 +730,37 @@ try {
       for (const s of detail.steps)
         if (s.kind === "agent")
           console.log(`${s.name}: ${s.status}, ${s.usage?.totalTokens ?? 0} tokens${s.usage?.cost ? `, ${s.usage.cost.amount} ${s.usage.cost.currency}` : ""}${s.status === "failed" && s.detail ? `\n  ${stepError(s.detail)}` : ""}`);
+      break;
+    }
+    case "copy":
+    case "export":
+    case "import": {
+      if (!rest[0]) throw new Error(command === "import" ? "Which file? agentflows import <file> [--to personal|project] [--as <id>]" : `Which flow? agentflows ${command} <flow>${command === "copy" ? " --as <id>" : ""}`);
+      if (values.to !== undefined && values.to !== "personal" && values.to !== "project") throw new Error("--to is personal or project.");
+      if (command === "copy" && !values.as) throw new Error("Name the project copy: --as <id>. A project flow can't take a built-in or personal id.");
+      let asker: ReturnType<typeof lineAsker> | undefined;
+      const deps: ShareDeps = {
+        home: home(),
+        project: project(),
+        config: agentConfig(),
+        userHome: homedir(),
+        log: (line) => console.log(line),
+        confirm: async (question) => {
+          if (values.yes) return true;
+          if (!process.stdin.isTTY || isCI()) {
+            console.log(`${question} No terminal to ask on, so no; pass --yes to answer yes.`);
+            return false;
+          }
+          return /^y(es)?$/i.test(await (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
+        },
+      };
+      try {
+        if (command === "copy") await runCopy(deps, rest[0], values.as);
+        else if (command === "export") await runExport(deps, rest[0], values.out, !!values.force);
+        else await runImport(deps, rest[0], values.to as FlowSource | undefined, values.as);
+      } finally {
+        asker?.close();
+      }
       break;
     }
     case "answer":

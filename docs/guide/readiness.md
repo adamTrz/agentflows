@@ -73,6 +73,8 @@ Install mattpocock-skills for claude by running these commands? (y/N)
 - **A no** is a setting: Flows records the agent in `skills.declined` in `config.json` in the data folder, and `init` and `doctor` stop asking. The warnings stay. To be asked again, remove the agent's id from `skills.declined`.
 - **Unattended**: with `--yes`, a set `CI`, or no terminal, `init` and `doctor` print the commands and change nothing. `serve`'s doctor never asks.
 
+Flows installs only the skills it knows a source for, and never guesses one. A skill a step declares that is in no skill folder and no plugin here gets one more line in `check`, `doctor` and the Start dialog: commit it to the repo's skill folder (`.claude/skills` for Claude), so the whole team gets it. Skills committed to the repo count as installed: Claude reads `.claude/skills`, Copilot `.github/skills`, `.agents/skills` and `.claude/skills`, and Codex `.codex/skills` and `.agents/skills`, and every run's worktree is a checkout of the repo. [Share a flow](your-repo.md#share-a-flow) copies your personal skills there.
+
 `verify-ticket` is an example that needs setup: its device step uses the `isolated-device` skill and the `simlock` command, and Flows has no install command for either. Install them yourself to run it; without the skill, the step follows the lease steps in its prompt.
 
 ## A model you don't have: substitutions
