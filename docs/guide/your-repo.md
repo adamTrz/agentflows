@@ -61,6 +61,8 @@ agentflows import my-review.agentflows.json     # into the project, or --to pers
 
 The file holds the flow, its sim script, and the text files of the skills it declares that are in a skill folder here. `import` also reads a plain `<id>.flow.json`. Before it writes anything, `import` lists the flow's command steps and its agent steps that approve their own requests, and asks `y/N` (`--yes` answers yes; with no terminal it stops). An id that any flow file already has is refused: pass `--as <id>`. A project flow that `copy` or `import` writes is new to the project's trust record, so its first run asks you to trust it, as below. A personal flow takes no sim script.
 
+In the editor, **Share…** copies the open flow to the picked project or exports it, and **Import…** on the flow list reads a file in, showing the same list before it writes.
+
 **Skills.** A step that names a skill committed to the repo gets it on every machine, since each run's worktree is a checkout of the repo. `copy` and `export` list the skills the flow declares that are only in your personal skill folders, such as `~/.claude/skills`, because teammates won't have them. They offer to copy them into the repo's skill folder (the one most of the flow's agents read: `.claude/skills` by default), and copy them only on a `y`. `import` offers to write the file's skills that no skill folder here has, also only on a `y`; read them in the file first, since agents follow them. `copy` and `export` also list the subflows only you have. A declared skill found in no skill folder gets a hint to commit it to the repo: Flows never guesses where a skill comes from. See [Skills a flow relies on](readiness.md#skills-a-flow-relies-on).
 
 ## Trusting a project's flows
