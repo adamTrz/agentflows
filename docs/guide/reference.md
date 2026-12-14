@@ -12,6 +12,9 @@ agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
 agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]
 agentflows sim <flow> [--input k=v ...] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]
 agentflows sim save <run> [--out file] [--force]
+agentflows copy <flow> --as <id> [--yes]
+agentflows export <flow> [--out file] [--force] [--yes]
+agentflows import <file> [--to personal|project] [--as <id>] [--yes]
 agentflows answer <run> <step> <choice> [reason]
 agentflows run <run> [--runs dir]
 agentflows doctor [folder ...] [--agents id,...] [--yes]
@@ -34,6 +37,7 @@ agentflows install <flow> [--force] [--trust] [--port 4747]
 | `sim` | Runs a flow in the simulator |
 | `--brief`, `--origin`, `--detach` (on `start` and `sim`) | Start with a hand-off brief from an agent conversation, read from a file or from stdin (`-`), never an argument. `--origin <app>[:<sessionId>]` names the conversation; `--detach` prints the run id and its page and exits while the run goes on ([Hand off to a flow](hand-off.md)) |
 | `sim save` | Writes a finished run's agent answers, its subflows' included, as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`). Each failed attempt the run retried or took the failed exit after becomes a `fail` answer. An attempt that paused the run is saved as the answer its resume finished with |
+| `copy`, `export`, `import` | Share a flow: copy a personal or built-in flow into the project under a new id, write a flow to one file, or read one in. Each lists the skills teammates won't have ([Share a flow](your-repo.md#share-a-flow)) |
 | `answer` | Answers a waiting Human step |
 | `run` | Runs or resumes one run (the server starts it too) |
 | `doctor` | Checks the machine: Node 26, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix. A data folder, runs root or worktrees root that group or other users can open only warns, with the `chmod 700 <path>` to run. An agent that lacks a declared skill warns too, and doctor offers the install command, as `init` does; `--yes` only prints it |

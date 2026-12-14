@@ -42,6 +42,29 @@ Save a new flow **To project** and it goes to `.agentflows/flows/`. Its card on 
 
 Commit the file like any other code. A project flow can also have a `<flow>.sim.json` in `.agentflows/sims/`, so it can run in the simulator.
 
+## Share a flow
+
+To give the team one of your personal flows, or a built-in one you changed, copy it into the project:
+
+```sh
+agentflows copy my-review --as team-review
+```
+
+It writes `.agentflows/flows/team-review.flow.json`, and the flow's sim script into `.agentflows/sims/` when it has one. A project flow can't take a built-in or personal id, so the copy needs a new one. Then commit the files.
+
+To share a flow with a repo you don't commit to, export it to one file and import it there:
+
+```sh
+agentflows export my-review                     # writes my-review.agentflows.json, or --out <file>
+agentflows import my-review.agentflows.json     # into the project, or --to personal
+```
+
+The file holds the flow, its sim script, and the text files of the skills it declares that are in a skill folder here. Dot-files such as `.env`, links, binary files and files over 256 KB are left out and listed, and an export over 1.9 MB is refused. Flows never reads or writes a skill through a link, or into a `.git` folder. `import` also reads a plain `<id>.flow.json`. `export` never writes through a link at `--out`, and replaces a file there only with `--force`. Before it writes anything, `import` lists the flow's command steps, its agent steps that approve their own requests, and the subflows it runs, which aren't in the file: each resolves to the flow with that id already in your library. Then it asks `y/N` (`--yes` answers yes; with no terminal it stops). An id that any flow file already has is refused: pass `--as <id>`. A project flow that `copy` or `import` writes is new to the project's trust record, so its first run asks you to trust it, as below. A personal flow takes no sim script.
+
+In the editor, **Share…** copies the open flow to the picked project or exports it, and **Import…** on the flow list reads a file in, showing the same list before it writes.
+
+**Skills.** A step that names a skill committed to the repo gets it on every machine, since each run's worktree is a checkout of the repo. `copy` and `export` list the skills the flow declares that are only in your personal skill folders, such as `~/.claude/skills`, because teammates won't have them. They offer to copy them into the repo's skill folder (the one most of the flow's agents read: `.claude/skills` by default), and copy them only on a `y`. With no terminal to ask on, `copy` and `export` still write the flow or the file, copy no skills, and say how to answer yes. A project `import` offers to write the file's skills that no skill folder here has, also only on a `y`; read them in the file first, since agents follow them. A personal import writes no skills into the repo. `--yes` answers every question, the skills one included, so `import --yes` writes the file's skills unread. Each command runs every check and asks every question before its first write, so a refused one leaves nothing behind and you can run it again. `copy` and `export` also list the subflows only you have. A declared skill found in no skill folder gets a hint to commit it to the repo: Flows never guesses where a skill comes from. See [Skills a flow relies on](readiness.md#skills-a-flow-relies-on).
+
 ## Trusting a project's flows
 
 A project flow's command steps run on your machine, even in a simulated run, so Flows asks before a repo's flows run. The first time you start, install or compile (`--out`) a flow that uses a project flow, the Start dialog, or the command in your terminal, lists every file in the repo's `.agentflows/flows` and `.agentflows/sims` with its command steps and its agent steps set to `full-access`, `auto` or `auto-accept-edits`, which approve their own requests without asking. Read them, then pick **Trust and start**, or answer `y`. Flows records each file's hash in `config.json` in your data folder (`trustedProjects`). When any of those files changes, or a new one appears, it asks again and marks what changed.
