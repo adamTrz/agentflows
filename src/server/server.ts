@@ -902,11 +902,9 @@ export function startServer(opts: ServerOptions) {
           }
           const shown = [...byRun.values()].filter((r) => !project || inProject(r, project));
           const history = usageHistory(shown, asked);
-          // The runs in the range, newest first, each with the key of its bucket.
-          const inRange = shown.flatMap((r) => {
-            const bucket = bucketOf(history, r.startedAt);
-            return bucket ? [{ ...r, bucket }] : [];
-          });
+          // The runs the history counted, newest first, each with the key of its bucket, so the tables match the totals.
+          const bucketOfRun = new Map(history.buckets.flatMap((b) => b.runIds.map((id) => [id, b.key] as const)));
+          const inRange = shown.flatMap((r) => (bucketOfRun.has(r.runId) ? [{ ...r, bucket: bucketOfRun.get(r.runId)! }] : []));
           return {
             available: !!rows || fromRunner.length > 0,
             // Whether T3's runs are in: only while serve talks to a T3 CLI and finds its database.

@@ -7,9 +7,13 @@ import { costLabel } from "./transcript.ts";
 export const RANGE_LABEL: Record<UsageRange, string> = { "7d": "7 days", "30d": "30 days", "90d": "90 days", all: "All time" };
 export const UNIT_LABEL: Record<UsageUnit, string> = { day: "Day", week: "Week", month: "Month" };
 
-/** "Mon 14 Dec", "Week of 14 Dec", "Dec 2026": a bucket as the chart's axis and the filter line name it. */
-export function bucketLabel(b: Pick<UsageBucket, "start">, unit: UsageUnit, long = false): string {
-  const d = new Date(b.start);
+/**
+ * "Mon 14 Dec", "Week of 14 Dec", "Dec 2026": a bucket as the chart's axis and the filter line name it. Read from its
+ * key, the server's local date, so a browser in another time zone names the same day.
+ */
+export function bucketLabel(b: Pick<UsageBucket, "key">, unit: UsageUnit, long = false): string {
+  const [y, m, day0] = b.key.split("-").map(Number);
+  const d = new Date(y, m - 1, day0 || 1);
   if (unit === "month") return d.toLocaleDateString(undefined, { month: long ? "long" : "short", year: "numeric" });
   const day = d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(long && unit === "day" ? { weekday: "short", year: "numeric" } : {}) });
   return unit === "week" ? `${long ? "Week of " : ""}${day}` : day;

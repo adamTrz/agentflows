@@ -69,12 +69,12 @@ export function usageNotes(t3Cli: boolean): { empty: string; about: string; t3Mi
       t3Missing: "T3 runs are missing: serve can't read T3's database, so only runs on the Flows runner are counted.",
       empty: "No usage yet: it comes from T3's own records and from runs on the Flows runner with real agents.",
       about:
-        "T3 runs and runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. On T3, Claude reports tokens but not context size and Copilot reports context size but not tokens. On the runner, every agent reports tokens and only Claude reports cost (the others show n/a); context size is not read yet. Tokens in counts every request of a turn, cached ones included.",
+        "T3 runs and runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. On T3, Claude reports tokens but not context size and Copilot reports context size but not tokens. On the runner, every agent reports tokens and only Claude reports cost (the others show unknown); context size is not read yet. Tokens in counts every request of a turn, cached ones included.",
     };
   return {
     t3Missing: "",
     empty: "No usage yet: it comes from runs on the Flows runner with real agents.",
     about:
-      "Runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. Every agent reports tokens and only Claude reports cost (the others show n/a); context size is not read yet. Tokens in counts every request of a turn, cached ones included.",
+      "Runs on the Flows runner with real agents (not simulated ones), subflows counted in the run that started them. Every agent reports tokens and only Claude reports cost (the others show unknown); context size is not read yet. Tokens in counts every request of a turn, cached ones included.",
   };
 }

@@ -42,6 +42,11 @@ test("runs with no readable start or no agent steps are left out, and never brea
   assert.equal(bucketOf(h, null), null);
 });
 
+test("a run still going isn't counted as unpriced: its steps' costs may not be in yet", () => {
+  const h = usageHistory([{ ...run("going", at(12, 14), [claude(5)]), endedAt: null }, { ...run("done", at(12, 14), [codex(5)]), endedAt: at(12, 14, 13) }], { range: "7d", now });
+  assert.deepEqual([h.runs, h.unpriced, h.byAgent.claude.unpriced, h.byAgent.codex.unpriced], [2, 1, 0, 1]);
+});
+
 test("a run whose turns reported no tokens is counted as such, so its zero isn't read as no use", () => {
   const silent = { agent: "copilot", model: "auto", ms: 1, inputTokens: 0, outputTokens: 0, cost: null, turns: 3, counted: 0 };
   const h = usageHistory([run("a", at(12, 14), [silent]), run("b", at(12, 14), [{ ...claude(9), turns: 2, counted: 2 }])], { range: "7d", now });

@@ -28,7 +28,7 @@ test("a rerun keeps the run's engine, agent and model while they can be picked",
 test("cost adds per currency over runner runs, says n/a where no agent reports it, and leaves T3 runs blank", () => {
   const agent = (cost?: { amount: number; currency: string }) => ({ model: null, ms: 0, context: null, window: null, turns: 1, counted: 1, inputTokens: 1, outputTokens: 1, cost });
   assert.equal(costOf([{ engine: "runner", agents: [agent({ amount: 0.01, currency: "USD" }), agent({ amount: 0.02, currency: "USD" })] }]), "$0.030");
-  assert.equal(costOf([{ engine: "runner", agents: [agent({ amount: 0.01, currency: "USD" }), agent()] }]), "$0.010 (some n/a)");
-  assert.equal(costOf([{ engine: "runner", agents: [agent()] }]), "n/a");
+  assert.equal(costOf([{ engine: "runner", agents: [agent({ amount: 0.01, currency: "USD" }), agent()] }]), "$0.010 (some unknown)");
+  assert.equal(costOf([{ engine: "runner", agents: [agent()] }]), "unknown");
   assert.equal(costOf([{ engine: "t3", agents: [agent()] }]), "");
 });

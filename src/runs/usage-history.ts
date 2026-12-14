@@ -15,7 +15,8 @@ export const DEFAULT_UNIT: Record<UsageRange, UsageUnit> = { "7d": "day", "30d":
 
 /** One agent step's usage as `GET /api/usage` serves it; `agent` is null where the run didn't record it. */
 export type HistoryAgent = { agent?: string | null; model: string | null; ms: number; inputTokens: number; outputTokens: number; cost?: Cost | null; turns?: number; counted?: number };
-export type HistoryRun = { runId: string; startedAt: string | null; agents: HistoryAgent[] };
+/** `endedAt` null is a run still going: its steps' costs may not be in yet, so none of them counts it as unpriced. */
+export type HistoryRun = { runId: string; startedAt: string | null; endedAt?: string | null; agents: HistoryAgent[] };
 
 /**
  * A sum over runs. `costs` holds one sum per currency (never added across them); `unpriced` counts runs that had an
@@ -47,8 +48,8 @@ export const bucketKey = (start: Date, unit: UsageUnit) => (unit === "month" ? d
 const zero = (): UsageTotals => ({ runs: 0, ms: 0, inputTokens: 0, outputTokens: 0, costs: [], unpriced: 0, untokened: 0 });
 const split = (): SplitTotals => ({ ...zero(), byAgent: {}, byModel: {} });
 
-/** Adds one run's agent steps to `t`: the run counts once, and once more as unpriced when one of the steps reported no cost. */
-function add(t: UsageTotals, agents: HistoryAgent[]) {
+/** Adds one run's agent steps to `t`: the run counts once, and as unpriced when it ended and one of the steps reported no cost. */
+function add(t: UsageTotals, agents: HistoryAgent[], ended: boolean) {
   t.runs++;
   for (const a of agents) {
     t.ms += a.ms;
@@ -59,17 +60,18 @@ function add(t: UsageTotals, agents: HistoryAgent[]) {
     if (same) same.amount += a.cost.amount;
     else t.costs.push({ ...a.cost });
   }
-  if (agents.some((a) => !a.cost)) t.unpriced++;
+  if (ended && agents.some((a) => !a.cost)) t.unpriced++;
   if (agents.some((a) => (a.turns ?? 0) > 0 && !a.counted)) t.untokened++;
 }
 
 function addSplit(t: SplitTotals, run: HistoryRun) {
-  add(t, run.agents);
+  const ended = run.endedAt !== null;
+  add(t, run.agents, ended);
   for (const [by, keyOf] of [
     [t.byAgent, (a: HistoryAgent) => a.agent || UNKNOWN],
     [t.byModel, (a: HistoryAgent) => a.model || UNKNOWN],
   ] as const)
-    for (const [key, agents] of Map.groupBy(run.agents, keyOf)) add((by[key] ??= zero()), agents);
+    for (const [key, agents] of Map.groupBy(run.agents, keyOf)) add((by[key] ??= zero()), agents, ended);
 }
 
 /** Where `range` starts: the start of the day `days - 1` days ago; for all time, the start of the first run's `unit` (or now's when there is none). */

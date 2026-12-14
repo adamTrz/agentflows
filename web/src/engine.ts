@@ -28,5 +28,5 @@ export function costOf(runs: Pick<Usage["runs"][number], "engine" | "agents">[])
   for (const a of agents) if (a.cost) by.set(a.cost.currency, (by.get(a.cost.currency) ?? 0) + a.cost.amount);
   const reported = [...by].map(([currency, amount]) => costLabel({ currency, amount }));
   const missing = agents.some((a) => !a.cost);
-  return !agents.length ? "" : reported.length ? `${reported.join(" + ")}${missing ? " (some n/a)" : ""}` : "n/a";
+  return !agents.length ? "" : reported.length ? `${reported.join(" + ")}${missing ? " (some unknown)" : ""}` : "unknown";
 }

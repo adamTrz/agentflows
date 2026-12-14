@@ -723,11 +723,15 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   const [metric, setMetric] = useState<Metric>("tokens");
   const [picked, setPicked] = useState<string | null>(null);
   const project = allProjects ? null : (settings?.project ?? null);
+  const ready = !!settings;
   useEffect(() => {
     let live = true;
     setPicked(null);
     // No old range's numbers under the new range's button while it loads, or if it fails.
     setUsage(undefined);
+    setError(null);
+    // Wait for settings: without them the project isn't known yet, and the first answer would count every project.
+    if (!ready) return;
     api.usage({ range, by: unit, project }).then(
       (u) => live && (setUsage(u), setError(null)),
       (e) => live && setError(shown(e)),
@@ -735,7 +739,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
     return () => {
       live = false;
     };
-  }, [range, unit, project]);
+  }, [range, unit, project, ready]);
   const history = usage?.history;
   const bucket = picked ? history?.buckets.find((b) => b.key === picked) : undefined;
   const runs = (usage?.runs ?? []).filter((r) => !picked || r.bucket === picked);

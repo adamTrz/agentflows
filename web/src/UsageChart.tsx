@@ -39,7 +39,8 @@ export function UsageChart({ history, split, metric, picked, onPick }: { history
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
   const slot = plotW / Math.max(1, stacks.length);
-  const barW = Math.max(2, Math.min(28, slot - 4));
+  // Never wider than its slot, so a long range by day packs its bars without overlap.
+  const barW = Math.max(Math.min(1, slot), Math.min(28, slot - 4, slot * 0.8));
   const y = (v: number) => PAD.top + plotH - (v / top) * plotH;
   const every = Math.ceil(stacks.length / 8);
   const shown = hover ? stacks.find((s) => s.b.key === hover) : null;

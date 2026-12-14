@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { usageHistory, type UsageTotals } from "../src/runs/usage-history.ts";
-import { chartCurrency, COLOURS, niceMax, OTHER, RUNS_SERIES, seriesOf, stackOf, tokensText, totalCost, unpricedHint, USAGE_COMMANDS } from "../web/src/usage-history.ts";
+import { bucketLabel, chartCurrency, COLOURS, niceMax, OTHER, RUNS_SERIES, seriesOf, stackOf, tokensText, totalCost, unpricedHint, USAGE_COMMANDS } from "../web/src/usage-history.ts";
 
 const t = (o: Partial<UsageTotals> = {}): UsageTotals => ({ runs: 1, ms: 0, inputTokens: 0, outputTokens: 0, costs: [], unpriced: 0, untokened: 0, ...o });
 
@@ -33,6 +33,12 @@ test("agents keep their colour slot on every range: claude, copilot, codex first
     { key: "codex", value: 10 },
     { key: OTHER, value: 900 },
   ]);
+});
+
+test("a bucket is named from its key, the server's local date, whatever the browser's time zone", () => {
+  assert.match(bucketLabel({ key: "2026-12-14" }, "day"), /14/);
+  assert.match(bucketLabel({ key: "2026-12-14" }, "week", true), /^Week of .*14/);
+  assert.match(bucketLabel({ key: "2026-12" }, "month"), /2026/);
 });
 
 test("the runs chart counts a run with two agents once, not once per agent", () => {
