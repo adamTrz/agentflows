@@ -24,7 +24,7 @@ A runner run's folder (`<data>/runs/<id>/`, SPEC section 6) holds:
 | Step outcome and message | `run.json` `steps[].status`, `.result` (`{exit, message}`) | The exit an agent picked, such as `Has findings` or `Clean`. |
 | Attempts and failures | `steps[].attempts`, `/attempt-<n>` and `<attempt>/outcome` step names (SPEC 3.3) | Retries, and failed exits taken. |
 | Loop visits | step names `build#2`, `build#3` (SPEC 3.3) | How many fix rounds a loop took. |
-| Human answers | the `ask` step's choice and reason (SPEC 3.2) | Rejections with reasons are the strongest evidence of a bad step (`docs/retro.md`). |
+| Human answers | the Human step's choice and reason (SPEC 3.2) | Rejections with reasons are the strongest evidence of a bad step (`docs/retro.md`). |
 | Permission questions | `<step>/permission-<n>` steps; `permission_requested` and `permission_answered` in transcripts (`src/runner/acp.ts:317-345`) | Who answered (a person, the runner, or the mode), and how long the person took. |
 | Check results | command steps: exit code, output tail, `$ <command>` (SPEC 3.2) | Tests, lint and verify scripts inside the flow. |
 | Time | `startedAt`, `endedAt` per step; `step_queued` while waiting for an agent slot (`src/runner/host.ts:361`) | Agent time, queue time, and time waiting on a person. |
@@ -68,7 +68,7 @@ The judge is a flow, the same way the retro is (`docs/retro.md`). It's an agent 
 
 Caveats:
 
-- Use a different model than the one that did the work, as claim checks already do (D7).
+- Use a different model than the one that did the work, as claim checks already do (D7, still marked Unconfirmed in `DECISIONS.md`). A different model can mean a different provider; see section 5.
 - Calibrate the judge against human ratings before trusting it. Report its agreement rate.
 - A judge costs a full agent turn per run. Run it on demand or on a sample, not on every run.
 - The run's messages contain text from tickets and PRs. Run the judge in `approval-required` with no write tools (D14).
@@ -150,14 +150,14 @@ The OpenTelemetry GenAI conventions now have an operation for this shape: `invok
 
 Claude Code already exports its own OTel metrics and events to a local endpoint (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317`), with prompt text off unless `OTEL_LOG_USER_PROMPTS` is set ([monitoring](https://code.claude.com/docs/en/monitoring-usage)). Its tracing is beta. The Copilot CLI page doesn't mention OTel export ([Copilot CLI](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli)).
 
-**Verdict: worth it later, not first.** Make it an export from the journal after the run (`agentflows export otel <run> --endpoint <url>`), not live instrumentation in the runner. That way it doesn't touch the run-folder door, it's opt-in per call, and it can refuse a non-loopback endpoint unless the person passes a flag. Send no content by default, mirroring the conventions' opt-in. It's for users who already run Phoenix or a local collector. Flows shouldn't depend on it.
+**Verdict: worth it later, not first.** Make it an export from the journal after the run (`agentflows export otel <run> --endpoint <url>`), not live instrumentation in the runner. That way it doesn't touch the run-folder door, it's opt-in per call, and it sends only to a loopback endpoint. A non-loopback endpoint is out unless the owner later decides otherwise, since no run data may leave the machine. Send no content by default, mirroring the conventions' opt-in. It's for users who already run Phoenix or a local collector. Flows shouldn't depend on it.
 
 ## 5. Privacy
 
 - **Where the data lives.** Ratings, run facts, judge results, retros and eval results go in the data folder, next to the runs (`<data>/runs/…`), with the same rights as the run folder (`start.json` is 0600 today). Eval cases go in the project or the data folder, as the user chooses.
-- **What stays local.** Prompts, transcripts, diffs and code never go to a Flows service, because there is none. A judge or retro step sends run text to the model provider of the agent it runs on. That is the same party the run itself already used, through the user's own CLI and account. The judge's agent and model show in the Start dialog like any step.
+- **What stays local.** Prompts, transcripts, diffs and code never go to a Flows service, because there is none. A judge or retro step sends run text to the model provider of the agent it runs on. When the judge runs on the same agent CLI and account as the run, that is the same party the run already used. A judge on a different model may mean a different provider, so the Start dialog shows it and the person chooses. The judge's agent and model show in the Start dialog like any step.
 - **Problem reports.** Report a problem (D26) never includes ratings, judge output or retro text. Its scrubber and its no-prompts rule stay as they are.
-- **Exports.** Only on an explicit command, to a loopback endpoint by default, with no content by default.
+- **Exports.** Only on an explicit command, to a loopback endpoint only, with no content by default.
 - **Deletion.** Deleting a run (#384) deletes its ratings, facts, judge results and retros too.
 
 ## 6. Recommendation
@@ -166,7 +166,7 @@ Claude Code already exports its own OTel metrics and events to a local endpoint 
 
 ## 7. Phased plan
 
-1. **Smallest useful step: run facts and a rating.** A pure `runFacts(detail, transcripts)` and a scorecard on the run page: ending, failed attempts, correction prompts, loop visits, Human rejects with reasons, time waiting on a person, tokens, model per step. Add a good, bad or mixed rating with a note. Also `agentflows facts <run> --json`. It changes no format and no runner code, and everything later reads it.
+1. **Smallest useful step: run facts and a rating.** A pure `runFacts(detail, transcripts)` and a scorecard on the run page: ending, failed attempts, correction prompts, loop visits, Human rejects with reasons, time waiting on a person, tokens, model per step. Add a good, bad or mixed rating with a note. Also `agentflows facts <run> --json`. It changes no format and no runner code, and everything later reads it. `agentflows facts` is a new CLI command, so that part is a one-way door the owner merges; the scorecard and rating can ship first as a two-way PR.
 2. **Retro.** Build `docs/retro.md`, feeding it the facts and the rating, with proposals as patches and the levers in 3.1.
 3. **Per-version comparison.** In the Usage tab, or a Flow page next to it, group a flow's runs by hash: good-ending rate, rating, fix rounds, rejects, tokens. Share the aggregation code with #430.
 4. **Success endings, and after-run facts.** Let an End node say whether it is a success (a flow-format change, so it's a one-way door). Read PR merge and CI state after the run, read only.
@@ -175,17 +175,17 @@ Claude Code already exports its own OTel metrics and events to a local endpoint 
 
 ## 8. Candidate tickets
 
-1. **Run facts**: a pure function over a run's detail and transcripts, plus `agentflows facts <run> [--json]`. Tested on recorded sim runs.
+1. **Run facts**: a pure function over a run's detail and transcripts, plus `agentflows facts <run> [--json]`. Tested on recorded sim runs. The new command is a one-way door.
 2. **Run scorecard on the run page**: show the facts from ticket 1 above the steps; link each fact to its step.
-3. **Rate a run**: good, bad or mixed plus a note on a finished run, stored in the data folder outside the files resume reads; shown in run lists.
+3. **Rate a run**: good, bad or mixed plus a note on a finished run, stored in the data folder outside the files resume reads; shown in run lists. If storage touches `src/server/runner-folders.ts` or `src/home.ts`, it's a one-way door.
 4. **Retro button and flow**: build `docs/retro.md` as specced, with the facts and rating as extra inputs.
 5. **Retro proposals as patches**: each proposal carries a unified diff and the flow hash it targets; the run page offers "Open in editor" for flow patches.
 6. **Per-version view**: a flow's runs grouped by flow hash, with good-ending rate, rating, fix rounds, rejects, tokens and time; reuses #430's aggregation.
-7. **Success endings**: an optional `outcome` (`success`, `failure`, `neutral`) on End nodes, used by facts and the per-version view. A one-way door, so the owner merges it.
+7. **Success endings**: an optional `outcome` (`success`, `failure`, `neutral`) on End nodes, used by facts and the per-version view. It changes the flow format and likely `src/model/flow.ts`, `src/model/run.ts` and `src/runtime/interpreter.ts`, so it's a one-way door the owner merges.
 8. **After-run facts**: read PR merged, closed or open and CI state for a run's `Produced:` PR links, on demand, read only.
 9. **Skill hash per step**: record the hash of each declared skill's file at step start, so skill edits show up in comparisons. Touches the run folder, so it's a one-way door.
 10. **Judge flow**: a built-in `judge` flow (rubric input, read only, `approval-required`, a different model from the run's), whose result is stored like a rating; show judge versus human agreement.
-11. **Eval sets**: `agentflows eval <flow> <cases>`, running each case in a worktree at its base ref, with a results table per flow hash. Cases count as code for trust. One test-running case at a time.
-12. **Graph regression from sim saves**: `agentflows eval --sim` replays saved sim scripts after a flow edit and reports changed endings.
-13. **OTel export**: `agentflows export otel <run>` as `invoke_workflow`, `invoke_agent` and `execute_tool` spans; loopback only by default, no content by default.
+11. **Eval sets**: `agentflows eval <flow> <cases>`, running each case in a worktree at its base ref, with a results table per flow hash. Cases count as code for trust, which extends the trust model (SPEC 11). One test-running case at a time. A new CLI command, so a one-way door.
+12. **Graph regression from sim saves**: `agentflows eval --sim` replays saved sim scripts after a flow edit and reports changed endings. A new CLI flag, so a one-way door.
+13. **OTel export**: `agentflows export otel <run>` as `invoke_workflow`, `invoke_agent` and `execute_tool` spans; loopback only, no content by default. A new CLI command, so a one-way door.
 14. **Multi-run retro**: a retro over the last N runs of one flow version.
