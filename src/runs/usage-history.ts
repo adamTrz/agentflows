@@ -129,6 +129,15 @@ export function usageHistory(runs: HistoryRun[], o: { range?: UsageRange; unit?:
   return h;
 }
 
+/**
+ * What `agentflows usage --json` prints: the history as `GET /api/usage` serves it, with the data folder it counts,
+ * whether T3's runs are in, and the project it was cut to (null for every project). Buckets keep their run ids.
+ */
+export function usageJson(o: { dataFolder: string; t3: boolean; project: string | null; history: UsageHistory }) {
+  const { buckets, byAgent, byModel, range, unit, from, to, ...totals } = o.history;
+  return { dataFolder: o.dataFolder, t3: o.t3, project: o.project, range, unit, from, to, totals, byAgent, byModel, buckets };
+}
+
 /** Whether a history query names a known range and unit; for an unknown one, the error to send back. */
 export function parseHistoryQuery(q: URLSearchParams): { range: UsageRange; unit: UsageUnit } | { error: string } {
   const range = (q.get("range") ?? DEFAULT_RANGE) as UsageRange;
