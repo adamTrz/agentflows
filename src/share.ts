@@ -1,8 +1,8 @@
 // Sharing flows (#432): copy a personal or built-in flow into the project, export a flow to one file, import one, and
 // the declared skills that teammates won't have. Each write goes through `saveFlow`, so it keeps the save's file checks;
 // a project file written here is new to the project's trust record, so the next run of it asks to trust it (#165).
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadLibrary, type Library } from "./compiler/compile.ts";
 import { APPROVING_MODES, type Flow, type FlowSource, type RuntimeMode } from "./model/flow.ts";
 import { validateFlow } from "./model/validate.ts";
@@ -12,6 +12,15 @@ import { saveFlow } from "./save-flow.ts";
 import { declaredSkills, skillNeeds } from "./skills.ts";
 
 const refuse = (status: number, message: string) => Object.assign(new Error(message), { status });
+/** Whether anything is at `path`, a dangling link included, so a write never goes through a link. */
+const taken = (path: string) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const ID = /^[a-z][a-z0-9-]*$/;
 
 /** The flows `flowId` reaches as subflows, itself first, each once; ids the library lacks are left out. */
@@ -65,7 +74,7 @@ export function skillPlaces(flows: Flow[], config: AgentConfig, userHome: string
 /** The declared skills found only in personal folders: teammates won't have them (#432). */
 export const personalOnly = (places: SkillPlace[]) => places.filter((p) => !p.repo.length && p.personal.length);
 /** The declared skills found in no skill folder. Flows never guesses where one comes from. */
-export const foundNowhere = (places: SkillPlace[]) => places.filter((p) => !p.repo.length && !p.personal.length);
+export const inNoFolder = (places: SkillPlace[]) => places.filter((p) => !p.repo.length && !p.personal.length);
 
 /**
  * The repo skill folder to copy skills into: the relative folder read by the most agents in `agents` (all configured
@@ -89,24 +98,31 @@ function inside(base: string, rel: string) {
 
 /**
  * Copies personal skills into the repo's `folder` (`.claude/skills`), each as `<folder>/<skill>`. Refuses (409), copying
- * nothing, when any of them is already there or isn't a personal-only skill of `places`. Returns the folders written.
+ * nothing, when any of them is already there or isn't a personal-only skill of `places`. Copies what an export holds (`skillFiles`): returns the folders written and the files left out.
  */
-export function copySkillsToRepo(project: string, folder: string, places: SkillPlace[], skills: string[]): string[] {
+export function copySkillsToRepo(project: string, folder: string, places: SkillPlace[], skills: string[]): { copied: string[]; skipped: string[] } {
   const root = projectRoot(project);
   const base = inside(root, folder);
   const plan = skills.map((skill) => {
     const place = personalOnly(places).find((p) => p.skill === skill);
     if (!place) throw refuse(409, `${skill} is not a skill found only in your personal skill folders, so Flows won't copy it.`);
     const to = inside(base, skill);
-    if (existsSync(to)) throw refuse(409, `${to} already exists; Flows won't overwrite it.`);
+    if (taken(to)) throw refuse(409, `${to} already exists; Flows won't overwrite it.`);
     return { from: place.personal[0], to };
   });
-  for (const { from, to } of plan) {
-    mkdirSync(dirname(to), { recursive: true });
-    // A link would point teammates at a path on this machine: copy what it points to.
-    cpSync(from, to, { recursive: true, dereference: true });
+  // The files an export would hold: text only, no links (one inside a skill could reach anywhere on this machine), none too big.
+  const read = plan.map((p) => ({ ...p, ...skillFiles(p.from) }));
+  for (const { to, files } of read) writeFiles(to, files);
+  return { copied: read.map((p) => relative(root, p.to)), skipped: read.flatMap((p) => p.skipped.map((f) => `${basename(p.to)}/${f}`)) };
+}
+
+/** Writes `files` (path inside `dir` to text) into `dir`. */
+function writeFiles(dir: string, files: Record<string, string>) {
+  for (const [path, text] of Object.entries(files)) {
+    const file = inside(dir, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
   }
-  return plan.map((p) => relative(root, p.to));
 }
 
 /** The flows a shared flow calls that live only in your personal folder, which teammates won't have. */
@@ -143,7 +159,7 @@ export function copyToProject(home: Home, flowId: string, project: string | null
   const sim = simScriptFile(flowId, project, source);
   const simTo = join(projectFolder(projectRoot(project)), "sims", `${id}.sim.json`);
   const hasSim = existsSync(sim);
-  if (hasSim && existsSync(simTo)) throw refuse(409, `${simTo} already exists; Flows won't overwrite it.`);
+  if (hasSim && taken(simTo)) throw refuse(409, `${simTo} already exists; Flows won't overwrite it.`);
   const file = saveFlow(home, { ...flow, id }, "project", project);
   if (hasSim) {
     mkdirSync(dirname(simTo), { recursive: true });
@@ -165,6 +181,10 @@ export type FlowExport = {
   skills?: Record<string, Record<string, string>>;
 };
 
+/** A name in a skill's file path, as export writes and import reads it: no `.` or `..`. */
+const SEGMENT = /^(?!\.{1,2}$)[\w.-]+$/;
+const SKILL_PATH = { test: (path: string) => path.split("/").every((s) => SEGMENT.test(s)) };
+
 /** A skill file bigger than this is left out of an export. */
 const MAX_SKILL_FILE = 256 * 1024;
 const MAX_SKILL_FILES = 200;
@@ -177,7 +197,9 @@ function skillFiles(dir: string): { files: Record<string, string>; skipped: stri
     for (const name of readdirSync(join(dir, sub)).sort()) {
       const rel = sub ? `${sub}/${name}` : name;
       const stat = lstatSync(join(dir, rel));
-      if (stat.isDirectory()) walk(rel);
+      // A name an import would refuse is left out, so an export always imports.
+      if (!SEGMENT.test(name)) skipped.push(rel);
+      else if (stat.isDirectory()) walk(rel);
       else if (!stat.isFile() || stat.size > MAX_SKILL_FILE || Object.keys(files).length >= MAX_SKILL_FILES) skipped.push(rel);
       else {
         const bytes = readFileSync(join(dir, rel));
@@ -205,7 +227,12 @@ export function exportFlow(home: Home, flowId: string, project: string | null, c
   const places = skillPlaces(reachable(lib, flowId), config, userHome, project);
   const sim = simScriptFile(flowId, project, source);
   const data: FlowExport = { format: EXPORT_FORMAT, version: 1, flow };
-  if (existsSync(sim)) data.sim = JSON.parse(readFileSync(sim, "utf8"));
+  if (existsSync(sim))
+    try {
+      data.sim = JSON.parse(readFileSync(sim, "utf8"));
+    } catch (e) {
+      throw refuse(409, `${sim} isn't valid JSON, so the flow can't be exported with it: ${(e as Error).message}`);
+    }
   const skippedFiles: string[] = [];
   const root = project && projectRoot(project);
   for (const p of places) {
@@ -222,7 +249,7 @@ export function exportFlow(home: Home, flowId: string, project: string | null, c
 export type Incoming = { flow: Flow; sim?: unknown; skills: Record<string, Record<string, string>> };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const SKILL_PATH = /^(?!\.{1,2}(\/|$))[\w.-]+(\/(?!\.{1,2}(\/|$))[\w.-]+)*$/;
+
 
 /** Reads an export file or a flow JSON file; refuses (400) anything else, or a skill path that would leave its folder. */
 export function readIncoming(text: string): Incoming {
@@ -245,6 +272,9 @@ export function readIncoming(text: string): Incoming {
     if (!isObj(files) || !Object.values(files).every((v) => typeof v === "string")) throw refuse(400, `The files of skill ${name} are not text.`);
     for (const path of Object.keys(files)) if (!SKILL_PATH.test(path)) throw refuse(400, `Skill ${name} has a file path Flows won't write: ${JSON.stringify(path)}.`);
     if (!Object.hasOwn(files, "SKILL.md")) throw refuse(400, `Skill ${name} has no SKILL.md.`);
+    const paths = Object.keys(files);
+    const clash = paths.find((p) => paths.some((q) => q.startsWith(`${p}/`)));
+    if (clash) throw refuse(400, `Skill ${name} has ${clash} both as a file and as a folder.`);
     skills[name] = files as Record<string, string>;
   }
   if (pack?.sim !== undefined && !isObj(pack.sim)) throw refuse(400, "sim in the export is not a sim script.");
@@ -261,13 +291,8 @@ export function incomingSteps(flow: Flow): { commands: { node: string; command: 
 
 export type ImportResult = { id: string; source: FlowSource; file: string; simFile: string | null; simDropped: boolean };
 
-/**
- * Writes an incoming flow into `to` as `as` (default: its own id), with its sim script into the project's
- * `.agentflows/sims` for a project import. The id checks of a new flow's save: an id any flow file already has is refused
- * (409), so an import never overwrites a flow, and a project flow never takes a built-in or personal id. A personal flow
- * has no sims folder, so its sim script is dropped (`simDropped`). Skills are written separately, on a yes (`writeSkills`).
- */
-export function importFlow(home: Home, incoming: Incoming, to: FlowSource, project: string | null, as?: string): ImportResult {
+/** The checks of `importFlow`, which write nothing: refuses (an Error with `status`) as the import would. */
+export function importCheck(home: Home, incoming: Incoming, to: FlowSource, project: string | null, as?: string) {
   if (to !== "personal" && to !== "project") throw refuse(400, "Import into personal or project.");
   if (to === "project" && !project) throw refuse(400, "Choose a project first; there is no project to import the flow into.");
   const id = as ?? incoming.flow.id;
@@ -276,10 +301,21 @@ export function importFlow(home: Home, incoming: Incoming, to: FlowSource, proje
   const holder = lib.holderOf(id) ?? (to === "personal" && project ? loadLibrary(flowLayers(home, project)).holderOf(id) : undefined);
   if (holder) throw refuse(409, `A ${holder.source} flow already uses the id "${id}" (${holder.file}). Import it under another id.`);
   const simTo = to === "project" ? join(projectFolder(projectRoot(project!)), "sims", `${id}.sim.json`) : null;
-  const sim = incoming.sim !== undefined && simTo;
-  if (sim && existsSync(simTo)) throw refuse(409, `${simTo} already exists; Flows won't overwrite it.`);
+  const sim = incoming.sim !== undefined && !!simTo;
+  if (sim && simTo && taken(simTo)) throw refuse(409, `${simTo} already exists; Flows won't overwrite it.`);
+  return { id, simTo, sim };
+}
+
+/**
+ * Writes an incoming flow into `to` as `as` (default: its own id), with its sim script into the project's
+ * `.agentflows/sims` for a project import. The id checks of a new flow's save: an id any flow file already has is refused
+ * (409), so an import never overwrites a flow, and a project flow never takes a built-in or personal id. A personal flow
+ * has no sims folder, so its sim script is dropped (`simDropped`). Skills are written separately, on a yes (`writeSkills`).
+ */
+export function importFlow(home: Home, incoming: Incoming, to: FlowSource, project: string | null, as?: string): ImportResult {
+  const { id, simTo, sim } = importCheck(home, incoming, to, project, as);
   const file = saveFlow(home, { ...incoming.flow, id }, to, project);
-  if (sim) {
+  if (sim && simTo) {
     mkdirSync(dirname(simTo), { recursive: true });
     writeFileSync(simTo, JSON.stringify(incoming.sim, null, 2) + "\n");
   }
@@ -299,21 +335,21 @@ export function incomingSkills(incoming: Incoming, config: AgentConfig, userHome
 /** Writes incoming skills into the repo's `folder`, each as `<folder>/<skill>`; refuses (409) before writing when one is there already. */
 export function writeSkills(project: string, folder: string, incoming: Incoming, skills: string[]): string[] {
   const root = projectRoot(project);
-  const base = inside(root, folder);
-  const plan = skills.map((skill) => {
+  const plan = skillsPlan(project, folder, incoming, skills);
+  for (const { to, files } of plan) writeFiles(to, files);
+  return plan.map((p) => relative(root, p.to));
+}
+
+/** Where `writeSkills` would write each skill; refuses (an Error with `status`) as it would, writing nothing. */
+export function skillsPlan(project: string, folder: string, incoming: Incoming, skills: string[]) {
+  const base = inside(projectRoot(project), folder);
+  return skills.map((skill) => {
     const files = incoming.skills[skill];
     if (!files) throw refuse(400, `The import has no skill ${skill}.`);
     const to = inside(base, skill);
-    if (existsSync(to)) throw refuse(409, `${to} already exists; Flows won't overwrite it.`);
+    if (taken(to)) throw refuse(409, `${to} already exists; Flows won't overwrite it.`);
     return { to, files };
   });
-  for (const { to, files } of plan)
-    for (const [path, text] of Object.entries(files)) {
-      const file = inside(to, path);
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, text);
-    }
-  return plan.map((p) => relative(root, p.to));
 }
 
 /** The repo folder to copy a flow's skills into: the one the most agents its steps run on read (`repoSkillFolder`). */
@@ -327,7 +363,7 @@ export function skillReport(lib: Map<string, Flow>, flowId: string, config: Agen
   return {
     places,
     personalOnly: personalOnly(places).map((p) => ({ skill: p.skill, from: p.personal[0] })),
-    nowhere: foundNowhere(places).map((p) => p.skill),
+    nowhere: inNoFolder(places).map((p) => p.skill),
     skillFolder: project ? skillFolderFor(lib, flowId, config) : null,
   };
 }

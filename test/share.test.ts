@@ -126,7 +126,7 @@ test("declared skills: repo folders, personal folders, plugins left out; persona
 
   assert.throws(() => copySkillsToRepo(repo, ".claude/skills", places, ["in-repo"]), { status: 409, message: /not a skill found only in your personal skill folders/ });
   assert.throws(() => copySkillsToRepo(repo, "../out", places, ["house-style"]), { status: 400 });
-  assert.deepEqual(copySkillsToRepo(repo, ".claude/skills", places, ["house-style"]), [".claude/skills/house-style"]);
+  assert.deepEqual(copySkillsToRepo(repo, ".claude/skills", places, ["house-style"]), { copied: [".claude/skills/house-style"], skipped: [] });
   assert.equal(readFileSync(join(repo, ".claude", "skills", "house-style", "refs", "voice.md"), "utf8"), "voice\n");
   assert.throws(() => copySkillsToRepo(repo, ".claude/skills", places, ["house-style"]), { status: 409, message: /already exists/ });
 });
@@ -138,19 +138,25 @@ test("a symlinked personal skill is copied as files, never as a link to this mac
   mkdirSync(join(user, ".claude", "skills"), { recursive: true });
   symlinkSync(real, join(user, ".claude", "skills", "linked"));
   const places = skillPlaces([flow("x", { skills: ["linked"] })], DEFAULT_AGENTS, user, repo);
-  copySkillsToRepo(repo, ".claude/skills", places, ["linked"]);
+  // A link inside a skill could reach anything on this machine: it is left out, and listed.
+  mkdirSync(join(user, ".ssh"));
+  write(join(user, ".ssh", "id"), "secret");
+  symlinkSync(join(user, ".ssh"), join(real, "keys"));
+  assert.deepEqual(copySkillsToRepo(repo, ".claude/skills", places, ["linked"]), { copied: [".claude/skills/linked"], skipped: ["linked/keys"] });
   assert.equal(readFileSync(join(repo, ".claude", "skills", "linked", "SKILL.md"), "utf8"), "# linked\n");
+  assert.equal(existsSync(join(repo, ".claude", "skills", "linked", "keys")), false);
 });
 
 test("export holds the flow, its sim script and its skills' text files; import reads it back into the project", (t) => {
   const { home, repo, user } = setup(t, [flow("mine", { skills: ["house-style"], command: "npm test" })]);
   skill(join(user, ".claude", "skills", "house-style"), "# house style\n");
   write(join(user, ".claude", "skills", "house-style", "logo.png"), "\u0000\u0001binary");
+  write(join(user, ".claude", "skills", "house-style", "my notes.md"), "a name import would refuse");
   const { data, skippedFiles, places } = exportFlow(home, "mine", repo, DEFAULT_AGENTS, user);
   assert.equal(data.format, EXPORT_FORMAT);
   assert.equal(data.flow.id, "mine");
   assert.deepEqual(data.skills, { "house-style": { "SKILL.md": "# house style\n" } });
-  assert.deepEqual(skippedFiles, ["house-style/logo.png"]);
+  assert.deepEqual(skippedFiles, ["house-style/logo.png", "house-style/my notes.md"]);
   assert.deepEqual(personalOnly(places).map((p) => p.skill), ["house-style"]);
 
   const incoming = readIncoming(JSON.stringify(data));
@@ -192,6 +198,7 @@ test("import refuses what it can't read safely: not a flow, a newer export, a sk
     assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", [path]: "x" } } })), { status: 400 }, path);
   assert.throws(() => readIncoming(pack({ skills: { "../s": { "SKILL.md": "x" } } })), { status: 400 });
   assert.throws(() => readIncoming(pack({ skills: { s: { "notes.md": "x" } } })), { status: 400, message: /no SKILL.md/ });
+  assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", a: "x", "a/b": "y" } } })), { status: 400, message: /both as a file and as a folder/ });
   assert.deepEqual(readIncoming(pack({ skills: { s: { "SKILL.md": "x", "refs/a.md": "y" } } })).skills, { s: { "SKILL.md": "x", "refs/a.md": "y" } });
 });
 
@@ -233,7 +240,7 @@ test("serve: copy to project, then copy its personal-only skills into the repo o
   assert.deepEqual(copied.data.skillFolder, { folder: ".claude/skills", readBy: ["claude"] });
   assert.equal(existsSync(join(repo, ".claude", "skills", "house-style")), false, "skills wait for a yes");
   const skills = await call("POST", "/api/flows/team-mine/skills-to-repo", { skills: ["house-style"] });
-  assert.deepEqual(skills.data, { folder: ".claude/skills", readBy: ["claude"], copied: [".claude/skills/house-style"] });
+  assert.deepEqual(skills.data, { folder: ".claude/skills", readBy: ["claude"], copied: [".claude/skills/house-style"], skipped: [] });
   assert.ok(existsSync(join(repo, ".claude", "skills", "house-style", "SKILL.md")));
 });
 
@@ -258,4 +265,10 @@ test("serve: export, then import with a preview that writes nothing", async (t) 
   assert.deepEqual([done.data.file, done.data.skills], [projectFlow(repo, "team-mine"), [".claude/skills/house-style"]]);
   assert.equal(library(home, repo).sourceOf("team-mine"), "project");
   assert.equal((await call("POST", "/api/flows/import", { text: "{}", to: "personal" })).status, 400);
+  // A skill folder in the way refuses the import before anything is written.
+  mkdirSync(join(repo, ".claude", "skills", "house-style-2"), { recursive: true });
+  const blocked = JSON.stringify({ ...exported.data.export, skills: { "house-style-2": { "SKILL.md": "x" } } });
+  const refused = await call("POST", "/api/flows/import", { text: blocked, to: "project", as: "other-mine", skills: ["house-style-2"] });
+  assert.equal(refused.status, 409, refused.data.error);
+  assert.equal(existsSync(projectFlow(repo, "other-mine")), false, "a refused import writes no flow");
 });

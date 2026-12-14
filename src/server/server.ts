@@ -31,7 +31,7 @@ import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeTo
 import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
 import { installFlow } from "../t3-install.ts";
 import { builtInOverrides, deleteCheck, deleteFlow, saveFlow } from "../save-flow.ts";
-import { copySkillsToRepo, copyToProject, exportFlow, importFlow, incomingSkills, incomingSteps, readIncoming, skillFolderFor, skillReport, writeSkills } from "../share.ts";
+import { copySkillsToRepo, copyToProject, exportFlow, importCheck, importFlow, incomingSkills, incomingSteps, readIncoming, skillFolderFor, skillReport, skillsPlan, writeSkills } from "../share.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
 
 export type ServerOptions = {
@@ -585,7 +585,7 @@ export function startServer(opts: ServerOptions) {
         const skills = Array.isArray(body.skills) ? body.skills.filter((s: unknown): s is string => typeof s === "string") : [];
         const { places, skillFolder } = skillReport(lib, m[1], shareAgents(), userHome, active);
         if (!skillFolder) throw Object.assign(new Error("No agent in agents.json reads a skill folder in the repo."), { status: 409 });
-        return { folder: skillFolder.folder, readBy: skillFolder.readBy, copied: copySkillsToRepo(active, skillFolder.folder, places, skills) };
+        return { folder: skillFolder.folder, readBy: skillFolder.readBy, ...copySkillsToRepo(active, skillFolder.folder, places, skills) };
       },
     ],
     [
@@ -609,6 +609,9 @@ export function startServer(opts: ServerOptions) {
         if (want.length && (!active || !skillFolder)) throw Object.assign(new Error("Choose a project first; skills are written into the repo's skill folder."), { status: 400 });
         const offered = want.filter((s: string) => skills.offered.includes(s));
         if (offered.length !== want.length) throw Object.assign(new Error("Flows writes only the import's skills that aren't here already."), { status: 409 });
+        // Every refusal before any write, so a refused import leaves nothing behind.
+        importCheck(opts.home, incoming, to, active, as);
+        if (offered.length) skillsPlan(active!, skillFolder!.folder, incoming, offered);
         const imported = importFlow(opts.home, incoming, to, active, as);
         const written = offered.length ? writeSkills(active!, skillFolder!.folder, incoming, offered) : [];
         return { ...imported, skills: written, skillFolder };
