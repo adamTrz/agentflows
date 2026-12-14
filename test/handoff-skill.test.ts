@@ -121,3 +121,10 @@ test("without a Claude Code session id, the skill's origin records the app alone
   await finished(home, runId);
   assert.deepEqual(readStart(home.runsDir, runId).origin, { app: "claude-code" });
 });
+
+test("the skill says a request to run or start the flow is not the yes: it always proposes and waits (#396)", () => {
+  const step4 = skill.match(/### 4\. Propose it and wait\n([\s\S]*?)\n### 5\./)?.[1] ?? "";
+  assert.match(step4, /stop and wait for their reply/);
+  assert.match(step4, /The request that brought you here is never that yes, even when it says "run", "start"/);
+  assert.match(step4, /Always show the proposal and wait/);
+});
