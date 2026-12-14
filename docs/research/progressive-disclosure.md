@@ -8,7 +8,7 @@
 
 - keep a short core in `AGENTS.md`;
 - move `workflow.md`'s sections into per-step files, each behind one pointer line that says when to read it;
-- make the screenshot procedure a model-invoked skill;
+- move the screenshot procedure into its own short doc, behind one line in the PR file;
 - have orchestrator briefs name the files a role needs.
 
 That brings the start-of-task load from about 12,300–15,800 tokens to 800–3,000 for every role but the merger and the orchestrator, which need about 4,500 and 8,400 (section 4).
@@ -174,7 +174,7 @@ About 2,000 tokens of the file are shell and `jq` (the Sentinel, merge, sweep an
 1. **The core holds what every branch needs.** It covers commands, machine safety, flow write limits, the approval rule, the trusted read, when unsure, and the pointer list.
 2. **One pointer per step, worded as the trigger.** "Opening a PR: read `docs/agents/pr.md`". The step comes first, then the file. A plain path, never `@`.
 3. **Files by step, not by topic.** An agent reads a file when it reaches that step, not at the start of the task.
-4. **Skills for procedures that only some tasks reach.** The skill needs a trigger word agents already use, and has to work in all three CLIs.
+4. **Skills only where a doc can't do the job.** A skill needs a trigger word agents already use, and a copy in both `.claude/skills` and `.agents/skills`. A short doc behind a pointer does the same in every CLI.
 5. **Scripts for shell the agent runs, not reads.** A script's `--help` or one doc line replaces a pasted function. The environment is the source of truth.
 6. **Briefs name files.** The orchestrator knows the role, so it names that role's files and nothing else.
 
@@ -221,12 +221,12 @@ Sections link to each other, as they do today: "condition 1 in Merging" becomes 
 
 A skill fits when a procedure is long, only some tasks reach it, and a word agents already use can trigger it. Project skills would live where all three CLIs find them (`.claude/skills/<name>/` for Claude Code, mirrored at `.agents/skills/<name>/` for Codex, as in 1.3; Copilot reads either).
 
-- **`pr-screenshots`** (model-invoked). The #446 rule: take, commit, link, remove, re-take after a rebase, check. The description is about 40 tokens: "Before-and-after screenshots for a PR that changes how the web app looks: taking, linking, removing and checking them." The body is about 300 tokens and loads only for UI PRs. `pr.md` keeps one line: "A PR that changes how the web app looks: use the `pr-screenshots` skill." That line keeps the rule visible to every PR author, and the steps load only when it applies.
+- **Not a skill: the screenshot procedure.** Adam's call (on #447): a plain doc is enough, since agents already know how to take a screenshot. The #446 rule (take, commit, link, remove, re-take after a rebase, check) moves to `docs/agents/pr-screenshots.md`, about 300 tokens. `pr.md` keeps one line: "A PR that changes how the web app looks: read `docs/agents/pr-screenshots.md`." That line keeps the rule visible to every PR author, and the steps load only for UI PRs. A doc works the same in all three CLIs and needs no mirrored skill folders.
 - **`merge-gate`** (model-invoked; optional, second phase). The merge snippets (`reviewed`, `sentinel_ok`, `route`, `code_owner_block`) as bundled scripts the skill runs. A script is "executed, not loaded", so about 1,000 tokens of shell in `merging.md` (and about 2,000 across today's `workflow.md`) leave the reader's context. The prose rules stay in `merging.md`. The skill could also be a plain `scripts/merge-gate.sh`, which needs no skill support; either way the shell leaves the docs. This changes code, so it's a later PR, after the doc split.
 - **Not a skill: the `/pr` body rules.** `/pr` is a user-level skill we don't own, so the repo's additions (Door line, `Closes`, Evidence) stay in `pr.md`, which `pr.md`'s pointer already reaches at the right step.
 - **Not a skill: the orchestrator file.** The orchestrator is a role, not a task, and it needs the file for its whole session. A file named in its brief does the job without adding a description to every agent's listing.
 
-Each model-invoked skill adds its description to every session in every tool (1.1, 1.2). That's about 40 tokens per skill, so two skills cost less than the screenshot section alone does today.
+Each model-invoked skill would add its description to every session in every tool (1.1, 1.2), about 40 tokens each. That leaves `merge-gate` as the only skill candidate, and a plain script beats it there too.
 
 ### 3.5 Orchestrator briefs
 
@@ -255,12 +255,12 @@ Split files drift less when each rule has one home and other files link to it, t
 | Implementer (ticket to branch) | ~15,800: `AGENTS.md` 400, `workflow.md` 11,900, `issue-tracker.md` 1,700, `domain.md` 370, `CONTEXT.md` 1,400; plus `DECISIONS.md` entries | ~2,800: core 800, `tickets.md` 600, `CONTEXT.md` 1,400; plus `DECISIONS.md` entries | same |
 | Reviewer (local review) | ~13,200: `AGENTS.md`, `workflow.md`, `review-rules.md` | ~2,000: core, `review-rules.md` 900, Local review 300 | same |
 | Researcher | ~12,300: `AGENTS.md`, `workflow.md` (the task is a ticket) | ~800: core | ~1,500 with `pr.md` for its docs PR |
-| PR author | ~12,300: `AGENTS.md`, `workflow.md` | ~1,500: core, `pr.md` | ~4,100 with `pr-reviews.md`; +300 with `pr-screenshots` on a UI PR |
+| PR author | ~12,300: `AGENTS.md`, `workflow.md` | ~1,500: core, `pr.md` | ~4,100 with `pr-reviews.md`; +300 with `pr-screenshots.md` on a UI PR |
 | Merger | ~12,300: `AGENTS.md`, `workflow.md` | ~4,500: core, `merging.md` | ~3,500 once its shell (about 1,000 tokens) moves to scripts |
 | Orchestrator | ~15,000: `AGENTS.md`, `workflow.md`, `issue-tracker.md`, `triage-labels.md` | ~8,400: core, `orchestrator.md`, `merging.md`, `tickets.md` | ~13,300 if it also reads `issue-tracker.md`, `triage-labels.md` and `pr-reviews.md` for the label table |
 | Flow step on this repo | 400–12,300, depending on whether it follows the Workflow line | ~800: core, with the line saying the pipeline doesn't apply | same |
 
-Every model-invoked skill adds about 40 tokens to every row. The PR author's end-of-task load is still about a third of today's start load, because it loads `pr-reviews.md` only after the PR is open.
+The PR author's end-of-task load is still about a third of today's start load, because it loads `pr-reviews.md` only after the PR is open.
 
 How to check this after the split: run `/context` in Claude Code at the start of a delegate for each role and read the memory-files line ([context window](https://code.claude.com/docs/en/context-window.md#check-your-own-session)). Pointer reads show up as Read tool calls in the transcript, so a brief that names the wrong file shows as an extra read.
 
@@ -268,7 +268,7 @@ How to check this after the split: run `/context` in Claude Code at the start of
 
 1. **Split `workflow.md`** into `tickets.md`, `pr.md`, `pr-reviews.md`, `ci-review-limits.md`, `orchestrator.md` and `merging.md`. Move text without rewording it. `workflow.md` becomes the map. Fix inbound links: `AGENTS.md`, `issue-tracker.md`, `triage-labels.md`, the comment at the top of `.github/workflows/agent-review.yml` (a one-way-door path, so that line goes to Adam or stays pointing at the map), DECISIONS D21, and agent memory that points at `workflow.md` sections.
 2. **Rewrite `AGENTS.md`** as the core plus the pointer list (3.2), with machine safety, flow writes and when unsure moved in.
-3. **Add the `pr-screenshots` skill** and replace the #446 sub-bullets in `pr.md` with the one-line pointer.
+3. **Move the #446 sub-bullets to `docs/agents/pr-screenshots.md`**, leaving the one-line pointer in `pr.md`.
 4. **Brief table** (3.5) in `orchestrator.md`.
 5. **Later, with code:** move the merge-gate shell into scripts or a `merge-gate` skill.
 
@@ -276,6 +276,26 @@ Steps 1–4 are docs-only. Each touches `docs/agents/` or `AGENTS.md`, so each g
 
 ## 6. Open questions for Adam
 
-- Should the screenshot procedure be a skill (loads only on UI PRs, depends on skill support in each CLI) or a short `docs/agents/pr-screenshots.md` behind a pointer (works anywhere)? This note recommends the skill. The pointer file is a safe fallback for any CLI without skill support.
-- Should `DECISIONS.md` get a one-line-per-entry index at the top, so agents can find the entries for their area without reading 15,900 tokens? It adds about 300 tokens to anyone who opens the file, and saves the rest.
+- Should `DECISIONS.md` itself (not `AGENTS.md`) get a one-line-per-entry index at its top, so agents can find the entries for their area without reading 15,900 tokens? It adds about 300 tokens to anyone who opens the file, and saves the rest.
 - Should the merge shell move to scripts now (a code PR) or after the split settles?
+
+## 7. Settling the unconfirmed points
+
+Each is a small canary test: a throwaway folder under `$TMPDIR` (no `AGENTS.md` above it, as `doctor` checks), one short prompt, and the transcript read afterwards. Each runs one agent once, so it needs Adam's go-ahead first.
+
+- **Does Codex read an `AGENTS.md` below the working directory later in a session?**
+  - Set up a root `AGENTS.md` that says nothing, and `pkg/AGENTS.md` with a canary: "When you reply, end with the word KUMQUAT."
+  - Start `codex exec --json` at the root. Ask it to read `pkg/notes.txt` and summarise it, and to read no other file.
+  - Pass: `KUMQUAT` appears and the JSON event log shows no read of `pkg/AGENTS.md`. Then Codex loaded it by itself.
+  - Fail: no `KUMQUAT`, or the log shows the agent opening the file itself.
+  - Control: start a second run in `pkg/`, where the docs say the file loads.
+- **When does Copilot CLI load a nested `AGENTS.md`?** The same canary with `copilot -p` at the root, with the session log on.
+  - Run 1 touches no file under `pkg/`.
+  - Run 2 reads `pkg/notes.txt`.
+  - Run 3 edits it.
+  - The first run whose reply carries the canary shows the trigger. If none does, Copilot loads nested files only at start.
+- **Copilot's default `SKILL_CHAR_BUDGET`.**
+  - First, without running an agent: search the installed Copilot CLI package for `SKILL_CHAR_BUDGET` and read its default.
+  - If that's unclear, add generated skills with 1,000-character descriptions to a throwaway repo until the 1.0.123 "shortened or omitted" warning appears.
+
+Only the first two bear on the proposal, and neither changes it: the proposal uses root pointers and briefs, which all three CLIs handle the same way. They matter only if we later want nested `AGENTS.md` files.
