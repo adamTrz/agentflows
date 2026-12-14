@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bucketOf, inProject, parseHistoryQuery, unitStart, usageHistory, type HistoryRun } from "../src/runs/usage-history.ts";
+import { bucketOf, inProject, parseHistoryQuery, totalsOf, unitStart, usageHistory, type HistoryRun } from "../src/runs/usage-history.ts";
 
 // Local times, so the buckets are the same in every time zone the tests run in. Monday 14 Dec 2026, noon.
 const at = (month: number, day: number, hour = 12) => new Date(2026, month - 1, day, hour).toISOString();
 const now = new Date(2026, 11, 14, 12);
 const claude = (inputTokens: number, amount?: number, model = "opus") => ({ agent: "claude", model, ms: 60_000, inputTokens, outputTokens: 10, cost: amount === undefined ? null : { amount, currency: "USD" } });
 const codex = (inputTokens: number) => ({ agent: "codex", model: "gpt", ms: 30_000, inputTokens, outputTokens: 5, cost: null });
-const run = (runId: string, startedAt: string | null, agents: HistoryRun["agents"]): HistoryRun => ({ runId, startedAt, agents });
+// Ended runs, an hour after they started: a run with no end is still going (see the test on it).
+const run = (runId: string, startedAt: string | null, agents: HistoryRun["agents"]): HistoryRun => ({ runId, startedAt, endedAt: startedAt && (Number.isNaN(Date.parse(startedAt)) ? startedAt : new Date(Date.parse(startedAt) + 3_600_000).toISOString()), agents });
 
 test("the default history is the last 30 days by day, every day there even with no runs", () => {
   const h = usageHistory([], { now });
@@ -45,6 +46,63 @@ test("runs with no readable start or no agent steps are left out, and never brea
 test("a run still going isn't counted as unpriced: its steps' costs may not be in yet", () => {
   const h = usageHistory([{ ...run("going", at(12, 14), [claude(5)]), endedAt: null }, { ...run("done", at(12, 14), [codex(5)]), endedAt: at(12, 14, 13) }], { range: "7d", now });
   assert.deepEqual([h.runs, h.unpriced, h.byAgent.claude.unpriced, h.byAgent.codex.unpriced], [2, 1, 0, 1]);
+  // A run with no endedAt at all is still going too.
+  const { endedAt: _, ...noEnd } = run("noend", at(12, 14), [codex(5)]);
+  assert.deepEqual([usageHistory([noEnd], { range: "7d", now }).unpriced, totalsOf([noEnd]).unpriced], [0, 0]);
+});
+
+test("the flow and run tables' totals follow the history's rules: per currency, ended runs with no price counted", () => {
+  const runs = [run("a", at(12, 14), [claude(10, 0.5), codex(1)]), run("b", at(12, 13), [claude(5, 0.25)]), { ...run("c", at(12, 14), [codex(2)]), endedAt: null }];
+  assert.deepEqual(totalsOf(runs), { runs: 3, ms: 180_000, inputTokens: 18, outputTokens: 30, costs: [{ amount: 0.75, currency: "USD" }], unpriced: 1, untokened: 0 });
+  const h = usageHistory(runs, { range: "7d", now });
+  assert.deepEqual(totalsOf(runs), { runs: h.runs, ms: h.ms, inputTokens: h.inputTokens, outputTokens: h.outputTokens, costs: h.costs, unpriced: h.unpriced, untokened: h.untokened });
+});
+
+test("a run that crosses a bucket's end counts whole in the bucket it started in", () => {
+  // Started Sunday 23:30, ended Monday 01:30: a day, week and month edge apart.
+  const late = { ...run("late", new Date(2026, 10, 29, 23, 30).toISOString(), [claude(100, 1)]), endedAt: new Date(2026, 10, 30, 1, 30).toISOString() };
+  const lateMonth = { ...run("month", new Date(2026, 10, 30, 23, 30).toISOString(), [claude(50)]), endedAt: new Date(2026, 11, 1, 1).toISOString() };
+  const byDay = usageHistory([late, lateMonth], { range: "30d", now });
+  assert.deepEqual(byDay.buckets.filter((b) => b.runs).map((b) => [b.key, b.runIds, b.inputTokens, b.ms]), [
+    ["2026-11-29", ["late"], 100, 60_000],
+    ["2026-11-30", ["month"], 50, 60_000],
+  ]);
+  const byWeek = usageHistory([late], { range: "30d", unit: "week", now });
+  assert.deepEqual(byWeek.buckets.filter((b) => b.runs).map((b) => b.key), ["2026-11-23"]);
+  const byMonth = usageHistory([lateMonth], { range: "all", now });
+  assert.deepEqual(byMonth.buckets.map((b) => [b.key, b.runs]), [["2026-11", 1], ["2026-12", 0]]);
+});
+
+test("across a daylight saving change, every local day is one bucket and a run lands on its local day", () => {
+  const tz = process.env.TZ;
+  try {
+    // Spring and fall changes in both hemispheres, and Lord Howe's half-hour one.
+    for (const zone of ["Europe/Warsaw", "America/New_York", "Australia/Lord_Howe", "America/Sao_Paulo"]) {
+      process.env.TZ = zone;
+      for (const [y, m] of [[2026, 2], [2026, 9]]) {
+        for (const now of [new Date(y, m + 1, 5, 0, 5), new Date(y, m + 1, 5, 23, 55)]) {
+          const runs = Array.from({ length: 40 }, (_, i) => run(`r${i}`, new Date(y, m, 1 + i, i % 2 ? 0 : 23, i % 2 ? 5 : 55).toISOString(), [claude(1)]));
+          for (const [range, unit] of [["30d", "day"], ["90d", "week"], ["all", "month"]] as const) {
+            const h = usageHistory(runs, { range, unit, now });
+            const keys = h.buckets.map((b) => b.key);
+            assert.equal(new Set(keys).size, keys.length, `${zone} ${range}: no bucket twice`);
+            for (const [i, b] of h.buckets.entries()) if (i) assert.equal(b.start, h.buckets[i - 1].end, `${zone} ${range}: no gap before ${b.key}`);
+            for (const b of h.buckets) for (const id of b.runIds) assert.equal(bucketOf(h, runs.find((r) => r.runId === id)!.startedAt), b.key);
+          }
+          const days = usageHistory(runs, { range: "30d", now });
+          for (const r of runs) {
+            const local = new Date(r.startedAt!);
+            const key = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
+            const b = days.buckets.find((b) => b.runIds.includes(r.runId));
+            if (b) assert.equal(b.key, key, `${zone}: ${r.runId} on its local day`);
+          }
+        }
+      }
+    }
+  } finally {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  }
 });
 
 test("a run whose turns reported no tokens is counted as such, so its zero isn't read as no use", () => {

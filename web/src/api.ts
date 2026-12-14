@@ -27,6 +27,8 @@ export type Usage = {
   available: boolean;
   /** Whether T3's runs are counted: only while serve talks to a T3 CLI and reads its database. */
   t3: boolean;
+  /** Whether T3's database is on this machine, counted or not. */
+  t3Found: boolean;
   /** The data folder whose runs are counted; serve counts only its own. */
   dataFolder: string;
   /** The range's totals by day, week or month, by agent and by model (#430). */

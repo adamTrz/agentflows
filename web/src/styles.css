@@ -325,7 +325,9 @@ dialog.report h2 { margin: 0; font-size: 15px; }
 .usage-chart .hit:focus-visible { stroke: var(--primary); stroke-width: 2; }
 .usage-chart .faded { opacity: 0.35; }
 .usage-chart .chart-tip { position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); white-space: nowrap; z-index: 2; }
-.unpriced { cursor: help; text-decoration: underline dotted; }
+.unpriced { position: relative; white-space: nowrap; }
+.unpriced .hint-toggle { margin-left: 4px; width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 16px; vertical-align: 1px; }
+.unpriced .hint-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 3; width: 280px; white-space: normal; font-weight: normal; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); }
 input[type="checkbox"] { width: auto; }
 .pr-badge { display: inline-flex; align-items: baseline; gap: 3px; color: var(--success); text-decoration: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 a.pr-badge:hover { text-decoration: underline; }

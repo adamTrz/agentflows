@@ -15,7 +15,7 @@ export const DEFAULT_UNIT: Record<UsageRange, UsageUnit> = { "7d": "day", "30d":
 
 /** One agent step's usage as `GET /api/usage` serves it; `agent` is null where the run didn't record it. */
 export type HistoryAgent = { agent?: string | null; model: string | null; ms: number; inputTokens: number; outputTokens: number; cost?: Cost | null; turns?: number; counted?: number };
-/** `endedAt` null is a run still going: its steps' costs may not be in yet, so none of them counts it as unpriced. */
+/** `endedAt` null or missing is a run still going: its steps' costs may not be in yet, so none of them counts it as unpriced. */
 export type HistoryRun = { runId: string; startedAt: string | null; endedAt?: string | null; agents: HistoryAgent[] };
 
 /**
@@ -64,8 +64,18 @@ function add(t: UsageTotals, agents: HistoryAgent[], ended: boolean) {
   if (agents.some((a) => (a.turns ?? 0) > 0 && !a.counted)) t.untokened++;
 }
 
+/** Whether a run has ended; one with no `endedAt` at all counts as still going. */
+const hasEnded = (run: Pick<HistoryRun, "endedAt">) => run.endedAt != null;
+
+/** The sum of `runs`, by the same rules as the history's: what the Usage page's flow and run tables show. */
+export function totalsOf(runs: Pick<HistoryRun, "endedAt" | "agents">[]): UsageTotals {
+  const t = zero();
+  for (const run of runs) add(t, run.agents, hasEnded(run));
+  return t;
+}
+
 function addSplit(t: SplitTotals, run: HistoryRun) {
-  const ended = run.endedAt !== null;
+  const ended = hasEnded(run);
   add(t, run.agents, ended);
   for (const [by, keyOf] of [
     [t.byAgent, (a: HistoryAgent) => a.agent || UNKNOWN],
@@ -84,7 +94,10 @@ export function rangeStart(range: UsageRange, unit: UsageUnit, now: Date, runs: 
 /** When the run started, in ms; NaN when it has no readable start, and such a run is left out of the history. */
 const startOf = (r: Pick<HistoryRun, "startedAt">) => Date.parse(r.startedAt ?? "");
 
-/** The bucket key of a run that started at `startedAt`, or null when it's outside the range or has no start. */
+/**
+ * The bucket key of a run that started at `startedAt`, or null when it's outside the range or has no start. A run
+ * counts whole in the bucket it started in, even when it ran on past the bucket's end.
+ */
 export const bucketOf = (h: Pick<UsageHistory, "unit" | "from" | "to">, startedAt: string | null) => {
   const at = startOf({ startedAt });
   return at >= Date.parse(h.from) && at < Date.parse(h.to) ? bucketKey(unitStart(new Date(at), h.unit), h.unit) : null;

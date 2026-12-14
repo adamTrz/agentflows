@@ -14,11 +14,12 @@ test("a cost no agent reported is unknown, never estimated, and a partly priced 
 });
 
 test("the unknown-cost hint names each agent's own usage command, only the asked agent's when given", () => {
-  assert.deepEqual(USAGE_COMMANDS.map((c) => `${c.tool} ${c.command}`), ["Claude Code /usage", "Copilot CLI /usage", "Codex /status"]);
-  assert.match(unpricedHint(), /doesn't estimate one\. Check usage in the agent itself: \/usage in Claude Code, \/usage in Copilot CLI, \/status in Codex\.$/);
-  assert.match(unpricedHint(["codex"]), /itself: \/status in Codex\.$/);
+  const codex = "/status (the session's tokens) or /usage (signed in with ChatGPT)";
+  assert.deepEqual(USAGE_COMMANDS.map((c) => `${c.tool} ${c.command}`), ["Claude Code /usage", "Copilot CLI /usage", `Codex ${codex}`]);
+  assert.ok(unpricedHint().endsWith(`doesn't estimate one. Check usage in the agent itself: /usage in Claude Code, /usage in Copilot CLI, ${codex} in Codex.`));
+  assert.ok(unpricedHint(["codex"]).endsWith(`itself: ${codex} in Codex.`));
   // An agent with no known command still gets all three.
-  assert.match(unpricedHint(["fake"]), /\/usage in Claude Code, \/usage in Copilot CLI, \/status in Codex/);
+  assert.match(unpricedHint(["fake"]), /\/usage in Claude Code, \/usage in Copilot CLI, \/status .* in Codex/);
 });
 
 test("agents keep their colour slot on every range: claude, copilot, codex first, then the rest by tokens", () => {

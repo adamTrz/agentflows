@@ -21,13 +21,14 @@ export function bucketLabel(b: Pick<UsageBucket, "key">, unit: UsageUnit, long =
 
 /**
  * Where each agent reports its own usage, from its current docs: Claude Code's `/usage` (`/cost` is an alias,
- * code.claude.com/docs/en/commands), Copilot CLI's `/usage` (github/copilot-cli), Codex's `/status`
- * (openai/codex, codex-rs/tui/src/slash_command.rs).
+ * code.claude.com/docs/en/commands), Copilot CLI's `/usage` (github/copilot-cli), and Codex's `/status` for the
+ * session's tokens (codex-rs/tui/src/slash_command.rs) and `/usage` for a ChatGPT sign-in's account usage
+ * (codex-rs/tui/assets/tooltips.txt).
  */
 export const USAGE_COMMANDS: { agent: string; tool: string; command: string }[] = [
   { agent: "claude", tool: "Claude Code", command: "/usage" },
   { agent: "copilot", tool: "Copilot CLI", command: "/usage" },
-  { agent: "codex", tool: "Codex", command: "/status" },
+  { agent: "codex", tool: "Codex", command: "/status (the session's tokens) or /usage (signed in with ChatGPT)" },
 ];
 
 /** The hint next to an unknown cost: Flows doesn't estimate one, so check in the agent itself; only `agents`' commands when given and known. */

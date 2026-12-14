@@ -65,6 +65,14 @@ test("in the run view the block's thread word follows the run's source; the edit
   assert.equal(blockThreadWord(false), "session");
 });
 
+test("the T3 note says why T3 runs are missing: no database with a T3 CLI, no T3 CLI with T3 on the machine, nothing without T3", () => {
+  assert.match(usageNotes(true).t3Missing, /serve can't read T3's database/);
+  assert.match(usageNotes(false, true).t3Missing, /^T3 runs aren't counted: T3 is on this machine, but serve was started without AGENTFLOWS_T3_CLI\. To count them, start serve again with AGENTFLOWS_T3_CLI set/);
+  for (const text of Object.values(usageNotes(false, false))) assert.doesNotMatch(text, /T3/);
+  // The other notes still don't name T3 when only the note about it does.
+  assert.doesNotMatch(usageNotes(false, true).about + usageNotes(false, true).empty, /T3/);
+});
+
 test("both usage notes make the same claims about how the numbers are counted", () => {
   const shared = ["subflows counted in the run that started them.", "every agent reports tokens and only Claude reports cost (the others show unknown); context size is not read yet.", "Tokens in counts every request of a turn, cached ones included."];
   for (const claim of shared) for (const t3Cli of [true, false]) assert.ok(usageNotes(t3Cli).about.toLowerCase().includes(claim.toLowerCase()), `${t3Cli ? "T3" : "no-T3"} note lacks: ${claim}`);

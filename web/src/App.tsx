@@ -23,14 +23,14 @@ import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
 import { heavyText, runCostLabel, runCostTitle, tokens } from "./run-cost.ts";
-import { costOf, defaultMode, rerunPick } from "./engine.ts";
+import { defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { trustHeadline, visible, type TrustAsk } from "../../src/model/trust.ts";
 import { trustRefused } from "./trust-refused.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
-import { DEFAULT_RANGE, DEFAULT_UNIT, inProject, RANGES, UNITS, type UsageRange, type UsageTotals, type UsageUnit } from "../../src/runs/usage-history.ts";
+import { DEFAULT_RANGE, DEFAULT_UNIT, inProject, RANGES, totalsOf, UNITS, type UsageRange, type UsageTotals, type UsageUnit } from "../../src/runs/usage-history.ts";
 import { bucketLabel, METRIC_LABEL, RANGE_LABEL, tokensText, totalCost, UNIT_LABEL, unpricedHint, type Metric, type Split } from "./usage-history.ts";
 import { UsageChart } from "./UsageChart.tsx";
 import { ErrorNote } from "./ErrorNote.tsx";
@@ -694,10 +694,44 @@ function totals(runs: Usage["runs"]) {
     turns: sum((a) => a.turns),
     peak,
     models: [...new Set(agents.map((a) => a.model).filter(Boolean))].join(", "),
-    cost: costOf(runs),
+    // By the history's rules: per currency, and runs with no price counted, never estimated.
+    cost: totalsOf(runs),
+    agentNames: [...new Set(agents.flatMap((a) => (a.agent ? [a.agent] : [])))],
   };
 }
 
+/**
+ * A cost as `totalCost` words it. Where some runs have no price, a button opens the hint that names the agents' own
+ * usage commands, so it's there for keyboard and touch too, not only on hover.
+ */
+function CostText({ t, agents, empty = "" }: { t: Pick<UsageTotals, "costs" | "unpriced" | "runs">; agents?: string[]; empty?: string }) {
+  const [open, setOpen] = useState(false);
+  const text = totalCost(t) || empty;
+  if (!t.unpriced) return <>{text}</>;
+  const hint = unpricedHint(agents);
+  return (
+    <span className="unpriced">
+      {text}
+      <button
+        type="button"
+        className="hint-toggle"
+        aria-expanded={open}
+        aria-label={`${open ? "Hide" : "Show"} how to check the cost`}
+        title={hint}
+        // Keeps the click off the run row under it, which opens the run.
+        onClick={(e) => (e.stopPropagation(), setOpen(!open))}
+        onBlur={() => setOpen(false)}
+      >
+        ?
+      </button>
+      {open && (
+        <span className="hint-pop small" role="note">
+          {hint}
+        </span>
+      )}
+    </span>
+  );
+}
 
 function UsageCells({ runs }: { runs: Usage["runs"] }) {
   const t = totals(runs);
@@ -707,7 +741,9 @@ function UsageCells({ runs }: { runs: Usage["runs"] }) {
       <td>{t.ms ? hours(t.ms) : ""}</td>
       <td title={`${t.counted} of ${t.turns} agent turns reported tokens`}>{t.counted ? `${tokens(t.input)} / ${tokens(t.output)}` : t.turns ? "not reported" : ""}</td>
       <td title="The fullest any one agent's context got">{t.peak ? `${tokens(t.peak.context)}${t.peak.window ? ` of ${tokens(t.peak.window)}` : ""}` : t.turns ? "not reported" : ""}</td>
-      <td title="Only where the agent reports it: Claude on the Flows runner">{t.cost}</td>
+      <td>
+        <CostText t={t.cost} agents={t.agentNames} />
+      </td>
       <td className="small">{t.models}</td>
     </>
   );
@@ -743,7 +779,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   const history = usage?.history;
   const bucket = picked ? history?.buckets.find((b) => b.key === picked) : undefined;
   const runs = (usage?.runs ?? []).filter((r) => !picked || r.bucket === picked);
-  const notes = usageNotes(!!settings?.t3Cli);
+  const notes = usageNotes(!!settings?.t3Cli, !!usage?.t3Found);
   const byFlow = [...Map.groupBy(runs, (r) => r.flowName)];
   const scope = bucket ?? history;
   const rows = scope ? Object.entries(split === "agent" ? scope.byAgent : scope.byModel).sort(([, a], [, b]) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens)) : [];
@@ -760,16 +796,6 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   const pickRange = (r: UsageRange) => {
     setRange(r);
     setUnit(DEFAULT_UNIT[r]);
-  };
-  const costCell = (t: UsageTotals, agents?: string[]) => {
-    const text = totalCost(t);
-    return t.unpriced ? (
-      <span className="unpriced" title={unpricedHint(agents)}>
-        {text} <span aria-hidden="true">ⓘ</span>
-      </span>
-    ) : (
-      text
-    );
   };
   return (
     <div className="home">
@@ -820,7 +846,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
         {usage && (
           <p className="muted small">
             Counts the runs in this serve's data folder only: <code>{usage.dataFolder}</code>.
-            {settings?.t3Cli && !usage.t3 && <> {notes.t3Missing}</>}
+            {!usage.t3 && notes.t3Missing && <> {notes.t3Missing}</>}
           </p>
         )}
         {usage && !usage.available && <p className="muted">{notes.empty}</p>}
@@ -841,7 +867,9 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
               </div>
               <div>
                 <span className="muted small">Cost</span>
-                <strong>{costCell(history, Object.keys(history.byAgent)) || "–"}</strong>
+                <strong>
+                  <CostText t={history} agents={Object.keys(history.byAgent)} empty="–" />
+                </strong>
               </div>
             </div>
             <UsageChart history={history} split={split} metric={metric} picked={picked} onPick={setPicked} />
@@ -873,7 +901,9 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
                     <td>{t.runs}</td>
                     <td>{t.ms ? hours(t.ms) : ""}</td>
                     <td>{tokensText(t, tokens)}</td>
-                    <td>{costCell(t, split === "agent" ? [key] : undefined)}</td>
+                    <td>
+                      <CostText t={t} agents={split === "agent" ? [key] : undefined} />
+                    </td>
                   </tr>
                 ))}
                 {!rows.length && (

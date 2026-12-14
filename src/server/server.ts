@@ -24,10 +24,10 @@ import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from
 import type { RunAdapter } from "../runs/run-source.ts";
 import { openRuns } from "../runs/open-runs.ts";
 import { runCost } from "../runs/run-usage.ts";
-import { bucketOf, inProject, parseHistoryQuery, usageHistory } from "../runs/usage-history.ts";
+import { inProject, parseHistoryQuery, usageHistory } from "../runs/usage-history.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { openT3RunFolders, t3Command } from "../runs/t3-runs.ts";
-import { readT3Db, t3Home, t3RunInputs } from "../runs/t3-db.ts";
+import { readT3Db, t3DbFile, t3Home, t3RunInputs } from "../runs/t3-db.ts";
 import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeToken } from "../token.ts";
 import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
 import { installFlow } from "../t3-install.ts";
@@ -909,6 +909,8 @@ export function startServer(opts: ServerOptions) {
             available: !!rows || fromRunner.length > 0,
             // Whether T3's runs are in: only while serve talks to a T3 CLI and finds its database.
             t3: !!rows,
+            // Whether T3 is on this machine: its database is in T3CODE_HOME or ~/.t3. Without a T3 CLI, the page then says how to count its runs.
+            t3Found: existsSync(t3DbFile(t3Home())),
             // Only this serve's data folder is counted.
             dataFolder: opts.home.dir,
             history,

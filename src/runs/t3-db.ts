@@ -9,12 +9,15 @@ import type { StepCost } from "./run-usage.ts";
 /** The T3 home this machine uses: `T3CODE_HOME`, or `~/.t3`. */
 export const t3Home = () => process.env.T3CODE_HOME ?? join(homedir(), ".t3");
 
+/** T3's database file under `t3HomeDir`: where T3 keeps its runs, so it's there once T3 has run on this machine. */
+export const t3DbFile = (t3HomeDir: string) => join(t3HomeDir, "userdata", "statev2.sqlite");
+
 /**
  * Opens T3's database under `t3HomeDir` read-only and returns `read(db)`, or `fallback` when the file is missing or a
  * read fails; `onError` hears why it failed.
  */
 export function readT3Db<T>(t3HomeDir: string, read: (db: DatabaseSync) => T, fallback: T, onError: (e: Error) => void = () => {}): T {
-  const file = join(t3HomeDir, "userdata", "statev2.sqlite");
+  const file = t3DbFile(t3HomeDir);
   if (!existsSync(file)) return fallback;
   let db: DatabaseSync | undefined;
   try {

@@ -1,7 +1,5 @@
-// Which engine, agent and model the Start dialog opens on, and the Usage page's cost cell.
+// Which engine, agent and model the Start dialog opens on.
 import type { RunSource, RunView } from "../../src/model/run.ts";
-import type { Usage } from "./api.ts";
-import { costLabel } from "./transcript.ts";
 
 export type EngineSettings = { t3: boolean; t3Cli: boolean; agents: string[]; agentsError: string | null };
 
@@ -19,14 +17,4 @@ export function rerunPick(s: EngineSettings | null, run?: Pick<RunView, "source"
   const models = new Set(Object.values(run?.models ?? {}).map((m) => (m.agent === agent ? (m.model ?? "") : null)));
   const model = agent && models.size === 1 ? ([...models][0] ?? "") : "";
   return { mode, agent, model };
-}
-
-/** Runner agents' cost per currency, never added across currencies (decision 10); "n/a" where none reports one, blank for T3 runs. */
-export function costOf(runs: Pick<Usage["runs"][number], "engine" | "agents">[]): string {
-  const agents = runs.filter((r) => r.engine === "runner").flatMap((r) => r.agents);
-  const by = new Map<string, number>();
-  for (const a of agents) if (a.cost) by.set(a.cost.currency, (by.get(a.cost.currency) ?? 0) + a.cost.amount);
-  const reported = [...by].map(([currency, amount]) => costLabel({ currency, amount }));
-  const missing = agents.some((a) => !a.cost);
-  return !agents.length ? "" : reported.length ? `${reported.join(" + ")}${missing ? " (some unknown)" : ""}` : "unknown";
 }
