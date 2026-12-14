@@ -25,9 +25,10 @@ import { t3Home } from "./runs/t3-db.ts";
 import { openRuns, type Runs } from "./runs/open-runs.ts";
 import { escapeBrief, execNoShell, handOff, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
-import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
+import { activeProject, checkProject, findProject, mainRepo, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
 import { ensureWebBuild } from "./web-build.ts";
 import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK } from "./doctor.ts";
+import { usageJson } from "./runs/usage-history.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./token.ts";
 import { isCI } from "./ci.ts";
@@ -189,6 +190,13 @@ const USAGE = `agentflows <command>
                                   and runner.log. Logs that don't fit in the link are left out of it and
                                   printed; --copy puts them (else the whole report) on the clipboard, macOS only
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
+  usage --json [--range 7d|30d|90d|all] [--by day|week|month] [--project <folder>] [--port 4747]   print the
+                                  Usage page's history from the running server as JSON: runs, agent time, tokens
+                                  in and out and cost per day, week or month, by agent and by model, for the last
+                                  30 days by day unless --range or --by say otherwise (90d groups by week, all by
+                                  month). Every project's runs, or only --project's. Counts only that serve's data
+                                  folder, and T3 runs only while it reads T3. A cost is only what an agent
+                                  reported: "unpriced" counts runs with a step that reported none, never estimated
   checks <pr|branch> [--project <folder>]   read a PR's (number or link) or a branch's or SHA's CI checks on
                                   GitHub, now, without waiting or writing anything. Prints "checks: passing",
                                   "failing", "pending" or "none", then one line per failing or pending check
@@ -206,7 +214,7 @@ const USAGE = `agentflows <command>
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
 ~/.agentflows). init, flows, check, agents, compile, sim, sim save, copy, export, import, answer, start, run, serve, handoff, doctor and report use it; install and
-wait talk to the running server, which uses the folder it was started with: they read its token from that
+wait and usage talk to the running server, which uses the folder it was started with: they read its token from that
 folder, so pass the same --root.
 
 --project <folder> is the repo to use. Without it, serve, flows, check, start, compile, install, sim, sim save, copy, export, import and doctor use the git
@@ -228,7 +236,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" }, brief: { type: "string" }, origin: { type: "string" }, detach: { type: "boolean" }, json: { type: "boolean" }, as: { type: "string" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" }, brief: { type: "string" }, origin: { type: "string" }, detach: { type: "boolean" }, json: { type: "boolean" }, as: { type: "string" }, range: { type: "string" }, by: { type: "string" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -893,6 +901,15 @@ try {
         }
         await new Promise((r) => setTimeout(r, 5000));
       }
+      break;
+    }
+    case "usage": {
+      if (!values.json) throw new Error("agentflows usage prints JSON only, for now: pass --json.");
+      // Checked like every other command's --project, and as its main checkout, which is how runs record their project.
+      const proj = values.project ? mainRepo(checkProject(resolve(values.project), home())) : null;
+      const query = new URLSearchParams({ ...(values.range ? { range: values.range } : {}), ...(values.by ? { by: values.by } : {}), ...(proj ? { project: proj } : {}) });
+      const { dataFolder, t3, history } = await callServer(`/api/usage?${query}`);
+      console.log(JSON.stringify(usageJson({ dataFolder, t3, history, project: proj }), null, 2));
       break;
     }
     case "checks": {
