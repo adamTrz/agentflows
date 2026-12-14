@@ -31,6 +31,7 @@ import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeTo
 import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
 import { installFlow } from "../t3-install.ts";
 import { builtInOverrides, deleteCheck, deleteFlow, saveFlow } from "../save-flow.ts";
+import { copySkillsToRepo, copyToProject, exportFlow, importWithSkills, incomingSkillFiles, incomingSkills, incomingSteps, readIncoming, skillFolderFor, skillReport } from "../share.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
 
 export type ServerOptions = {
@@ -248,6 +249,9 @@ export function startServer(opts: ServerOptions) {
   };
   const libraryFor = (project: string | null) => loadLibrary(flowLayers(opts.home, project));
   const library = () => libraryFor(active);
+  const userHome = opts.userHome ?? homedir();
+  /** The agent config sharing reads skill folders from (#432). */
+  const shareAgents = () => loadAgents(agentsFile(opts.home.dir));
   const writeFlow = (flow: Flow, target: FlowSource, project: string | null) => saveFlow(opts.home, flow, target, project);
 
   const t3 = t3Command(opts.t3Cli);
@@ -550,6 +554,75 @@ export function startServer(opts: ServerOptions) {
     // holds nothing.
     ["GET", /^\/api\/flows\/([a-z0-9-]+)\/delete-check$/, async (m) => deleteCheck(opts.home, m[1], active, await runs.list())],
     ["DELETE", /^\/api\/flows\/([a-z0-9-]+)$/, async (m) => deleteFlow(opts.home, m[1], active, await runs.list())],
+    // Sharing a flow (#432). Copy to project and import write through saveFlow; a project file they write is new to the
+    // trust record, so the next run of it asks first (#165). Skills are copied into the repo only on a yes: a second call.
+    [
+      "POST",
+      /^\/api\/flows\/([a-z0-9-]+)\/copy-to-project$/,
+      (m, body) => {
+        const as = typeof body.as === "string" && body.as.trim() ? body.as.trim() : undefined;
+        const copied = copyToProject(opts.home, m[1], active, as);
+        const { places: _p, ...skills } = skillReport(library(), copied.id, shareAgents(), userHome, active);
+        return { ...copied, ...skills };
+      },
+    ],
+    [
+      "GET",
+      /^\/api\/flows\/([a-z0-9-]+)\/export$/,
+      (m) => {
+        const { data, skippedFiles, personalSubflows } = exportFlow(opts.home, m[1], active, shareAgents(), userHome);
+        const { places: _p, ...skills } = skillReport(library(), m[1], shareAgents(), userHome, active);
+        return { export: data, fileName: `${m[1]}.agentflows.json`, skippedFiles, personalSubflows, ...skills };
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/flows\/([a-z0-9-]+)\/skills-to-repo$/,
+      (m, body) => {
+        if (!active) throw Object.assign(new Error("Choose a project first; there is no repo to copy the skills into."), { status: 400 });
+        const lib = library();
+        if (!lib.has(m[1])) throw Object.assign(new Error("No such flow."), { status: 404 });
+        const skills = Array.isArray(body.skills) ? body.skills.filter((s: unknown): s is string => typeof s === "string") : [];
+        const { places, skillFolder } = skillReport(lib, m[1], shareAgents(), userHome, active);
+        if (!skillFolder) throw Object.assign(new Error("No agent in agents.json reads a skill folder in the repo."), { status: 409 });
+        return { folder: skillFolder.folder, readBy: skillFolder.readBy, ...copySkillsToRepo(active, skillFolder.folder, places, skills) };
+      },
+    ],
+    [
+      // `preview: true` reads the file and writes nothing, for the page to show what the flow runs before the import. A
+      // personal flow has no trust prompt before its first run, so its import writes only with `confirm: true`, sent
+      // after the page has shown the preview; without it the answer is the preview (`needsConfirm`).
+      "POST",
+      /^\/api\/flows\/import$/,
+      (_m, body) => {
+        if (typeof body.text !== "string") throw Object.assign(new Error("Send the file's text as text."), { status: 400 });
+        if (body.to !== "personal" && body.to !== "project") throw Object.assign(new Error('Say where to import the flow: "to" is "personal" or "project".'), { status: 400 });
+        const incoming = readIncoming(body.text);
+        const to: "personal" | "project" = body.to;
+        const as = typeof body.as === "string" && body.as.trim() ? body.as.trim() : undefined;
+        const config = shareAgents();
+        const lib = new Map([...library(), [incoming.flow.id, incoming.flow]]);
+        const skillFolder = active ? skillFolderFor(lib, incoming.flow.id, config) : null;
+        const skills = incomingSkills(incoming, config, userHome, active);
+        const unconfirmed = to === "personal" && body.confirm !== true;
+        if (body.preview === true || unconfirmed) {
+          const holder = library().holderOf(as ?? incoming.flow.id);
+          return {
+            flow: { id: incoming.flow.id, name: incoming.flow.name },
+            steps: incomingSteps(incoming.flow),
+            sim: incoming.sim !== undefined,
+            skills: { ...skills, files: incomingSkillFiles(incoming, skills.offered) },
+            skillFolder,
+            taken: holder ? { source: holder.source, file: holder.file } : null,
+            ...(unconfirmed && body.preview !== true ? { needsConfirm: true } : {}),
+          };
+        }
+        const want = Array.isArray(body.skills) ? body.skills.filter((s: unknown): s is string => typeof s === "string") : [];
+        if (want.some((s: string) => !skills.offered.includes(s))) throw Object.assign(new Error("Flows writes only the import's skills that aren't here already."), { status: 409 });
+        // Every refusal before any write, then the skills, then the flow: a refused or failed import leaves nothing behind.
+        return { ...importWithSkills(opts.home, incoming, to, active, as, skillFolder?.folder ?? null, want), skillFolder };
+      },
+    ],
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],
     [
       // Non-blocking notes for the Start dialog, read from files and the agents' plugin lists (no agent session), never

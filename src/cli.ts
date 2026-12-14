@@ -354,7 +354,7 @@ const preflight = async (folders: string[]) => {
   const declared = await declaredHere(agents, startable(findings));
   if (declared.skills) {
     const after = findings.findLastIndex((f) => f.check.startsWith("agent"));
-    findings.splice(after + 1, 0, ...checkSkillsInstalled(declared.declared, declared.skills, declared.ready, { agents: declinedAgents(home()), configFile: home().configFile }));
+    findings.splice(after + 1, 0, ...checkSkillsInstalled(declared.declared, declared.skills, declared.ready, { agents: declinedAgents(home()), configFile: home().configFile }, agents));
   }
   return { findings, declared };
 };

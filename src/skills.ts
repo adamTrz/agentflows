@@ -320,6 +320,21 @@ export function skillNeeds(flowIds: string[], library: Map<string, Flow>, config
   return new Map([...needs].map(([id, skills]) => [id, [...skills]]));
 }
 
+/** Whether no agent read here has `skill` anywhere: no skill folder and no plugin. */
+export const foundNowhere = (installed: InstalledSkills, skill: string) => !Object.values(installed).some((found) => hasSkill(found, skill));
+
+/** The repo skill folder an agent reads (its first relative one in agents.json), where a committed skill reaches the whole team. */
+export const repoFolderOf = (entry: AgentEntry | undefined) => entry?.skills?.find((f) => !f.startsWith("~/") && !f.startsWith("/"));
+
+/**
+ * The hint for a declared skill found nowhere (#432): commit it to the repo, since a run's worktree is a checkout of
+ * it. Flows never guesses an install source for a skill it doesn't know.
+ */
+export const commitHint = (entry: AgentEntry | undefined) => {
+  const folder = repoFolderOf(entry);
+  return folder ? ` Commit it to the repo's ${folder} folder so the whole team gets it.` : "";
+};
+
 /** What the step does without a missing skill (#45, Adam 2026-12-07: no silent degradation). */
 const RUNS_WITHOUT = "The step still runs without it and follows its built-in steps.";
 
@@ -354,11 +369,12 @@ export function checkDeclaredSkills(
       // skill": the warning names the skill the step relies on, and another agent's plain pr folder may not be it.
       covered.add(plain(skill));
       const command = knownSource(skill, here.provided) && here.command(agent);
+      const hint = !command && foundNowhere(here.installed, skill) ? commitHint(config[agent]) : "";
       declared.push({
         code: "skill_not_installed",
         path: node.skills?.includes(skill) ? `${at}.skills` : `${owner}skills`,
         message: `Step "${node.name}" relies on the ${skill} skill, which ${agent} does not have installed. ${
-          command ? `Install it with: ${command}` : "agentflows knows no install command for it."
+          command ? `Install it with: ${command}` : `agentflows knows no install command for it.${hint}`
         } ${RUNS_WITHOUT}`,
       });
     }
