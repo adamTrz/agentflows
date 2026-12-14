@@ -746,6 +746,7 @@ try {
       if (!rest[0]) throw new Error(command === "import" ? "Which file? agentflows import <file> [--to personal|project] [--as <id>]" : `Which flow? agentflows ${command} <flow>${command === "copy" ? " --as <id>" : ""}`);
       if (command !== "import" && values.to !== undefined) throw new Error(`--to is for import; ${command === "copy" ? "copy always writes into the project" : "export writes a file (--out)"}.`);
       if (values.to !== undefined && values.to !== "personal" && values.to !== "project") throw new Error("--to is personal or project.");
+      if (command === "export" && values.as !== undefined) throw new Error("--as is for copy and import; an export keeps the flow's id, and the importer picks a new one with --as.");
       if (command === "copy" && !values.as) throw new Error("Name the project copy: --as <id>. A project flow can't take a built-in or personal id.");
       let asker: ReturnType<typeof lineAsker> | undefined;
       const deps: ShareDeps = {

@@ -540,6 +540,15 @@ test("CLI: --to is refused on copy and export, and nothing is written", async (t
   assert.equal(existsSync(join(repo, "mine.agentflows.json")), false);
 });
 
+test("CLI: --as is refused on export, and nothing is written", async (t) => {
+  const { home, repo, user } = setup(t, [flow("mine")]);
+  const exported = await cli(["export", "mine", "--as", "other"], repo, home.dir, user);
+  assert.equal(exported.code, 1);
+  assert.match(exported.out, /--as is for copy and import/);
+  assert.equal(existsSync(join(repo, "mine.agentflows.json")), false);
+  assert.equal(existsSync(join(repo, "other.agentflows.json")), false);
+});
+
 test("CLI: export --out refuses a missing folder and a link, --force included", async (t) => {
   const { home, repo, user } = setup(t, [flow("mine")]);
   const run = (...args: string[]) => cli(args, repo, home.dir, user);
