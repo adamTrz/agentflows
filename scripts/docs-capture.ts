@@ -116,11 +116,95 @@ const fixAndTest = (wired = true) => ({
   startPosition: { x: 12, y: 70 },
 });
 
+/** Scene 10's personal flow: it leans on an internal skill that only its author has, and declares one no folder has. */
+const SHARED_FLOW = "release-notes";
+const releaseNotes = () => ({
+  format: "agentflows/v1",
+  id: SHARED_FLOW,
+  name: "Release notes",
+  version: 1,
+  description: "Drafts release notes from the commits since the last tag, in the team's changelog style.",
+  inputs: [{ id: "project", description: "Repo to read", required: true }],
+  project: "{{input.project}}",
+  skills: ["changelog-style", "team-glossary"],
+  start: ["log"],
+  nodes: [
+    { id: "log", kind: "command", name: "Commits", command: "git log --oneline -20", position: { x: 222, y: 40 } },
+    {
+      id: "draft",
+      kind: "agent",
+      name: "Draft notes",
+      prompt: "Write release notes for these commits, in our changelog style:\n{{nodes.log.message}}",
+      exits: [{ id: "drafted", name: "Drafted" }],
+      model: { instanceId: "claudeAgent", model: "claude-sonnet-5-5" },
+      position: { x: 552, y: 40 },
+    },
+    { id: "done", kind: "end", name: "Drafted", position: { x: 882, y: 40 } },
+  ],
+  edges: [
+    { from: "log", exit: "pass", to: "draft" },
+    { from: "draft", exit: "drafted", to: "done" },
+  ],
+  startPosition: { x: 12, y: 70 },
+});
+
+/**
+ * Made-up history for the Usage page: copies of one finished run on the fake Claude, spread over the last 26 days, on
+ * Claude (with a reported cost) and on Copilot (no cost, so it reads "unknown"). Only run.json, start.json and the
+ * agent step's transcript are copied, which is all the page reads.
+ */
+function seedUsage(template: string) {
+  const from = join(HOME, "runs", template);
+  const detail = JSON.parse(readFileSync(join(from, "run.json"), "utf8"));
+  const start = JSON.parse(readFileSync(join(from, "start.json"), "utf8"));
+  const lines = readFileSync(join(from, "steps", "fix.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  // [days ago, flow, agent, model, tokens in, tokens out, cost, agent minutes]
+  const runs: [number, string, string, string, number, number, number | null, number][] = [
+    [26, "fix-and-test", "claude", "claude-sonnet-5-5", 21400, 1100, 0.064, 3],
+    [24, "implement-chain", "claude", "claude-opus-5-5", 184000, 9200, 0.92, 14],
+    [21, "fix-and-test", "copilot", "gpt-5", 30500, 1800, null, 4],
+    [19, "babysit-ci", "claude", "claude-opus-5-5", 96000, 4100, 0.41, 7],
+    [17, "implement-chain", "claude", "claude-opus-5-5", 231000, 11800, 1.18, 19],
+    [14, "fix-and-test", "claude", "claude-sonnet-5-5", 26800, 1300, 0.081, 3],
+    [12, "implement-chain", "copilot", "gpt-5", 142000, 7600, null, 12],
+    [10, "babysit-ci", "claude", "claude-opus-5-5", 71000, 3300, 0.33, 6],
+    [8, "implement-chain", "claude", "claude-opus-5-5", 268000, 13900, 1.36, 22],
+    [6, "fix-and-test", "copilot", "gpt-5", 24100, 1200, null, 3],
+    [5, "implement-chain", "claude", "claude-sonnet-5-5", 158000, 8100, 0.52, 13],
+    [3, "babysit-ci", "claude", "claude-opus-5-5", 88000, 3900, 0.38, 6],
+    [2, "implement-chain", "claude", "claude-opus-5-5", 204000, 10400, 1.04, 16],
+    [1, "fix-and-test", "claude", "claude-sonnet-5-5", 19800, 980, 0.059, 2],
+  ];
+  const names: Record<string, string> = { "fix-and-test": "Fix and test", "implement-chain": "Implement chain", "babysit-ci": "Babysit CI" };
+  runs.forEach(([ago, flow, agent, model, inputTokens, outputTokens, cost, minutes], i) => {
+    const id = `run-${flow}-demo${String(i).padStart(2, "0")}`;
+    const at = new Date();
+    at.setDate(at.getDate() - ago);
+    at.setHours(10 + (i % 7), 15, 0, 0);
+    const iso = (ms: number) => new Date(at.getTime() + ms).toISOString();
+    const end = minutes * 60_000;
+    const dir = join(HOME, "runs", id);
+    mkdirSync(join(dir, "steps"), { recursive: true });
+    const run = { ...detail.run, runId: id, workflow: `flow-${flow}`, title: `${names[flow]} · my-app`, startedAt: iso(0), updatedAt: iso(end + 5000), endedAt: iso(end + 5000) };
+    const steps = detail.steps.map((s: any) =>
+      s.kind === "agent"
+        ? { ...s, startedAt: iso(0), endedAt: iso(end), usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, ...(cost === null ? {} : { cost: { amount: cost, currency: "USD" } }) } }
+        : { ...s, startedAt: iso(end), endedAt: iso(end + 5000) },
+    );
+    if (cost === null) for (const s of steps) if (s.usage) delete s.usage.cost;
+    writeFileSync(join(dir, "run.json"), JSON.stringify({ ...detail, run, steps }, null, 2));
+    writeFileSync(join(dir, "start.json"), JSON.stringify({ ...start, workflow: `flow-${flow}`, agent, models: { [`${agent}/${model}`]: { agent, model } } }, null, 2));
+    const transcript = lines.map((l) => (l.kind === "model" ? { ...l, agent, requested: model, reported: agent === "copilot" ? undefined : model } : l));
+    writeFileSync(join(dir, "steps", "fix.jsonl"), transcript.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  });
+}
+
 /** A clean data folder, fake agents and the demo repo. */
 function setUp() {
   rmSync(DEMO_ROOT, { recursive: true, force: true });
   mkdirSync(join(HOME, "no-t3"), { recursive: true });
   mkdirSync(join(HOME, "runs"), { recursive: true });
+  mkdirSync(join(HOME, "flows"), { recursive: true });
   mkdirSync(USER_HOME, { recursive: true });
   mkdirSync(BIN, { recursive: true });
   const stub = (name: string, body: string) => writeFileSync(join(BIN, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
@@ -528,7 +612,38 @@ try {
   await p.fit();
   await p.shot("08-babysit-push");
 
-  // Scene 9: what each flow spent, from the fake agents' token counts and costs.
+  // Scene 10: sharing. A personal flow that leans on an internal skill only you have, plus one declared skill no folder has.
+  writeFileSync(join(HOME, "flows", `${SHARED_FLOW}.flow.json`), JSON.stringify(releaseNotes(), null, 2) + "\n");
+  const personalSkill = join(USER_HOME, ".claude", "skills", "changelog-style");
+  mkdirSync(personalSkill, { recursive: true });
+  writeFileSync(join(personalSkill, "SKILL.md"), "---\nname: changelog-style\ndescription: How our release notes read.\n---\n\nOne line per change, user-facing words, newest first.\n");
+  // The export a teammate would get. With no terminal to ask on, it writes the file and copies no skills.
+  const exportFile = join(DEMO_ROOT, `${SHARED_FLOW}.agentflows.json`);
+  await exited(cli(["export", SHARED_FLOW, "--out", exportFile]));
+  if (!existsSync(exportFile)) throw new Error(`export wrote no ${exportFile}`);
+  await p.go(`#/flow/${SHARED_FLOW}`, node("draft"));
+  await p.tall(async () => {
+    await p.click(p.byText("button", "Share…"));
+    await p.click(p.byText(".dialog button", "Copy to my-app"));
+    await p.waitFor(`${dialog}.innerText.includes("only in your personal skill folders")`, "the skills offer after a copy");
+    await p.shot("10-share", dialog);
+  });
+  // The teammate's side: no personal flow, no personal skill, only the file.
+  rmSync(join(HOME, "flows", `${SHARED_FLOW}.flow.json`));
+  rmSync(personalSkill, { recursive: true });
+  await p.go("#/", p.byText("button", "Import…"));
+  await p.tall(async () => {
+    await p.click(p.byText("button", "Import…"));
+    const { root } = await send("DOM.getDocument", {});
+    const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: '.dialog input[type="file"]' });
+    await send("DOM.setFileInputFiles", { nodeId, files: [exportFile] });
+    await p.waitFor(`${dialog}.querySelector("fieldset input[type=checkbox]")`, "the import preview's skills");
+    await p.click(`${dialog}.querySelector("fieldset input[type=checkbox]")`);
+    await p.shot("10-import", dialog);
+  });
+
+  // Scene 9: where the tokens went. Made-up runs over the last weeks, cloned from the fake Claude run, so the chart has history.
+  seedUsage(runnerRun);
   await p.go("#/usage", `document.querySelector("table.usage tbody tr")`);
   await p.shot("09-usage");
   // Only now, after every shot worked, drop the ones this script no longer makes; a failed run leaves the old set in place.

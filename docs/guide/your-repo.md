@@ -44,26 +44,48 @@ Commit the file like any other code. A project flow can also have a `<flow>.sim.
 
 ## Share a flow
 
-To give the team one of your personal flows, or a built-in one you changed, copy it into the project:
+Say you built a `release-notes` flow on your own machine. It works because one of its steps follows `changelog-style`, an internal skill that sits in your `~/.claude/skills`. Now the team wants it. Flows gives you two ways to hand it over, and both take the skills with it:
+
+- **Through the repo**, for teammates who clone it: copy the flow into the project and commit it.
+- **As one file**, for a repo you don't commit to, or someone outside it: export the flow, send the file, and they import it.
+
+### Through the repo
+
+In the editor, open the flow and pick **Share…**, then **Copy to my-app**. Or from a terminal:
 
 ```sh
-agentflows copy my-review --as team-review
+agentflows copy release-notes --as release-notes-team
 ```
 
-It writes `.agentflows/flows/team-review.flow.json`, and the flow's sim script into `.agentflows/sims/` when it has one. A project flow can't take a built-in or personal id, so the copy needs a new one. Then commit the files.
+It writes `.agentflows/flows/release-notes-team.flow.json`, and the flow's sim script into `.agentflows/sims/` when it has one. A project flow can't take a built-in or personal id, so the copy needs a new one; the dialog suggests `<id>-team`.
 
-To share a flow with a repo you don't commit to, export it to one file and import it there:
+Then Flows looks at the skills the flow declares. Teammates won't have `changelog-style`, because it is only in your personal skill folder, so the dialog offers to copy it into the repo's skill folder. A skill declared but found in no skill folder at all gets a hint to commit it to the repo, since Flows never guesses where a skill comes from. Commit the flow and the skills, and everyone who pulls gets both.
+
+![The Share flow dialog after Copy to my-app: it wrote release-notes-team.flow.json, notes that team-glossary is declared but in no skill folder and should be committed, and offers Copy skill into .claude/skills for changelog-style, which only you have. Below it, Export to a file](assets/10-share.png)
+
+### As one file
+
+**Export…** in the same dialog downloads one file. From a terminal, this writes `release-notes.agentflows.json`, or the file `--out` names:
 
 ```sh
-agentflows export my-review                     # writes my-review.agentflows.json, or --out <file>
-agentflows import my-review.agentflows.json     # into the project, or --to personal
+agentflows export release-notes
 ```
 
-The file holds the flow, its sim script, and the text files of the skills it declares that are in a skill folder here. Dot-files such as `.env`, links, binary files and files over 256 KB are left out and listed, and an export over 1.9 MB is refused. Flows never reads or writes a skill through a link, or into a `.git` folder. `import` also reads a plain `<id>.flow.json`. `export` never writes through a link at `--out`, and replaces a file there only with `--force`. Before it writes anything, `import` lists the flow's command steps, its agent steps that approve their own requests, and the subflows it runs, which aren't in the file: each resolves to the flow with that id already in your library. Then it asks `y/N` (`--yes` answers yes; with no terminal it stops). An id that any flow file already has is refused: pass `--as <id>`. A project flow that `copy` or `import` writes is new to the project's trust record, so its first run asks you to trust it, as below. A personal flow takes no sim script.
+The file holds the flow, its sim script, and the text files of the skills it declares that are in a skill folder here. Your teammate picks **Import…** above the flow list, or runs this, which imports into the project, or into their own flows with `--to personal`:
 
-In the editor, **Share…** copies the open flow to the picked project or exports it, and **Import…** on the flow list reads a file in, showing the same list before it writes.
+```sh
+agentflows import release-notes.agentflows.json
+```
 
-**Skills.** A step that names a skill committed to the repo gets it on every machine, since each run's worktree is a checkout of the repo. `copy` and `export` list the skills the flow declares that are only in your personal skill folders, such as `~/.claude/skills`, because teammates won't have them. They offer to copy them into the repo's skill folder (the one most of the flow's agents read: `.claude/skills` by default), and copy them only on a `y`. With no terminal to ask on, `copy` and `export` still write the flow or the file, copy no skills, and say how to answer yes. A project `import` offers to write the file's skills that no skill folder here has, also only on a `y`; read them in the file first, since agents follow them. A personal import writes no skills into the repo. `--yes` answers every question, the skills one included, so `import --yes` writes the file's skills unread. Each command runs every check and asks every question before its first write, so a refused one leaves nothing behind and you can run it again. `copy` and `export` also list the subflows only you have. A declared skill found in no skill folder gets a hint to commit it to the repo: Flows never guesses where a skill comes from. See [Skills a flow relies on](readiness.md#skills-a-flow-relies-on).
+Before it writes anything, the import shows what the flow will run on their machine: its command steps, its agent steps that approve their own requests, and the subflows it runs. It offers each skill in the file that no skill folder there has; nothing is written until they tick it and pick **Import**.
+
+![The Import flow dialog with release-notes.agentflows.json read: it goes into project my-app, its one command step is git log --oneline -20, and changelog-style is ticked to be written into .claude/skills, with its SKILL.md listed](assets/10-import.png)
+
+### The details
+
+Dot-files such as `.env`, links, binary files and files over 256 KB are left out of an export and listed, and an export over 1.9 MB is refused. Flows never reads or writes a skill through a link, or into a `.git` folder. `import` also reads a plain `<id>.flow.json`. `export` never writes through a link at `--out`, and replaces a file there only with `--force`. Subflows aren't in the file: each resolves to the flow with that id already in the importer's library. `import` asks `y/N` before it writes (`--yes` answers yes; with no terminal it stops). An id that any flow file already has is refused: pass `--as <id>`. A project flow that `copy` or `import` writes is new to the project's trust record, so its first run asks you to trust it, as below. A personal flow takes no sim script.
+
+**Skills on the command line.** A step that names a skill committed to the repo gets it on every machine, since each run's worktree is a checkout of the repo. `copy` and `export` list the skills the flow declares that are only in your personal skill folders, such as `~/.claude/skills`, because teammates won't have them. They offer to copy them into the repo's skill folder (the one most of the flow's agents read: `.claude/skills` by default), and copy them only on a `y`. With no terminal to ask on, `copy` and `export` still write the flow or the file, copy no skills, and say how to answer yes. A project `import` offers to write the file's skills that no skill folder here has, also only on a `y`; read them in the file first, since agents follow them. A personal import writes no skills into the repo. `--yes` answers every question, the skills one included, so `import --yes` writes the file's skills unread. Each command runs every check and asks every question before its first write, so a refused one leaves nothing behind and you can run it again. `copy` and `export` also list the subflows only you have. A declared skill found in no skill folder gets a hint to commit it to the repo: Flows never guesses where a skill comes from. See [Skills a flow relies on](readiness.md#skills-a-flow-relies-on).
 
 ## Trusting a project's flows
 

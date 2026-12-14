@@ -16,7 +16,8 @@ Screenshots and recordings for the user guide. Each image shows the demo repo `m
 | 6. Flows in your repo | `06-project-flows.png` (the project's flow next to the built-ins) |
 | 7. Report a problem | `07-report.png` (the pop-up on a finished run) |
 | 8. babysit-ci | `08-babysit-push.png`: a run on the fake Claude waiting at "Push this fix?". The demo repo is its own origin with a PR branch whose new test fails, and a `post-checkout` hook writes the fix the fake agent can't, so "Show the change" has a real diff |
-| 9. Usage | `09-usage.png` (the fake agents' token counts and costs) |
+| 9. Usage | `09-usage.png`: 30 days of history. Besides the fake Claude runs, it has 14 made-up runs over the last 26 days, copied from the `fix-and-test` run with new dates, tokens and agents. The three on Copilot report no cost, so they read unknown |
+| 10. Share a flow | `10-share.png` (the Share dialog after **Copy to my-app**, for a personal `release-notes` flow that declares `changelog-style`, a skill in the empty home's `~/.claude/skills`, and `team-glossary`, which no folder has), `10-import.png` (the Import dialog reading the flow's export, after the personal flow and skill are removed as on a teammate's machine, with the skill ticked) |
 
 The editor has no agents panel. Agent detection is the `agentflows agents` command, and the Start dialog's agent list. `agents` prints each agent's command line, which here would be the fake agent's test fixture path, so the guide's readiness page (in #186) shows a real `agents` run as text instead of an image.
 

@@ -6,11 +6,11 @@ Flows lets you draw a graph of steps for coding agents and run it. Agents, peopl
 2. [A tour of a flow](tour.md): blocks, exits and step settings, on `implement-chain`
 3. [Create a new flow](new-flow.md): add blocks, wire them, set prompts and models, save
 4. [Readiness and substitutions](readiness.md): `check`, `agents`, and what to run a missing model on
-5. [Run a flow](running.md): the Start dialog, the live canvas, Human steps, transcripts, cancel and resume, `babysit-ci`, the Usage page
+5. [Run a flow](running.md): the Start dialog, the live canvas, Human steps, transcripts, cancel and resume, `babysit-ci`, the Usage page and its history of tokens and cost
 6. [Continue a run in another app](continue.md): hand a finished run to T3 Code, Claude or the GitHub Copilot app
 7. [Hand off to a flow](hand-off.md): start a run from a Claude Code or Copilot CLI conversation, with a brief of the work so far
 8. [Report a problem](report.md): a pre-filled, scrubbed GitHub issue from a run, any page or the CLI
-9. [Use Flows in your repo](your-repo.md): `agentflows init`, project flows, which layer wins
+9. [Use Flows in your repo](your-repo.md): `agentflows init`, project flows, sharing a flow and its skills with your team, which layer wins
 10. [The Copilot app canvas](copilot-app.md): the canvas next to the Copilot chat
 11. [Reference](reference.md): CLI commands, the built-in flows, the data folder, `agents.json`, `substitutions.json`, block types
 
