@@ -2,6 +2,7 @@ import type { InvalidFlow } from "../../src/compiler/compile.ts";
 import type { Flow, FlowSource, RuntimeMode } from "../../src/model/flow.ts";
 import type { SaveTarget } from "./layers.ts";
 import type { DeleteCheck } from "./delete-flow.ts";
+import type { Copied, Exported, ImportPreview, Imported } from "./share.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
 import type { RunCost } from "../../src/runs/run-usage.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
@@ -126,6 +127,12 @@ export const api = {
   /** What deleting the flow would remove, and what stands in the way or depends on it (#393). */
   deleteCheck: (id: string) => call<DeleteCheck>("GET", `/api/flows/${id}/delete-check`),
   deleteFlow: (id: string) => call<DeleteCheck>("DELETE", `/api/flows/${id}`),
+  /** Sharing a flow (#432): copy to the project, export, import; skills go into the repo only on a second call. */
+  copyToProject: (id: string, as: string) => call<Copied>("POST", `/api/flows/${id}/copy-to-project`, { as }),
+  skillsToRepo: (id: string, skills: string[]) => call<{ folder: string; readBy: string[]; copied: string[] }>("POST", `/api/flows/${id}/skills-to-repo`, { skills }),
+  exportFlow: (id: string) => call<Exported>("GET", `/api/flows/${id}/export`),
+  importPreview: (text: string, to: SaveTarget, as?: string) => call<ImportPreview>("POST", "/api/flows/import", { text, to, as, preview: true }),
+  importFlow: (text: string, to: SaveTarget, as: string | undefined, skills: string[]) => call<Imported>("POST", "/api/flows/import", { text, to, as, skills }),
   install: (id: string) => call<{ path: string; version: number; note: string }>("POST", `/api/flows/${id}/install`),
   /** Trusts the project's flows and sims as the Start dialog showed them (#165). */
   trust: (ask: TrustAsk) => call<{ ok: true }>("POST", "/api/trust", { project: ask.project, files: Object.fromEntries(ask.files.map((f) => [f.file, f.hash])) }),

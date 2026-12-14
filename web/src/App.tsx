@@ -40,6 +40,8 @@ import { KIND_LABEL, nodeTypes } from "./nodes.tsx";
 import { RUNTIME_MODE_HINT } from "./runtime-mode-text.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { DeleteFlowDialog } from "./DeleteFlowDialog.tsx";
+import { ImportDialog } from "./ImportDialog.tsx";
+import { ShareDialog } from "./ShareDialog.tsx";
 import { deleteLabel, withSaved, type DeleteCheck } from "./delete-flow.ts";
 import { ReportDialog, ReportEntry } from "./ReportDialog.tsx";
 import { runBack, runPage, type RunProblem } from "./run-page.ts";
@@ -143,6 +145,7 @@ export function App() {
           onDeleted={(check) => (check.action === "revert" ? reload().then(() => setReverted((n) => n + 1)) : (reload(), go("#/")))}
           overrides={brokenOverrides(route.id, lib.invalid)}
           library={library}
+          ids={lib}
           settings={settings}
           onSettings={setSettings}
           go={go}
@@ -493,6 +496,7 @@ function TargetPicker({ target, onChange, project, label, source }: { target: Sa
 function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: FlowLibrary; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onCreated: (f: Flow, source: FlowSource) => void; onDeleted: () => void }) {
   const { flows, sources, invalid } = lib;
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const project = settings?.project ?? null;
   const [runs, setRuns] = useState<ListedRunSummary[]>([]);
   const [newId, setNewId] = useState("");
@@ -519,7 +523,12 @@ function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: Fl
     <div className="home">
       <TopBar settings={settings} onSettings={onSettings} active="home" />
       <section>
-        <h2>Flows</h2>
+        <div className="section-head">
+          <h2>Flows</h2>
+          <button className="ghost small" onClick={() => setImporting(true)}>
+            Import…
+          </button>
+        </div>
         <div className="cards">
           {flows.map((f) => {
             const del = deleteLabel(sources[f.id], lib.overridesBuiltIn.includes(f.id));
@@ -595,6 +604,7 @@ function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: Fl
           </div>
         )}
         {deleting && <DeleteFlowDialog id={deleting} onClose={() => setDeleting(null)} onDeleted={() => (setDeleting(null), onDeleted())} />}
+        {importing && <ImportDialog project={project} lib={lib} onClose={() => setImporting(false)} onImported={(id) => (setImporting(false), go(`#/flow/${id}`))} />}
       </section>
       <section>
         <div className="section-head">
@@ -798,8 +808,9 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   );
 }
 
-function Editor({ initial, source, overridesBuiltIn, overrides, library, settings, onSettings, go, onSaved, onDeleted }: { initial: Flow; source: FlowSource | undefined; overridesBuiltIn: boolean; overrides: BrokenOverride[]; library: Map<string, Flow>; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource, overridesBuiltIn: boolean) => void; onDeleted: (check: DeleteCheck) => void }) {
+function Editor({ initial, source, overridesBuiltIn, overrides, library, ids, settings, onSettings, go, onSaved, onDeleted }: { initial: Flow; source: FlowSource | undefined; overridesBuiltIn: boolean; overrides: BrokenOverride[]; library: Map<string, Flow>; ids: FlowLibrary; settings: Settings | null; onSettings: (s: Settings) => void; go: (h: string) => void; onSaved: (f: Flow, source: FlowSource, overridesBuiltIn: boolean) => void; onDeleted: (check: DeleteCheck) => void }) {
   const [deleting, setDeleting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const del = deleteLabel(source, overridesBuiltIn);
   const [hist, setHist] = useState(() => undoHistory.start(initial));
   const flow = hist.present;
@@ -1023,6 +1034,9 @@ function Editor({ initial, source, overridesBuiltIn, overrides, library, setting
         <button className="primary" disabled={!!issues.length} onClick={() => setRunDialog(true)}>
           Run…
         </button>
+        <button className="ghost" onClick={() => setSharing(true)} title="Copy to the project, or export to a file">
+          Share…
+        </button>
         {del && (
           <button className="ghost danger" onClick={() => setDeleting(true)}>
             {del}
@@ -1118,6 +1132,7 @@ function Editor({ initial, source, overridesBuiltIn, overrides, library, setting
         <EditInspector t3Cli={t3Cli} settings={settings} flow={flow} library={lib} selected={selectedNode} issues={issues} onChange={change} onRenameNode={renameNode} />
       </div>
       {deleting && <DeleteFlowDialog id={initial.id} onClose={() => setDeleting(false)} onDeleted={(check) => (setDeleting(false), onDeleted(check))} />}
+      {sharing && <ShareDialog id={initial.id} source={source} dirty={dirty} project={project} lib={ids} onClose={() => setSharing(false)} onCopied={(id) => (setSharing(false), go(`#/flow/${id}`))} />}
       {runDialog && <RunDialog flow={flow} source={source} library={lib} settings={settings} onClose={() => setRunDialog(false)} onStarted={(id) => go(`#/run/${id}`)} dirty={dirty} save={save} />}
       {toast && (
         <div className="toast" role="status" onClick={() => setToast("")}>
