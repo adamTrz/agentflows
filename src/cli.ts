@@ -25,7 +25,7 @@ import { t3Home } from "./runs/t3-db.ts";
 import { openRuns, type Runs } from "./runs/open-runs.ts";
 import { escapeBrief, execNoShell, handOff, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
-import { activeProject, checkProject, findProject, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
+import { activeProject, checkProject, findProject, mainRepo, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
 import { ensureWebBuild } from "./web-build.ts";
 import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK } from "./doctor.ts";
 import { usageJson } from "./runs/usage-history.ts";
@@ -905,9 +905,11 @@ try {
     }
     case "usage": {
       if (!values.json) throw new Error("agentflows usage prints JSON only, for now: pass --json.");
-      const query = new URLSearchParams({ ...(values.range ? { range: values.range } : {}), ...(values.by ? { by: values.by } : {}), ...(values.project ? { project: resolve(values.project) } : {}) });
+      // Checked like every other command's --project, and as its main checkout, which is how runs record their project.
+      const proj = values.project ? mainRepo(checkProject(resolve(values.project), home())) : null;
+      const query = new URLSearchParams({ ...(values.range ? { range: values.range } : {}), ...(values.by ? { by: values.by } : {}), ...(proj ? { project: proj } : {}) });
       const { dataFolder, t3, history } = await callServer(`/api/usage?${query}`);
-      console.log(JSON.stringify(usageJson({ dataFolder, t3, history, project: values.project ? resolve(values.project) : null }), null, 2));
+      console.log(JSON.stringify(usageJson({ dataFolder, t3, history, project: proj }), null, 2));
       break;
     }
     case "checks": {
