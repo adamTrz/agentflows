@@ -5,7 +5,7 @@ import { flowLayers, type Home } from "./home.ts";
 import type { FlowSource } from "./model/flow.ts";
 import { visible } from "./model/trust.ts";
 import type { AgentConfig } from "./runner/agents.ts";
-import { copySkillsToRepo, copyToProject, exportFlow, importFlow, incomingSkills, incomingSteps, readIncoming, skillFolderFor, skillReport, writeSkills } from "./share.ts";
+import { copySkillsToRepo, copyToProject, exportFlow, importCheck, importFlow, incomingSkills, incomingSteps, readIncoming, skillFolderFor, skillReport, writeSkills } from "./share.ts";
 
 export type ShareDeps = {
   home: Home;
@@ -31,7 +31,9 @@ async function shareSkills(deps: ShareDeps, flowId: string, personalSubflows: st
   if (!project || !report.skillFolder) return log("Copy them into the repo's skill folder and commit them, so the whole team gets them.");
   const { folder, readBy } = report.skillFolder;
   if (!(await deps.confirm(`Copy them into ${folder} in the repo (read by ${readBy.join(", ")})? (y/N)`))) return log("Skills not copied.");
-  for (const dir of copySkillsToRepo(project, folder, report.places, report.personalOnly.map((s) => s.skill))) log(`copied ${dir}; commit it`);
+  const { copied, skipped } = copySkillsToRepo(project, folder, report.places, report.personalOnly.map((s) => s.skill));
+  for (const dir of copied) log(`copied ${dir}; commit it`);
+  if (skipped.length) log(`Left out (not text, a link, or too big): ${skipped.join(", ")}`);
 }
 
 /** `copy <flow> --as <id>`: the flow and its sim script into the project, then the skills. */
@@ -68,6 +70,8 @@ export async function runImport(deps: ShareDeps, path: string, to: FlowSource | 
   if (!steps.commands.length && !steps.agents.length) log("  (none)");
   for (const c of steps.commands) log(`  command "${visible(c.node)}": ${visible(c.command)}`);
   for (const a of steps.agents) log(`  agent "${visible(a.node)}": ${a.mode}`);
+  // The id checks first, so a taken id is refused before the question.
+  importCheck(home, incoming, target, project, as);
   if (!(await deps.confirm(`Import it into your ${target === "project" ? "project" : "personal"} flows as ${as ?? incoming.flow.id}? (y/N)`))) throw new Error("Nothing was imported.");
   const done = importFlow(home, incoming, target, project, as);
   log(`wrote ${done.file}`);
