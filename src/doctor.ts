@@ -3,8 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { commandProblem, type AgentConfig } from "./runner/agents.ts";
-import { knownSource, missingSkills, shellWord, type SkillsHere } from "./skills.ts";
+import { commandProblem, type AgentConfig, type AgentEntry } from "./runner/agents.ts";
+import { foundNowhere, knownSource, missingSkills, repoFolderOf, shellWord, type SkillsHere } from "./skills.ts";
 import { staleReason, webBuildState } from "./web-build.ts";
 import { which } from "./which.ts";
 
@@ -183,7 +183,13 @@ export const SKILLS_CHECK = "skills ";
  * Only warns: a step whose agent lacks a skill still runs, following its built-in steps. `fix` is the install command;
  * the offer to run it is skills-install.ts's, which `doctor` and `init` make after these findings (serve's doctor never offers).
  */
-export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[], declined?: Declined): Finding[] {
+/** The hint for declared skills no agent has anywhere (#432): commit them to the repo's skill folder. */
+const nowhere = (skills: string[], entry: AgentEntry | undefined) => {
+  const folder = repoFolderOf(entry);
+  return skills.length && folder ? [`${skills.join(", ")} ${skills.length > 1 ? "are" : "is"} in no skill folder here; commit ${skills.length > 1 ? "them" : "it"} to the repo's ${folder} folder so the whole team gets ${skills.length > 1 ? "them" : "it"}`] : [];
+};
+
+export function checkSkillsInstalled(declared: string[], here: SkillsHere, agents: string[], declined?: Declined, config?: AgentConfig): Finding[] {
   return agents.map((id): Finding => {
     const check = `${SKILLS_CHECK}${id}`;
     const missing = missingSkills(here.installed[id], declared);
@@ -193,6 +199,7 @@ export function checkSkillsInstalled(declared: string[], here: SkillsHere, agent
     const fixes = [
       ...(command ? [command] : []),
       ...(unknown.length ? [`no install command is known for ${unknown.join(", ")}; install them for ${id} yourself`] : []),
+      ...nowhere(unknown.filter((s) => foundNowhere(here.installed, s)), config?.[id]),
       ...(declined?.agents.includes(id) ? [declinedNote(id, declined.configFile)] : []),
     ];
     return {

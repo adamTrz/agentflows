@@ -150,7 +150,7 @@ test("check warns on each declared skill the step's agent lacks, naming the skil
     warnings[1].message,
     `Step "Draft" relies on the pr skill, which claude does not have installed. Install it with: ${CLAUDE_CMD} The step still runs without it and follows its built-in steps.`,
   );
-  assert.match(warnings[2].message, /house-style skill, .* agentflows knows no install command for it\. The step still runs without it/);
+  assert.match(warnings[2].message, /house-style skill, .* agentflows knows no install command for it\. Commit it to the repo.s \.claude\/skills folder so the whole team gets it\. The step still runs without it/);
   // Installed as a plugin skill, the declared bare name is met.
   skills.claude.set("mattpocock-skills:pr", "plugin mattpocock-skills").set("pr", "plugin mattpocock-skills");
   assert.deepEqual(checkDeclaredSkills("one", lib, DEFAULT_AGENTS, here(skills)).map((w) => w.message.match(/the (\S+) skill/)?.[1]), ["grilling", "house-style"]);
