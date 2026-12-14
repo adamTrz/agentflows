@@ -31,7 +31,7 @@ import { newToken, runLink, sameToken, tokenFile, tokenOf, writePrivate, writeTo
 import { aboutRun, prNumber, ticketOf, type ProjectDefaults, type Tracker } from "../run-about.ts";
 import { installFlow } from "../t3-install.ts";
 import { builtInOverrides, deleteCheck, deleteFlow, saveFlow } from "../save-flow.ts";
-import { copySkillsToRepo, copyToProject, exportFlow, importCheck, importFlow, incomingSkills, incomingSteps, readIncoming, skillFolderFor, skillReport, skillsPlan, writeSkills } from "../share.ts";
+import { copySkillsToRepo, copyToProject, exportFlow, importWithSkills, incomingSkillFiles, incomingSkills, incomingSteps, readIncoming, skillFolderFor, skillReport } from "../share.ts";
 import { buildReport, isReportKind, REPORT_ITEMS, REPORT_KINDS, type ReportItem } from "../report.ts";
 
 export type ServerOptions = {
@@ -589,32 +589,38 @@ export function startServer(opts: ServerOptions) {
       },
     ],
     [
-      // `preview: true` reads the file and writes nothing, for the page to show what the flow runs before the import.
+      // `preview: true` reads the file and writes nothing, for the page to show what the flow runs before the import. A
+      // personal flow has no trust prompt before its first run, so its import writes only with `confirm: true`, sent
+      // after the page has shown the preview; without it the answer is the preview (`needsConfirm`).
       "POST",
       /^\/api\/flows\/import$/,
       (_m, body) => {
         if (typeof body.text !== "string") throw Object.assign(new Error("Send the file's text as text."), { status: 400 });
+        if (body.to !== "personal" && body.to !== "project") throw Object.assign(new Error('Say where to import the flow: "to" is "personal" or "project".'), { status: 400 });
         const incoming = readIncoming(body.text);
-        const to = body.to === "personal" ? "personal" : "project";
+        const to: "personal" | "project" = body.to;
         const as = typeof body.as === "string" && body.as.trim() ? body.as.trim() : undefined;
         const config = shareAgents();
         const lib = new Map([...library(), [incoming.flow.id, incoming.flow]]);
         const skillFolder = active ? skillFolderFor(lib, incoming.flow.id, config) : null;
         const skills = incomingSkills(incoming, config, userHome, active);
-        if (body.preview === true) {
+        const unconfirmed = to === "personal" && body.confirm !== true;
+        if (body.preview === true || unconfirmed) {
           const holder = library().holderOf(as ?? incoming.flow.id);
-          return { flow: { id: incoming.flow.id, name: incoming.flow.name }, steps: incomingSteps(incoming.flow), sim: incoming.sim !== undefined, skills, skillFolder, taken: holder ? { source: holder.source, file: holder.file } : null };
+          return {
+            flow: { id: incoming.flow.id, name: incoming.flow.name },
+            steps: incomingSteps(incoming.flow),
+            sim: incoming.sim !== undefined,
+            skills: { ...skills, files: incomingSkillFiles(incoming, skills.offered) },
+            skillFolder,
+            taken: holder ? { source: holder.source, file: holder.file } : null,
+            ...(unconfirmed && body.preview !== true ? { needsConfirm: true } : {}),
+          };
         }
         const want = Array.isArray(body.skills) ? body.skills.filter((s: unknown): s is string => typeof s === "string") : [];
-        if (want.length && (!active || !skillFolder)) throw Object.assign(new Error("Choose a project first; skills are written into the repo's skill folder."), { status: 400 });
-        const offered = want.filter((s: string) => skills.offered.includes(s));
-        if (offered.length !== want.length) throw Object.assign(new Error("Flows writes only the import's skills that aren't here already."), { status: 409 });
-        // Every refusal before any write, so a refused import leaves nothing behind.
-        importCheck(opts.home, incoming, to, active, as);
-        if (offered.length) skillsPlan(active!, skillFolder!.folder, incoming, offered);
-        const imported = importFlow(opts.home, incoming, to, active, as);
-        const written = offered.length ? writeSkills(active!, skillFolder!.folder, incoming, offered) : [];
-        return { ...imported, skills: written, skillFolder };
+        if (want.some((s: string) => !skills.offered.includes(s))) throw Object.assign(new Error("Flows writes only the import's skills that aren't here already."), { status: 409 });
+        // Every refusal before any write, then the skills, then the flow: a refused or failed import leaves nothing behind.
+        return { ...importWithSkills(opts.home, incoming, to, active, as, skillFolder?.folder ?? null, want), skillFolder };
       },
     ],
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],

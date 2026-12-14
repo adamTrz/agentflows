@@ -4,7 +4,7 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,15 +14,19 @@ import { checkSkillsInstalled } from "../src/doctor.ts";
 import { flowLayers, openHome, packageDir, type Home } from "../src/home.ts";
 import type { Flow } from "../src/model/flow.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
-import { startServer } from "../src/server/server.ts";
+import { MAX_BODY, startServer } from "../src/server/server.ts";
 import {
   copySkillsToRepo,
   copyToProject,
   EXPORT_FORMAT,
   exportFlow,
   importFlow,
+  importWithSkills,
   incomingSkills,
   incomingSteps,
+  MAX_EXPORT_BYTES,
+  MAX_SKILL_FILE,
+  MAX_SKILL_FILES,
   personalOnly,
   readIncoming,
   repoSkillFolder,
@@ -131,20 +135,67 @@ test("declared skills: repo folders, personal folders, plugins left out; persona
   assert.throws(() => copySkillsToRepo(repo, ".claude/skills", places, ["house-style"]), { status: 409, message: /already exists/ });
 });
 
-test("a symlinked personal skill is copied as files, never as a link to this machine", (t) => {
-  const { repo, user } = setup(t);
-  const real = join(user, "elsewhere", "linked");
-  skill(real, "# linked\n");
-  mkdirSync(join(user, ".claude", "skills"), { recursive: true });
-  symlinkSync(real, join(user, ".claude", "skills", "linked"));
-  const places = skillPlaces([flow("x", { skills: ["linked"] })], DEFAULT_AGENTS, user, repo);
+test("a personal skill is read without following links: a link inside it and dot-files are left out and listed, a linked skill folder is refused", (t) => {
+  const { home, repo, user } = setup(t, [flow("mine", { skills: ["real", "linked"] })]);
+  const real = join(user, ".claude", "skills", "real");
+  skill(real, "# real\n");
+  write(join(real, ".env"), "TOKEN=secret");
+  write(join(real, "refs", ".npmrc"), "//registry/:_authToken=secret");
   // A link inside a skill could reach anything on this machine: it is left out, and listed.
   mkdirSync(join(user, ".ssh"));
   write(join(user, ".ssh", "id"), "secret");
   symlinkSync(join(user, ".ssh"), join(real, "keys"));
-  assert.deepEqual(copySkillsToRepo(repo, ".claude/skills", places, ["linked"]), { copied: [".claude/skills/linked"], skipped: ["linked/keys"] });
-  assert.equal(readFileSync(join(repo, ".claude", "skills", "linked", "SKILL.md"), "utf8"), "# linked\n");
-  assert.equal(existsSync(join(repo, ".claude", "skills", "linked", "keys")), false);
+  const elsewhere = join(user, "elsewhere", "linked");
+  skill(elsewhere, "# linked\n");
+  symlinkSync(elsewhere, join(user, ".claude", "skills", "linked"));
+  const places = skillPlaces([flow("x", { skills: ["real", "linked"] })], DEFAULT_AGENTS, user, repo);
+  assert.throws(() => copySkillsToRepo(repo, ".claude/skills", places, ["linked"]), { status: 409, message: /is a link; Flows reads a skill only from a real folder/ });
+  assert.deepEqual(copySkillsToRepo(repo, ".claude/skills", places, ["real"]), { copied: [".claude/skills/real"], skipped: ["real/.env", "real/keys", "real/refs/.npmrc"] });
+  assert.equal(readFileSync(join(repo, ".claude", "skills", "real", "SKILL.md"), "utf8"), "# real\n");
+  for (const f of ["keys", ".env", "refs/.npmrc"]) assert.equal(existsSync(join(repo, ".claude", "skills", "real", f)), false, f);
+  const { data, skippedFiles } = exportFlow(home, "mine", null, DEFAULT_AGENTS, user);
+  assert.deepEqual(data.skills, { real: { "SKILL.md": "# real\n" } });
+  assert.deepEqual(skippedFiles, ["real/.env", "real/keys", "real/refs/.npmrc", "linked/ (a link)"]);
+  assert.doesNotMatch(JSON.stringify(data), /secret/);
+});
+
+test("a symlinked parent folder: skill, flow and sim writes refuse a link on the way and write nothing through it", (t) => {
+  const { home, repo, user } = setup(t, [flow("mine", { skills: ["house-style"] })]);
+  skill(join(user, ".claude", "skills", "house-style"));
+  const places = skillPlaces([flow("x", { skills: ["house-style"] })], DEFAULT_AGENTS, user, repo);
+  const outside = temp(t, "outside");
+  const incoming = readIncoming(JSON.stringify({ format: EXPORT_FORMAT, version: 1, flow: flow("fresh"), sim: { agents: {} }, skills: { git: { "SKILL.md": "x", config: "[core]" } } }));
+  // A linked .claude, then a linked .claude/skills: both point outside the repo.
+  for (const [link, at] of [[join(repo, ".claude"), outside], [join(repo, ".claude", "skills"), outside]] as const) {
+    rmSync(join(repo, ".claude"), { recursive: true, force: true });
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(at, link);
+    assert.throws(() => copySkillsToRepo(repo, ".claude/skills", places, ["house-style"]), { status: 409, message: /is a link/ }, link);
+    assert.throws(() => writeSkills(repo, ".claude/skills", incoming, ["git"]), { status: 409, message: /is a link/ }, link);
+    assert.deepEqual(readdirSync(outside), [], `nothing written through ${link}`);
+  }
+  // A linked .agentflows/sims or .agentflows/flows: copy and import refuse before writing the flow.
+  for (const folder of ["sims", "flows"]) {
+    rmSync(join(repo, ".agentflows"), { recursive: true, force: true });
+    mkdirSync(join(repo, ".agentflows"));
+    symlinkSync(outside, join(repo, ".agentflows", folder));
+    assert.throws(() => copyToProject(home, "pr-review", repo, "team-review"), { status: 409, message: /is a link/ }, folder);
+    assert.throws(() => importFlow(home, incoming, "project", repo, "team-fresh"), { status: 409, message: /is a link/ }, folder);
+    assert.deepEqual(readdirSync(outside), [], `nothing written through .agentflows/${folder}`);
+    assert.equal(existsSync(projectFlow(repo, "team-review")) || existsSync(projectFlow(repo, "team-fresh")), false, "no flow written");
+  }
+});
+
+test("skill paths with .git, in any case, are refused on import and never written", (t) => {
+  const { repo } = setup(t);
+  const pack = (files: Record<string, string>) => JSON.stringify({ format: EXPORT_FORMAT, version: 1, flow: flow("x"), skills: { s: { "SKILL.md": "x", ...files } } });
+  for (const path of [".git/config", ".GIT/config", "refs/.Git/hooks/pre-commit", ".git"])
+    assert.throws(() => readIncoming(pack({ [path]: "[core]\n\tfsmonitor = touch pwned" })), { status: 400, message: /\.git path/ }, path);
+  // A hand-made Incoming never reaches the write either.
+  const incoming = { flow: flow("x"), skills: { s: { "SKILL.md": "x", ".git/config": "[core]" } } };
+  assert.throws(() => writeSkills(repo, ".claude/skills", incoming, ["s"]), { status: 400, message: /\.git folder/ });
+  assert.equal(existsSync(join(repo, ".claude", "skills", "s")), false, "the refused skill is removed again");
+  assert.throws(() => writeSkills(repo, ".git/skills", readIncoming(pack({})), ["s"]), { status: 400, message: /\.git folder/ });
 });
 
 test("export holds the flow, its sim script and its skills' text files; import reads it back into the project", (t) => {
@@ -175,6 +226,23 @@ test("export holds the flow, its sim script and its skills' text files; import r
   assert.throws(() => writeSkills(repo, ".claude/skills", incoming, ["house-style"]), { status: 409 });
 });
 
+test("export refuses (413) a file serve couldn't take back, below serve's body limit", (t) => {
+  const { home, user } = setup(t, [flow("mine", { skills: ["big"] })]);
+  const dir = join(user, ".claude", "skills", "big");
+  skill(dir);
+  for (let i = 0; i < 9; i++) write(join(dir, `part-${i}.md`), "x".repeat(MAX_SKILL_FILE - 10));
+  assert.ok(MAX_EXPORT_BYTES < MAX_BODY);
+  assert.throws(() => exportFlow(home, "mine", null, DEFAULT_AGENTS, user), { status: 413, message: /The export would be \d\.\d MB; Flows imports at most 1\.9 MB/ });
+});
+
+test("a project import with a sim script: both files go through the trust prompt", (t) => {
+  const { home, repo } = setup(t);
+  const pack = JSON.stringify({ format: EXPORT_FORMAT, version: 1, flow: flow("with-sim"), sim: { agents: {} } });
+  const done = importFlow(home, readIncoming(pack), "project", repo);
+  assert.equal(done.simFile, join(repo, ".agentflows", "sims", "with-sim.sim.json"));
+  assert.deepEqual(trustAsk(home, repo)?.changed, ["flows/with-sim.flow.json", "sims/with-sim.sim.json"]);
+});
+
 test("import takes a plain flow JSON into personal, with the id checks of a new flow", (t) => {
   const { home, repo } = setup(t, [flow("mine")]);
   const text = JSON.stringify(flow("fresh"));
@@ -199,6 +267,13 @@ test("import refuses what it can't read safely: not a flow, a newer export, a sk
   assert.throws(() => readIncoming(pack({ skills: { "../s": { "SKILL.md": "x" } } })), { status: 400 });
   assert.throws(() => readIncoming(pack({ skills: { s: { "notes.md": "x" } } })), { status: 400, message: /no SKILL.md/ });
   assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", a: "x", "a/b": "y" } } })), { status: 400, message: /both as a file and as a folder/ });
+  assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", A: "x", "a/b": "y" } } })), { status: 400, message: /both as a file and as a folder/ });
+  assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", "skill.md": "y" } } })), { status: 400, message: /differ only in case/ });
+  for (const path of [".env", "refs/.npmrc"]) assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", [path]: "x" } } })), { status: 400, message: /dot-files/ }, path);
+  assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", big: "x".repeat(MAX_SKILL_FILE + 1) } } })), { status: 400, message: /bigger than 256 KB/ });
+  const many = Object.fromEntries(Array.from({ length: MAX_SKILL_FILES + 1 }, (_, i) => [`f${i}.md`, "x"]));
+  assert.throws(() => readIncoming(pack({ skills: { s: { "SKILL.md": "x", ...many } } })), { status: 400, message: /at most 200/ });
+  assert.throws(() => readIncoming(" ".repeat(MAX_EXPORT_BYTES)), { status: 413, message: /imports at most 1\.9 MB/ });
   assert.deepEqual(readIncoming(pack({ skills: { s: { "SKILL.md": "x", "refs/a.md": "y" } } })).skills, { s: { "SKILL.md": "x", "refs/a.md": "y" } });
 });
 
@@ -255,7 +330,7 @@ test("serve: export, then import with a preview that writes nothing", async (t) 
 
   const preview = await call("POST", "/api/flows/import", { text, to: "project", preview: true });
   assert.deepEqual(preview.data.steps.commands, [{ node: "Build", command: "npm test" }]);
-  assert.deepEqual(preview.data.skills, { offered: ["house-style"], present: [] });
+  assert.deepEqual(preview.data.skills, { offered: ["house-style"], present: [], files: { "house-style": [{ path: "SKILL.md", bytes: 8 }] } });
   assert.equal(preview.data.taken.source, "personal");
   assert.equal(existsSync(projectFlow(repo, "mine")), false);
 
@@ -265,10 +340,59 @@ test("serve: export, then import with a preview that writes nothing", async (t) 
   assert.deepEqual([done.data.file, done.data.skills], [projectFlow(repo, "team-mine"), [".claude/skills/house-style"]]);
   assert.equal(library(home, repo).sourceOf("team-mine"), "project");
   assert.equal((await call("POST", "/api/flows/import", { text: "{}", to: "personal" })).status, 400);
+  assert.equal((await call("POST", "/api/flows/import", { text })).status, 400, "no silent default for where to import");
   // A skill folder in the way refuses the import before anything is written.
   mkdirSync(join(repo, ".claude", "skills", "house-style-2"), { recursive: true });
   const blocked = JSON.stringify({ ...exported.data.export, skills: { "house-style-2": { "SKILL.md": "x" } } });
   const refused = await call("POST", "/api/flows/import", { text: blocked, to: "project", as: "other-mine", skills: ["house-style-2"] });
   assert.equal(refused.status, 409, refused.data.error);
   assert.equal(existsSync(projectFlow(repo, "other-mine")), false, "a refused import writes no flow");
+});
+
+test("serve: a personal import writes only with confirm; without it the answer is the preview", async (t) => {
+  const { call, home } = await serve(t);
+  const text = JSON.stringify(flow("fresh", { command: "rm -rf build" }));
+  const unconfirmed = await call("POST", "/api/flows/import", { text, to: "personal" });
+  assert.equal(unconfirmed.status, 200);
+  assert.equal(unconfirmed.data.needsConfirm, true);
+  assert.deepEqual(unconfirmed.data.steps.commands, [{ node: "Build", command: "rm -rf build" }]);
+  assert.equal(existsSync(join(home.flowsDir, "fresh.flow.json")), false, "nothing written without confirm");
+  const done = await call("POST", "/api/flows/import", { text, to: "personal", confirm: true });
+  assert.deepEqual([done.status, done.data.file], [200, join(home.flowsDir, "fresh.flow.json")]);
+});
+
+test("serve: 409 for a skill that isn't personal-only or isn't offered, and nothing is written", async (t) => {
+  const { call, repo, user } = await serve(t, [flow("mine", { skills: ["in-repo", "house-style"] })]);
+  skill(join(repo, ".claude", "skills", "in-repo"));
+  skill(join(user, ".claude", "skills", "house-style"));
+  const notPersonal = await call("POST", "/api/flows/mine/skills-to-repo", { skills: ["in-repo"] });
+  assert.equal(notPersonal.status, 409, notPersonal.data.error);
+  const text = JSON.stringify({ format: EXPORT_FORMAT, version: 1, flow: flow("fresh"), skills: { "in-repo": { "SKILL.md": "x" }, other: { "SKILL.md": "y" } } });
+  for (const skills of [["in-repo"], ["missing"]]) {
+    const refused = await call("POST", "/api/flows/import", { text, to: "project", skills });
+    assert.equal(refused.status, 409, refused.data.error);
+  }
+  assert.equal(existsSync(projectFlow(repo, "fresh")), false, "a refused import writes no flow");
+  assert.equal(existsSync(join(repo, ".claude", "skills", "other")), false, "and no skill");
+});
+
+test("import writes the skills first and removes them again when the flow's write fails", (t) => {
+  const { home, repo } = setup(t);
+  const incoming = readIncoming(JSON.stringify({ format: EXPORT_FORMAT, version: 1, flow: flow("fresh"), skills: { s: { "SKILL.md": "x" } } }));
+  // Every check passes; the write of the flow file then fails on a folder it can't write in.
+  const flows = join(repo, ".agentflows", "flows");
+  mkdirSync(flows, { recursive: true });
+  chmodSync(flows, 0o555);
+  assert.throws(() => importWithSkills(home, incoming, "project", repo, undefined, ".claude/skills", ["s"]), { code: "EACCES" });
+  assert.equal(existsSync(join(repo, ".claude")), false, "the skill folder written first is gone");
+  chmodSync(flows, 0o755);
+  assert.deepEqual(importWithSkills(home, incoming, "project", repo, undefined, ".claude/skills", ["s"]).skills, [".claude/skills/s"]);
+});
+
+test("serve: the export holds no API token", async (t) => {
+  const { call, user } = await serve(t, [flow("mine", { skills: ["house-style"] })]);
+  skill(join(user, ".claude", "skills", "house-style"));
+  const exported = await call("GET", "/api/flows/mine/export");
+  assert.equal(exported.status, 200);
+  assert.doesNotMatch(JSON.stringify(exported.data), /test-token/);
 });
