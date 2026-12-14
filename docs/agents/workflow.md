@@ -175,7 +175,7 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
   - Skipped: the daily budget is spent, the same for every repository, and `review` is refused until it resets at midnight UTC. Wait for the reset, then comment `@$sentinel review`. The author may still request our round meanwhile.
   - Stopped or Cancelled: re-request with `@$sentinel review`.
   - No run on the head (a PR opened before Sentinel was installed): comment `@$sentinel review`.
-- **Milestones**: a milestone is a release step. When every issue in one is closed, the orchestrator tells Adam, and Adam cuts the release by merging the release-please PR. Agents never merge it. This prints the milestones with no open issue left:
+- **Releases**: weekly, on Monday. The release-please PR collects changes all week, and Adam merges it on Monday. Agents never merge it. The orchestrator reminds Adam on Monday, in the morning digest, and doesn't ask him about the release PR on other days. A patch release between Mondays happens only when Adam asks, for a bug users hit. A milestone only groups work; it doesn't trigger a release. This prints the milestones with no open issue left, to mention in the Monday reminder:
 
   ```sh
   gh api repos/adamTrz/agentflows/milestones --jq '.[] | select(.open_issues == 0 and .closed_issues > 0) | .title'
