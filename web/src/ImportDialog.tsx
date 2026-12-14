@@ -46,6 +46,7 @@ export function ImportDialog({ project, lib, onClose, onImported }: { project: s
             const body = await file.text();
             setText(body);
             setAs("");
+            setSkills([]);
             read(body, to);
           }}
         />

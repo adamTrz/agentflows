@@ -9,7 +9,7 @@ import { download, shareIdHint, shareNotes, skillOffer, suggestCopyId, type Skil
 /** The personal-only skills of a copy or export, and the button that copies them into the repo: the yes (#432). */
 function SkillsOffer({ flowId, share, personalSubflows }: { flowId: string; share: SkillShare; personalSubflows: string[] }) {
   const offer = skillOffer(share);
-  const [copied, setCopied] = useState<string[] | null>(null);
+  const [copied, setCopied] = useState<{ copied: string[]; skipped: string[] } | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
   return (
     <>
@@ -23,11 +23,12 @@ function SkillsOffer({ flowId, share, personalSubflows }: { flowId: string; shar
           <p>{offer.text}</p>
           {copied ? (
             <p>
-              Copied {copied.map((c) => <code key={c}>{c}</code>)}; commit {copied.length > 1 ? "them" : "it"}.
+              Copied {copied.copied.map((c) => <code key={c}>{c}</code>)}; commit {copied.copied.length > 1 ? "them" : "it"}.
+              {copied.skipped.length > 0 && ` Left out (not text, a link, or too big): ${copied.skipped.join(", ")}.`}
             </p>
           ) : (
             offer.button && (
-              <button onClick={() => api.skillsToRepo(flowId, share.personalOnly.map((s) => s.skill)).then((r) => setCopied(r.copied), (e) => setError(shown(e)))}>{offer.button}</button>
+              <button onClick={() => api.skillsToRepo(flowId, share.personalOnly.map((s) => s.skill)).then(setCopied, (e) => setError(shown(e)))}>{offer.button}</button>
             )
           )}
         </div>

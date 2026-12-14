@@ -129,7 +129,7 @@ export const api = {
   deleteFlow: (id: string) => call<DeleteCheck>("DELETE", `/api/flows/${id}`),
   /** Sharing a flow (#432): copy to the project, export, import; skills go into the repo only on a second call. */
   copyToProject: (id: string, as: string) => call<Copied>("POST", `/api/flows/${id}/copy-to-project`, { as }),
-  skillsToRepo: (id: string, skills: string[]) => call<{ folder: string; readBy: string[]; copied: string[] }>("POST", `/api/flows/${id}/skills-to-repo`, { skills }),
+  skillsToRepo: (id: string, skills: string[]) => call<{ folder: string; readBy: string[]; copied: string[]; skipped: string[] }>("POST", `/api/flows/${id}/skills-to-repo`, { skills }),
   exportFlow: (id: string) => call<Exported>("GET", `/api/flows/${id}/export`),
   importPreview: (text: string, to: SaveTarget, as?: string) => call<ImportPreview>("POST", "/api/flows/import", { text, to, as, preview: true }),
   importFlow: (text: string, to: SaveTarget, as: string | undefined, skills: string[]) => call<Imported>("POST", "/api/flows/import", { text, to, as, skills }),
