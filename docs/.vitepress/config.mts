@@ -77,7 +77,7 @@ export default defineConfig({
     editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: "Edit this page on GitHub" },
     search: { provider: "local" },
     footer: {
-      message: `agentflows-studio ${version} · MIT · Node 26 · <a href="https://www.npmjs.com/package/agentflows-studio">npm</a> · <a href="${REPO}">GitHub</a>`,
+      message: `agentflows-studio ${version} · MIT · Node 24+ · <a href="https://www.npmjs.com/package/agentflows-studio">npm</a> · <a href="${REPO}">GitHub</a>`,
     },
   },
 });

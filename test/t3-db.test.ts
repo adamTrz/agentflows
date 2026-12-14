@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { readT3Db, t3LinkedPrs, t3RunInputs, t3StepCosts } from "../src/runs/t3-db.ts";
+import { readT3Db, sqliteModule, t3LinkedPrs, t3RunInputs, t3StepCosts } from "../src/runs/t3-db.ts";
+
+const { DatabaseSync } = sqliteModule();
 
 /** A T3 home whose database holds two Flows runs, one other workflow run, and a PR linked to one thread. */
 function t3Home() {
@@ -84,4 +86,13 @@ test("T3's token use is read per run, its subflow runs included, once per agent 
     r2: [],
     "r-unknown": [],
   });
+});
+
+test("loading node:sqlite prints no experimental warning, and other warnings still print (#445)", () => {
+  const code = `import("${new URL("../src/runs/t3-db.ts", import.meta.url).href}").then((m) => { m.sqliteModule(); process.emitWarning("another one", "ExperimentalWarning"); });`;
+  const out = spawnSync(process.execPath, ["-e", code], { encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
+  assert.doesNotMatch(out.stderr, /SQLite/);
+  assert.match(out.stderr, /ExperimentalWarning: another one/);
+  assert.equal(typeof sqliteModule().DatabaseSync, "function");
 });

@@ -117,7 +117,7 @@ const also = [
       <div>
         <div class="term"><code>npm i -g agentflows-studio</code></div>
         <div class="term"><code>agentflows serve</code></div>
-        <p class="note">Needs Node 26. Or skip the install: <code>npx agentflows-studio@latest serve</code>. With no agent installed yet, <code>serve</code> stops at its machine check; <code>agentflows serve --skip-doctor</code> opens it for the simulator.</p>
+        <p class="note">Needs Node 24 or newer. Or skip the install: <code>npx agentflows-studio@latest serve</code>. With no agent installed yet, <code>serve</code> stops at its machine check; <code>agentflows serve --skip-doctor</code> opens it for the simulator.</p>
       </div>
     </section>
 

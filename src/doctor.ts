@@ -12,7 +12,7 @@ export type Status = "ok" | "warn" | "fail";
 export type Finding = { check: string; status: Status; message: string; fix?: string };
 
 /** The Node major version `engines` asks for. */
-export const MIN_NODE = 26;
+export const MIN_NODE = 24;
 
 /** The files Claude Code (and other agents) load from every folder above the one they work in. */
 const AGENT_INSTRUCTIONS = ["AGENTS.md", "CLAUDE.md"];

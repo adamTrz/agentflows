@@ -22,24 +22,27 @@ const binDir = (...names: string[]) => {
   return dir;
 };
 
-test("node: passes on Node 26 running and first on PATH", () => {
+test("node: passes on Node 24 or 26 running and first on PATH", () => {
   const f = checkNode({ PATH: binDir("node") }, "26.3.0", () => "26.3.0");
   assert.equal(f.status, "ok");
   assert.match(f.message, /node on PATH is 26\.3\.0 \(.*\/node\)/);
+  const lts = checkNode({ PATH: binDir("node") }, "24.13.0", () => "24.13.0");
+  assert.equal(lts.status, "ok");
+  assert.match(lts.message, /node on PATH is 24\.13\.0/);
 });
 
-test("node: fails on Node below 26 on PATH, naming nvm use 26", () => {
+test("node: fails on Node below 24 on PATH, naming nvm use 24", () => {
   const f = checkNode({ PATH: binDir("node") }, "26.3.0", () => "22.13.1");
   assert.equal(f.status, "fail");
-  assert.match(f.message, /node on PATH is 22\.13\.1 .*below 26/);
-  assert.match(f.fix!, /nvm use 26/);
+  assert.match(f.message, /node on PATH is 22\.13\.1 .*below 24/);
+  assert.match(f.fix!, /nvm use 24/);
 });
 
-test("node: fails when agentflows itself runs on Node below 26, or no node is on PATH", () => {
+test("node: fails when agentflows itself runs on Node below 24, or no node is on PATH", () => {
   const old = checkNode({ PATH: binDir("node") }, "22.13.1", () => "26.3.0");
   assert.equal(old.status, "fail");
   assert.match(old.message, /runs on Node 22\.13\.1/);
-  assert.match(old.fix!, /Node 26 first on PATH/);
+  assert.match(old.fix!, /Node 24 first on PATH/);
   const none = checkNode({ PATH: binDir() }, "26.3.0", () => "26.3.0");
   assert.equal(none.status, "fail");
   assert.match(none.message, /no node on PATH/);
@@ -151,7 +154,7 @@ test("doctor runs every check, and the report prints each failure's fix", () => 
     tickets: "github",
   });
   assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"], ["tracker", "ok"]]);
-  assert.match(report(findings), /^FAIL {2}node: node on PATH is 22\.13\.1 .*\n {6}fix: put Node 26 first on PATH/m);
+  assert.match(report(findings), /^FAIL {2}node: node on PATH is 22\.13\.1 .*\n {6}fix: put Node 24 first on PATH/m);
 });
 
 /** `agentflows serve` with the given args and env; resolves once it exits or prints that it listens (then it is killed). */

@@ -2,7 +2,7 @@
 
 ## Install
 
-Flows needs Node 26. The npm package is `agentflows-studio`, and its command is `agentflows`.
+Flows needs Node 24 or newer. The npm package is `agentflows-studio`, and its command is `agentflows`.
 
 ```sh
 npm i -g agentflows-studio@latest     # then run `agentflows <command>`
@@ -19,7 +19,7 @@ T3 Code is optional. Without it, flows run on the built-in Flows runner or in th
 agentflows serve                      # prints http://127.0.0.1:4747/#token=…
 ```
 
-`serve` runs `agentflows doctor` first: Node 26, the agents' commands on PATH, and a few other checks. It stops when no agent can start here, and each failure names its fix. To try the editor and the simulator before you install an agent, run `agentflows serve --skip-doctor`.
+`serve` runs `agentflows doctor` first: Node 24 or newer, the agents' commands on PATH, and a few other checks. It stops when no agent can start here, and each failure names its fix. To try the editor and the simulator before you install an agent, run `agentflows serve --skip-doctor`.
 
 Open the link `serve` prints. It ends in `#token=…`, the API token, which changes on every start, so a bookmark from an earlier start stops working. The home page lists the flows, and the runs under them.
 

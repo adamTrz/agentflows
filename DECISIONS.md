@@ -228,3 +228,9 @@ Only Adam's own words confirm or agree a decision. Agents never write the `Confi
 - Cost: the `brief` and `origin` fields on the run and in `start.json`, the route's body fields, and the `--brief`, `--origin` and `--detach` flags are public shapes.
 - Sources: #390 (decisions comment), #394; SPEC.md section 7.3; `src/model/brief.ts`, `src/runs/start-run.ts`.
 - Unconfirmed.
+
+## D28. Flows runs on Node 24 or newer; development and releases stay on 26 (#445)
+- Decision: `engines.node` is `>=24`, and `doctor`'s `MIN_NODE` is 24. `.node-version` stays at 26, so local development, CI's main job and releases use 26; a second CI job runs the suite on 24. agentflows loads `node:sqlite` only when it opens T3's database (`sqliteModule` in `src/runs/t3-db.ts`), and drops Node 24's "SQLite is an experimental feature" warning while it loads; other warnings still print.
+- Reason: 26 dated from the initial commit with no recorded reason. The code needs built-in type stripping and `node:sqlite`, and Node 24 has both. `npm run verify` passed on Node 24.13.0. Before the change every CLI command on 24, even `--help`, printed the SQLite warning, because `cli.ts` imports the server, which imported `node:sqlite`.
+- Cost: Node 24.13 bundles npm 11.6.2, which reads this repo's lockfile (written by npm 11.16) as out of sync and refuses `npm ci`. That only affects working on the repo: installing the published package doesn't read our lockfile. Contributors on 24 run `npx npm@11.16.0 ci` or upgrade npm, and the Node 24 CI job upgrades npm before `npm ci`.
+- Unconfirmed.
