@@ -21,6 +21,7 @@
     "!web/dist/.source-stamp.json",
     "flows",
     "sims",
+    "skills",
     "scripts/notifier.applescript"
   ],
   "scripts": {

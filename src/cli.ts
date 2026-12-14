@@ -36,6 +36,7 @@ import { reportInputs, stepError } from "./report-facts.ts";
 import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts";
 import { hashesOf, trustProject, trustText, type TrustAsk } from "./trust.ts";
 import { parseOrigin } from "./model/brief.ts";
+import { flowsText, listFlows } from "./flows-list.ts";
 import { checkStart, StartRefused, startRun, type StartRequest, type Started } from "./runs/start-run.ts";
 
 const USAGE = `agentflows <command>
@@ -50,6 +51,11 @@ const USAGE = `agentflows <command>
                                   (skills.declined) and not asked again. --yes, or CI set, asks nothing; then,
                                   or with no terminal, the install commands are only printed. --agents id,...
                                   limits the offer to those agents, as it limits doctor's checks
+  flows [--json]                  list the flows a start can name here (built-in, personal and project layers, as
+                                  start resolves them): id, version, source, name, description, inputs (required or
+                                  default), and whether check finds it ready. Reads files only: no agent, no
+                                  server. --json prints { "flows": [...] } for an agent to read, each with ready
+                                  and takesBrief (false for a flow with an input named message)
   check [flow] [--runner [--agents id,...] [--agent id [--model m]]]   structural validation, readiness
                                   and T3 models for one or all flows, with where each comes from: built-in,
                                   personal or project. --runner also checks each step, subflows included,
@@ -167,11 +173,11 @@ const USAGE = `agentflows <command>
                                   The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
-~/.agentflows). init, check, agents, compile, sim, sim save, answer, start, run, serve, handoff, doctor and report use it; install and
+~/.agentflows). init, flows, check, agents, compile, sim, sim save, answer, start, run, serve, handoff, doctor and report use it; install and
 wait talk to the running server, which uses the folder it was started with: they read its token from that
 folder, so pass the same --root.
 
---project <folder> is the repo to use. Without it, serve, check, start, compile, install, sim, sim save and doctor use the git
+--project <folder> is the repo to use. Without it, serve, flows, check, start, compile, install, sim, sim save and doctor use the git
 repo you run them from (its main checkout, for a worktree) when it has a committed .agentflows/ folder;
 serve then falls back to the project last picked in the editor. Flows come from three layers: the
 built-in examples, your personal flows (<data>/flows) and the project's .agentflows/flows; on the same
@@ -190,7 +196,7 @@ AGENTFLOWS_NO_WEB_BUILD=1 to stop serve rebuilding a stale web/dist in a checkou
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" }, brief: { type: "string" }, origin: { type: "string" }, detach: { type: "boolean" } },
+  options: { out: { type: "string" }, input: { type: "string", multiple: true }, port: { type: "string" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" }, "run-id": { type: "string" }, runs: { type: "string" }, root: { type: "string" }, project: { type: "string" }, yes: { type: "boolean", short: "y" }, tickets: { type: "string" }, code: { type: "string" }, agents: { type: "string" }, runner: { type: "boolean" }, "skip-doctor": { type: "boolean" }, agent: { type: "string" }, trust: { type: "boolean" }, model: { type: "string" }, wait: { type: "boolean" }, timeout: { type: "string" }, interval: { type: "string" }, to: { type: "string" }, edit: { type: "boolean" }, what: { type: "string" }, kind: { type: "string" }, logs: { type: "boolean" }, copy: { type: "boolean" }, brief: { type: "string" }, origin: { type: "string" }, detach: { type: "boolean" }, json: { type: "boolean" } },
 });
 const [command, ...rest] = values.help ? [] : positionals;
 let opened: ReturnType<typeof openHome> | undefined;
@@ -486,6 +492,11 @@ try {
       } finally {
         asker?.close();
       }
+      break;
+    }
+    case "flows": {
+      const flows = listFlows(library());
+      console.log(values.json ? JSON.stringify({ flows }, null, 2) : flowsText(flows));
       break;
     }
     case "check": {

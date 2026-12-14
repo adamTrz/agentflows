@@ -7,9 +7,10 @@
 ```
 agentflows init [--yes] [--tickets <kind>[=<url>]] [--code <url>] [--agents id,...]
 agentflows agents [--agents id,...]
+agentflows flows [--json]
 agentflows check [flow] [--runner [--agents id,...] [--agent id [--model m]]]
-agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust]
-agentflows sim <flow> [--input k=v ...] [--trust]
+agentflows start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]
+agentflows sim <flow> [--input k=v ...] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]
 agentflows sim save <run> [--out file] [--force]
 agentflows answer <run> <step> <choice> [reason]
 agentflows run <run> [--runs dir]
@@ -27,9 +28,11 @@ agentflows install <flow> [--force] [--trust] [--port 4747]
 |---|---|
 | `init` | Sets the repo up as a project: writes `.agentflows/project.json` and adds it to the known projects ([Use Flows in your repo](your-repo.md)). Then it offers to install the skills the flows declare that each agent lacks ([Skills a flow relies on](readiness.md#skills-a-flow-relies-on)) |
 | `agents` | Detects the agents: the command is found, a session opens (no prompt is sent), and their models and modes are listed |
+| `flows` | Lists the flows you can start here, with their layer, description and inputs, and marks the ones `check` finds not ready. `--json` prints the same for an agent, as the [hand-off skill](hand-off.md) reads it |
 | `check` | Validation and readiness for one or all flows, with their layer, and a warning for each declared skill a step's agent lacks. `--runner` also checks each step against its agent here |
 | `start` | Runs a flow on the Flows runner and waits until it ends or pauses. Ctrl-C cancels it. It exits 1 unless the run completed |
 | `sim` | Runs a flow in the simulator |
+| `--brief`, `--origin`, `--detach` (on `start` and `sim`) | Start with a hand-off brief from an agent conversation, read from a file or from stdin (`-`), never an argument. `--origin <app>[:<sessionId>]` names the conversation; `--detach` prints the run id and its page and exits while the run goes on ([Hand off to a flow](hand-off.md)) |
 | `sim save` | Writes a finished run's agent answers, its subflows' included, as the flow's sim script (`.agentflows/sims/<flow>.sim.json` for a project flow, else `--out`). Each failed attempt the run retried or took the failed exit after becomes a `fail` answer. An attempt that paused the run is saved as the answer its resume finished with |
 | `answer` | Answers a waiting Human step |
 | `run` | Runs or resumes one run (the server starts it too) |
