@@ -9,7 +9,7 @@ It is the reverse of [Continue in…](continue.md), which carries a finished run
 1. Lists the flows with `agentflows flows --json` and picks the one that fits the work.
 2. Fills the flow's inputs from the conversation, and asks you for any required one it can't find.
 3. Writes the brief in five sections: **Goal**, **Done so far**, **Decisions made**, **Files and links**, **Open questions**.
-4. Shows you the flow, its inputs and the whole brief, and waits. Nothing starts until you say yes.
+4. Shows you the flow, its inputs and the whole brief, and waits. Nothing starts until you say yes to that proposal: asking it to run or start a flow isn't the yes, since you haven't seen the proposal yet.
 5. Starts the run with `agentflows start <flow> --brief - --detach --origin <app>[:<session id>]`, the brief on stdin.
 6. Gives you the run id and its page, and the conversation carries on while the run goes.
 

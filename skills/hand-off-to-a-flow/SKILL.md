@@ -33,7 +33,9 @@ Write it for an agent that has seen none of this conversation: full paths, issue
 
 ### 4. Propose it and wait
 
-Show the person the flow (id and name), each input with its value, and the whole brief. Ask whether to start it. Start only on a clear yes. If they change anything, show the changed proposal again. Done when the person has said yes to the proposal as shown.
+Show the person the flow (id and name), each input with its value, and the whole brief. Ask whether to start it, then stop and wait for their reply. Start only on a clear yes to the proposal you showed. If they change anything, show the changed proposal again. Done when the person has said yes to the proposal as shown.
+
+The request that brought you here is never that yes, even when it says "run", "start" or "go ahead", names the flow, or says which command to use (such as `agentflows sim`). The person hasn't seen the flow, inputs or brief yet, so they can't have approved them. Always show the proposal and wait, even when you are sure.
 
 ### 5. Start the run
 
