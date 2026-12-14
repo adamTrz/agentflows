@@ -33,7 +33,7 @@ async function shareSkills(deps: ShareDeps, flowId: string, personalSubflows: st
   if (!(await deps.confirm(`Copy them into ${folder} in the repo (read by ${readBy.join(", ")})? (y/N)`))) return log("Skills not copied.");
   const { copied, skipped } = copySkillsToRepo(project, folder, report.places, report.personalOnly.map((s) => s.skill));
   for (const dir of copied) log(`copied ${dir}; commit it`);
-  if (skipped.length) log(`Left out (not text, a link, or too big): ${skipped.join(", ")}`);
+  if (skipped.length) log(`Left out (a dot-file, a link, not text, or too big): ${skipped.join(", ")}`);
 }
 
 /** `copy <flow> --as <id>`: the flow and its sim script into the project, then the skills. */
@@ -52,7 +52,7 @@ export async function runExport(deps: ShareDeps, flowId: string, out: string | u
   const { data, skippedFiles, personalSubflows } = exportFlow(deps.home, flowId, deps.project, deps.config, deps.userHome);
   writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
   deps.log(`wrote ${file}: the flow${data.sim ? ", its sim script" : ""}${data.skills ? ` and the skills ${Object.keys(data.skills).join(", ")}` : ""}`);
-  if (skippedFiles.length) deps.log(`Left out of the export (not text, a link, or too big): ${skippedFiles.join(", ")}`);
+  if (skippedFiles.length) deps.log(`Left out of the export (a dot-file, a link, not text, or too big): ${skippedFiles.join(", ")}`);
   await shareSkills(deps, flowId, personalSubflows);
 }
 

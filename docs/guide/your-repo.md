@@ -59,7 +59,7 @@ agentflows export my-review                     # writes my-review.agentflows.js
 agentflows import my-review.agentflows.json     # into the project, or --to personal
 ```
 
-The file holds the flow, its sim script, and the text files of the skills it declares that are in a skill folder here. `import` also reads a plain `<id>.flow.json`. Before it writes anything, `import` lists the flow's command steps and its agent steps that approve their own requests, and asks `y/N` (`--yes` answers yes; with no terminal it stops). An id that any flow file already has is refused: pass `--as <id>`. A project flow that `copy` or `import` writes is new to the project's trust record, so its first run asks you to trust it, as below. A personal flow takes no sim script.
+The file holds the flow, its sim script, and the text files of the skills it declares that are in a skill folder here. Dot-files such as `.env`, links, binary files and files over 256 KB are left out and listed, and an export over 1.9 MB is refused. Flows never reads or writes a skill through a link, or into a `.git` folder. `import` also reads a plain `<id>.flow.json`. Before it writes anything, `import` lists the flow's command steps and its agent steps that approve their own requests, and asks `y/N` (`--yes` answers yes; with no terminal it stops). An id that any flow file already has is refused: pass `--as <id>`. A project flow that `copy` or `import` writes is new to the project's trust record, so its first run asks you to trust it, as below. A personal flow takes no sim script.
 
 In the editor, **Share…** copies the open flow to the picked project or exports it, and **Import…** on the flow list reads a file in, showing the same list before it writes.
 
