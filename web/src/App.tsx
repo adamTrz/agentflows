@@ -23,13 +23,16 @@ import { cleanFlowId, createFlow, createHint } from "./new-flow.ts";
 import { issuesByNode, nodeRuns, START_ID, toReactFlow } from "./graph.ts";
 import { duration, EditInspector, RunInspector } from "./Inspector.tsx";
 import { heavyText, runCostLabel, runCostTitle, tokens } from "./run-cost.ts";
-import { costOf, defaultMode, rerunPick } from "./engine.ts";
+import { defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { trustHeadline, visible, type TrustAsk } from "../../src/model/trust.ts";
 import { trustRefused } from "./trust-refused.ts";
 import { autoLayout } from "./layout.ts";
 import { useMeasured } from "./useMeasured.ts";
+import { DEFAULT_RANGE, DEFAULT_UNIT, inProject, RANGES, totalsOf, UNITS, type UsageRange, type UsageTotals, type UsageUnit } from "../../src/runs/usage-history.ts";
+import { bucketLabel, METRIC_LABEL, RANGE_LABEL, tokensText, totalCost, UNIT_LABEL, unpricedHint, type Metric, type Split } from "./usage-history.ts";
+import { UsageChart } from "./UsageChart.tsx";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
 import { brokenOverrides, noFlowView, noLoad, settleLoad, startLoad, type BrokenOverride, type LatestLoad } from "./missingFlow.ts";
@@ -408,9 +411,6 @@ function TopBar({ settings, onSettings, active }: { settings: Settings | null; o
   );
 }
 
-// Runs started before T3's inputs were read have no project; their titles end with its folder name.
-const inProject = (r: { project: string | null; subject: string }, project: string) =>
-  r.project ? r.project === project : r.subject.includes(project) || r.subject.endsWith(` · ${project.split("/").pop()}`);
 
 function TicketLink({ ticket }: { ticket: Ticket | null }) {
   if (!ticket) return null;
@@ -694,10 +694,44 @@ function totals(runs: Usage["runs"]) {
     turns: sum((a) => a.turns),
     peak,
     models: [...new Set(agents.map((a) => a.model).filter(Boolean))].join(", "),
-    cost: costOf(runs),
+    // By the history's rules: per currency, and runs with no price counted, never estimated.
+    cost: totalsOf(runs),
+    agentNames: [...new Set(agents.flatMap((a) => (a.agent ? [a.agent] : [])))],
   };
 }
 
+/**
+ * A cost as `totalCost` words it. Where some runs have no price, a button opens the hint that names the agents' own
+ * usage commands, so it's there for keyboard and touch too, not only on hover.
+ */
+function CostText({ t, agents, empty = "" }: { t: Pick<UsageTotals, "costs" | "unpriced" | "runs">; agents?: string[]; empty?: string }) {
+  const [open, setOpen] = useState(false);
+  const text = totalCost(t) || empty;
+  if (!t.unpriced) return <>{text}</>;
+  const hint = unpricedHint(agents);
+  return (
+    <span className="unpriced">
+      {text}
+      <button
+        type="button"
+        className="hint-toggle"
+        aria-expanded={open}
+        aria-label={`${open ? "Hide" : "Show"} how to check the cost`}
+        title={hint}
+        // Keeps the click off the run row under it, which opens the run.
+        onClick={(e) => (e.stopPropagation(), setOpen(!open))}
+        onBlur={() => setOpen(false)}
+      >
+        ?
+      </button>
+      {open && (
+        <span className="hint-pop small" role="note">
+          {hint}
+        </span>
+      )}
+    </span>
+  );
+}
 
 function UsageCells({ runs }: { runs: Usage["runs"] }) {
   const t = totals(runs);
@@ -707,7 +741,9 @@ function UsageCells({ runs }: { runs: Usage["runs"] }) {
       <td>{t.ms ? hours(t.ms) : ""}</td>
       <td title={`${t.counted} of ${t.turns} agent turns reported tokens`}>{t.counted ? `${tokens(t.input)} / ${tokens(t.output)}` : t.turns ? "not reported" : ""}</td>
       <td title="The fullest any one agent's context got">{t.peak ? `${tokens(t.peak.context)}${t.peak.window ? ` of ${tokens(t.peak.window)}` : ""}` : t.turns ? "not reported" : ""}</td>
-      <td title="Only where the agent reports it: Claude on the Flows runner">{t.cost}</td>
+      <td>
+        <CostText t={t.cost} agents={t.agentNames} />
+      </td>
       <td className="small">{t.models}</td>
     </>
   );
@@ -717,12 +753,36 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
   const [usage, setUsage] = useState<Usage>();
   const [error, setError] = useState<ShownError | null>(null);
   const [allProjects, setAllProjects] = useState(false);
+  const [range, setRange] = useState<UsageRange>(DEFAULT_RANGE);
+  const [unit, setUnit] = useState<UsageUnit>(DEFAULT_UNIT[DEFAULT_RANGE]);
+  const [split, setSplit] = useState<Split>("agent");
+  const [metric, setMetric] = useState<Metric>("tokens");
+  const [picked, setPicked] = useState<string | null>(null);
+  const project = allProjects ? null : (settings?.project ?? null);
+  const ready = !!settings;
   useEffect(() => {
-    api.usage().then(setUsage, (e) => setError(shown(e)));
-  }, []);
-  const runs = (usage?.runs ?? []).filter((r) => allProjects || !settings?.project || inProject(r, settings.project));
-  const notes = usageNotes(!!settings?.t3Cli);
+    let live = true;
+    setPicked(null);
+    // No old range's numbers under the new range's button while it loads, or if it fails.
+    setUsage(undefined);
+    setError(null);
+    // Wait for settings: without them the project isn't known yet, and the first answer would count every project.
+    if (!ready) return;
+    api.usage({ range, by: unit, project }).then(
+      (u) => live && (setUsage(u), setError(null)),
+      (e) => live && setError(shown(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [range, unit, project, ready]);
+  const history = usage?.history;
+  const bucket = picked ? history?.buckets.find((b) => b.key === picked) : undefined;
+  const runs = (usage?.runs ?? []).filter((r) => !picked || r.bucket === picked);
+  const notes = usageNotes(!!settings?.t3Cli, !!usage?.t3Found);
   const byFlow = [...Map.groupBy(runs, (r) => r.flowName)];
+  const scope = bucket ?? history;
+  const rows = scope ? Object.entries(split === "agent" ? scope.byAgent : scope.byModel).sort(([, a], [, b]) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens)) : [];
   const head = (
     <>
       <th>Agent steps</th>
@@ -733,21 +793,132 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
       <th>Models</th>
     </>
   );
+  const pickRange = (r: UsageRange) => {
+    setRange(r);
+    setUnit(DEFAULT_UNIT[r]);
+  };
   return (
     <div className="home">
       <TopBar settings={settings} onSettings={onSettings} active="usage" />
       <section>
         <div className="section-head">
-          <h2>Usage by flow</h2>
+          <h2>Usage history</h2>
           {settings?.project && (
             <label className="small muted">
               <input type="checkbox" checked={allProjects} onChange={(e) => setAllProjects(e.target.checked)} /> All projects
             </label>
           )}
         </div>
+        <div className="usage-filters">
+          <div className="segmented" role="group" aria-label="Range">
+            {RANGES.map((r) => (
+              <button key={r} className={r === range ? "active" : ""} aria-pressed={r === range} onClick={() => pickRange(r)}>
+                {RANGE_LABEL[r]}
+              </button>
+            ))}
+          </div>
+          <label className="small">
+            By{" "}
+            <select value={unit} onChange={(e) => setUnit(e.target.value as UsageUnit)}>
+              {UNITS.map((u) => (
+                <option key={u} value={u}>
+                  {UNIT_LABEL[u].toLowerCase()}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="segmented" role="group" aria-label="Chart">
+            {(Object.keys(METRIC_LABEL) as Metric[]).map((m) => (
+              <button key={m} className={m === metric ? "active" : ""} aria-pressed={m === metric} onClick={() => setMetric(m)}>
+                {METRIC_LABEL[m]}
+              </button>
+            ))}
+          </div>
+          <div className="segmented" role="group" aria-label="Split">
+            {(["agent", "model"] as Split[]).map((s) => (
+              <button key={s} className={s === split ? "active" : ""} aria-pressed={s === split} onClick={() => setSplit(s)}>
+                By {s}
+              </button>
+            ))}
+          </div>
+        </div>
         {error && <ErrorNote error={error} />}
+        {usage && (
+          <p className="muted small">
+            Counts the runs in this serve's data folder only: <code>{usage.dataFolder}</code>.
+            {!usage.t3 && notes.t3Missing && <> {notes.t3Missing}</>}
+          </p>
+        )}
         {usage && !usage.available && <p className="muted">{notes.empty}</p>}
+        {history && (
+          <>
+            <div className="usage-tiles">
+              <div>
+                <span className="muted small">Runs</span>
+                <strong>{history.runs}</strong>
+              </div>
+              <div>
+                <span className="muted small">Agent time</span>
+                <strong>{history.ms ? hours(history.ms) : "–"}</strong>
+              </div>
+              <div>
+                <span className="muted small">Tokens in / out</span>
+                <strong>{tokensText(history, tokens)}</strong>
+              </div>
+              <div>
+                <span className="muted small">Cost</span>
+                <strong>
+                  <CostText t={history} agents={Object.keys(history.byAgent)} empty="–" />
+                </strong>
+              </div>
+            </div>
+            <UsageChart history={history} split={split} metric={metric} picked={picked} onPick={setPicked} />
+            <div className="section-head">
+              <h3>
+                By {split}
+                {bucket ? `, ${bucketLabel(bucket, history.unit, true)}` : `, ${RANGE_LABEL[history.range].toLowerCase()}`}
+              </h3>
+              {bucket && (
+                <button className="link small" onClick={() => setPicked(null)}>
+                  Show the whole range
+                </button>
+              )}
+            </div>
+            <table className="runs usage">
+              <thead>
+                <tr>
+                  <th>{split === "agent" ? "Agent" : "Model"}</th>
+                  <th>Runs</th>
+                  <th>Agent time</th>
+                  <th>Tokens in / out</th>
+                  <th>Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([key, t]) => (
+                  <tr key={key}>
+                    <td>{key}</td>
+                    <td>{t.runs}</td>
+                    <td>{t.ms ? hours(t.ms) : ""}</td>
+                    <td>{tokensText(t, tokens)}</td>
+                    <td>
+                      <CostText t={t} agents={split === "agent" ? [key] : undefined} />
+                    </td>
+                  </tr>
+                ))}
+                {!rows.length && (
+                  <tr>
+                    <td className="muted">No runs with usage{bucket ? " in this bucket" : " in this range"}.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </>
+        )}
         <p className="muted small">{notes.about}</p>
+      </section>
+      <section>
+        <h2>Usage by flow{bucket && history ? `, ${bucketLabel(bucket, history.unit, true)}` : ""}</h2>
         <table className="runs usage">
           <thead>
             <tr>
@@ -773,7 +944,7 @@ function UsageView({ settings, onSettings }: { settings: Settings | null; onSett
         </table>
       </section>
       <section>
-        <h2>Usage by run</h2>
+        <h2>Usage by run{bucket && history ? `, ${bucketLabel(bucket, history.unit, true)}` : ""}</h2>
         <table className="runs usage">
           <thead>
             <tr>

@@ -189,6 +189,13 @@ test("serve runs the doctor first and stops on a failure, unless --skip-doctor",
   assert.doesNotMatch(skipped.out, /FAIL/);
 });
 
+test("serve's startup lines name the data folder whose runs the Usage page counts (#430)", async () => {
+  const home = temp("doctor-home-");
+  const { out } = await serve(["--skip-doctor"], { AGENTFLOWS_HOME: home, AGENTFLOWS_WORKTREES: join(temp("doctor-wt-"), "worktrees") });
+  assert.match(out, /agentflows on http:\/\/127\.0\.0\.1:\d+\/#token=\S+\nData folder: (.+) \(runs, usage and settings; the Usage page counts only this one\)\n/);
+  assert.equal(/Data folder: (.+) \(/.exec(out)![1], home);
+});
+
 test("doctor --agents checks only the agents it names, and fails on a missing one", () => {
   const bin = binDir();
   symlinkSync(process.execPath, join(bin, "node"));

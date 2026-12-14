@@ -5,6 +5,7 @@ import type { DeleteCheck } from "./delete-flow.ts";
 import type { Copied, Exported, ImportPreview, Imported } from "./share.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
 import type { RunCost } from "../../src/runs/run-usage.ts";
+import type { UsageHistory, UsageRange, UsageUnit } from "../../src/runs/usage-history.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import type { Question } from "./substitution.ts";
@@ -24,7 +25,17 @@ export type ShownRun = RunView & { cost?: RunCost | null };
 
 export type Usage = {
   available: boolean;
+  /** Whether T3's runs are counted: only while serve talks to a T3 CLI and reads its database. */
+  t3: boolean;
+  /** Whether T3's database is on this machine, counted or not. */
+  t3Found: boolean;
+  /** The data folder whose runs are counted; serve counts only its own. */
+  dataFolder: string;
+  /** The range's totals by day, week or month, by agent and by model (#430). */
+  history: UsageHistory;
+  /** The range's runs, newest first; `bucket` is the key of the history bucket each falls in. */
   runs: {
+    bucket: string;
     runId: string;
     flowId: string;
     flowName: string;
@@ -37,7 +48,7 @@ export type Usage = {
     endedAt: string | null;
     engine: RunEngine;
     /** `cost` is only on runner runs, where the agent reports it (decision 10). */
-    agents: { model: string | null; ms: number; context: number | null; window: number | null; turns: number; counted: number; inputTokens: number; outputTokens: number; cost?: StepUsage["cost"] | null }[];
+    agents: { agent?: string | null; model: string | null; ms: number; context: number | null; window: number | null; turns: number; counted: number; inputTokens: number; outputTokens: number; cost?: StepUsage["cost"] | null }[];
   }[];
 };
 export type Tracker = { kind: "none" | "azure" | "github"; url: string };
@@ -138,7 +149,8 @@ export const api = {
   trust: (ask: TrustAsk) => call<{ ok: true }>("POST", "/api/trust", { project: ask.project, files: Object.fromEntries(ask.files.map((f) => [f.file, f.hash])) }),
   start: (id: string, body: { mode: RunSource; input: Record<string, string>; retryOf?: string; agent?: string; model?: string; substitutions?: Record<string, string> }) => call<{ runId: string }>("POST", `/api/flows/${id}/runs`, body),
   runs: () => call<ListedRunSummary[]>("GET", "/api/runs"),
-  usage: () => call<Usage>("GET", "/api/usage"),
+  usage: (q: { range: UsageRange; by: UsageUnit; project: string | null }) =>
+    call<Usage>("GET", `/api/usage?${new URLSearchParams({ range: q.range, by: q.by, ...(q.project ? { project: q.project } : {}) })}`),
   run: (id: string) => call<ShownRun>("GET", `/api/runs/${encodeURIComponent(id)}`),
   answer: (id: string, step: string, choice: string, reason?: string) =>
     call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/answer`, { step, choice, reason }),

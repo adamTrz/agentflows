@@ -21,6 +21,13 @@
   --chart-4: #d97706;
   --chart-5: #db2777;
   --chart-6: #64748b;
+  /* The Usage chart's series (#430), in fixed order; checked for colour-blind separation with the dataviz validator. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-other: #8a8a8a;
   --radius: 8px;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -45,6 +52,12 @@
     --chart-4: #f5a524;
     --chart-5: #f472b6;
     --chart-6: #94a3b8;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-other: #6e6e6e;
   }
 }
 :root[data-theme="dark"] {
@@ -67,6 +80,12 @@
   --chart-4: #f5a524;
   --chart-5: #f472b6;
   --chart-6: #94a3b8;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-other: #6e6e6e;
 }
 :root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
@@ -284,6 +303,31 @@ dialog.report h2 { margin: 0; font-size: 15px; }
 }
 .theme-picker { width: auto; }
 .usage td { white-space: nowrap; }
+/* The Usage history (#430): filters in one row, the range's totals, the chart and its tooltip. */
+.usage-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.usage-filters select { width: auto; }
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.segmented button { border: 0; border-radius: 0; background: none; padding: 4px 10px; font-size: 13px; color: var(--muted-foreground); }
+.segmented button + button { border-left: 1px solid var(--border); }
+.segmented button.active { background: var(--accent); color: var(--foreground); font-weight: 600; }
+.usage-tiles { display: flex; flex-wrap: wrap; gap: 24px; margin: 4px 0 12px; }
+.usage-tiles > div { display: flex; flex-direction: column; gap: 2px; }
+.usage-tiles strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.usage-chart { margin-bottom: 12px; }
+.usage-chart .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 0 0 6px; padding: 0; }
+.usage-chart .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.usage-chart .chart-box { position: relative; }
+.usage-chart svg { display: block; }
+.usage-chart .grid { stroke: var(--border); stroke-width: 1; }
+.usage-chart .baseline { stroke: var(--muted-foreground); stroke-width: 1; }
+.usage-chart .axis { fill: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
+.usage-chart .hit { fill: transparent; cursor: pointer; outline: none; }
+.usage-chart .hit:focus-visible { stroke: var(--primary); stroke-width: 2; }
+.usage-chart .faded { opacity: 0.35; }
+.usage-chart .chart-tip { position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); white-space: nowrap; z-index: 2; }
+.unpriced { position: relative; white-space: nowrap; }
+.unpriced .hint-toggle { margin-left: 4px; width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 16px; vertical-align: 1px; }
+.unpriced .hint-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 3; width: 280px; white-space: normal; font-weight: normal; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); }
 input[type="checkbox"] { width: auto; }
 .pr-badge { display: inline-flex; align-items: baseline; gap: 3px; color: var(--success); text-decoration: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 a.pr-badge:hover { text-decoration: underline; }

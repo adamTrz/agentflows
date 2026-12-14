@@ -1,7 +1,8 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,7 @@ import type { RunSummary, RunView } from "../src/model/run.ts";
 import type { RunAdapter } from "../src/runs/run-source.ts";
 import { openHome } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
-import type { FlowLibrary } from "../web/src/api.ts";
+import type { FlowLibrary, Usage } from "../web/src/api.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
 
 // Some tests aim at ~/.t3 to see it refused: a shell that allows writing there must not let them.
@@ -147,6 +148,53 @@ test("with a T3 CLI, settings say so once it answers, and a T3 run's detail has 
   assert.deepEqual([settings.t3Cli, settings.t3], [true, true]);
   const { data } = await call<RunView>("GET", "/api/runs/t3-ask-1");
   assert.deepEqual([data.source, data.engine, data.agents, "models" in data, "agent" in data], ["t3", "t3", [], false, false]);
+});
+
+/** A T3 home whose database holds one finished Flows run, today, with one Claude thread that reported tokens. */
+function t3HomeWithRun() {
+  const home = mkdtempSync(join(tmpdir(), "flows-t3home-"));
+  mkdirSync(join(home, "userdata"));
+  const db = new DatabaseSync(join(home, "userdata", "statev2.sqlite"));
+  db.exec(`CREATE TABLE workflow_runs (run_id TEXT, workflow TEXT, status TEXT, started_at TEXT, ended_at TEXT, input_json TEXT, parent_run_id TEXT);
+    CREATE TABLE workflow_steps (run_id TEXT, name TEXT, kind TEXT, thread_id TEXT, started_at TEXT, ended_at TEXT);
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT, payload_json TEXT);`);
+  const start = new Date(Date.now() - 60_000).toISOString();
+  const end = new Date().toISOString();
+  db.prepare("INSERT INTO workflow_runs VALUES (?, ?, ?, ?, ?, ?, ?)").run("t3-run", "flow-one", "completed", start, end, JSON.stringify({ project: "/repo" }), null);
+  db.prepare("INSERT INTO workflow_steps VALUES (?, ?, ?, ?, ?, ?)").run("t3-run", "plan", "agent", "th-1", start, end);
+  db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)").run("th-1", JSON.stringify({ modelSelection: { instanceId: "claudeAgent", model: "opus" } }));
+  db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?)").run("th-1", JSON.stringify({ turnTokenUsage: { inputTokens: 5, outputTokens: 2, usageStatus: "complete" } }));
+  db.close();
+  return home;
+}
+
+test("the Usage API says whether T3's runs are counted and whether T3 is on this machine, and filters by project (#430)", async (t) => {
+  const before = process.env.T3CODE_HOME;
+  t.after(() => void (process.env.T3CODE_HOME = before));
+  const none = mkdtempSync(join(tmpdir(), "flows-t3home-"));
+  const found = t3HomeWithRun();
+  // No T3 CLI answers here ("false"), so no T3 run is watched; the database is read all the same while one is set.
+  const cases: [string[] | null, string, boolean, boolean, number][] = [
+    [null, none, false, false, 0],
+    [null, found, false, true, 0],
+    [["false"], none, false, false, 0],
+    [["false"], found, true, true, 1],
+  ];
+  for (const [t3Cli, home, t3, t3Found, runs] of cases) {
+    process.env.T3CODE_HOME = home;
+    const { call } = await serve(t, [memoryRuns("runner", []).adapter], { t3Cli });
+    const { data } = await call<Usage>("GET", "/api/usage");
+    assert.deepEqual([data.t3, data.t3Found, data.history.runs], [t3, t3Found, runs], `T3 CLI ${t3Cli ? "set" : "unset"}, ${home === found ? "with" : "without"} T3's database`);
+    if (!runs) continue;
+    assert.deepEqual(data.runs.map((r) => [r.runId, r.engine, r.agents.map((a) => [a.agent, a.model, a.inputTokens])]), [["t3-run", "t3", [["claude", "opus", 5]]]]);
+    // A project filter keeps the run of its own project, in the history and in the tables' runs, and no other's.
+    const mine = (await call<Usage>("GET", "/api/usage?project=%2Frepo")).data;
+    assert.deepEqual([mine.history.runs, mine.runs.map((r) => r.runId)], [1, ["t3-run"]]);
+    const other = (await call<Usage>("GET", "/api/usage?project=%2Felsewhere")).data;
+    assert.deepEqual([other.history.runs, other.runs], [0, []]);
+  }
 });
 
 test("installing into the live ~/.t3 is refused with 403 before anything is written", async (t) => {
