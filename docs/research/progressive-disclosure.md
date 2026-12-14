@@ -1,0 +1,281 @@
+# Progressive disclosure for agent instruction files: research
+
+**Question.** Every agent working on this repo should start with only the instructions it needs. When it needs more, it should know which file holds them and when to read it, without loading that file up front. For example, the before-and-after screenshot rule (#446) matters only to an agent opening a PR that changes the web app. It doesn't matter to one doing research or implementation.
+
+**Constraint.** Keep every rule. This note is about where rules live and when they load. It doesn't remove any.
+
+**Answer.** Today one line in `AGENTS.md` sends every agent that starts a ticket or opens a PR to read all of `docs/agents/workflow.md`: about 11,900 tokens, of which a given role needs 10–40%. The fix is to split by role and step:
+
+- keep a short core in `AGENTS.md`;
+- move `workflow.md`'s sections into per-step files, each behind one pointer line that says when to read it;
+- make the screenshot procedure a model-invoked skill;
+- have orchestrator briefs name the files a role needs.
+
+That brings the start-of-task load from about 12,300–15,800 tokens to 800–3,000 for every role but the merger and the orchestrator, which need about 4,500 and 8,400 (section 4).
+
+Sources: this repo at `main` (`1ca5830`), and the vendors' docs, cited inline. Read only: nothing was built or run, and no file other than this one changed.
+
+Token counts here are estimates: characters ÷ 4. Shell and `jq` blocks tokenize worse than prose, so the real counts for `workflow.md` are likely somewhat higher. The comparisons hold either way.
+
+## 1. How the three agent CLIs load instructions
+
+Flows runs agents through Claude Code, Codex and Copilot CLI. They agree on the main point: in a main session the instruction file at the repo root is always in context, and anything it only names by path loads only when the agent decides to read it. They differ on nested files and on skills.
+
+### 1.1 Claude Code
+
+**CLAUDE.md and AGENTS.md.**
+- At launch, Claude Code loads `CLAUDE.md` and `CLAUDE.local.md` "from your current working directory and the directories above it", plus the user-level and managed files ([memory](https://code.claude.com/docs/en/memory.md#how-claude-md-files-load), [features overview](https://code.claude.com/docs/en/features-overview.md)).
+- A `CLAUDE.md` in a subdirectory loads "once Claude reads, writes, or edits another file in that subdirectory", not at launch ([memory](https://code.claude.com/docs/en/memory.md#how-claude-md-files-load)).
+- Claude Code "can read `AGENTS.md` as your project instructions", but only "when you have no `CLAUDE.md` in your working directory or above it", unless the Project instructions setting is `claude-md-and-agents-md`. Otherwise `@AGENTS.md` in a `CLAUDE.md` imports it. This is version-gated (v2.1.277 and later) ([memory, AGENTS.md](https://code.claude.com/docs/en/memory.md#agents-md)). This repo has no `CLAUDE.md`, so a current Claude Code reads `AGENTS.md` directly.
+- The content arrives "as a user message after the system prompt" ([memory, troubleshooting](https://code.claude.com/docs/en/memory.md)).
+
+**`@` imports load eagerly.** "Imported files are expanded and loaded into context alongside the CLAUDE.md that references them", up to four hops deep. They "help you organize a long file but don't reduce its context cost" ([memory, imports](https://code.claude.com/docs/en/memory.md#import-additional-files)). So `@docs/agents/workflow.md` would make things worse: it would load the whole file for every agent, every session. A pointer must be a plain path, which loads only when the agent reads it. Paths in backticks or code blocks are never parsed as imports.
+
+**Path-scoped rules.** `.claude/rules/*.md` files with `paths:` frontmatter "only load into context when Claude works with matching files". Rules without `paths:` load at launch like `CLAUDE.md` ([memory, rules](https://code.claude.com/docs/en/memory.md#path-specific-rules)). They trigger on files touched, not on the task, so they suit "editing `web/`" but not "opening a PR". They are also Claude-only.
+
+**Skills.** "Skill descriptions are loaded into context so Claude knows what's available, but full skill content only loads when invoked", and "unlike CLAUDE.md content, a skill's body loads only when it's used" ([skills](https://code.claude.com/docs/en/skills.md)).
+- The description plus `when_to_use` is cut at 1,536 characters in the listing.
+- Project skills live in `.claude/skills/<name>/SKILL.md`.
+- Bundled scripts are "executed, not loaded".
+- `disable-model-invocation: true` takes a skill out of the agent's reach, so only a person can invoke it.
+- Once invoked, the body stays in context for the rest of the session.
+
+The cost table puts skills at "Low (descriptions every request)" and CLAUDE.md at "every request" ([features overview, context cost](https://code.claude.com/docs/en/features-overview.md#context-cost-by-feature)).
+
+**Subagents.**
+- "Each subagent starts with a fresh, isolated context window". It doesn't see the parent's conversation, skills or files read. It does get "every level of the CLAUDE.md hierarchy the main conversation loads", git status and any skills listed in its `skills:` field, injected in full ([sub-agents](https://code.claude.com/docs/en/sub-agents.md#what-loads-at-startup)).
+- `omitClaudeMd: true` starts one without CLAUDE.md. The built-in Explore and Plan agents skip it.
+- The parent sees each subagent's description, and the docs say to "keep them short" and move detail into the system prompt, "which only loads when that subagent runs" (same page).
+
+So a delegate's start-of-task load is the root instruction file, plus its brief, plus whatever the brief or that file tells it to read.
+
+**Guidance and measurement.**
+- "Target under 200 lines per CLAUDE.md file. Longer files consume more context and reduce adherence." A warning starts at 40,000 characters per file ([memory](https://code.claude.com/docs/en/memory.md)).
+- The overview says: "Keep CLAUDE.md under 200 lines. Move reference material to skills, which load on demand." ([features overview](https://code.claude.com/docs/en/features-overview.md)).
+- Best practices: "every line in it takes a little of Claude's attention on every task, whether it's relevant or not" ([best practices](https://code.claude.com/docs/en/best-practices.md)).
+- `/context` gives a live breakdown by category, including which CLAUDE.md files loaded ([context window](https://code.claude.com/docs/en/context-window.md#check-your-own-session)).
+- The project-root file is re-read after `/compact`. Nested files and path rules load again on demand (same page).
+
+**Headless and SDK.** `claude -p` "discovers and loads them as an interactive session would" unless `--bare` is set ([headless](https://code.claude.com/docs/en/headless.md#start-faster-with-bare-mode)). The Agent SDK's `query()` reads CLAUDE.md and `.claude/` skills when `settingSources` is left out ([SDK, Claude Code features](https://code.claude.com/docs/en/agent-sdk/claude-code-features.md)). So flow steps that run Claude get the target repo's instruction files too.
+
+### 1.2 Codex and Copilot CLI
+
+OpenAI now serves the Codex docs from `learn.chatgpt.com/docs` (the `developers.openai.com/codex` links redirect there). Where the docs are silent, the claims below come from the Codex source at `982d987b` or the Copilot CLI changelog at `ec33a302`, and say so.
+
+**Codex: AGENTS.md** ([AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md)).
+- Codex reads a global `AGENTS.md` (or `AGENTS.override.md`) from `~/.codex`.
+- For the project, "starting at the project root (typically the Git root), Codex walks down to your current working directory", taking "at most one file per directory".
+- Codex "concatenates files from the root down", so "files closer to your current directory override earlier guidance".
+- It "rebuilds the instruction chain on every run", and "stops searching once it reaches your current directory". Neither the docs nor the loader ([`agents_md.rs`](https://github.com/openai/codex/blob/982d987bbb76b2a5a66a4c9574657c63c1b9649d/codex-rs/core/src/agents_md.rs)) shows a file below the working directory being read later in a session. Not stated outright.
+- The combined size stops at `project_doc_max_bytes`, "32 KiB by default". Past it, the loader cuts the file that crosses the cap and skips the rest, with a warning (source only). `workflow.md` alone is 47 KB, so inlining it into `AGENTS.md` would also get it cut off in Codex.
+
+**Codex: skills** ([skills](https://learn.chatgpt.com/docs/build-skills)).
+- "Skills use **progressive disclosure**": Codex starts "with each skill's name and description" and loads "the full `SKILL.md` instructions when they decide to use that skill".
+- It scans "`.agents/skills` in every directory from your current working directory up to the repository root", plus `$HOME/.agents/skills`. It doesn't read `.claude/skills`.
+- The initial list "uses at most 2% of the model's context window". Past that, Codex shortens descriptions first, then drops skills.
+- A skill is invoked explicitly (`$` or `/skills`) or implicitly "when your task matches the skill `description`".
+
+**Codex: subagents.** Custom agents are TOML files under `.codex/agents/`, with `name`, `description` and `developer_instructions`. "Skills inherit from the parent" ([subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents.md)). The docs don't say whether a subagent loads AGENTS.md.
+
+**Copilot CLI: instruction files** ([custom instructions](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions)).
+- "Copilot CLI discovers repository and agent instruction files in the standard locations: the repository root, the current working directory, intermediate directories between them, and any directories nested in the path of a file it is working on."
+- It reads `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.github/instructions/**/*.instructions.md`, and "combines their instructions" with no general precedence.
+- Path-specific files "are included only when their `applyTo` value matches a file that Copilot CLI is working with". Since 1.0.100 they are "applied automatically when the agent reads or edits a matching file". Since 1.0.26 they are listed "in a table instead of inlining full content, reducing context window usage" ([changelog](https://github.com/github/copilot-cli/blob/ec33a3025ed18084949a1efb16dd63517bec88be/changelog.md)).
+- When exactly a nested `AGENTS.md` loads isn't documented.
+
+**Copilot CLI: skills** ([skills](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills)).
+- Project skills live in "a `.github/skills`, `.claude/skills`, or `.agents/skills` directory".
+- "Copilot will decide when to use your skills based on your prompt and the skill's description". Then "the `SKILL.md` file will be injected in the agent's context". `/skill-name` invokes one explicitly.
+- The docs draw the same line this note does: custom instructions are for "simple instructions relevant to almost every task", and skills are for "more detailed instructions that Copilot should only access when relevant".
+- Descriptions have a prompt budget (`SKILL_CHAR_BUDGET`, changelog 1.0.123). Its default isn't documented.
+
+**Copilot CLI: custom agents** ([custom agents](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli)).
+- Custom agents live in `.github/agents/`. Delegated work runs in "a subagent with its own context window".
+- Such a subagent "does not follow your repository's custom instructions by default", unless `include-custom-instructions: true` is set. That's the opposite of Claude Code, so a brief can't rely on `AGENTS.md` being there in a Copilot subagent.
+
+**The open standards.**
+- [agents.md](https://agents.md/): "Agents automatically read the nearest file in the directory tree, so the closest one takes precedence."
+- The [Agent Skills spec](https://agentskills.io/specification) names the three tiers:
+  - "**Metadata** (~100 tokens)", loaded at startup;
+  - "**Instructions** (< 5000 tokens recommended)", loaded on activation;
+  - "**Resources** (as needed)".
+- It also says: "Keep your main `SKILL.md` under 500 lines."
+
+### 1.3 What this means for a pointer
+
+Across the three tools there are four ways to keep a rule out of context until it's needed:
+
+| Mechanism | Claude Code | Codex | Copilot CLI | Fires on |
+|---|---|---|---|---|
+| Plain path in the root file ("Opening a PR: read `docs/agents/pr.md`") | yes | yes | yes | the agent's judgement, from the pointer's wording |
+| Nested instruction file in a subdirectory | on touching that subtree | only between the root and the working directory, at start | in directories on the path to files it works on (timing undocumented) | where the agent works, not what it does |
+| Skill (description up front, body on use) | `.claude/skills` | `.agents/skills` | `.github/skills`, `.claude/skills` or `.agents/skills` | the agent matching the task to the description, or a person typing its name |
+| Brief from the orchestrator naming the files | yes | yes | yes | the orchestrator's knowledge of the role |
+
+Our rules split by **step** (implementing, opening a PR, merging), not by directory. So nested files and path rules don't fit. Plain-path pointers and briefs work in all three tools. Skills work in all three too, but there's no shared folder: Claude Code reads `.claude/skills` and Codex reads `.agents/skills`. A repo skill needs both, as a copy or a symlink, and Copilot reads either one.
+
+The `writing-for-agents` guidance (mattpocock-skills) gives the test for what goes where. A pointer is "a reference held in the agent's context that names some out-of-context material and encodes the condition for reaching it", and "the pointer's *wording*, not its target, decides when the agent reaches the material". The branching test: "inline what every branch needs, and push behind a pointer what only some branches reach." Every word of an always-loaded pointer costs on every turn, so each pointer should be one line that leads with its trigger.
+
+## 2. What we load today
+
+### 2.1 The files
+
+| File | Lines | ~Tokens | Loaded | Who needs it |
+|---|---:|---:|---|---|
+| `AGENTS.md` | 28 | 400 | always, by every agent working in a checkout of this repo, flow steps included | everyone |
+| `docs/agents/workflow.md` | 388 | 11,900 | eagerly: `AGENTS.md` says "read `docs/agents/workflow.md` before starting a ticket or opening a PR" | parts, by role (2.2) |
+| `docs/agents/issue-tracker.md` | 66 | 1,700 | on a pointer from `AGENTS.md` and from `workflow.md` step 2 | the trusted-read rule: anyone who reads a ticket. The rest: skills that file or triage issues, and `/wayfinder` |
+| `docs/agents/review-rules.md` | 42 | 900 | read by the CI reviewer from `main` | the CI reviewer and local reviewers |
+| `docs/agents/triage-labels.md` | 23 | 575 | on a pointer from `AGENTS.md` | `/triage` and anyone setting labels |
+| `docs/agents/domain.md` | 36 | 370 | on a pointer from `AGENTS.md`. It then says "Before exploring, read these": `CONTEXT.md`, `docs/adr/` (which doesn't exist) and the `DECISIONS.md` entries for the area | implementers, researchers |
+| `CONTEXT.md` | 133 | 1,400 | through `domain.md`, before exploring | implementers, researchers, reviewers |
+| `DECISIONS.md` | 230 | 15,900 | through `domain.md` ("the entries that touch your area") and the brief rule's "see DECISIONS.md" | an entry or two per task |
+| `SPEC.md` | 275 | 14,800 | named in `AGENTS.md`'s first line, with no condition | the sections a task touches |
+| `skills/hand-off-to-a-flow/SKILL.md` | 70 | 1,200 | not by agents working on this repo: it ships to users and isn't under `.claude/skills/` | Flows users |
+| `CLAUDE.md`, `.claude/`, `.agents/` | none | 0 | — | — |
+
+No file uses `@` imports, so nothing loads eagerly by mechanism. Everything past `AGENTS.md` loads because an instruction says to read it. The heavy eager read is `workflow.md`, because of its pointer's wording: "before starting a ticket or opening a PR" covers every ticket, so the agent reads the whole file at the start of any ticket.
+
+Agents also get user-level files from outside the repo: the user's global instruction file, their memory and their installed skill descriptions. Those aren't in scope here. Section 4 counts only the repo's share.
+
+### 2.2 `workflow.md` by section, and who needs it
+
+| Section | Lines | ~Tokens | Implementer | Reviewer | Researcher | PR author | Merger / orchestrator | Flow step |
+|---|---:|---:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Pipeline steps 1–2 (tickets, claim, pickup check, outsider rule, trusted read) | 6 | 470 | ✓ | | | | ✓ | |
+| Pipeline steps 3–7 (review, `/pr` body, screenshots, open, agent review, merge pointer) | 14 | 680 | | | (docs PR) | ✓ | | |
+| — of which: screenshots for visual changes | 6 | 280 | | | | UI PRs only | | |
+| Agent review: CI workflow, Sentinel, `sentinel_ok`, docs-only rules, label table | 30 | 1,270 | | ✓ (label meanings) | | ✓ | ✓ | |
+| Author agent: watch, Sentinel first, answer and resolve threads, our rounds, caps | 27 | 1,260 | | | | ✓ | | |
+| Limits: workflow on `main`, recovered rounds, Apex outage, time budget, debugging; thread query and reply snippets | 30 | 930 | | | | when a round misbehaves | ✓ | |
+| Orchestrator: watch, `agent-reviewed`, sweep, `ready-for-human`, Sentinel results, releases, briefs | 83 | 2,250 | | | | | ✓ | |
+| Issue triage (the CI triage workflow) | 12 | 920 | | | | | when handling an outsider's issue | |
+| Merging: who may merge, 5 conditions, code-owner `--admin` | 94 | 2,140 | | | | | ✓ | |
+| One-way doors: table, `route`, holds, `adam-sample` | 59 | 1,250 | | | | Door line only | ✓ | |
+| Local review | 13 | 330 | | ✓ | | | ✓ | |
+| Machine safety | 8 | 190 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Flow runs and repo writes, scoping a PR, when unsure | 12 | 170 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+About 2,000 tokens of the file are shell and `jq` (the Sentinel, merge, sweep and routing snippets). Only the orchestrator runs them.
+
+### 2.3 Eager reads in briefs
+
+- **`AGENTS.md`'s Workflow line** is the main one: "read `docs/agents/workflow.md` before starting a ticket or opening a PR". One condition covers almost every task, so the whole file loads at the start.
+- **`domain.md`'s "Before exploring, read these"** sends an agent to `CONTEXT.md` and `DECISIONS.md` up front. It narrows `DECISIONS.md` to "the entries that touch your area", but the file has no index, so finding them means reading or grepping 15,900 tokens.
+- **`AGENTS.md`'s first line** names `SPEC.md` and `DECISIONS.md` with no trigger. It's weak as a pointer, and some agents read both to be safe.
+- **The required brief text** (`workflow.md`, Orchestrator → Briefs) adds about 110 tokens to every brief. That's fine: every agent needs the approval and trusted-read rules. It ends "(see DECISIONS.md)", which can send an agent to read all of `DECISIONS.md`.
+- **Orchestrator briefs.** Today's briefs and the `AGENTS.md` line both say "read `workflow.md`", and nothing smaller exists to point at.
+- **Flow steps.** A flow run on this repo works in a worktree of it, so every step agent loads `AGENTS.md` (1.1 and 1.2: Claude Code, Codex and Copilot all read the root `AGENTS.md`). An `implement-chain` step told to implement a ticket meets "read `workflow.md` before starting a ticket". It may load 11,900 tokens of PR and merge process, though D8 says that chain never commits, pushes or opens a PR. Two of the shipped flows (`two-axis-review` Standards, `investigate-and-decide`) also tell their agent to judge against `AGENTS.md` and the repo's convention docs, which is intended.
+
+## 3. Proposal
+
+### 3.1 Principles
+
+1. **The core holds what every branch needs.** It covers commands, machine safety, flow write limits, the approval rule, the trusted read, when unsure, and the pointer list.
+2. **One pointer per step, worded as the trigger.** "Opening a PR: read `docs/agents/pr.md`". The step comes first, then the file. A plain path, never `@`.
+3. **Files by step, not by topic.** An agent reads a file when it reaches that step, not at the start of the task.
+4. **Skills for procedures that only some tasks reach.** The skill needs a trigger word agents already use, and has to work in all three CLIs.
+5. **Scripts for shell the agent runs, not reads.** A script's `--help` or one doc line replaces a pasted function. The environment is the source of truth.
+6. **Briefs name files.** The orchestrator knows the role, so it names that role's files and nothing else.
+
+### 3.2 The always-loaded core: `AGENTS.md` (~800 tokens)
+
+It keeps today's commands and adds three short blocks moved from `workflow.md`: Machine safety, Flow runs and repo writes, and When unsure. Every branch needs them, and they cost about 360 tokens. The Agent skills section becomes the pointer list:
+
+```markdown
+## When you reach a step, read its file
+
+- Picking up or claiming a ticket: `docs/agents/tickets.md`
+- Reading any issue or PR: only `scripts/read-ticket.sh <n> adamTrz/agentflows` (why: `docs/agents/issue-tracker.md#trusted-read`)
+- Exploring an area to change it: `CONTEXT.md`, then `DECISIONS.md` entries for that area (`grep -n '^## D' DECISIONS.md`)
+- Opening a PR: `docs/agents/pr.md`
+- After opening a PR, answering its reviews: `docs/agents/pr-reviews.md`
+- Running a local review: `docs/agents/review-rules.md`, then `docs/agents/merging.md#local-review`
+- Orchestrating (handing out tickets, tracking and merging PRs): `docs/agents/orchestrator.md`
+- Merging a PR: `docs/agents/merging.md`
+- Filing, triaging or labelling issues: `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md`
+- Inside a flow run: your step's prompt is your task; this pipeline doesn't apply.
+```
+
+The last line closes the flow-step leak (2.3) at the cost of one line.
+
+The SPEC and DECISIONS line gets a trigger: "Changing behaviour SPEC.md describes: read its section". `domain.md`'s rules (use the glossary's terms, flag decision conflicts) are short, so they move into the Exploring line's target or stay in `domain.md` behind it.
+
+### 3.3 Per-step files
+
+Everything moves; nothing is dropped. Each file opens with one line saying who reads it and when.
+
+| New file | Content from `workflow.md` | ~Tokens | Read by |
+|---|---|---:|---|
+| `docs/agents/tickets.md` | Pipeline steps 1–2: `/to-tickets`, project and milestone, claim, `pickup-check.sh`, outsider `ready-for-agent` rule, open-PR check, trusted read, `/implement`, done-when | 600 | implementer, orchestrator |
+| `docs/agents/pr.md` | Pipeline steps 3–5: `/code-review`, `/pr` body rules (Evidence, `Closes`/`Refs`, `Stacked on`), the Door line rule from One-way doors, conventional title, `Co-Authored-By`, scoping a PR, stacking; one pointer line to the screenshot skill | 700 | PR author |
+| `docs/agents/pr-reviews.md` | Pipeline step 6, Agent review (workflow, Sentinel, label table, docs-only), Author agent, thread list and reply commands, a pointer to Limits | 2,600 | PR author after opening |
+| `docs/agents/ci-review-limits.md` | Limits (recovered rounds, Apex outage, time budget, debug output, PRs editing `agent-review.yml`) | 930 | whoever handles a round that skipped or failed |
+| `docs/agents/orchestrator.md` | Orchestrator (watch, `agent-reviewed`, sweep, `ready-for-human`, Sentinel results, releases, briefs, the brief template in 3.5), Issue triage, `adam-sample` | 3,300 | orchestrator |
+| `docs/agents/merging.md` | Merging, One-way doors (table, `route`, holds), Local review | 3,700 | orchestrator when merging; local reviewers |
+| `workflow.md` | Becomes a 20-line map of the pipeline: each step and the file that holds it, for people and for any old pointer | 300 | anyone who follows an old link |
+
+Sections link to each other, as they do today: "condition 1 in Merging" becomes a link to `merging.md#…`.
+
+### 3.4 Skills
+
+A skill fits when a procedure is long, only some tasks reach it, and a word agents already use can trigger it. Project skills would live where all three CLIs find them (`.claude/skills/<name>/` for Claude Code, mirrored at `.agents/skills/<name>/` for Codex, as in 1.3; Copilot reads either).
+
+- **`pr-screenshots`** (model-invoked). The #446 rule: take, commit, link, remove, re-take after a rebase, check. The description is about 40 tokens: "Before-and-after screenshots for a PR that changes how the web app looks: taking, linking, removing and checking them." The body is about 300 tokens and loads only for UI PRs. `pr.md` keeps one line: "A PR that changes how the web app looks: use the `pr-screenshots` skill." That line keeps the rule visible to every PR author, and the steps load only when it applies.
+- **`merge-gate`** (model-invoked; optional, second phase). The merge snippets (`reviewed`, `sentinel_ok`, `route`, `code_owner_block`) as bundled scripts the skill runs. A script is "executed, not loaded", so about 1,000 tokens of shell in `merging.md` (and about 2,000 across today's `workflow.md`) leave the reader's context. The prose rules stay in `merging.md`. The skill could also be a plain `scripts/merge-gate.sh`, which needs no skill support; either way the shell leaves the docs. This changes code, so it's a later PR, after the doc split.
+- **Not a skill: the `/pr` body rules.** `/pr` is a user-level skill we don't own, so the repo's additions (Door line, `Closes`, Evidence) stay in `pr.md`, which `pr.md`'s pointer already reaches at the right step.
+- **Not a skill: the orchestrator file.** The orchestrator is a role, not a task, and it needs the file for its whole session. A file named in its brief does the job without adding a description to every agent's listing.
+
+Each model-invoked skill adds its description to every session in every tool (1.1, 1.2). That's about 40 tokens per skill, so two skills cost less than the screenshot section alone does today.
+
+### 3.5 Orchestrator briefs
+
+The Briefs bullet in the orchestrator file gets a per-role list. The orchestrator pastes the line for the role into each brief instead of "read `workflow.md`":
+
+| Role in the brief | Files the brief names |
+|---|---|
+| Implement a ticket and open its PR | `docs/agents/tickets.md` now; `pr.md` when opening the PR; `pr-reviews.md` after |
+| Implement only (stacked work, a fix round) | none beyond `AGENTS.md`; `pr-reviews.md` for a fix round |
+| Research | none; `pr.md` when opening the PR |
+| Local review | `review-rules.md`, `merging.md#local-review` |
+| Merge or rebase | `merging.md` |
+
+The two required sentences (approval words, trusted read) stay in every brief. "(see DECISIONS.md)" becomes "(see the top of DECISIONS.md)": the first 10 lines define the status forms, so the agent has no reason to read the 15,900 tokens below them.
+
+### 3.6 Keeping rules in one place
+
+Split files drift less when each rule has one home and other files link to it, the way Merging already says "Other docs and agent memory point here". The follow-up PRs move text and fix links; they don't reword it. A reviewer can check that with `git diff --color-moved`. `review-rules.md` already treats `docs/agents/` edits as full-review PRs, so each split gets a full review.
+
+## 4. Measurement: tokens at the start of a task
+
+"Start" is what the agent loads before its first action under today's instructions, plus what it loads at each later step. Counts are the repo's files only, estimated as characters ÷ 4.
+
+| Role | Today at start | After, at start | After, by the end of its task |
+|---|---:|---:|---:|
+| Implementer (ticket to branch) | ~15,800: `AGENTS.md` 400, `workflow.md` 11,900, `issue-tracker.md` 1,700, `domain.md` 370, `CONTEXT.md` 1,400; plus `DECISIONS.md` entries | ~2,800: core 800, `tickets.md` 600, `CONTEXT.md` 1,400; plus `DECISIONS.md` entries | same |
+| Reviewer (local review) | ~13,200: `AGENTS.md`, `workflow.md`, `review-rules.md` | ~2,000: core, `review-rules.md` 900, Local review 300 | same |
+| Researcher | ~12,300: `AGENTS.md`, `workflow.md` (the task is a ticket) | ~800: core | ~1,500 with `pr.md` for its docs PR |
+| PR author | ~12,300: `AGENTS.md`, `workflow.md` | ~1,500: core, `pr.md` | ~4,100 with `pr-reviews.md`; +300 with `pr-screenshots` on a UI PR |
+| Merger | ~12,300: `AGENTS.md`, `workflow.md` | ~4,500: core, `merging.md` | ~3,500 once its shell (about 1,000 tokens) moves to scripts |
+| Orchestrator | ~15,000: `AGENTS.md`, `workflow.md`, `issue-tracker.md`, `triage-labels.md` | ~8,400: core, `orchestrator.md`, `merging.md`, `tickets.md` | ~13,300 if it also reads `issue-tracker.md`, `triage-labels.md` and `pr-reviews.md` for the label table |
+| Flow step on this repo | 400–12,300, depending on whether it follows the Workflow line | ~800: core, with the line saying the pipeline doesn't apply | same |
+
+Every model-invoked skill adds about 40 tokens to every row. The PR author's end-of-task load is still about a third of today's start load, because it loads `pr-reviews.md` only after the PR is open.
+
+How to check this after the split: run `/context` in Claude Code at the start of a delegate for each role and read the memory-files line ([context window](https://code.claude.com/docs/en/context-window.md#check-your-own-session)). Pointer reads show up as Read tool calls in the transcript, so a brief that names the wrong file shows as an extra read.
+
+## 5. Follow-up PRs, if agreed
+
+1. **Split `workflow.md`** into `tickets.md`, `pr.md`, `pr-reviews.md`, `ci-review-limits.md`, `orchestrator.md` and `merging.md`. Move text without rewording it. `workflow.md` becomes the map. Fix inbound links: `AGENTS.md`, `issue-tracker.md`, `triage-labels.md`, the comment at the top of `.github/workflows/agent-review.yml` (a one-way-door path, so that line goes to Adam or stays pointing at the map), DECISIONS D21, and agent memory that points at `workflow.md` sections.
+2. **Rewrite `AGENTS.md`** as the core plus the pointer list (3.2), with machine safety, flow writes and when unsure moved in.
+3. **Add the `pr-screenshots` skill** and replace the #446 sub-bullets in `pr.md` with the one-line pointer.
+4. **Brief table** (3.5) in `orchestrator.md`.
+5. **Later, with code:** move the merge-gate shell into scripts or a `merge-gate` skill.
+
+Steps 1–4 are docs-only. Each touches `docs/agents/` or `AGENTS.md`, so each gets a full review (`review-rules.md`, Docs-only rounds).
+
+## 6. Open questions for Adam
+
+- Should the screenshot procedure be a skill (loads only on UI PRs, depends on skill support in each CLI) or a short `docs/agents/pr-screenshots.md` behind a pointer (works anywhere)? This note recommends the skill. The pointer file is a safe fallback for any CLI without skill support.
+- Should `DECISIONS.md` get a one-line-per-entry index at the top, so agents can find the entries for their area without reading 15,900 tokens? It adds about 300 tokens to anyone who opens the file, and saves the rest.
+- Should the merge shell move to scripts now (a code PR) or after the split settles?
