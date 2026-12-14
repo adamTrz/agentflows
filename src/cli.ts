@@ -37,7 +37,7 @@ import { browserOpener, clipboard, kindArg, printReport } from "./report-cli.ts"
 import { hashesOf, trustProject, trustText, type TrustAsk } from "./trust.ts";
 import { parseOrigin } from "./model/brief.ts";
 import { flowsText, listFlows } from "./flows-list.ts";
-import { runCopy, runExport, runImport, type ShareDeps } from "./share-cli.ts";
+import { runCopy, runExport, runImport, terminalConfirm, type ShareDeps } from "./share-cli.ts";
 import type { FlowSource } from "./model/flow.ts";
 import { checkStart, StartRefused, startRun, type StartRequest, type Started } from "./runs/start-run.ts";
 
@@ -87,26 +87,34 @@ const USAGE = `agentflows <command>
                                   for real
   copy <flow> --as <id> [--yes]   copy a personal or built-in flow into the project's .agentflows/flows as
                                   <id>, with its sim script into .agentflows/sims. A project flow can't take a
-                                  built-in or personal id, so --as names a new one. Then lists the subflows
-                                  only you have, and the skills the flow declares that are only in your personal
+                                  built-in or personal id, so --as names a new one. It lists the subflows only
+                                  you have, and the skills the flow declares that are only in your personal
                                   skill folders (~/.claude/skills, ...), which teammates won't have, and offers
                                   to copy those into the repo's skill folder (the one most of the flow's agents
-                                  read, .claude/skills by default); only a y (or --yes) copies them. A declared
-                                  skill in no skill folder gets the hint to commit it; Flows never guesses where
-                                  a skill comes from. Commit the files; the first run asks to trust them
-  export <flow> [--out file] [--force] [--yes]   write one file (default <flow>.agentflows.json, never
-                                  replaced unless --force) holding the flow, its sim script and the text files
-                                  of the skills it declares that are in a skill folder here; subflows and plugin
-                                  skills aren't in it. Then lists and offers the skills as copy does
+                                  read, .claude/skills by default); only a y, or --yes, copies them. With no
+                                  terminal it copies the flow and not the skills. A declared skill in no skill
+                                  folder gets the hint to commit it; Flows never guesses where a skill comes
+                                  from. Every check comes before the first write, so a refused copy writes
+                                  nothing. Commit the files; the first run asks to trust them
+  export <flow> [--out file] [--force] [--yes]   write one file (default <flow>.agentflows.json; never a
+                                  link, and an existing file only with --force) holding the flow, its sim
+                                  script and the text files of the skills it declares that are in a skill
+                                  folder here; subflows and plugin skills aren't in it. Then lists and offers
+                                  the skills as copy does; with no terminal it writes the file and copies no
+                                  skills
   import <file> [--to personal|project] [--as <id>] [--yes]   read an export, or a flow JSON file, into
                                   your personal flows or the project's (default: the project, when there is
-                                  one). It lists the flow's command steps and its agent steps that approve
-                                  their own requests, and writes only on a y (or --yes; with no terminal it
-                                  stops). The id checks are a new flow's: an id any flow file already has is
-                                  refused, so pass --as. A sim script goes to .agentflows/sims for a project
-                                  flow; a personal flow takes none. Skills in the file that no skill folder here
-                                  has are written into the repo's skill folder only on another y. A project flow
-                                  it writes asks to be trusted before its first run, as any project flow does
+                                  one). It lists the flow's command steps, its agent steps that approve their
+                                  own requests and the subflows it runs, which resolve to flows already in your
+                                  library, and writes only on a y (with no terminal it stops). The id checks
+                                  are a new flow's: an id any flow file already has is refused, so pass --as. A
+                                  sim script goes to .agentflows/sims for a project flow; a personal flow takes
+                                  none. For a project import, skills in the file that no skill folder here has
+                                  are written into the repo's skill folder only on another y; a personal import
+                                  writes no skills. --yes answers both questions, so it also writes the skills:
+                                  read them in the file first. Every check comes before the first write, so a
+                                  refused import writes nothing. A project flow it writes asks to be trusted
+                                  before its first run, as any project flow does
   answer <run> <step> <choice> [reason]   answer a run's open question
   start <flow> [--input k=v ...] [--agents id,...] [--agent id [--model m]] [--trust] [--brief <file|-> [--origin <app>[:<id>]]] [--detach]
                                   run a flow on real agents on the Flows runner and wait for it to end or
@@ -736,6 +744,7 @@ try {
     case "export":
     case "import": {
       if (!rest[0]) throw new Error(command === "import" ? "Which file? agentflows import <file> [--to personal|project] [--as <id>]" : `Which flow? agentflows ${command} <flow>${command === "copy" ? " --as <id>" : ""}`);
+      if (command !== "import" && values.to !== undefined) throw new Error(`--to is for import; ${command === "copy" ? "copy always writes into the project" : "export writes a file (--out)"}.`);
       if (values.to !== undefined && values.to !== "personal" && values.to !== "project") throw new Error("--to is personal or project.");
       if (command === "copy" && !values.as) throw new Error("Name the project copy: --as <id>. A project flow can't take a built-in or personal id.");
       let asker: ReturnType<typeof lineAsker> | undefined;
@@ -745,14 +754,14 @@ try {
         config: agentConfig(),
         userHome: homedir(),
         log: (line) => console.log(line),
-        confirm: async (question) => {
-          if (values.yes) return true;
-          if (!process.stdin.isTTY || isCI()) {
-            console.log(`${question} No terminal to ask on, so no; pass --yes to answer yes.`);
-            return false;
-          }
-          return /^y(es)?$/i.test(await (asker ??= lineAsker(process.stdin, process.stdout)).ask(question, ""));
-        },
+        confirm: terminalConfirm({
+          yes: !!values.yes,
+          stdinTTY: !!process.stdin.isTTY,
+          stdoutTTY: !!process.stdout.isTTY,
+          ci: isCI(),
+          ask: (question) => (asker ??= lineAsker(process.stdin, process.stderr)).ask(question, ""),
+          say: (line) => console.error(line),
+        }),
       };
       try {
         if (command === "copy") await runCopy(deps, rest[0], values.as);

@@ -18,6 +18,7 @@ import { MAX_BODY, startServer } from "../src/server/server.ts";
 import {
   copySkillsToRepo,
   copyToProject,
+  copyWithSkills,
   EXPORT_FORMAT,
   exportFlow,
   importFlow,
@@ -35,6 +36,7 @@ import {
 } from "../src/share.ts";
 import { checkDeclaredSkills, MATTPOCOCK_SKILLS, type SkillsHere } from "../src/skills.ts";
 import { trustAsk } from "../src/trust.ts";
+import { terminalConfirm } from "../src/share-cli.ts";
 
 process.env.AGENTFLOWS_WORKTREES = mkdtempSync(join(tmpdir(), "flows-wt-"));
 process.env.T3CODE_HOME = mkdtempSync(join(tmpdir(), "flows-t3home-"));
@@ -448,4 +450,147 @@ test("CLI: copy --as, export and import --yes share a flow and its personal skil
   const again = await asMate("import", out, "--yes", "--to", "personal");
   assert.equal(again.code, 1);
   assert.match(again.out, /A project flow already uses the id "mine".*--as|Import it under another id/);
+});
+
+test("copy with skills writes the skills first and removes them again when the flow's write fails, so a retry works", (t) => {
+  const { home, repo, user } = setup(t, [flow("mine", { skills: ["house-style"] })]);
+  skill(join(user, ".claude", "skills", "house-style"));
+  const places = skillPlaces([flow("mine", { skills: ["house-style"] })], DEFAULT_AGENTS, user, repo);
+  const flows = join(repo, ".agentflows", "flows");
+  mkdirSync(flows, { recursive: true });
+  chmodSync(flows, 0o555);
+  assert.throws(() => copyWithSkills(home, "mine", repo, "team-mine", ".claude/skills", places, ["house-style"]), { code: "EACCES" });
+  assert.equal(existsSync(join(repo, ".claude")), false, "the skill folder written first is gone");
+  chmodSync(flows, 0o755);
+  const done = copyWithSkills(home, "mine", repo, "team-mine", ".claude/skills", places, ["house-style"]);
+  assert.deepEqual(done.copied, [".claude/skills/house-style"]);
+  assert.equal(existsSync(projectFlow(repo, "team-mine")), true);
+});
+
+test("CLI: a skill copy refused at the repo's skill folder leaves no flow, export or skill behind, and the retry works", async (t) => {
+  const { home, repo, user } = setup(t, [flow("mine", { skills: ["house-style"] })]);
+  skill(join(user, ".claude", "skills", "house-style"));
+  const run = (...args: string[]) => cli(args, repo, home.dir, user);
+  // A folder for the skill with no SKILL.md: the skill still counts as personal-only, and the copy into it is refused.
+  const blocker = join(repo, ".claude", "skills", "house-style");
+  mkdirSync(blocker, { recursive: true });
+
+  const copied = await run("copy", "mine", "--as", "team-mine", "--yes");
+  assert.equal(copied.code, 1, copied.out);
+  assert.match(copied.out, /already exists; Flows won't overwrite it/);
+  assert.equal(existsSync(projectFlow(repo, "team-mine")), false, "no flow file before the skills are checked");
+
+  const out = join(temp(t, "out"), "mine.agentflows.json");
+  const exported = await run("export", "mine", "--out", out, "--yes");
+  assert.equal(exported.code, 1, exported.out);
+  assert.equal(existsSync(out), false, "no export file when the skill copy is refused");
+
+  rmSync(blocker, { recursive: true });
+  const retry = await run("copy", "mine", "--as", "team-mine", "--yes");
+  assert.equal(retry.code, 0, retry.out);
+  assert.match(retry.out, /copied \.claude\/skills\/house-style; commit it/);
+  assert.equal(existsSync(projectFlow(repo, "team-mine")), true);
+});
+
+test("CLI: an import refused at the repo's skill folder writes no flow, and the retry works", async (t) => {
+  const { home, repo, user } = setup(t, [flow("mine", { skills: ["house-style"] })]);
+  skill(join(user, ".claude", "skills", "house-style"));
+  const out = join(temp(t, "out"), "mine.agentflows.json");
+  assert.equal((await cli(["export", "mine", "--out", out], repo, home.dir, user)).code, 0);
+  const mate = setup(t);
+  const asMate = (...args: string[]) => cli(args, mate.repo, mate.home.dir, mate.user);
+  const blocker = join(mate.repo, ".claude", "skills", "house-style");
+  mkdirSync(blocker, { recursive: true });
+
+  const refused = await asMate("import", out, "--yes");
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /already exists; Flows won't overwrite it/);
+  assert.equal(existsSync(projectFlow(mate.repo, "mine")), false, "no flow file before the skills are checked");
+
+  rmSync(blocker, { recursive: true });
+  const retry = await asMate("import", out, "--yes");
+  assert.equal(retry.code, 0, retry.out);
+  assert.equal(existsSync(projectFlow(mate.repo, "mine")), true);
+  assert.equal(existsSync(join(blocker, "SKILL.md")), true);
+});
+
+test("CLI: a personal import writes no skills into the repo, even with --yes", async (t) => {
+  const { home, repo, user } = setup(t, [flow("mine", { skills: ["house-style"] })]);
+  skill(join(user, ".claude", "skills", "house-style"));
+  const out = join(temp(t, "out"), "mine.agentflows.json");
+  assert.equal((await cli(["export", "mine", "--out", out], repo, home.dir, user)).code, 0);
+  const mate = setup(t);
+  const imported = await cli(["import", out, "--to", "personal", "--yes"], mate.repo, mate.home.dir, mate.user);
+  assert.equal(imported.code, 0, imported.out);
+  assert.match(imported.out, /house-style were not written: a personal import writes nothing into a repo/);
+  assert.doesNotMatch(imported.out, /Write them into/);
+  assert.equal(existsSync(join(mate.home.flowsDir, "mine.flow.json")), true);
+  assert.equal(existsSync(join(mate.repo, ".claude")), false);
+});
+
+test("CLI: --to is refused on copy and export, and nothing is written", async (t) => {
+  const { home, repo, user } = setup(t, [flow("mine")]);
+  const copied = await cli(["copy", "mine", "--as", "other", "--to", "personal"], repo, home.dir, user);
+  assert.equal(copied.code, 1);
+  assert.match(copied.out, /--to is for import; copy always writes into the project/);
+  assert.equal(existsSync(projectFlow(repo, "other")), false);
+  const exported = await cli(["export", "mine", "--to", "project"], repo, home.dir, user);
+  assert.equal(exported.code, 1);
+  assert.match(exported.out, /--to is for import; export writes a file/);
+  assert.equal(existsSync(join(repo, "mine.agentflows.json")), false);
+});
+
+test("CLI: export --out refuses a missing folder and a link, --force included", async (t) => {
+  const { home, repo, user } = setup(t, [flow("mine")]);
+  const run = (...args: string[]) => cli(args, repo, home.dir, user);
+  const dir = temp(t, "out");
+
+  const missing = await run("export", "mine", "--out", join(dir, "dist", "mine.json"));
+  assert.equal(missing.code, 1);
+  assert.match(missing.out, /The folder .*dist doesn't exist; create it first/);
+
+  const dangling = join(dir, "dangling.json");
+  symlinkSync(join(dir, "nowhere.json"), dangling);
+  const throughDangling = await run("export", "mine", "--out", dangling);
+  assert.equal(throughDangling.code, 1);
+  assert.match(throughDangling.out, /is a link; Flows won't write through a link/);
+  assert.equal(existsSync(join(dir, "nowhere.json")), false, "the link's target is never created");
+
+  const real = join(dir, "real.txt");
+  writeFileSync(real, "keep me\n");
+  const linked = join(dir, "linked.json");
+  symlinkSync(real, linked);
+  const forced = await run("export", "mine", "--out", linked, "--force");
+  assert.equal(forced.code, 1);
+  assert.equal(readFileSync(real, "utf8"), "keep me\n", "--force never replaces the file a link points at");
+
+  const plain = join(dir, "mine.json");
+  assert.equal((await run("export", "mine", "--out", plain)).code, 0);
+  assert.equal(readIncoming(readFileSync(plain, "utf8")).flow.id, "mine");
+});
+
+test("CLI: the import list names the subflows the file doesn't carry, rather than (none)", async (t) => {
+  const { home, repo, user } = setup(t);
+  const file = join(temp(t, "in"), "caller.flow.json");
+  writeFileSync(file, JSON.stringify(flow("caller", { sub: "pr-review" })));
+  const read = await cli(["import", file], repo, home.dir, user);
+  assert.equal(read.code, 1);
+  assert.doesNotMatch(read.out, /\(none\)/);
+  assert.match(read.out, /It also runs the subflows pr-review, which aren't in the file: each resolves to the flow with that id already in your library/);
+});
+
+test("share prompts ask on stderr only with a terminal on stdin and stdout; piped stdout answers no, --yes answers yes", async () => {
+  const asked: string[] = [];
+  const said: string[] = [];
+  const confirm = (o: { yes?: boolean; stdinTTY?: boolean; stdoutTTY?: boolean; ci?: boolean }) =>
+    terminalConfirm({ yes: false, stdinTTY: true, stdoutTTY: true, ci: false, ...o, ask: async (q) => (asked.push(q), "y"), say: (l) => said.push(l) });
+  assert.equal(await confirm({ stdoutTTY: false })("Copy? (y/N)"), false);
+  assert.deepEqual(asked, [], "a piped stdout is never asked on");
+  assert.match(said[0], /Copy\? \(y\/N\) No terminal to ask on, so no; pass --yes/);
+  assert.equal(await confirm({ stdinTTY: false })("Q"), false);
+  assert.equal(await confirm({ ci: true })("Q"), false);
+  assert.deepEqual(asked, []);
+  assert.equal(await confirm({ yes: true, stdinTTY: false, stdoutTTY: false })("Q"), true);
+  assert.equal(await confirm({})("Write?"), true);
+  assert.deepEqual(asked, ["Write?"]);
 });

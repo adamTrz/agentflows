@@ -162,6 +162,12 @@ function writeSkillFolders(root: string, plan: { to: string; files: Record<strin
  * nothing, when any of them is already there or isn't a personal-only skill of `places`. Copies what an export holds (`skillFiles`): returns the folders written and the files left out.
  */
 export function copySkillsToRepo(project: string, folder: string, places: SkillPlace[], skills: string[]): { copied: string[]; skipped: string[] } {
+  const { copied, skipped } = copySkillsUndoable(project, folder, places, skills);
+  return { copied, skipped };
+}
+
+/** `copySkillsToRepo`, with an undo that removes what it wrote: for a caller that writes something else after it. */
+export function copySkillsUndoable(project: string, folder: string, places: SkillPlace[], skills: string[]) {
   const root = projectRoot(project);
   const plan = skills.map((skill) => {
     const place = personalOnly(places).find((p) => p.skill === skill);
@@ -174,8 +180,8 @@ export function copySkillsToRepo(project: string, folder: string, places: SkillP
   });
   // The files an export would hold: text only, no links (one inside a skill could reach anywhere on this machine), no dot-files, none too big.
   const read = plan.map((p) => ({ ...p, ...skillFiles(p.from) }));
-  writeSkillFolders(root, read);
-  return { copied: read.map((p) => relative(root, p.to)), skipped: read.flatMap((p) => p.skipped.map((f) => `${basename(p.to)}/${f}`)) };
+  const undo = writeSkillFolders(root, read);
+  return { copied: read.map((p) => relative(root, p.to)), skipped: read.flatMap((p) => p.skipped.map((f) => `${basename(p.to)}/${f}`)), undo };
 }
 
 /** The flows a shared flow calls that live only in your personal folder, which teammates won't have. */
@@ -193,6 +199,14 @@ export type CopyResult = { id: string; file: string; simFile: string | null; per
  * built-in flow copies under a new id; refused (409) when the id is taken, and before anything is written.
  */
 export function copyToProject(home: Home, flowId: string, project: string | null, as?: string): CopyResult {
+  const { id, flow, sim, simTo, subflows } = copyCheck(home, flowId, project, as);
+  const file = saveFlow(home, { ...flow, id }, "project", project);
+  if (simTo) writeSim(simTo, readFileSync(sim, "utf8"), file);
+  return { id, file, simFile: simTo, personalSubflows: subflows };
+}
+
+/** The checks of `copyToProject`, which write nothing: refuses (an Error with `status`) as the copy would. */
+export function copyCheck(home: Home, flowId: string, project: string | null, as?: string) {
   if (!project) throw refuse(400, "Choose a project first; there is no project to copy the flow into.");
   const lib = loadLibrary(flowLayers(home, project));
   const flow = lib.get(flowId);
@@ -210,11 +224,25 @@ export function copyToProject(home: Home, flowId: string, project: string | null
         : `A ${holder.source} flow already uses the id "${id}" (${holder.file}). Pick another id.`,
     );
   const sim = simScriptFile(flowId, project, source);
-  const hasSim = existsSync(sim);
-  const { simTo } = projectTargets(projectRoot(project), id, hasSim);
-  const file = saveFlow(home, { ...flow, id }, "project", project);
-  if (simTo) writeSim(simTo, readFileSync(sim, "utf8"), file);
-  return { id, file, simFile: simTo, personalSubflows: personalSubflows(lib, flowId) };
+  const { simTo } = projectTargets(projectRoot(project), id, existsSync(sim));
+  return { id, flow, sim, simTo, subflows: personalSubflows(lib, flowId) };
+}
+
+/**
+ * Copies a flow into the project with the personal-only skills named in `skills` (into `folder` in the repo; empty
+ * copies none): every refusal first, then the skills, then the flow and its sim. When the flow's write fails, the
+ * skills copied go again, so a refused or failed copy leaves nothing behind and a retry works.
+ */
+export function copyWithSkills(home: Home, flowId: string, project: string | null, as: string | undefined, folder: string | null, places: SkillPlace[], skills: string[]) {
+  copyCheck(home, flowId, project, as);
+  if (skills.length && !folder) throw refuse(400, "There is no repo skill folder to copy the skills into.");
+  const skillsDone = skills.length ? copySkillsUndoable(project!, folder!, places, skills) : { copied: [], skipped: [], undo: () => {} };
+  try {
+    return { ...copyToProject(home, flowId, project, as), copied: skillsDone.copied, skipped: skillsDone.skipped };
+  } catch (e) {
+    skillsDone.undo();
+    throw e;
+  }
 }
 
 /**
