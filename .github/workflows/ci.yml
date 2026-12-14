@@ -45,6 +45,22 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:4747/api/flows)" = 401
           kill "$server"
 
+  # The lowest Node that engines allows (D28, #445). The main job runs .node-version (26) and the packed-tarball smoke run.
+  verify-node24:
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: echo "AGENTFLOWS_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # Node 24's bundled npm (11.6) reads the lockfile as out of sync; the npm that wrote it reads it as is.
+      - run: npm install -g npm@11.16.0
+      - run: npm ci
+      - run: npm run verify
+
   # release-please reads the squash-merge subject, which is the PR title.
   pr-title:
     if: github.event_name == 'pull_request'
