@@ -10,7 +10,7 @@ import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "..
 import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, flowWarnings, validateFlow } from "../model/validate.ts";
 import { isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
-import { agentsFile, loadAgents, type AgentConfig } from "../runner/agents.ts";
+import { agentOf, agentsFile, DEFAULT_AGENTS, loadAgents, type AgentConfig } from "../runner/agents.ts";
 import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
 import { substitutionStore } from "../runner/substitutions.ts";
 import { orphans, spawnRunner } from "../runner/runner.ts";
@@ -24,6 +24,7 @@ import { runWorktree, stopServersIn, sweepKeepingOpenRuns, SWEEP_EVERY_MS } from
 import type { RunAdapter } from "../runs/run-source.ts";
 import { openRuns } from "../runs/open-runs.ts";
 import { runCost } from "../runs/run-usage.ts";
+import { bucketOf, inProject, parseHistoryQuery, usageHistory } from "../runs/usage-history.ts";
 import { agentModelsCache } from "./agent-models.ts";
 import { openT3RunFolders, t3Command } from "../runs/t3-runs.ts";
 import { readT3Db, t3Home, t3RunInputs } from "../runs/t3-db.ts";
@@ -826,9 +827,22 @@ export function startServer(opts: ServerOptions) {
     [
       "GET",
       /^\/api\/usage$/,
-      async () => {
+      async (_m, _body, req) => {
+        // ?range=7d|30d|90d|all&by=day|week|month&project=<folder>: the history (#430) over that range, of that project's runs or every project's.
+        const query = new URL(req.url ?? "/", "http://localhost").searchParams;
+        const asked = parseHistoryQuery(query);
+        if ("error" in asked) throw Object.assign(new Error(asked.error), { status: 400 });
+        const project = query.get("project");
         // Runs on real agents, from their journals; T3 runs from T3's database.
         const fromRunner = await runs.usage();
+        // A broken agents.json only loses the agent names of T3 steps, which keep T3's own instance id.
+        const agentConfig = (() => {
+          try {
+            return shareAgents();
+          } catch {
+            return DEFAULT_AGENTS;
+          }
+        })();
         return withProjects((known) => {
           // Per top-level run, its subflow runs included: each agent thread's context use and its turns' token counts.
           const rows = t3Db(
@@ -844,6 +858,7 @@ export function startServer(opts: ServerOptions) {
                    SELECT r.run_id AS runId, r.workflow, r.status, r.started_at AS startedAt, r.ended_at AS endedAt, r.input_json AS input,
                      t.thread_id AS thread, t.ms,
                      (SELECT json_extract(payload_json, '$.modelSelection.model') FROM orchestration_v2_projection_threads WHERE thread_id = t.thread_id) AS model,
+                     (SELECT json_extract(payload_json, '$.modelSelection.instanceId') FROM orchestration_v2_projection_threads WHERE thread_id = t.thread_id) AS instance,
                      (SELECT MAX(json_extract(payload_json, '$.contextUsage.usedTokens')) FROM orchestration_v2_projection_provider_threads WHERE thread_id = t.thread_id) AS context,
                      (SELECT MAX(json_extract(payload_json, '$.contextUsage.maxTokens')) FROM orchestration_v2_projection_provider_threads WHERE thread_id = t.thread_id) AS window,
                      (SELECT COUNT(*) FROM orchestration_v2_projection_provider_turns WHERE thread_id = t.thread_id) AS turns,
@@ -883,9 +898,24 @@ export function startServer(opts: ServerOptions) {
             };
             byRun.set(row.runId, run);
             if (row.thread)
-              run.agents.push({ model: row.model, ms: Math.round(row.ms ?? 0), context: row.context, window: row.window, turns: row.turns, counted: row.counted, inputTokens: row.inputTokens ?? 0, outputTokens: row.outputTokens ?? 0 });
+              run.agents.push({ agent: row.instance ? (agentOf(agentConfig, row.instance) ?? row.instance) : null, model: row.model, ms: Math.round(row.ms ?? 0), context: row.context, window: row.window, turns: row.turns, counted: row.counted, inputTokens: row.inputTokens ?? 0, outputTokens: row.outputTokens ?? 0 });
           }
-          return { available: !!rows || fromRunner.length > 0, runs: [...byRun.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))) };
+          const shown = [...byRun.values()].filter((r) => !project || inProject(r, project));
+          const history = usageHistory(shown, asked);
+          // The runs in the range, newest first, each with the key of its bucket.
+          const inRange = shown.flatMap((r) => {
+            const bucket = bucketOf(history, r.startedAt);
+            return bucket ? [{ ...r, bucket }] : [];
+          });
+          return {
+            available: !!rows || fromRunner.length > 0,
+            // Whether T3's runs are in: only while serve talks to a T3 CLI and finds its database.
+            t3: !!rows,
+            // Only this serve's data folder is counted.
+            dataFolder: opts.home.dir,
+            history,
+            runs: inRange.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))),
+          };
         });
       },
     ],

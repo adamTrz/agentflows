@@ -93,7 +93,15 @@ The PR must be open and its branch must be in this repo, not a fork.
 
 ## What each flow costs: the Usage page
 
-**Usage** in the top bar adds up runs with real agents, on the Flows runner and, when T3 is set up, on T3: agent steps, agent time, tokens in and out, the largest context, cost and models, first by flow, then by run. Subflows count toward the run that started them. On the runner, every agent reports tokens, only Claude reports cost (the others show n/a), and the context size isn't read yet. Simulated runs aren't counted. **All projects** shows every project's runs, not only the current one's.
+**Usage** in the top bar adds up runs with real agents, on the Flows runner and, when T3 is set up, on T3. Simulated runs aren't counted, and subflows count toward the run that started them.
+
+**Usage history** shows the last 30 days by day at first. The buttons switch to 7 days, 90 days (by week) or all time (by month), and **By** groups any range by day, week or month. The totals above the chart add up the range: runs, agent time, tokens in and out, and cost. The chart draws tokens, cost or runs for each day, week or month, split **By agent** or **By model**, and the table under it splits the totals the same way. Hover a bar for its numbers. Click it to list only its runs in the tables below, and click it again, or **Show the whole range**, to list them all.
+
+A cost is only what the agent reported: on the runner only Claude reports one, and T3 reports none. Flows never estimates a price, so a cost no agent reported reads **unknown**, and a total that is partly priced says how many runs had no price, as in "$4.20 + 3 runs with no price". To see what those runs cost, check in the agent itself: `/usage` in Claude Code (`/cost` is the same), `/usage` in Copilot CLI, and `/status` in Codex.
+
+The page counts only the runs in this serve's data folder, and names it; `agentflows serve` prints it when it starts too. When serve is set up for T3 but can't read T3's database, the page says T3 runs are missing. **All projects** counts every project's runs, not only the current one's.
+
+The tables below, **Usage by flow** and **Usage by run**, list the range's runs, or the picked day's, week's or month's: agent steps, agent time, tokens in and out, the largest context, cost and models. On the runner, every agent reports tokens, and the context size isn't read yet.
 
 ![The Usage page: Usage by flow with Babysit CI and Fix and test, then Usage by run, each with agent steps, agent time, tokens in and out, largest context, cost and models](assets/09-usage.png)
 

@@ -1,0 +1,123 @@
+// The Usage page's history (#430): runs, agent time, tokens and cost by day, week or month, split by agent and by
+// model. Report only. A cost is only what an agent reported; a step that reported none counts its run as one "with no
+// price", and nothing here estimates one.
+import type { Cost } from "./run-usage.ts";
+
+/** How far back the history reaches: the last 7, 30 or 90 days, or every run. */
+export const RANGES = ["7d", "30d", "90d", "all"] as const;
+export type UsageRange = (typeof RANGES)[number];
+export const UNITS = ["day", "week", "month"] as const;
+export type UsageUnit = (typeof UNITS)[number];
+
+/** The history's default: the last 30 days, by day. 90 days groups by week and all time by month. */
+export const DEFAULT_RANGE: UsageRange = "30d";
+export const DEFAULT_UNIT: Record<UsageRange, UsageUnit> = { "7d": "day", "30d": "day", "90d": "week", all: "month" };
+
+/** One agent step's usage as `GET /api/usage` serves it; `agent` is null where the run didn't record it. */
+export type HistoryAgent = { agent?: string | null; model: string | null; ms: number; inputTokens: number; outputTokens: number; cost?: Cost | null };
+export type HistoryRun = { runId: string; startedAt: string; agents: HistoryAgent[] };
+
+/** A sum over runs. `costs` holds one sum per currency (never added across them); `unpriced` counts runs that had an agent step with no reported cost. */
+export type UsageTotals = { runs: number; ms: number; inputTokens: number; outputTokens: number; costs: Cost[]; unpriced: number };
+export type SplitTotals = UsageTotals & { byAgent: Record<string, UsageTotals>; byModel: Record<string, UsageTotals> };
+/** One day, week (from Monday) or month, from `start` up to `end`, in the server's local time. */
+export type UsageBucket = SplitTotals & { key: string; start: string; end: string; runIds: string[] };
+export type UsageHistory = SplitTotals & { range: UsageRange; unit: UsageUnit; from: string; to: string; buckets: UsageBucket[] };
+
+/** The label an agent step without a recorded agent or model is grouped under. */
+export const UNKNOWN = "unknown";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** The local start of the day, week (Monday) or month that `at` falls in. */
+export function unitStart(at: Date, unit: UsageUnit): Date {
+  const d = new Date(at.getFullYear(), at.getMonth(), unit === "month" ? 1 : at.getDate());
+  if (unit === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
+const next = (d: Date, unit: UsageUnit) => (unit === "month" ? new Date(d.getFullYear(), d.getMonth() + 1, 1) : new Date(d.getFullYear(), d.getMonth(), d.getDate() + (unit === "week" ? 7 : 1)));
+/** A bucket's key: `2026-12-14` for a day or the week starting that Monday, `2026-12` for a month. */
+export const bucketKey = (start: Date, unit: UsageUnit) => (unit === "month" ? dayKey(start).slice(0, 7) : dayKey(start));
+
+const zero = (): UsageTotals => ({ runs: 0, ms: 0, inputTokens: 0, outputTokens: 0, costs: [], unpriced: 0 });
+const split = (): SplitTotals => ({ ...zero(), byAgent: {}, byModel: {} });
+
+/** Adds one run's agent steps to `t`: the run counts once, and once more as unpriced when one of the steps reported no cost. */
+function add(t: UsageTotals, agents: HistoryAgent[]) {
+  t.runs++;
+  for (const a of agents) {
+    t.ms += a.ms;
+    t.inputTokens += a.inputTokens;
+    t.outputTokens += a.outputTokens;
+    if (!a.cost) continue;
+    const same = t.costs.find((c) => c.currency === a.cost!.currency);
+    if (same) same.amount += a.cost.amount;
+    else t.costs.push({ ...a.cost });
+  }
+  if (agents.some((a) => !a.cost)) t.unpriced++;
+}
+
+function addSplit(t: SplitTotals, run: HistoryRun) {
+  add(t, run.agents);
+  for (const [by, keyOf] of [
+    [t.byAgent, (a: HistoryAgent) => a.agent || UNKNOWN],
+    [t.byModel, (a: HistoryAgent) => a.model || UNKNOWN],
+  ] as const)
+    for (const [key, agents] of Map.groupBy(run.agents, keyOf)) add((by[key] ??= zero()), agents);
+}
+
+/** Where `range` starts, at the start of its first `unit`; for all time, the first run's (or now's when there is none). */
+export function rangeStart(range: UsageRange, unit: UsageUnit, now: Date, runs: HistoryRun[]): Date {
+  if (range === "all") {
+    const first = runs.reduce((min, r) => Math.min(min, Date.parse(r.startedAt)), now.getTime());
+    return unitStart(new Date(first), unit);
+  }
+  const days = Number(range.slice(0, -1));
+  const today = unitStart(now, "day");
+  return unitStart(new Date(today.getFullYear(), today.getMonth(), today.getDate() - (days - 1)), unit);
+}
+
+/** The bucket key of a run that started at `startedAt`, or null when it's outside the history. */
+export const bucketOf = (h: Pick<UsageHistory, "unit" | "from" | "to">, startedAt: string) => {
+  const at = Date.parse(startedAt);
+  return at >= Date.parse(h.from) && at < Date.parse(h.to) ? bucketKey(unitStart(new Date(at), h.unit), h.unit) : null;
+};
+
+/**
+ * The history of `runs` over `range`, in buckets of `unit` (the range's default when left out). Every bucket from the
+ * range's start to now is there, empty ones included, so a chart of it has no gaps. Runs outside the range are left out.
+ */
+export function usageHistory(runs: HistoryRun[], o: { range?: UsageRange; unit?: UsageUnit; now?: Date } = {}): UsageHistory {
+  const range = o.range ?? DEFAULT_RANGE;
+  const unit = o.unit ?? DEFAULT_UNIT[range];
+  const now = o.now ?? new Date();
+  const from = rangeStart(range, unit, now, runs);
+  const end = next(unitStart(now, unit), unit);
+  const buckets: UsageBucket[] = [];
+  for (let d = from; d < end; d = next(d, unit)) buckets.push({ key: bucketKey(d, unit), start: d.toISOString(), end: next(d, unit).toISOString(), runIds: [], ...split() });
+  const byKey = new Map(buckets.map((b) => [b.key, b]));
+  const h: UsageHistory = { range, unit, from: from.toISOString(), to: end.toISOString(), buckets, ...split() };
+  for (const run of [...runs].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
+    const bucket = byKey.get(bucketOf(h, run.startedAt) ?? "");
+    if (!bucket) continue;
+    bucket.runIds.push(run.runId);
+    addSplit(bucket, run);
+    addSplit(h, run);
+  }
+  return h;
+}
+
+/** Whether a history query names a known range and unit; for an unknown one, the error to send back. */
+export function parseHistoryQuery(q: URLSearchParams): { range: UsageRange; unit: UsageUnit } | { error: string } {
+  const range = (q.get("range") ?? DEFAULT_RANGE) as UsageRange;
+  if (!RANGES.includes(range)) return { error: `Unknown range "${range}": use ${RANGES.join(", ")}.` };
+  const unit = (q.get("by") ?? DEFAULT_UNIT[range]) as UsageUnit;
+  if (!UNITS.includes(unit)) return { error: `Unknown grouping "${unit}": use ${UNITS.join(", ")}.` };
+  return { range, unit };
+}
+
+/** Whether a run belongs to `project`. Runs started before T3's inputs were read have no project; their titles end with its folder name. */
+export const inProject = (r: { project: string | null; subject: string }, project: string) =>
+  r.project ? r.project === project : r.subject.includes(project) || r.subject.endsWith(` · ${project.split("/").pop()}`);

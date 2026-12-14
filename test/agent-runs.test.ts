@@ -13,6 +13,7 @@ import { openHome } from "../src/home.ts";
 import { agentRuns } from "../src/runs/agent-runs.ts";
 import { createRunSource, type Transcript } from "../src/runs/run-source.ts";
 import { runCost, type RunCost } from "../src/runs/run-usage.ts";
+import type { UsageHistory } from "../src/runs/usage-history.ts";
 import { refuseForeign, startServer } from "../src/server/server.ts";
 import { producedIn } from "../src/runs/produced.ts";
 import { simRuns } from "../src/runs/sim-runs.ts";
@@ -193,6 +194,19 @@ test("the server starts a run on a named agent, lists it tagged, answers its que
     usage.runs.map((r) => [r.runId, r.engine, r.agents.map((a: any) => [a.agent, a.model, a.inputTokens, a.outputTokens, a.cost?.amount, a.context])]),
     [[started.runId, "runner", [["fake", "m2", 10, 120, 0.012, 2430]]]],
   );
+  // The history (#430): the last 30 days by day by default, today's bucket holding the run, split by agent and model.
+  const { data: history } = await call<{ t3: boolean; dataFolder: string; history: UsageHistory; runs: { runId: string; bucket: string }[] }>("GET", "/api/usage");
+  assert.deepEqual([history.t3, history.dataFolder, history.history.range, history.history.unit, history.history.buckets.length], [false, openHome(s.data).dir, "30d", "day", 30]);
+  const today = history.history.buckets.at(-1)!;
+  assert.deepEqual([today.runIds, today.runs, today.inputTokens, today.costs, today.unpriced], [[started.runId], 1, 10, [{ amount: 0.012, currency: "USD" }], 0]);
+  assert.deepEqual([Object.keys(today.byAgent), Object.keys(today.byModel)], [["fake"], ["m2"]]);
+  assert.deepEqual(history.runs.map((r) => [r.runId, r.bucket]), [[started.runId, today.key]]);
+  const { data: monthly } = await call<{ history: UsageHistory }>("GET", "/api/usage?range=all&by=month");
+  assert.deepEqual([monthly.history.unit, monthly.history.runs], ["month", 1]);
+  const { data: elsewhere } = await call<{ history: UsageHistory; runs: unknown[] }>("GET", `/api/usage?project=${encodeURIComponent("/nowhere/else")}`);
+  assert.deepEqual([elsewhere.history.runs, elsewhere.runs], [0, []]);
+  const badRange = await call<{ error: string }>("GET", "/api/usage?range=1y");
+  assert.deepEqual([badRange.status, badRange.data.error], [400, 'Unknown range "1y": use 7d, 30d, 90d, all.']);
 });
 
 test("the server cancels a run mid agent turn: the run ends cancelled with the reason and the agent's processes are gone", async (t) => {

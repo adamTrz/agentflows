@@ -755,7 +755,7 @@ try {
         token,
       });
       // The token changes on every start, so an old link or bookmark asks for the new one.
-      listening.once("listening", () => console.log(`agentflows on http://127.0.0.1:${port}/#token=${token}\nThe CLI and the Copilot extension read the token from ${tokenFile(home().dir)}.`));
+      listening.once("listening", () => console.log(`agentflows on http://127.0.0.1:${port}/#token=${token}\nData folder: ${home().dir} (runs, usage and settings; the Usage page counts only this one)\nThe CLI and the Copilot extension read the token from ${tokenFile(home().dir)}.`));
       break;
     }
     case "install": {
