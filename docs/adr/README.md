@@ -35,7 +35,7 @@ Only Adam's own words approve a decision.
 
 Running a check isn't approval. Evidence from a live check goes in a `Sources:` line, as "Checked live by <who ran it> on <date> (<link to the results>)", never in the status line. Write "by Adam" only when the linked results say he ran it; otherwise name the thread that did. Adam approved this rule on 2026-12-07 in the Chief of staff chat ("ok"; recorded on PR #161).
 
-A PR that adds, changes or supersedes an ADR is a one-way door: Adam merges it (`docs/agents/workflow.md`, One-way doors).
+A PR that adds, changes or supersedes an ADR is a one-way door: Adam merges it (`docs/agents/merging.md`, One-way doors).
 
 ## Old decision numbers
 
@@ -54,16 +54,16 @@ Before these ADRs, decisions lived in `DECISIONS.md` (D1 to D28) and `docs/v2/ag
 | D9 canvas answers through `t3 workflow signal` | SPEC 9 |
 | D10 live-run fencing | [ADR-0015](0015-flows-write-only-to-the-playground.md), SPEC 10 |
 | D11 playground seed script | `docs/v2/agent-agnostic/testing.md` section 2.1, `scripts/seed-playground.ts` |
-| D12 CI agent review | `docs/agents/workflow.md`, Agent review; the header of `.github/workflows/agent-review.yml` |
+| D12 CI agent review | `docs/agents/pr-reviews.md`, Agent review; the header of `.github/workflows/agent-review.yml` |
 | D13 Copilot canvas extension | SPEC 7.4 |
 | D14 agent steps ask first | [ADR-0006](0006-agent-steps-ask-before-they-act.md) |
-| D15 outsiders open issues | [ADR-0007](0007-outsiders-open-issues-not-prs.md); triage in `docs/agents/workflow.md`, Issue triage |
+| D15 outsiders open issues | [ADR-0007](0007-outsiders-open-issues-not-prs.md); triage in `docs/agents/orchestrator.md`, Issue triage |
 | D16 environment allowlist | [ADR-0008](0008-agent-environment-allowlist.md) |
 | D17 `.env` opt-in | [ADR-0009](0009-env-files-copied-only-on-opt-in.md) |
 | D18 | none: renumbered D25 |
 | D19 `agent.try` on T3 | SPEC 3.1, Retries |
 | D20 project trust | [ADR-0010](0010-project-flows-ask-for-trust.md) |
-| D21 Sentinel first | `docs/agents/workflow.md`, Agent review and One-way doors |
+| D21 Sentinel first | `docs/agents/pr-reviews.md`, Agent review, and `docs/agents/merging.md`, One-way doors |
 | D22 runner allows `submit_output` | [ADR-0011](0011-runner-allows-its-own-submit-output.md) |
 | D23 continue in another app | SPEC 7.1 |
 | D24 skills never block | [ADR-0012](0012-missing-skills-never-block-a-run.md) |
