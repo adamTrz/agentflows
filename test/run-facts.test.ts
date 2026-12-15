@@ -393,6 +393,11 @@ test("a question left open when the runner died has no tool; the one asked after
     runFacts(d, transcripts).permissions.map((p) => [p.step, p.tool, p.allowed]),
     [["build/permission-1", null, null], ["build/permission-2", "edit", true]],
   );
+  // Nobody answered permission-1: no one is named, and no person's time is given.
+  assert.deepEqual(
+    runFacts(d, transcripts).permissions.map((p) => [p.by, p.waitedMs]),
+    [[null, null], ["person", Date.parse(at(4)) - Date.parse(at(3))]],
+  );
 });
 
 test("an End node's message is never an exit: every End node the flow has, not only the one the run ended at", () => {
@@ -441,4 +446,12 @@ test("readRunFacts scrubs with this machine's context: a secret environment valu
   } finally {
     delete process.env.FAKE_API_TOKEN;
   }
+});
+
+test("a run a flow stopped ends failed in the step the stop interrupted", () => {
+  const d = detailOf("cancelled");
+  // The Human step wasn't answered in time: the flow stopped the run, and the runner journaled the step as cancelled.
+  Object.assign(d.run, { status: "stopped", detail: '"Review" was not answered in time' });
+  assert.deepEqual(runFacts(d).ending, { kind: "failed", status: "stopped", step: "review", error: '"Review" was not answered in time' });
+  assert.deepEqual(runFacts(d).failedAttempts, [], "an interrupted step didn't fail on its own: the stop's reason is the ending's error");
 });

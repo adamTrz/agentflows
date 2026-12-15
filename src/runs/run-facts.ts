@@ -35,9 +35,10 @@ export type FailedAttempt = { step: string; attempt: number; error: string | nul
  * (`build/permission-1`), else the attempt it came from; `tool` is the kind of tool call the agent asked for, as the
  * agent names it (`read`, `edit`, `execute`, `fetch`), null when it named none. The call's title and input are left
  * out: they carry the agent's command and paths. `by` is who answered: the person, the runtime mode, or the runner
- * itself. `waitedMs` is the time a person took, null when no person was asked.
+ * itself; null, with `allowed` null, when nobody did (a question a cancel or a runner that died left open).
+ * `waitedMs` is the time a person took to answer, null when no person answered.
  */
-export type PermissionFact = { step: string; tool: ToolKind | null; allowed: boolean | null; by: string; waitedMs: number | null };
+export type PermissionFact = { step: string; tool: ToolKind | null; allowed: boolean | null; by: string | null; waitedMs: number | null };
 
 /** The tool kinds ACP defines; an agent that sends any other kind gets `other`. */
 export const TOOL_KINDS = ["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"] as const;
@@ -323,7 +324,8 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
         // open, a cancel) has no line. So the i-th answered question of the attempt is its i-th person line.
         const mine = questions.filter((x) => attemptOfQuestion(x) === attemptOfQuestion(q) && isAnswered(x));
         const line = isAnswered(q) ? answered(attemptOfQuestion(q)).filter((u) => u.by === BY_PERSON)[mine.indexOf(q)] : undefined;
-        return { step: q.name, tool: toolKind(line?.toolKind), allowed: answer ? answer.choice === "approve" : null, by: BY_PERSON, waitedMs: spent(q) };
+        if (!isAnswered(q)) return { step: q.name, tool: null, allowed: null, by: null, waitedMs: null };
+        return { step: q.name, tool: toolKind(line?.toolKind), allowed: answer!.choice === "approve", by: BY_PERSON, waitedMs: spent(q) };
       }),
       ...attempts.flatMap((a) =>
         answered(a.name)
@@ -420,7 +422,9 @@ function endingOf(detail: RunDetail, stopped: { step: string; cancelled: boolean
   const stoppedIn = (cancelled: boolean) => latest(stopped.filter((s) => s.cancelled === cancelled));
   // A paused run cancelled before its runner ran the failed step again: the run was still sitting in that step.
   if (status === "cancelled") return { kind: "cancelled", step: stoppedIn(true) ?? latest(stopped), reason: why };
-  return { kind: "failed", status, step: stoppedIn(false), error: errorText(why) };
+  // A flow that stops itself (a Human step not answered in time, a subflow that didn't finish) interrupts the steps
+  // still running, which the journal records as cancelled: the run stopped in the latest of them.
+  return { kind: "failed", status, step: stoppedIn(false) ?? (status === "stopped" ? stoppedIn(true) : null), error: errorText(why) };
 }
 
 /** Every transcript under a run folder's `steps/`, keyed by step name (`build/attempt-2` for `steps/build/attempt-2.jsonl`). */
