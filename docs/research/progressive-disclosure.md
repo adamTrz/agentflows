@@ -328,7 +328,7 @@ The rest goes where its reader already looks:
 
 The table shows where each entry went in #452. Five rows (D6, D7, D9, D10, D19) differ from the first plan, which is noted in each row. [`docs/adr/README.md`](../adr/README.md) is the full map from old numbers to new homes.
 
-`DECISIONS.md` has D1–D27 (no D18; it was renumbered to D25). `docs/v2/agent-agnostic/decisions.md` has 14 more, confirmed by Adam on 2026-12-02. 18 of `DECISIONS.md`'s entries are still `Unconfirmed`.
+`DECISIONS.md` has D1–D27 (no D18; it was renumbered to D25). `docs/v2/agent-agnostic/decisions.md` has 14 more, answered by Adam by 2026-12-02. 18 of `DECISIONS.md`'s entries are still `Unconfirmed`.
 
 | Entry | Goes to | Why |
 |---|---|---|
