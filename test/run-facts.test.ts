@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import type { RunDetail, RunStep } from "../src/model/run.ts";
-import { readRunFacts, runFacts, type JournalEvent } from "../src/runs/run-facts.ts";
+import { NO_SCRUB } from "../src/report.ts";
+import { readRunFacts, runFacts, scrubber, type JournalEvent } from "../src/runs/run-facts.ts";
 
 // Sim runs recorded by test/fixtures/run-facts/record.ts.
 const runs = join(new URL(".", import.meta.url).pathname, "fixtures", "run-facts", "runs");
@@ -20,7 +21,7 @@ const spent = (detail: RunDetail, name: string) => {
 test("a finished run's facts: its ending, loop visits, the reject with its reason, a correction prompt and a failed attempt retried", () => {
   const f = facts("finished");
   assert.equal(f.status, "completed");
-  assert.deepEqual(f.ending, { kind: "end", node: "shipped", message: "Built." });
+  assert.deepEqual(f.ending, { kind: "end", node: "shipped" });
   assert.deepEqual(f.visits, [
     { node: "draft", count: 2, steps: ["draft", "draft#2"] },
     { node: "review", count: 2, steps: ["review", "review#2"] },
@@ -32,6 +33,9 @@ test("a finished run's facts: its ending, loop visits, the reject with its reaso
   assert.deepEqual(f.failedAttempts, [{ step: "build", attempt: 1, error: "the agent's turn was cut short: refusal" }]);
   const build = f.steps.find((s) => s.step === "build")!;
   assert.deepEqual({ attempts: build.attempts, status: build.status, exit: build.exit }, { attempts: 2, status: "completed", exit: "done" });
+  // The End step's result is the End message, the last agent's text: not an exit, and not in the facts.
+  assert.equal(f.steps.find((s) => s.step === "shipped")?.exit, null);
+  assert.doesNotMatch(JSON.stringify(f), /Built\./);
   // Sim agents report no tokens and no model.
   assert.equal(f.tokens, null);
   assert.deepEqual(f.models, []);
@@ -237,7 +241,7 @@ test("a failure that paused the run stays a fact after a resume ran the step aga
   const f = runFacts(d, {}, journal);
   assert.deepEqual(f.failedAttempts.map((a) => [a.step, a.error]), [["build", "timed out after 30 minutes"], ["build/attempt-2", "timed out after 30 minutes"]]);
   assert.equal(f.steps.find((s) => s.step === "build")?.attempts, 3);
-  assert.deepEqual(f.ending, { kind: "end", node: "shipped", message: "Built." });
+  assert.deepEqual(f.ending, { kind: "end", node: "shipped" });
 });
 
 test("a command attempt that exited non-zero and was retried is a failed attempt, and a condition's step names the exit it picked", () => {
@@ -312,4 +316,77 @@ test("a failure's error is its first line, with no stack trace and no machine pa
   // A link keeps its path.
   d.steps.find((s) => s.name === "b/outcome")!.result = { ok: false, error: "fetch https://github.com/owner/repo/pull/1 failed" };
   assert.equal(runFacts(d).failedAttempts.at(-1)?.error, "fetch https://github.com/owner/repo/pull/1 failed");
+});
+
+// Fake values only: shaped like real keys and paths, none of them real.
+const FAKE = {
+  anthropic: "sk-ant-api03-FAKEfakeFAKEfakeFAKEfake0123",
+  github: "ghp_FAKEfakeFAKEfakeFAKEfake0123456789",
+  home: "/Users/Some One",
+};
+
+test("an error keeps no token, no path with a space in it, no cwd: path and no file:// link", () => {
+  const scrub = scrubber({ ...NO_SCRUB, homes: [FAKE.home] });
+  const d = detailOf("cancelled");
+  const t = d.run.endedAt!;
+  const errors = [
+    `the agent exited (code 1): 401 invalid x-api-key ${FAKE.anthropic}`,
+    `git push failed: GH_TOKEN=${FAKE.github} was refused`,
+    "fetch https://api.example.com/v1/x?access_token=FAKEfake0123fake4567 failed",
+    `ENOENT: no such file or directory, open '${FAKE.home}/Documents/x/y.json'`,
+    "ENOENT: open '/Volumes/Work Disk/repo/x.json'",
+    "spawn failed, cwd:/home/someone/repo/sub",
+    "cannot read file:///home/someone/repo/x.ts",
+  ];
+  errors.forEach((error, i) => d.steps.push(made(`s${i}/outcome`, "step", "completed", { ok: false, error }, t, t), made(`s${i}`, "step", "completed", { code: 1 }, t, t)));
+  assert.deepEqual(
+    runFacts(d, {}, [], scrub).failedAttempts.map((a) => a.error),
+    [
+      "the agent exited (code 1): 401 invalid x-api-key <token>",
+      "git push failed: GH_TOKEN=<token> was refused",
+      "fetch https://api.example.com/v1/x?access_token=<token> failed",
+      "ENOENT: no such file or directory, open '<path>'",
+      "ENOENT: open '<path>'",
+      "spawn failed, cwd:<path>",
+      "cannot read <path>",
+    ],
+  );
+});
+
+test("an option an agent dropped keeps its reason scrubbed, on one line", () => {
+  const d = detailOf("finished");
+  d.steps.find((s) => s.name === "build")!.ran = {
+    agent: "claude",
+    requested: null,
+    via: "default",
+    reported: "claude-opus-5-5",
+    dropped: [{ id: "effort", value: "max", why: `claude refused effort=max: no such option in /home/someone/.claude/settings.json (key ${FAKE.anthropic})\nmore` }],
+  };
+  assert.deepEqual(runFacts(d).models[0].dropped, [{ id: "effort", value: "max", why: "claude refused effort=max: no such option in <path> (key <token>)" }]);
+});
+
+test("a permission's tool is one of ACP's kinds; any other kind an agent sends is other", () => {
+  const d = detailOf("finished");
+  const transcripts = {
+    build: [
+      { kind: "permission_answered", title: "x", text: "", toolKind: "fetch", allowed: true, by: "auto" },
+      { kind: "permission_answered", title: "x", text: "", toolKind: "rm -rf /Users/someone", allowed: true, by: "auto" },
+    ].map((l) => JSON.stringify(l)).join("\n"),
+  };
+  assert.deepEqual(runFacts(d, transcripts).permissions.map((p) => p.tool), ["fetch", "other"]);
+});
+
+test("a question left open when the runner died has no tool; the one asked after the resume gets the tool a person answered", () => {
+  const d = detailOf("finished");
+  const build = d.steps.find((s) => s.name === "build")!;
+  const at = (plus: number) => new Date(Date.parse(build.startedAt) + plus).toISOString();
+  d.steps.push(
+    made("build/permission-1", "ask", "failed", null, at(1), at(2), { detail: "the runner stopped during this step" }),
+    made("build/permission-2", "ask", "completed", { choice: "approve" }, at(3), at(4)),
+  );
+  const transcripts = { build: JSON.stringify({ kind: "permission_answered", title: "x", text: "", toolKind: "edit", allowed: true, by: "person" }) };
+  assert.deepEqual(
+    runFacts(d, transcripts).permissions.map((p) => [p.step, p.tool, p.allowed]),
+    [["build/permission-1", null, null], ["build/permission-2", "edit", true]],
+  );
 });

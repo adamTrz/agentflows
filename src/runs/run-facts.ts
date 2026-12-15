@@ -6,21 +6,25 @@ import { join, relative, sep } from "node:path";
 import { attemptOf, isPermissionStep, nodeIdOfStep, outcomeOf } from "../model/flow.ts";
 import { BY_PERSON } from "../model/permission.ts";
 import { readRun } from "../runner/host.ts";
+import { NO_SCRUB, scrubText, type ScrubContext } from "../report.ts";
+import { scrubContext } from "../report-facts.ts";
 import { QUEUED, isOpenRun, type DroppedOption, type MappedOption, type RunDetail, type RunStatus, type RunStep, type Usage } from "../model/run.ts";
 
 /**
  * How the run ended: at an End node; failed (paused or stopped on an error, `step` the step that failed); cancelled
- * (`step` the step it was in); or not yet, while the run is open.
+ * (`step` the step it was in); or not yet, while the run is open. The End node's message is left out: it is the last
+ * agent's text, as long as it wrote it, with paths in it (and the worktree's, on a worktree flow); the run page shows it.
+ * A cancel's `reason` is the text the person gave, as typed.
  */
 export type Ending =
-  | { kind: "end"; node: string; message: string | null }
+  | { kind: "end"; node: string }
   | { kind: "failed"; status: RunStatus; step: string | null; error: string | null }
   | { kind: "cancelled"; step: string | null; reason: string | null }
   | { kind: "open"; status: RunStatus };
 
 /**
  * One attempt of a step that failed. `step` is the attempt's own step name (`build`, `build/attempt-2`). `error` is the
- * error's first line, with machine paths replaced by `<path>`: no stack trace, no folder of the machine it ran on.
+ * error's first line, scrubbed (see Scrub) and cut: no stack trace, no folder of the machine it ran on, no key.
  */
 export type FailedAttempt = { step: string; attempt: number; error: string | null };
 
@@ -31,11 +35,17 @@ export type FailedAttempt = { step: string; attempt: number; error: string | nul
  * out: they carry the agent's command and paths. `by` is who answered: the person, the runtime mode, or the runner
  * itself. `waitedMs` is the time a person took, null when no person was asked.
  */
-export type PermissionFact = { step: string; tool: string | null; allowed: boolean | null; by: string; waitedMs: number | null };
+export type PermissionFact = { step: string; tool: ToolKind | null; allowed: boolean | null; by: string; waitedMs: number | null };
+
+/** The tool kinds ACP defines; an agent that sends any other kind gets `other`. */
+export const TOOL_KINDS = ["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"] as const;
+export type ToolKind = (typeof TOOL_KINDS)[number];
+const toolKind = (v: unknown): ToolKind | null => (typeof v !== "string" ? null : (TOOL_KINDS as readonly string[]).includes(v) ? (v as ToolKind) : "other");
 
 /**
  * The agent and model one attempt of an agent step ran on, as the step records it (runner runs with real agents only),
- * with the flow's options the agent took (`options`) and the ones it dropped, with why (`dropped`).
+ * with the flow's options the agent took (`options`) and the ones it dropped, with why (`dropped`, its `why` scrubbed
+ * and cut as an error is: it may hold the agent's refusal text).
  */
 export type ModelFact = {
   step: string;
@@ -63,7 +73,7 @@ export type StepFacts = {
   kind: RunStep["kind"];
   status: RunStep["status"];
   exit: string | null;
-  /** A Human step's reason, when the person gave one. */
+  /** A Human step's reason, when the person gave one: the person's text as typed. */
   reason: string | null;
   /**
    * A Human step answered with a choice the flow marks `requireReason`: the format's mark of a reject, a choice that
@@ -133,17 +143,44 @@ const visitOf = (name: string) => Number(/#(\d+)$/.exec(name.split("/")[0])?.[1]
 
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 
-/** An absolute path of the machine (`/Users/x/...`, `~/...`, `C:\\...`): at least one folder deep, not a URL's path. */
-const MACHINE_PATH = /(?<![\w.:/\\-])(?:[A-Za-z]:[\\/]|~[\\/]|\/)(?:[^\s\\/'"`()[\]<>]+[\\/])+[^\s\\/'"`()[\]<>]*/g;
+/** What an exit's id looks like; a condition's result is one. */
+const EXIT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** An error as facts keep it: its first line, machine paths replaced by `<path>`. */
-const cleanError = (text: string | null) => (text === null ? null : text.split("\n")[0].trim().replace(MACHINE_PATH, "<path>"));
+/** Takes what mustn't leave the machine out of an agent's or a tool's text: see scrubber. */
+export type Scrub = (text: string) => string;
 
-/** The error a journaled failure carries: `Cause([Fail(Error: x)])` -> `x`; a defect's stack (`Die(Error: x\n    at ...)`) is cut. */
-const errorText = (detail: string | null) => (detail ? cleanError(/Error: (.*?)\)\]\)$/s.exec(detail)?.[1] ?? detail) : null);
+/** A `file://` link, whole. */
+const FILE_URL = /\bfile:\/\/[^\s'"`<>()]+/gi;
+/** A quoted absolute path, spaces and all: `'/Users/A B/x'`, `"C:\\x y\\z"`. */
+const QUOTED_PATH = /(['"`])(?:[A-Za-z]:[\\/]|~[\\/]|\/)[^'"`\n]*\1/g;
+/** An absolute path, at least one folder deep, after a space, `:` (`cwd:/x/y`) or `=`, but not a URL's path. */
+const MACHINE_PATH = /(?<![\w.\\/-])(?:[A-Za-z]:[\\/]|~[\\/]|\/)(?:[^\s\\/'"`()[\]<>]+[\\/])+[^\s\\/'"`()[\]<>]*/g;
+
+/**
+ * The scrubber facts use: the report's (`scrubText`: the home and project folders, the run's inputs, secret
+ * environment values, and anything shaped like a key or token), then any path left: a `file://` link, a quoted path, or
+ * an absolute one, become `<path>`.
+ */
+export const scrubber =
+  (ctx: ScrubContext = NO_SCRUB): Scrub =>
+  (text) =>
+    scrubText(text, ctx).text.replace(FILE_URL, "<path>").replace(QUOTED_PATH, "$1<path>$1").replace(MACHINE_PATH, "<path>");
+
+/** Facts keep this many characters of an error, after scrubbing. */
+const ERROR_LIMIT = 500;
+
+/** Text from an agent or a tool as facts keep it: its first line, scrubbed, cut. */
+const cleanText = (text: string | null, scrub: Scrub) => {
+  if (text === null) return null;
+  const out = scrub(text.split("\n")[0].trim().slice(0, 4 * ERROR_LIMIT));
+  return out.length > ERROR_LIMIT ? `${out.slice(0, ERROR_LIMIT)} [cut]` : out;
+};
+
+/** The message a journaled failure carries: `Cause([Fail(Error: x)])` -> `x`; a defect's stack (`Die(Error: x\n    at ...)`) is cut. */
+const errorMessage = (detail: string | null) => (detail ? (/Error: (.*?)\)\]\)$/s.exec(detail)?.[1] ?? detail).split("\n")[0].trim() : null);
 
 /** A step a run cancel stopped: it didn't fail on its own. */
-const wasCancelled = (s: RunStep) => errorText(s.detail) === "cancelled";
+const wasCancelled = (s: RunStep) => errorMessage(s.detail) === "cancelled";
 
 /** Prompts after the first in each session of a transcript: the runner's correction prompts. A resumed session's first prompt is its resume prompt, not a correction. */
 function correctionsIn(transcript: Record<string, unknown>[]) {
@@ -163,7 +200,7 @@ function correctionsIn(transcript: Record<string, unknown>[]) {
  * A runner that died leaves spans open: they close at the last event before `run_resumed`, so the time the runner was
  * down doesn't count. Spans still open at the end close at `until`.
  */
-function timeline(journal: JournalEvent[], until: string) {
+function timeline(journal: JournalEvent[], until: string, errorText: (detail: string | null) => string | null) {
   const ran = new Map<string, number>();
   const queued = new Map<string, number>();
   const child = new Map<string, string>();
@@ -188,8 +225,8 @@ function timeline(journal: JournalEvent[], until: string) {
       waiting.delete(e.step);
     }
     if (e.event === "step_failed") {
-      const error = errorText(str(e.set?.detail));
-      if (error !== "cancelled") failures.set(e.step, [...(failures.get(e.step) ?? []), error ?? ""]);
+      const detail = str(e.set?.detail);
+      if (errorMessage(detail) !== "cancelled") failures.set(e.step, [...(failures.get(e.step) ?? []), errorText(detail) ?? ""]);
     }
     if (e.event === "step_started") running.set(e.step, e.at);
     else if ((e.event === "step_completed" || e.event === "step_failed") && running.has(e.step)) {
@@ -222,10 +259,13 @@ const sumTokens = (all: (Tokens | null)[]) =>
  * time the runner was down. Pure: the caller reads the files (see readRunFacts). Steps are listed in the order they started; a subflow's steps
  * are in its own run, named by `childRun`.
  */
-export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journal: JournalEvent[] = []): RunFacts {
+export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journal: JournalEvent[] = [], scrub: Scrub = scrubber()): RunFacts {
   const { run } = detail;
   const until = run.endedAt ?? run.updatedAt;
-  const times = timeline(journal, until);
+  const errorText = (d: string | null) => cleanText(errorMessage(d), scrub);
+  const times = timeline(journal, until, errorText);
+  // The End node the run reached: its step's result is the End message, not an exit.
+  const endedAt = run.status === "completed" ? str((run.result as { ending?: unknown } | null)?.ending) : null;
   const spent = (s: RunStep) => (journal.length ? (times.ran.get(s.name) ?? 0) : ms(s.startedAt, s.endedAt ?? until));
   // Steps whose last attempt failed without the flow handling it, for the ending: whether a cancel stopped it, and when.
   const stopped: { step: string; cancelled: boolean; at: string }[] = [];
@@ -235,7 +275,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   const outcomes = new Map<string, string | null>();
   for (const s of sorted) {
     const o = outcomeOf(s);
-    if (o?.failed) outcomes.set(o.attempt, cleanError(str((s.result as { error?: unknown }).error)));
+    if (o?.failed) outcomes.set(o.attempt, cleanText(str((s.result as { error?: unknown }).error), scrub));
   }
 
   // Each visit's journaled steps: the visit itself, its retries, and its permission questions.
@@ -264,18 +304,21 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     });
     const transcript = attempts.map((a) => lines(transcripts[a.name]));
     const answered = (attempt: string) => transcript[attempts.findIndex((a) => a.name === attempt)]?.filter((u) => u.kind === "permission_answered") ?? [];
+    const attemptOfQuestion = (q: RunStep) => q.name.replace(/\/permission-\d+$/, "");
+    const isAnswered = (q: RunStep) => q.status === "completed" && !!(q.result as { choice?: unknown } | null)?.choice;
     const permissions: PermissionFact[] = [
       ...questions.map((q) => {
         const answer = q.result as { choice?: unknown } | null;
-        // `<attempt>/permission-<n>` is the attempt's n-th question a person answered, as its transcript records them in turn.
-        const n = Number(/\/permission-(\d+)$/.exec(q.name)![1]);
-        const line = answered(q.name.replace(/\/permission-\d+$/, "")).filter((u) => u.by === BY_PERSON)[n - 1];
-        return { step: q.name, tool: str(line?.toolKind), allowed: answer ? answer.choice === "approve" : null, by: BY_PERSON, waitedMs: spent(q) };
+        // The transcript records each question a person answered, in turn; one left open (a runner that died with it
+        // open, a cancel) has no line. So the i-th answered question of the attempt is its i-th person line.
+        const mine = questions.filter((x) => attemptOfQuestion(x) === attemptOfQuestion(q) && isAnswered(x));
+        const line = isAnswered(q) ? answered(attemptOfQuestion(q)).filter((u) => u.by === BY_PERSON)[mine.indexOf(q)] : undefined;
+        return { step: q.name, tool: toolKind(line?.toolKind), allowed: answer ? answer.choice === "approve" : null, by: BY_PERSON, waitedMs: spent(q) };
       }),
       ...attempts.flatMap((a) =>
         answered(a.name)
           .filter((u) => u.by !== BY_PERSON)
-          .map((u) => ({ step: a.name, tool: str(u.toolKind), allowed: typeof u.allowed === "boolean" ? u.allowed : null, by: String(u.by), waitedMs: null })),
+          .map((u) => ({ step: a.name, tool: toolKind(u.toolKind), allowed: typeof u.allowed === "boolean" ? u.allowed : null, by: String(u.by), waitedMs: null })),
       ),
     ];
     const askedPerson = questions.reduce((n, q) => n + spent(q), 0);
@@ -284,8 +327,11 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     const isAsk = last.kind === "ask";
     const choice = isAsk ? str(result?.choice) : null;
     const picked = (last.request?.choices ?? []).find((c) => typeof c !== "string" && c.value === choice);
-    // An agent's exit, a command's exit code, or the exit a condition picked (its result is the exit itself).
-    const exit = isAsk ? choice : (str(value?.exit) ?? (typeof result?.code === "number" ? String(result.code) : str(last.result)));
+    // An agent's exit, a command's exit code, or the exit a condition picked (its result is the exit itself). An End
+    // node's result is its message, agent text that isn't an exit: left out, as is any result that isn't an exit's id.
+    const named = str(last.result);
+    const isEnd = last.kind === "step" && nodeIdOfStep(name) === endedAt;
+    const exit = isAsk ? choice : (str(value?.exit) ?? (typeof result?.code === "number" ? String(result.code) : !isEnd && named && EXIT_ID.test(named) ? named : null));
     const ranAttempts = attempts.filter((a) => a.threadId || a.usage);
     if (last.kind === "agent" && ranAttempts.length) reached.add(name);
     const stepTokens = attempts.reduce<Tokens | null>((t, a) => addTokens(t, a.usage), null);
@@ -309,7 +355,17 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
       tokens: stepTokens && ranAttempts.some((a) => !a.usage?.cost) ? { ...stepTokens, cost: null } : stepTokens,
       models: attempts.flatMap((a) =>
         a.ran
-          ? [{ step: a.name, agent: a.ran.agent, requested: a.ran.requested, reported: a.ran.reported, substitution: a.ran.substitution ?? null, options: a.ran.options ?? [], dropped: a.ran.dropped ?? [] }]
+          ? [
+              {
+                step: a.name,
+                agent: a.ran.agent,
+                requested: a.ran.requested,
+                reported: a.ran.reported,
+                substitution: a.ran.substitution ?? null,
+                options: a.ran.options ?? [],
+                dropped: (a.ran.dropped ?? []).map((d) => ({ ...d, why: cleanText(d.why, scrub) ?? "" })),
+              },
+            ]
           : [],
       ),
       childRun: times.child.get(name) ?? /^child (\S+)$/.exec(last.detail ?? "")?.[1] ?? null,
@@ -323,7 +379,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     runId: run.runId,
     workflow: run.workflow,
     status: run.status,
-    ending: endingOf(detail, stopped),
+    ending: endingOf(detail, stopped, errorText),
     startedAt: run.startedAt,
     endedAt: run.endedAt,
     durationMs: ms(run.startedAt, until),
@@ -343,12 +399,11 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   };
 }
 
-function endingOf(detail: RunDetail, stopped: { step: string; cancelled: boolean; at: string }[]): Ending {
+function endingOf(detail: RunDetail, stopped: { step: string; cancelled: boolean; at: string }[], errorText: (detail: string | null) => string | null): Ending {
   const { status, result, detail: why } = detail.run;
   if (isOpenRun(status) && status !== "paused") return { kind: "open", status };
   if (status === "completed") {
-    const r = result as { ending?: unknown; message?: unknown } | null;
-    return { kind: "end", node: str(r?.ending) ?? "", message: str(r?.message) };
+    return { kind: "end", node: str((result as { ending?: unknown } | null)?.ending) ?? "" };
   }
   // The latest to end, since parallel branches end out of start order.
   const latest = (of: typeof stopped) => of.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.step ?? null;
@@ -373,10 +428,14 @@ function readTranscripts(dir: string): Transcripts {
   return out;
 }
 
-/** The facts of the runner run in `dir`, reading its run.json (or its log, when run.json is unreadable), log.jsonl and transcripts. Undefined when there is no run there. */
+/**
+ * The facts of the runner run in `dir`, reading its run.json (or its log, when run.json is unreadable), log.jsonl and
+ * transcripts, scrubbed as a problem report is on this machine (its home folder, the run's project and inputs, secret
+ * environment values). Undefined when there is no run there.
+ */
 export function readRunFacts(dir: string): RunFacts | undefined {
   const detail = readRun(dir);
   if (!detail) return undefined;
   const log = existsSync(join(dir, "log.jsonl")) ? readFileSync(join(dir, "log.jsonl"), "utf8") : "";
-  return runFacts(detail, readTranscripts(dir), lines(log) as JournalEvent[]);
+  return runFacts(detail, readTranscripts(dir), lines(log) as JournalEvent[], scrubber(scrubContext({ run: detail })));
 }
