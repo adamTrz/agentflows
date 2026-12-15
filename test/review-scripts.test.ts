@@ -110,7 +110,9 @@ test("route holds a PR that touches any path in the One-way doors table", () => 
   const gateScripts = new Set(
     readdirSync(agentDocs)
       .filter((name) => name.endsWith(".md"))
-      .flatMap((name) => [...readFileSync(join(agentDocs, name), "utf8").matchAll(/"\$gate"\/(scripts\/[\w.-]+)/g)].map((m) => m[1])),
+      .flatMap((name) => [...readFileSync(join(agentDocs, name), "utf8").matchAll(/"\$gate"\/(scripts\/[\w.-]+)/g)].map((m) => m[1]))
+      // sweep.sh runs from the checkout too, but it only lists idle PRs and issues: it decides no merge.
+      .filter((script) => script !== "scripts/sweep.sh"),
   );
   assert.ok(gateScripts.size >= 3, `only ${gateScripts.size} gate scripts found in docs/agents/`);
   for (const script of gateScripts) assert.ok(paths.includes(script), `${script} runs in the merge gate but isn't in the One-way doors table`);
@@ -122,7 +124,7 @@ test("route holds a PR that touches any path in the One-way doors table", () => 
 
 test("the docs run every merge-gate script from the origin/main checkout, never from the working one", () => {
   for (const name of readdirSync(agentDocs).filter((n) => n.endsWith(".md"))) {
-    const plain = readFileSync(join(agentDocs, name), "utf8").match(/(?<![/"])scripts\/(sentinel|agent-review|merge-gate)\.sh [a-z]+/g);
+    const plain = readFileSync(join(agentDocs, name), "utf8").match(/(?<![/"])scripts\/(sentinel|agent-review|merge-gate|sweep)\.sh [a-z]+/g);
     assert.equal(plain, null, `${name} runs ${plain?.join(", ")} without "$gate"`);
   }
 });
