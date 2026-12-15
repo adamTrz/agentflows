@@ -218,7 +218,7 @@ A one-way door is a change that users, their flow files or open runs build on, s
 | `.agentflows/project.json` | `src/home.ts` |
 | The CI workflows | `.github/workflows/` |
 | How Sentinel reviews this repo | `sentinel.config.yaml` |
-| The merge gate's scripts | `scripts/merge-gate.sh`, `scripts/sentinel.sh` |
+| The merge gate's scripts | `scripts/merge-gate.sh`, `scripts/sentinel.sh`, `scripts/agent-review.sh` |
 | Architecture decisions | `docs/adr/` |
 | The npm package name and bin, and CLI flags | none listed: `package.json` and `src/cli.ts` change for other reasons too, so the author names these in Merge Danger |
 

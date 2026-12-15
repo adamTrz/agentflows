@@ -105,7 +105,15 @@ test("route holds a PR that touches any path in the One-way doors table", () => 
     .slice(0, rows.findIndex((line) => !line.startsWith("|")))
     .filter((line) => !(line.split("|")[2] ?? "").trim().startsWith("none"))
     .flatMap((line) => [...(line.split("|")[2] ?? "").replace(/\([^)]*\)/g, "").matchAll(/`([^`]+)`/g)].map((m) => m[1]));
-  assert.ok(paths.length >= 14, `only ${paths.length} paths read from the table`);
+  assert.ok(paths.length >= 15, `only ${paths.length} paths read from the table`);
+  // Every script the merge gate runs from its origin/main checkout is itself a door.
+  const gateScripts = new Set(
+    readdirSync(agentDocs)
+      .filter((name) => name.endsWith(".md"))
+      .flatMap((name) => [...readFileSync(join(agentDocs, name), "utf8").matchAll(/"\$gate"\/(scripts\/[\w.-]+)/g)].map((m) => m[1])),
+  );
+  assert.ok(gateScripts.size >= 3, `only ${gateScripts.size} gate scripts found in docs/agents/`);
+  for (const script of gateScripts) assert.ok(paths.includes(script), `${script} runs in the merge gate but isn't in the One-way doors table`);
   for (const path of paths) {
     const file = path.endsWith("/") ? `${path}x.yml` : path;
     assert.equal(route(`README.md\n${file}\n`, "## Merge Danger\n**Door:** two-way"), `one-way: ${file}`, path);
