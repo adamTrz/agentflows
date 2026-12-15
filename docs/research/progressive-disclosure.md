@@ -11,7 +11,7 @@
 - move the screenshot procedure into its own short doc, behind one line in the PR file;
 - have orchestrator briefs name the files a role needs.
 
-That brings the start-of-task load from about 12,300–15,800 tokens to 800–3,000 for every role but the merger and the orchestrator, which need about 3,500 and 7,400 (section 4).
+That brings the start-of-task load from about 12,300–15,800 tokens to 800–3,000 for every role but the merger and the orchestrator, which need about 3,500 and 6,800 (section 4).
 
 Sources: this repo at `main` (`1ca5830`), and the vendors' docs, cited inline. Read only: nothing was built or run, and no file other than this one changed.
 
@@ -70,10 +70,11 @@ OpenAI now serves the Codex docs from `learn.chatgpt.com/docs` (the `developers.
 - The combined size stops at `project_doc_max_bytes`, "32 KiB by default". Past it, the loader cuts the file that crosses the cap and skips the rest, with a warning (source only). `workflow.md` alone is 47 KB, so inlining it into `AGENTS.md` would also get it cut off in Codex.
 
 **Codex: skills** ([skills](https://learn.chatgpt.com/docs/build-skills)).
-- "Skills use **progressive disclosure**": Codex starts "with each skill's name and description" and loads "the full `SKILL.md` instructions when they decide to use that skill".
+- "Skills use progressive disclosure. ChatGPT and Codex start with a list of available skills and read the full SKILL.md instructions when they select one."
+- "Starting in version 0.176.0, Codex CLI omits skill descriptions from the model's initial skill list by default": "the default list includes only names and locations", to "prevent unrelated descriptions from triggering a skill". Setting `omit_skill_descriptions = false` under `[features]` puts the descriptions back.
 - It scans "`.agents/skills` in every directory from your current working directory up to the repository root", plus `$HOME/.agents/skills`. It doesn't read `.claude/skills`.
-- The initial list "uses at most 2% of the model's context window". Past that, Codex shortens descriptions first, then drops skills.
-- A skill is invoked explicitly (`$` or `/skills`) or implicitly "when your task matches the skill `description`".
+- "By default, Codex uses up to 2% of the model's context window for all skill names and locations combined." Descriptions, when included, count toward the same limit. Past it, "Codex shortens any descriptions first", then "omits some skills and shows a warning".
+- A skill is invoked explicitly (`$` or `/skills`) or implicitly: "By default, the model can select a skill when its name matches your task."
 
 **Codex: subagents.** Custom agents are TOML files under `.codex/agents/`, with `name`, `description` and `developer_instructions`. "Skills inherit from the parent" ([subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents.md)). The docs don't say whether a subagent loads AGENTS.md.
 
@@ -109,7 +110,7 @@ Across the three tools there are four ways to keep a rule out of context until i
 |---|---|---|---|---|
 | Plain path in the root file ("Opening a PR: read `docs/agents/pr.md`") | yes | yes | yes | the agent's judgement, from the pointer's wording |
 | Nested instruction file in a subdirectory | on touching that subtree | only between the root and the working directory, at start | in directories on the path to files it works on (timing undocumented) | where the agent works, not what it does |
-| Skill (description up front, body on use) | `.claude/skills` | `.agents/skills` | `.github/skills`, `.claude/skills` or `.agents/skills` | the agent matching the task to the description, or a person typing its name |
+| Skill (description up front, body on use; Codex lists only names by default) | `.claude/skills` | `.agents/skills` | `.github/skills`, `.claude/skills` or `.agents/skills` | the agent matching the task to the description (in Codex, to the name), or a person typing its name |
 | Brief from the orchestrator naming the files | yes | yes | yes | the orchestrator's knowledge of the role |
 
 Our rules split by **step** (implementing, opening a PR, merging), not by directory. So nested files and path rules don't fit. Plain-path pointers and briefs work in all three tools. Skills work in all three too, but there's no shared folder: Claude Code reads `.claude/skills` and Codex reads `.agents/skills`. A repo skill needs both, as a copy or a symlink, and Copilot reads either one.
@@ -226,7 +227,7 @@ A skill fits when a procedure is long, only some tasks reach it, and a word agen
 - **Not a skill: the `/pr` body rules.** `/pr` is a user-level skill we don't own, so the repo's additions (Door line, `Closes`, Evidence) stay in `pr.md`, which `pr.md`'s pointer already reaches at the right step.
 - **Not a skill: the orchestrator file.** The orchestrator is a role, not a task, and it needs the file for its whole session. A file named in its brief does the job without adding a description to every agent's listing.
 
-So the proposal adds no skills. Each model-invoked skill would add its description to every session in every tool (1.1, 1.2), and a doc behind a pointer or a script does each job here for less.
+So the proposal adds no skills. Each model-invoked skill would add a line to every session in every tool (its description in Claude Code and Copilot, its name and location in Codex; 1.1, 1.2), and a doc behind a pointer or a script does each job here for less. Since Codex 0.176.0 a skill fires implicitly only when its name matches the task, which makes a skill a less reliable trigger there than a pointer line that names its step.
 
 ### 3.5 Orchestrator briefs
 
@@ -257,8 +258,12 @@ Split files drift less when each rule has one home and other files link to it, t
 | Researcher | ~12,300: `AGENTS.md`, `workflow.md` (the task is a ticket) | ~800: core | ~1,500 with `pr.md` for its docs PR |
 | PR author | ~12,300: `AGENTS.md`, `workflow.md` | ~1,500: core, `pr.md` | ~4,100 with `pr-reviews.md`; +300 with `pr-screenshots.md` on a UI PR |
 | Merger | ~12,300: `AGENTS.md`, `workflow.md` | ~3,500: core, `merging.md` with its shell moved to scripts | same |
-| Orchestrator | ~15,000: `AGENTS.md`, `workflow.md`, `issue-tracker.md`, `triage-labels.md` | ~7,400: core, `orchestrator.md`, `merging.md`, `tickets.md`, with the shell in scripts | ~11,800 if it also reads `issue-tracker.md`, `triage-labels.md` and `pr-reviews.md` for the label table |
+| Orchestrator | ~14,500: `AGENTS.md`, `workflow.md`, `issue-tracker.md`, `triage-labels.md` | ~6,800: core, `orchestrator.md`, `merging.md`, `tickets.md`, with the shell in scripts | ~11,700 if it also reads `issue-tracker.md`, `triage-labels.md` and `pr-reviews.md` for the label table |
 | Flow step on this repo | 400–12,300, depending on whether it follows the Workflow line | ~800: core, with the line saying the pipeline doesn't apply | same |
+
+The Merger and Orchestrator "after" figures take the shell out of the 3.3 sizes, which include it. Fenced code at `1ca5830` is 4,030 characters (~1,000 tokens) in Merging, One-way doors and Local review, and 2,593 (~650) in Orchestrator. So `merging.md` is about 3,700 − 1,000 = 2,700 without shell, and `orchestrator.md` about 3,300 − 650 = 2,650.
+- Merger: core 800 + `merging.md` 2,700 = 3,500.
+- Orchestrator at start: 800 + `orchestrator.md` 2,650 + `merging.md` 2,700 + `tickets.md` 600 = 6,750, so about 6,800. By the end, + `issue-tracker.md` 1,700 + `triage-labels.md` 575 + `pr-reviews.md` 2,600 = about 11,700. Today's start is 400 + 11,875 + 1,695 + 575 = 14,545.
 
 The PR author's end-of-task load is still about a third of today's start load, because it loads `pr-reviews.md` only after the PR is open.
 
@@ -321,7 +326,9 @@ The rest goes where its reader already looks:
 
 ### 8.2 Where each entry goes
 
-`DECISIONS.md` has D1–D27 (no D18; it was renumbered to D25). `docs/v2/agent-agnostic/decisions.md` has 14 more, confirmed by Adam on 2026-12-02. 19 of `DECISIONS.md`'s entries are still `Unconfirmed`.
+The table shows where each entry went in #452. Five rows (D6, D7, D9, D10, D19) differ from the first plan, which is noted in each row. [`docs/adr/README.md`](../adr/README.md) is the full map from old numbers to new homes.
+
+`DECISIONS.md` has D1–D27 (no D18; it was renumbered to D25). `docs/v2/agent-agnostic/decisions.md` has 14 more, confirmed by Adam on 2026-12-02. 18 of `DECISIONS.md`'s entries are still `Unconfirmed`.
 
 | Entry | Goes to | Why |
 |---|---|---|
@@ -342,12 +349,15 @@ The rest goes where its reader already looks:
 | D23 continue in another app, D27 hand off into a flow | **SPEC** 7.1 and 7.3 already hold them; fold any missing why into SPEC | Feature design, cheap to change, no lock-in |
 | D13 Copilot canvas extension | **SPEC** for the shape; a short **ADR** only if pinning a preview SDK counts as lock-in | Mostly prototype answers |
 | D12 CI agent review, D21 Sentinel first | **`docs/agents/`** (`pr-reviews.md`, `merging.md`), with one "why" line each | How the repo is worked, not the product, and easy to change: CI rounds have already stopped. `workflow.md` restates both today |
-| D6 isolated T3 home, D10 live-run fencing, D11 seed script, D1 fixture baseline commit, v2 12 and 14 test repos | **test docs** (`docs/v2/agent-agnostic/testing.md` or the scripts' headers) | Dev-environment setup, easy to change |
-| D7 a different model checks claims | **flow file** comment, or nowhere | One field to change |
-| D9 canvas answers through `t3 workflow signal`, D19 `agent.try` on T3 | **code comments** where they're built | The only supported way, so no trade-off; implementation detail |
+| D11 seed script, D1 fixture baseline commit, v2 12 and 14 test repos | **test docs** (`docs/v2/agent-agnostic/testing.md` or the scripts' headers) | Dev-environment setup, easy to change |
+| D6 isolated T3 home | **`scripts/serve-isolated.sh`** and **SPEC** 9 (planned: test docs) | Dev-environment setup, easy to change |
+| D10 live-run fencing | **ADR** with v2 13 (ADR-0015), plus **SPEC** 10 (planned: test docs) | The fence is the playground-only write rule, so it sits with that ADR |
+| D7 a different model checks claims | **SPEC** 12, question 3 (planned: a flow file comment, or nowhere) | One field to change |
+| D9 canvas answers through `t3 workflow signal` | **SPEC** 9 (planned: code comments) | The only supported way, so no trade-off |
+| D19 `agent.try` on T3 | **SPEC** 3.1, Retries (planned: code comments) | Behaviour a flow author relies on |
 | v2 2, 4, 6–10 (timeouts, shipping the ACP agent, substitutions, late results, concurrency, skill note, cost) | **SPEC** sections 5–6 where not already there, else code comments | Behaviour, not decisions |
 
-That comes to about 15 ADRs from 41 entries.
+That comes to about 15 ADRs from 40 entries.
 
 ### 8.3 Status and approval
 
@@ -370,7 +380,7 @@ Adam settled section 8 in a grilling session on 2026-12-14 and 2026-12-15, agree
 
 Also agreed:
 - ADRs use the minimal template plus a required `Status:` line, and hold only the decision, the why and the alternatives worth keeping.
-- They are numbered in the order the decisions were made.
+- They are numbered in the order of the old entries: D-number order, each v2 entry with the D entry it merged into, then v2 11 and 13.
 - The approval rule lives in `docs/adr/README.md`.
 - `docs/adr/` is a one-way door, so Adam merges ADR changes.
 - That makes 15 ADRs.
