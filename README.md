@@ -61,7 +61,7 @@ Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-
 ## Run it from a checkout
 
 ```sh
-npm install                                   # exact pins
+npm install                                   # exact pins (on Node 24, needs npm 11.16 or newer: npm i -g npm@11.16)
 npm test                                      # simulator and validation tests
 npm run build:web                             # editor and canvas into web/dist
 node src/cli.ts check --root .sandbox/home    # readiness of every flow

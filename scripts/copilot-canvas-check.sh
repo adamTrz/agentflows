@@ -309,11 +309,11 @@ say "so the extension needs the full command for agentflows serve. It goes in $E
 NODE26=$(bash -lc 'source ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 26 2>/dev/null' || true)
 [[ -n "$NODE26" ]] || NODE26=$(command -v node || true)
 note "Found: ${NODE26:-no node on PATH}"
-ask AGENTFLOWS_NODE "Absolute path to a Node 26 binary (Enter uses the one found):" || true
+ask AGENTFLOWS_NODE "Absolute path to a Node 24 or newer binary (Enter uses the one found):" || true
 [[ -n "${AGENTFLOWS_NODE:-}" ]] || AGENTFLOWS_NODE="$NODE26"
 if [[ -z "$AGENTFLOWS_NODE" ]]; then
-  warn "No node found and none given. Install Node 26 (nvm install 26) and run the wizard again."
-  printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 26 found; stopped" >> "$RESULTS_FILE"
+  warn "No node found and none given. Install Node 24 or newer (nvm install 24) and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 24 or newer found; stopped" >> "$RESULTS_FILE"
   exit 1
 fi
 # The app doesn't run from this shell, so config.json needs an absolute path (and the extension's PATH prepend,
@@ -325,14 +325,14 @@ if [[ "$AGENTFLOWS_NODE" != /* ]]; then
   exit 1
 fi
 if ! "$AGENTFLOWS_NODE" --version >/dev/null 2>&1; then
-  warn "No runnable node at '${AGENTFLOWS_NODE}'. Install Node 26 (nvm install 26) and run the wizard again."
-  printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 26 found; stopped" >> "$RESULTS_FILE"
+  warn "No runnable node at '${AGENTFLOWS_NODE}'. Install Node 24 or newer (nvm install 24) and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "no Node 24 or newer found; stopped" >> "$RESULTS_FILE"
   exit 1
 fi
 NODE_VERSION=$("$AGENTFLOWS_NODE" --version)
-if [[ ! "$NODE_VERSION" =~ ^v([0-9]+)\. ]] || (( BASH_REMATCH[1] < 26 )); then
-  warn "$AGENTFLOWS_NODE is ${NODE_VERSION:-no version}, and agentflows needs Node 26 or newer. Install it (nvm install 26) and run the wizard again."
-  printf '| %s | %s | %s |\n' "Extension config" "skip" "node below 26; stopped" >> "$RESULTS_FILE"
+if [[ ! "$NODE_VERSION" =~ ^v([0-9]+)\. ]] || (( BASH_REMATCH[1] < 24 )); then
+  warn "$AGENTFLOWS_NODE is ${NODE_VERSION:-no version}, and agentflows needs Node 24 or newer. Install it (nvm install 24) and run the wizard again."
+  printf '| %s | %s | %s |\n' "Extension config" "skip" "node below 24; stopped" >> "$RESULTS_FILE"
   exit 1
 fi
 say "Using node: $AGENTFLOWS_NODE ($NODE_VERSION)"
@@ -350,8 +350,8 @@ else
     DEFAULT_VERSION=$("$DEFAULT_NODE" --version 2>/dev/null || true)
     if [[ ! "$DEFAULT_VERSION" =~ ^v([0-9]+)\. ]]; then
       warn "Your default node ($DEFAULT_NODE) did not print its version${DEFAULT_VERSION:+ (it printed '$DEFAULT_VERSION')}. If the app's PATH has it first too, the canvas will show serve_failed."
-    elif (( BASH_REMATCH[1] < 26 )); then
-      warn "Your default node ($DEFAULT_NODE, $DEFAULT_VERSION) is below 26. If the app's PATH has it first too, the canvas will show serve_failed."
+    elif (( BASH_REMATCH[1] < 24 )); then
+      warn "Your default node ($DEFAULT_NODE, $DEFAULT_VERSION) is below 24. If the app's PATH has it first too, the canvas will show serve_failed."
     fi
   fi
 fi

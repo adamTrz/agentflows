@@ -102,7 +102,7 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
   npx agentflows-studio@latest sim two-axis-review --input project=$PWD
   ```
 - **Expected:** the home page lists the 8 built-in flows, each marked built-in. The sim run shows up in the run list and on the run canvas, live, and ends at `clean` or `findings`. No token is spent and no agent is needed. Nothing is written outside `$AGENTFLOWS_HOME`.
-- **Record:** time to first page, any npm warnings (an experimental SQLite warning is a gap only on Node 26), the ending, and `ls $AGENTFLOWS_HOME`.
+- **Record:** time to first page, any npm warnings (any experimental SQLite warning is a gap: Flows hides it on Node 24 and 26), the ending, and `ls $AGENTFLOWS_HOME`.
 
 #### 0.2 Agent detection and readiness
 
