@@ -31,7 +31,7 @@ export type PermissionFact = { step: string; title: string | null; allowed: bool
 /** The agent and model one attempt of an agent step ran on, as the step records it (runner runs with real agents only). */
 export type ModelFact = { step: string; agent: string; requested: string | null; reported: string; substitution: { from: string; to: string } | null };
 
-/** Tokens of a step or a run; `cost` only where every counted step's agent reported one in the same currency. */
+/** Tokens of a step or a run; `cost` only where every attempt that reached an agent reported one, in the same currency. */
 export type Tokens = { input: number; output: number; total: number; cost: { amount: number; currency: string } | null };
 
 /**
@@ -55,6 +55,7 @@ export type StepFacts = {
    * routing question (small, medium, large) is counted too. Read it with the step's `exit` and `reason`.
    */
   rejected: boolean;
+  /** Times the step started, retries and reruns after a resume included. */
   attempts: number;
   failedAttempts: FailedAttempt[];
   /** Prompts sent after the first in a session, because the agent's turn ended with no result or one that did not fit. */
@@ -136,7 +137,8 @@ function correctionsIn(transcript: Record<string, unknown>[]) {
 
 /**
  * What the journal says about each step's time: how long it ran (`step_started` to its end, as often as it started),
- * how long it waited for an agent slot (`step_queued` to its next event), and the child run a subflow step started.
+ * how long it waited for an agent slot (`step_queued` to its next event), the child run a subflow step started, and
+ * each time it failed: a step a resume ran again under the same name keeps the failure that paused the run.
  * A runner that died leaves spans open: they close at the last event before `run_resumed`, so the time the runner was
  * down doesn't count. Spans still open at the end close at `until`.
  */
@@ -144,6 +146,7 @@ function timeline(journal: JournalEvent[], until: string) {
   const ran = new Map<string, number>();
   const queued = new Map<string, number>();
   const child = new Map<string, string>();
+  const failures = new Map<string, string[]>();
   const running = new Map<string, string>();
   const waiting = new Map<string, string>();
   const add = (into: Map<string, number>, step: string, from: string, to: string) => into.set(step, (into.get(step) ?? 0) + ms(from, to));
@@ -163,6 +166,10 @@ function timeline(journal: JournalEvent[], until: string) {
       add(queued, e.step, waiting.get(e.step)!, e.at);
       waiting.delete(e.step);
     }
+    if (e.event === "step_failed") {
+      const error = errorText(str(e.set?.detail));
+      if (error !== "cancelled") failures.set(e.step, [...(failures.get(e.step) ?? []), error ?? ""]);
+    }
     if (e.event === "step_started") running.set(e.step, e.at);
     else if ((e.event === "step_completed" || e.event === "step_failed") && running.has(e.step)) {
       add(ran, e.step, running.get(e.step)!, e.at);
@@ -173,7 +180,7 @@ function timeline(journal: JournalEvent[], until: string) {
     if (id) child.set(e.step, id);
   }
   closeAll(until);
-  return { ran, queued, child };
+  return { ran, queued, child, failures };
 }
 
 function addTokens(into: Tokens | null, u: Usage | undefined): Tokens | null {
@@ -187,8 +194,6 @@ function addTokens(into: Tokens | null, u: Usage | undefined): Tokens | null {
 const sumTokens = (all: (Tokens | null)[]) =>
   all.reduce<Tokens | null>((acc, t) => (t ? addTokens(acc, { inputTokens: t.input, outputTokens: t.output, totalTokens: t.total, ...(t.cost ? { cost: t.cost } : {}) }) : acc), null);
 
-/** Whether some agent step reported no cost, or no usage at all: then the run's cost is left out rather than shown short. */
-const costMissing = (steps: StepFacts[]) => steps.some((s) => s.kind === "agent" && !s.tokens?.cost);
 
 /**
  * The facts of one run, from its record, its journal (log.jsonl: queue times, time across a runner restart, subflow
@@ -201,8 +206,10 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   const until = run.endedAt ?? run.updatedAt;
   const times = timeline(journal, until);
   const spent = (s: RunStep) => (journal.length ? (times.ran.get(s.name) ?? 0) : ms(s.startedAt, s.endedAt ?? until));
-  // Steps whose last attempt failed, and whether a cancel stopped it, for the ending.
-  const stopped = new Map<string, boolean>();
+  // Steps whose last attempt failed without the flow handling it, for the ending: whether a cancel stopped it, and when.
+  const stopped: { step: string; cancelled: boolean; at: string }[] = [];
+  // Agent steps that reached an agent (a session or usage): only their cost counts toward the run's.
+  const reached = new Set<string>();
   const sorted = [...detail.steps].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const outcomes = new Map<string, string | null>();
   for (const s of sorted) {
@@ -224,12 +231,16 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   for (const [name, { attempts, questions }] of visits) {
     if (!attempts.length) continue;
     const last = attempts.at(-1)!;
-    if (last.status === "failed") stopped.set(name, wasCancelled(last));
+    // An attempt with an `/outcome` failed into a retry or the failed exit, which the flow handles; the last attempt runs bare.
+    if (last.status === "failed" && !outcomes.has(last.name)) stopped.push({ step: name, cancelled: wasCancelled(last), at: last.endedAt ?? until });
     const result = last.result as Record<string, unknown> | null;
     const value = (result?.value ?? null) as Record<string, unknown> | null;
-    const failedAttempts = attempts
-      .filter((a) => a.status === "failed" && !wasCancelled(a))
-      .map((a) => ({ step: a.name, attempt: attemptOf(a.name).attempt, error: outcomes.get(a.name) ?? errorText(a.detail) }));
+    const failedAttempts = attempts.flatMap((a) => {
+      const failed: (string | null)[] = journal.length ? (times.failures.get(a.name) ?? []) : a.status === "failed" && !wasCancelled(a) ? [errorText(a.detail)] : [];
+      // A command attempt that exited non-zero completes; its outcome says it failed.
+      if (!failed.length && outcomes.has(a.name)) failed.push(outcomes.get(a.name) ?? null);
+      return failed.map((error) => ({ step: a.name, attempt: attemptOf(a.name).attempt, error: error || null }));
+    });
     const transcript = attempts.map((a) => lines(transcripts[a.name]));
     const permissions: PermissionFact[] = [
       ...questions.map((q) => {
@@ -249,7 +260,11 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     const choices = last.request?.choices ?? [];
     const first = choices.length ? (typeof choices[0] === "string" ? choices[0] : choices[0].value) : null;
     const choice = isAsk ? str(result?.choice) : null;
-    const exit = isAsk ? choice : (str(value?.exit) ?? (typeof result?.code === "number" ? String(result.code) : null));
+    // An agent's exit, a command's exit code, or the exit a condition picked (its result is the exit itself).
+    const exit = isAsk ? choice : (str(value?.exit) ?? (typeof result?.code === "number" ? String(result.code) : str(last.result)));
+    const ranAttempts = attempts.filter((a) => a.threadId || a.usage);
+    if (last.kind === "agent" && ranAttempts.length) reached.add(name);
+    const stepTokens = attempts.reduce<Tokens | null>((t, a) => addTokens(t, a.usage), null);
     steps.push({
       step: name,
       node: nodeIdOfStep(name),
@@ -259,14 +274,15 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
       exit,
       reason: isAsk ? str(result?.reason) : null,
       rejected: isAsk && choice !== null && first !== null && choice !== first,
-      attempts: attempts.length,
+      attempts: attempts.reduce((n, a) => n + a.attempts, 0),
       failedAttempts,
       corrections: transcript.reduce((n, t) => n + correctionsIn(t), 0),
       permissions,
       workMs: isAsk ? 0 : Math.max(0, duration - queuedMs - askedPerson),
       queuedMs,
       personMs: isAsk ? duration : askedPerson,
-      tokens: attempts.reduce<Tokens | null>((t, a) => addTokens(t, a.usage), null),
+      // An attempt that reached its agent and reported no cost leaves the step's cost out, rather than short.
+      tokens: stepTokens && ranAttempts.some((a) => !a.usage?.cost) ? { ...stepTokens, cost: null } : stepTokens,
       models: attempts.flatMap((a) =>
         a.ran ? [{ step: a.name, agent: a.ran.agent, requested: a.ran.requested, reported: a.ran.reported, substitution: a.ran.substitution ?? null }] : [],
       ),
@@ -290,7 +306,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
       queuedMs: steps.reduce((n, s) => n + s.queuedMs, 0),
       personMs: steps.reduce((n, s) => n + s.personMs, 0),
     },
-    tokens: tokens && costMissing(steps) ? { ...tokens, cost: null } : tokens,
+    tokens: tokens && steps.some((s) => reached.has(s.step) && !s.tokens?.cost) ? { ...tokens, cost: null } : tokens,
     visits: [...nodes].map(([node, names]) => ({ node, count: names.length, steps: names })),
     failedAttempts: steps.flatMap((s) => s.failedAttempts),
     corrections: steps.filter((s) => s.corrections).map((s) => ({ step: s.step, count: s.corrections })),
@@ -304,15 +320,18 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   };
 }
 
-function endingOf(detail: RunDetail, stopped: Map<string, boolean>): Ending {
+function endingOf(detail: RunDetail, stopped: { step: string; cancelled: boolean; at: string }[]): Ending {
   const { status, result, detail: why } = detail.run;
   if (isOpenRun(status) && status !== "paused") return { kind: "open", status };
   if (status === "completed") {
     const r = result as { ending?: unknown; message?: unknown } | null;
     return { kind: "end", node: str(r?.ending) ?? "", message: str(r?.message) };
   }
-  const stoppedIn = (cancelled: boolean) => [...stopped].filter(([, c]) => c === cancelled).at(-1)?.[0] ?? null;
-  if (status === "cancelled") return { kind: "cancelled", step: stoppedIn(true), reason: why };
+  // The latest to end, since parallel branches end out of start order.
+  const latest = (of: typeof stopped) => of.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.step ?? null;
+  const stoppedIn = (cancelled: boolean) => latest(stopped.filter((s) => s.cancelled === cancelled));
+  // A paused run cancelled before its runner ran the failed step again: the run was still sitting in that step.
+  if (status === "cancelled") return { kind: "cancelled", step: stoppedIn(true) ?? latest(stopped), reason: why };
   return { kind: "failed", status, step: stoppedIn(false), error: errorText(why) };
 }
 

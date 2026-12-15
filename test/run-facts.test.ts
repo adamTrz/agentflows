@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import type { RunDetail } from "../src/model/run.ts";
+import type { RunDetail, RunStep } from "../src/model/run.ts";
 import { readRunFacts, runFacts, type JournalEvent } from "../src/runs/run-facts.ts";
 
 // Sim runs recorded by test/fixtures/run-facts/record.ts.
@@ -179,4 +179,68 @@ test("a subflow step names its child run, even after a cancel overwrote the step
   d.steps.push({ name: "check", kind: "step", status: "failed", attempts: 1, detail: "cancelled", threadId: null, result: null, startedAt: d.run.endedAt!, endedAt: d.run.endedAt });
   const journal = [...journalOf("cancelled"), { at: d.run.endedAt!, event: "step_updated", step: "check", set: { detail: "child cancelled.check" } }];
   assert.equal(runFacts(d, {}, journal).steps.find((s) => s.step === "check")?.childRun, "cancelled.check");
+});
+
+/** A journaled step, for cases built by hand on top of a recorded run. */
+const made = (name: string, kind: RunStep["kind"], status: RunStep["status"], result: unknown, startedAt: string, endedAt: string | null, extra: Partial<RunStep> = {}): RunStep =>
+  ({ name, kind, status, attempts: 1, detail: null, threadId: null, result, startedAt, endedAt, ...extra });
+
+test("a failure that paused the run stays a fact after a resume ran the step again and it succeeded", () => {
+  const d = detailOf("failed");
+  const again = d.steps.find((s) => s.name === "build/attempt-2")!;
+  const resumedAt = "2026-12-15T12:00:00.000Z";
+  Object.assign(again, { status: "completed", attempts: 2, detail: null, result: { value: { exit: "done", message: "Built." } }, endedAt: "2026-12-15T12:00:01.000Z" });
+  Object.assign(d.run, { status: "completed", detail: null, result: { ending: "shipped", message: "Built." }, endedAt: again.endedAt });
+  const journal = [
+    ...journalOf("failed"),
+    { at: resumedAt, event: "run_resumed" },
+    { at: resumedAt, event: "step_started", step: "build/attempt-2" },
+    { at: again.endedAt!, event: "step_completed", step: "build/attempt-2" },
+  ];
+  const f = runFacts(d, {}, journal);
+  assert.deepEqual(f.failedAttempts.map((a) => [a.step, a.error]), [["build", "timed out after 30 minutes"], ["build/attempt-2", "timed out after 30 minutes"]]);
+  assert.equal(f.steps.find((s) => s.step === "build")?.attempts, 3);
+  assert.deepEqual(f.ending, { kind: "end", node: "shipped", message: "Built." });
+});
+
+test("a command attempt that exited non-zero and was retried is a failed attempt, and a condition's step names the exit it picked", () => {
+  const d = detailOf("finished");
+  const t = d.run.endedAt!;
+  d.steps.push(
+    made("test", "step", "completed", { code: 1, output: "1 failing" }, t, t),
+    made("test/outcome", "step", "completed", { ok: false, error: "exit code 1" }, t, t),
+    made("test/attempt-2", "step", "completed", { code: 0, output: "ok" }, t, t),
+    made("rounds", "step", "completed", "otherwise", t, t),
+  );
+  const f = runFacts(d);
+  assert.deepEqual(f.failedAttempts.at(-1), { step: "test", attempt: 1, error: "exit code 1" });
+  assert.deepEqual(f.steps.filter((s) => s.step === "test" || s.step === "rounds").map((s) => [s.step, s.exit, s.attempts]), [["test", "0", 2], ["rounds", "otherwise", 1]]);
+});
+
+test("a failed run names the step that failed last and wasn't handled, not a failure the flow routed through its failed exit", () => {
+  const d = detailOf("cancelled");
+  Object.assign(d.run, { status: "paused", detail: "Cause([Fail(Error: boom)])" });
+  const t = (s: number) => new Date(Date.parse(d.run.startedAt) + s * 1000).toISOString();
+  // a starts first and fails last; b, a branch started later, failed into its failed exit.
+  d.steps.push(
+    made("a", "agent", "failed", null, t(10), t(40), { detail: "Cause([Fail(Error: boom)])" }),
+    made("b/outcome", "step", "completed", { ok: false, error: "refusal" }, t(20), t(30)),
+    made("b", "agent", "failed", null, t(20), t(30), { detail: "Cause([Fail(Error: refusal)])" }),
+  );
+  assert.deepEqual(runFacts(d).ending, { kind: "failed", status: "paused", step: "a", error: "boom" });
+  // Cancelled while paused there, before a runner ran it again: still in a.
+  Object.assign(d.run, { status: "cancelled", detail: "cancelled from the terminal" });
+  d.steps.find((s) => s.name === "review")!.detail = "the runner stopped during this step";
+  assert.deepEqual(runFacts(d).ending, { kind: "cancelled", step: "a", reason: "cancelled from the terminal" });
+});
+
+test("an agent step cancelled before it reached an agent doesn't take the run's cost away", () => {
+  const d = detailOf("finished");
+  for (const s of d.steps) if (s.kind === "agent") s.usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2, cost: { amount: 1, currency: "USD" } };
+  d.steps.push(made("polish", "agent", "failed", null, d.run.endedAt!, d.run.endedAt, { detail: "cancelled" }));
+  assert.deepEqual(runFacts(d).tokens?.cost, { amount: 4, currency: "USD" });
+  // An attempt that reached its agent and reported nothing does.
+  d.steps.find((s) => s.name === "build")!.usage = undefined;
+  assert.equal(runFacts(d).steps.find((s) => s.step === "build")?.tokens?.cost, null);
+  assert.equal(runFacts(d).tokens?.cost, null);
 });
