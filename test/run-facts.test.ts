@@ -76,14 +76,37 @@ test("what a real-agent run adds: tokens and the model per attempt, queue time, 
   const at = (name: string, plus: number) => new Date(Date.parse(step(name).startedAt) + plus).toISOString();
   step("build").usage = { inputTokens: 100, outputTokens: 10, totalTokens: 1100, cost: { amount: 0.5, currency: "USD" } };
   step("build/attempt-2").usage = { inputTokens: 200, outputTokens: 20, totalTokens: 2200, cost: { amount: 1, currency: "USD" } };
-  step("build/attempt-2").ran = { agent: "claude", requested: "opus", via: "model", reported: "claude-opus-5-5", substitution: { from: "opus", to: "sonnet" } };
-  const question = { ...step("build/attempt-2"), name: "build/attempt-2/permission-1", kind: "ask" as const, startedAt: at("build/attempt-2", 5), endedAt: at("build/attempt-2", 25), request: { title: "Run rm -rf build" }, result: { choice: "deny" }, usage: undefined, ran: undefined };
+  step("build/attempt-2").ran = {
+    agent: "claude",
+    requested: "opus",
+    via: "model",
+    reported: "claude-opus-5-5",
+    substitution: { from: "opus", to: "sonnet" },
+    options: [{ id: "effort", value: "high" }],
+    dropped: [{ id: "thinking", value: "on", why: "the agent offers no thinking option" }],
+  };
+  // The question as the runner asks it: the agent's tool call in the title, a command and a path of the machine in it.
+  const asked = { title: "Run rm -rf /Users/someone/project/build", text: "{\"command\": \"rm -rf build\"}", toolKind: "execute" };
+  const question = {
+    ...step("build/attempt-2"),
+    name: "build/attempt-2/permission-1",
+    kind: "ask" as const,
+    startedAt: at("build/attempt-2", 5),
+    endedAt: at("build/attempt-2", 25),
+    request: { title: `build/attempt-2 asks permission: ${asked.title}`, choices: ["approve", "deny"], data: { message: asked.text } },
+    result: { choice: "deny" },
+    usage: undefined,
+    ran: undefined,
+  };
   d.steps.push(question);
   const transcripts = {
     "build/attempt-2": [
       { kind: "session", sessionId: "s1" },
       { kind: "prompt", text: "Build it." },
-      { kind: "permission_answered", title: "Read src", allowed: true, by: "auto" },
+      { kind: "permission_answered", title: "Read /Users/someone/project/src", text: "", toolKind: "read", allowed: true, by: "auto" },
+      { kind: "permission_answered", ...asked, allowed: false, by: "person" },
+      // The runner answers a call to its own tools itself; that call names no tool kind.
+      { kind: "permission_answered", title: "agentflows: submit", text: "", allowed: true, by: "runner" },
       // A runner restart resumes the session; its first prompt is the resume prompt, not a correction.
       { kind: "session", sessionId: "s1", resumed: true },
       { kind: "prompt", text: "Your session was interrupted" },
@@ -101,16 +124,30 @@ test("what a real-agent run adds: tokens and the model per attempt, queue time, 
   assert.deepEqual(build.tokens, { input: 300, output: 30, total: 3300, cost: { amount: 1.5, currency: "USD" } });
   // The draft steps reported no usage, so the run's tokens are build's and its cost is left out.
   assert.deepEqual(f.tokens, { ...build.tokens, cost: null });
-  assert.deepEqual(f.models, [{ step: "build/attempt-2", agent: "claude", requested: "opus", reported: "claude-opus-5-5", substitution: { from: "opus", to: "sonnet" } }]);
+  assert.deepEqual(f.models, [
+    {
+      step: "build/attempt-2",
+      agent: "claude",
+      requested: "opus",
+      reported: "claude-opus-5-5",
+      substitution: { from: "opus", to: "sonnet" },
+      options: [{ id: "effort", value: "high" }],
+      dropped: [{ id: "thinking", value: "on", why: "the agent offers no thinking option" }],
+    },
+  ]);
   assert.equal(build.queuedMs, 12);
   assert.equal(build.personMs, 20);
   assert.equal(build.workMs, spent(d, "build") + spent(d, "build/attempt-2") - 20);
   assert.equal(build.corrections, 0);
+  // The tool kind only: the call's title and input carry the agent's command and the machine's paths.
   assert.deepEqual(build.permissions, [
-    { step: "build/attempt-2/permission-1", title: "Run rm -rf build", allowed: false, by: "person", waitedMs: 20 },
-    { step: "build/attempt-2", title: "Read src", allowed: true, by: "auto", waitedMs: null },
+    { step: "build/attempt-2/permission-1", tool: "execute", allowed: false, by: "person", waitedMs: 20 },
+    { step: "build/attempt-2", tool: "read", allowed: true, by: "auto", waitedMs: null },
+    { step: "build/attempt-2", tool: null, allowed: true, by: "runner", waitedMs: null },
   ]);
-  assert.deepEqual(f.rejects.at(-1), { step: "build/attempt-2/permission-1", choice: "deny", reason: null });
+  assert.doesNotMatch(JSON.stringify(f), /\/Users\/|rm -rf/);
+  // A denied permission is a permission fact, not a reject: a flow's own choice may be called deny too.
+  assert.deepEqual(f.rejects, [{ step: "review", choice: "reject", reason: "It misses the empty-string case." }]);
   assert.equal(f.steps.some((s) => s.step.includes("permission")), false, "a permission question belongs to its step, not a visit of its own");
 });
 
@@ -243,4 +280,36 @@ test("an agent step cancelled before it reached an agent doesn't take the run's 
   d.steps.find((s) => s.name === "build")!.usage = undefined;
   assert.equal(runFacts(d).steps.find((s) => s.step === "build")?.tokens?.cost, null);
   assert.equal(runFacts(d).tokens?.cost, null);
+});
+
+test("a reject is a choice the flow marks requireReason; a routing answer other than the first choice is not one", () => {
+  const d = detailOf("finished");
+  const t = d.run.endedAt!;
+  const request = { title: "What next?", choices: [{ value: "fix" }, { value: "drop", requireReason: true }, "ask"] };
+  d.steps.push(made("decide", "ask", "completed", { choice: "ask" }, t, t, { request }), made("decide#2", "ask", "completed", { choice: "drop", reason: "Out of scope." }, t, t, { request }));
+  const f = runFacts(d);
+  assert.deepEqual(
+    f.steps.filter((s) => s.node === "decide").map((s) => [s.step, s.exit, s.rejected]),
+    [["decide", "ask", false], ["decide#2", "drop", true]],
+  );
+  assert.deepEqual(f.rejects.slice(1), [{ step: "decide#2", choice: "drop", reason: "Out of scope." }]);
+});
+
+test("a failure's error is its first line, with no stack trace and no machine path", () => {
+  const d = detailOf("cancelled");
+  Object.assign(d.run, { status: "paused", detail: "Cause([Die(Error: ENOENT: no such file or directory, open '/Users/someone/wt/x.json'\n    at readFileSync (node:fs:1:1)\n    at /Users/someone/agentflows/src/runner/host.ts:12:3)])" });
+  const t = d.run.endedAt!;
+  d.steps.push(
+    made("a", "agent", "failed", null, t, t, { detail: d.run.detail }),
+    made("b/outcome", "step", "completed", { ok: false, error: "C:\\Users\\someone\\wt\\b.sh failed\nmore" }, t, t),
+    made("b", "step", "completed", { code: 1 }, t, t),
+    made("b/attempt-2", "step", "completed", { code: 0 }, t, t),
+  );
+  const f = runFacts(d);
+  const error = "ENOENT: no such file or directory, open '<path>'";
+  assert.deepEqual(f.ending, { kind: "failed", status: "paused", step: "a", error });
+  assert.deepEqual(f.failedAttempts, [{ step: "a", attempt: 1, error }, { step: "b", attempt: 1, error: "<path> failed" }]);
+  // A link keeps its path.
+  d.steps.find((s) => s.name === "b/outcome")!.result = { ok: false, error: "fetch https://github.com/owner/repo/pull/1 failed" };
+  assert.equal(runFacts(d).failedAttempts.at(-1)?.error, "fetch https://github.com/owner/repo/pull/1 failed");
 });

@@ -6,7 +6,7 @@ import { join, relative, sep } from "node:path";
 import { attemptOf, isPermissionStep, nodeIdOfStep, outcomeOf } from "../model/flow.ts";
 import { BY_PERSON } from "../model/permission.ts";
 import { readRun } from "../runner/host.ts";
-import { QUEUED, isOpenRun, type RunDetail, type RunStep, type Usage } from "../model/run.ts";
+import { QUEUED, isOpenRun, type DroppedOption, type MappedOption, type RunDetail, type RunStatus, type RunStep, type Usage } from "../model/run.ts";
 
 /**
  * How the run ended: at an End node; failed (paused or stopped on an error, `step` the step that failed); cancelled
@@ -14,22 +14,38 @@ import { QUEUED, isOpenRun, type RunDetail, type RunStep, type Usage } from "../
  */
 export type Ending =
   | { kind: "end"; node: string; message: string | null }
-  | { kind: "failed"; status: string; step: string | null; error: string | null }
+  | { kind: "failed"; status: RunStatus; step: string | null; error: string | null }
   | { kind: "cancelled"; step: string | null; reason: string | null }
-  | { kind: "open"; status: string };
+  | { kind: "open"; status: RunStatus };
 
-/** One attempt of a step that failed. `step` is the attempt's own step name (`build`, `build/attempt-2`). */
+/**
+ * One attempt of a step that failed. `step` is the attempt's own step name (`build`, `build/attempt-2`). `error` is the
+ * error's first line, with machine paths replaced by `<path>`: no stack trace, no folder of the machine it ran on.
+ */
 export type FailedAttempt = { step: string; attempt: number; error: string | null };
 
 /**
  * A permission question an agent asked during a step. `step` is the question's own step when a person answered it
- * (`build/permission-1`), else the attempt it came from; `by` is who answered: the person, the runtime mode, or the
- * runner itself. `waitedMs` is the time a person took, null when no person was asked.
+ * (`build/permission-1`), else the attempt it came from; `tool` is the kind of tool call the agent asked for, as the
+ * agent names it (`read`, `edit`, `execute`, `fetch`), null when it named none. The call's title and input are left
+ * out: they carry the agent's command and paths. `by` is who answered: the person, the runtime mode, or the runner
+ * itself. `waitedMs` is the time a person took, null when no person was asked.
  */
-export type PermissionFact = { step: string; title: string | null; allowed: boolean | null; by: string; waitedMs: number | null };
+export type PermissionFact = { step: string; tool: string | null; allowed: boolean | null; by: string; waitedMs: number | null };
 
-/** The agent and model one attempt of an agent step ran on, as the step records it (runner runs with real agents only). */
-export type ModelFact = { step: string; agent: string; requested: string | null; reported: string; substitution: { from: string; to: string } | null };
+/**
+ * The agent and model one attempt of an agent step ran on, as the step records it (runner runs with real agents only),
+ * with the flow's options the agent took (`options`) and the ones it dropped, with why (`dropped`).
+ */
+export type ModelFact = {
+  step: string;
+  agent: string;
+  requested: string | null;
+  reported: string;
+  substitution: { from: string; to: string } | null;
+  options: MappedOption[];
+  dropped: DroppedOption[];
+};
 
 /** Tokens of a step or a run; `cost` only where every attempt that reached an agent reported one, in the same currency. */
 export type Tokens = { input: number; output: number; total: number; cost: { amount: number; currency: string } | null };
@@ -50,9 +66,8 @@ export type StepFacts = {
   /** A Human step's reason, when the person gave one. */
   reason: string | null;
   /**
-   * A Human step answered with a choice other than its first. The flow format has no field that marks a choice as a
-   * rejection, so this goes by the shipped flows' habit of putting the go-ahead first (approve, implement, push); a
-   * routing question (small, medium, large) is counted too. Read it with the step's `exit` and `reason`.
+   * A Human step answered with a choice the flow marks `requireReason`: the format's mark of a reject, a choice that
+   * sends work back and says why. A routing answer (small, medium, large) is not one.
    */
   rejected: boolean;
   /** Times the step started, retries and reruns after a resume included. */
@@ -70,13 +85,13 @@ export type StepFacts = {
   childRun: string | null;
 };
 
-/** A Human answer other than the step's first choice (see StepFacts.rejected), or a permission a person denied. */
+/** A Human step a person rejected (see StepFacts.rejected). A permission a person denied is in `permissions`, not here. */
 export type Reject = { step: string; choice: string; reason: string | null };
 
 export type RunFacts = {
   runId: string;
   workflow: string;
-  status: string;
+  status: RunStatus;
   ending: Ending;
   startedAt: string;
   endedAt: string | null;
@@ -118,8 +133,14 @@ const visitOf = (name: string) => Number(/#(\d+)$/.exec(name.split("/")[0])?.[1]
 
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 
-/** The error a journaled failure carries: `Cause([Fail(Error: x)])` -> `x`. */
-const errorText = (detail: string | null) => (detail ? (/Error: (.*?)\)\]\)$/s.exec(detail)?.[1] ?? detail) : null);
+/** An absolute path of the machine (`/Users/x/...`, `~/...`, `C:\\...`): at least one folder deep, not a URL's path. */
+const MACHINE_PATH = /(?<![\w.:/\\-])(?:[A-Za-z]:[\\/]|~[\\/]|\/)(?:[^\s\\/'"`()[\]<>]+[\\/])+[^\s\\/'"`()[\]<>]*/g;
+
+/** An error as facts keep it: its first line, machine paths replaced by `<path>`. */
+const cleanError = (text: string | null) => (text === null ? null : text.split("\n")[0].trim().replace(MACHINE_PATH, "<path>"));
+
+/** The error a journaled failure carries: `Cause([Fail(Error: x)])` -> `x`; a defect's stack (`Die(Error: x\n    at ...)`) is cut. */
+const errorText = (detail: string | null) => (detail ? cleanError(/Error: (.*?)\)\]\)$/s.exec(detail)?.[1] ?? detail) : null);
 
 /** A step a run cancel stopped: it didn't fail on its own. */
 const wasCancelled = (s: RunStep) => errorText(s.detail) === "cancelled";
@@ -214,7 +235,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   const outcomes = new Map<string, string | null>();
   for (const s of sorted) {
     const o = outcomeOf(s);
-    if (o?.failed) outcomes.set(o.attempt, str((s.result as { error?: unknown }).error));
+    if (o?.failed) outcomes.set(o.attempt, cleanError(str((s.result as { error?: unknown }).error)));
   }
 
   // Each visit's journaled steps: the visit itself, its retries, and its permission questions.
@@ -242,24 +263,27 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
       return failed.map((error) => ({ step: a.name, attempt: attemptOf(a.name).attempt, error: error || null }));
     });
     const transcript = attempts.map((a) => lines(transcripts[a.name]));
+    const answered = (attempt: string) => transcript[attempts.findIndex((a) => a.name === attempt)]?.filter((u) => u.kind === "permission_answered") ?? [];
     const permissions: PermissionFact[] = [
       ...questions.map((q) => {
         const answer = q.result as { choice?: unknown } | null;
-        return { step: q.name, title: str(q.request?.title), allowed: answer ? answer.choice === "approve" : null, by: BY_PERSON, waitedMs: spent(q) };
+        // `<attempt>/permission-<n>` is the attempt's n-th question a person answered, as its transcript records them in turn.
+        const n = Number(/\/permission-(\d+)$/.exec(q.name)![1]);
+        const line = answered(q.name.replace(/\/permission-\d+$/, "")).filter((u) => u.by === BY_PERSON)[n - 1];
+        return { step: q.name, tool: str(line?.toolKind), allowed: answer ? answer.choice === "approve" : null, by: BY_PERSON, waitedMs: spent(q) };
       }),
-      ...attempts.flatMap((a, i) =>
-        transcript[i]
-          .filter((u) => u.kind === "permission_answered" && u.by !== BY_PERSON)
-          .map((u) => ({ step: a.name, title: str(u.title), allowed: typeof u.allowed === "boolean" ? u.allowed : null, by: String(u.by), waitedMs: null })),
+      ...attempts.flatMap((a) =>
+        answered(a.name)
+          .filter((u) => u.by !== BY_PERSON)
+          .map((u) => ({ step: a.name, tool: str(u.toolKind), allowed: typeof u.allowed === "boolean" ? u.allowed : null, by: String(u.by), waitedMs: null })),
       ),
     ];
     const askedPerson = questions.reduce((n, q) => n + spent(q), 0);
     const duration = attempts.reduce((n, a) => n + spent(a), 0);
     const queuedMs = attempts.reduce((n, a) => n + (times.queued.get(a.name) ?? 0), 0);
     const isAsk = last.kind === "ask";
-    const choices = last.request?.choices ?? [];
-    const first = choices.length ? (typeof choices[0] === "string" ? choices[0] : choices[0].value) : null;
     const choice = isAsk ? str(result?.choice) : null;
+    const picked = (last.request?.choices ?? []).find((c) => typeof c !== "string" && c.value === choice);
     // An agent's exit, a command's exit code, or the exit a condition picked (its result is the exit itself).
     const exit = isAsk ? choice : (str(value?.exit) ?? (typeof result?.code === "number" ? String(result.code) : str(last.result)));
     const ranAttempts = attempts.filter((a) => a.threadId || a.usage);
@@ -273,7 +297,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
       status: last.status,
       exit,
       reason: isAsk ? str(result?.reason) : null,
-      rejected: isAsk && choice !== null && first !== null && choice !== first,
+      rejected: isAsk && typeof picked === "object" && picked.requireReason === true,
       attempts: attempts.reduce((n, a) => n + a.attempts, 0),
       failedAttempts,
       corrections: transcript.reduce((n, t) => n + correctionsIn(t), 0),
@@ -284,7 +308,9 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
       // An attempt that reached its agent and reported no cost leaves the step's cost out, rather than short.
       tokens: stepTokens && ranAttempts.some((a) => !a.usage?.cost) ? { ...stepTokens, cost: null } : stepTokens,
       models: attempts.flatMap((a) =>
-        a.ran ? [{ step: a.name, agent: a.ran.agent, requested: a.ran.requested, reported: a.ran.reported, substitution: a.ran.substitution ?? null }] : [],
+        a.ran
+          ? [{ step: a.name, agent: a.ran.agent, requested: a.ran.requested, reported: a.ran.reported, substitution: a.ran.substitution ?? null, options: a.ran.options ?? [], dropped: a.ran.dropped ?? [] }]
+          : [],
       ),
       childRun: times.child.get(name) ?? /^child (\S+)$/.exec(last.detail ?? "")?.[1] ?? null,
     });
@@ -310,10 +336,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     visits: [...nodes].map(([node, names]) => ({ node, count: names.length, steps: names })),
     failedAttempts: steps.flatMap((s) => s.failedAttempts),
     corrections: steps.filter((s) => s.corrections).map((s) => ({ step: s.step, count: s.corrections })),
-    rejects: [
-      ...steps.filter((s) => s.rejected).map((s) => ({ step: s.step, choice: s.exit!, reason: s.reason })),
-      ...steps.flatMap((s) => s.permissions.filter((p) => p.by === BY_PERSON && p.allowed === false).map((p) => ({ step: p.step, choice: "deny", reason: null }))),
-    ],
+    rejects: steps.filter((s) => s.rejected).map((s) => ({ step: s.step, choice: s.exit!, reason: s.reason })),
     permissions: steps.flatMap((s) => s.permissions),
     models: steps.flatMap((s) => s.models),
     steps,
