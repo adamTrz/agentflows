@@ -99,7 +99,7 @@ The merge gate's scripts are a door for the same reason: the orchestrator runs `
 
 The listed run-folder files write the run folder or define its types. Readers such as `src/server/server.ts`, `agent-runs.ts` and `cleanup.ts` aren't listed: a layout change has to change a writer or a type first. The paths are whole files, so a PR that touches one goes to Adam even when it leaves the format alone; Adam narrows the list if that costs too much.
 
-The routing check, `"$gate"/scripts/merge-gate.sh route <n>`, reads the diff and the Door line in Merge Danger. It prints `two-way`, `one-way: <reason>` or `no Door line: back to the author`. Its door paths are the Paths column above: change both together. Run it once per check, as `route=$("$gate"/scripts/merge-gate.sh route <n>)`, and act on `$route`.
+The routing check, `"$gate"/scripts/merge-gate.sh route <n>`, reads the diff and the Door line in Merge Danger (its format: [pr.md](pr.md), The Door line). It prints `two-way`, `one-way: <reason>` or `no Door line: back to the author`. Its door paths are the Paths column above: change both together. Run it once per check, as `route=$("$gate"/scripts/merge-gate.sh route <n>)`, and act on `$route`.
 
 The orchestrator runs it on `agent-reviewed`, before the label swap, after reading `head` as in [Merging](#merging). The merge snippets run it again right before `gh pr merge`, since a later commit can open a door:
 

@@ -28,7 +28,7 @@ The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR 
 
 ### Author agent
 
-Sentinel reviews first, then our rounds. Open the PR ready for review, not as a draft: Sentinel starts on it by itself.
+Sentinel reviews first, then our rounds.
 
 1. **Watch the PR**: use `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the reviews land.
 2. **Sentinel first**: wait until `"$gate"/scripts/sentinel.sh ok <head>` prints `ok` (see [Apex Sentinel](#agent-review)). A first review takes about 4 minutes, and at most 490 seconds. For any other result, see [Sentinel results](orchestrator.md). Answer its threads as in steps 3 and 4. Each fix push gets a narrowed review by itself, so wait for it again. Don't push while Sentinel is reviewing: a push supersedes the running review.

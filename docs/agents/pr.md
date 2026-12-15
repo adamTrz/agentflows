@@ -10,9 +10,9 @@ Read this when you open a PR: steps 3–5 of the [pipeline](workflow.md). Once i
      - **Remove them:** delete the folder in the very next commit, before review, so the reviewed head and the squash-merge leave them out of `main`.
      - **After a rebase:** a rebase changes that commit's SHA, so after one, add the shots again and update the links.
      - **Check them:** look at every image before you push it. A pushed screenshot is public and can't be taken back. It must show no serve API token, machine paths or emails.
-5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`); PRs are squash merged, so the PR title becomes the one commit subject on `main` that release-please reads; the `pr-title` CI job checks it. End each agent commit with a `Co-Authored-By:` trailer naming the model; [Merging](merging.md) reads it.
+5. **Open the PR** with that body and a conventional-commit title (`feat: ...`, `fix(cli): ...`, `docs: ...`); PRs are squash merged, so the PR title becomes the one commit subject on `main` that release-please reads; the `pr-title` CI job checks it. End each agent commit with a `Co-Authored-By:` trailer naming the model; [Merging](merging.md) reads it. Open the PR ready for review, not as a draft: Sentinel starts on it by itself.
 
-**The Door line** (the doors and their paths: [One-way doors](merging.md#one-way-doors)): A change elsewhere can still open a door. The author says so in the PR body's Merge Danger section, with `**Door:** one-way` and which door. Keep the Door line to the verdict alone: `**Door:** two-way`, or `**Door:** one-way: <the door>`. Put the reasoning on the lines below it. The check reads only the first word after `**Door:**`.
+**The Door line**: a PR that touches a path in the [One-way doors](merging.md#one-way-doors) table goes to Adam. A change elsewhere can still open a door. The author says so in the PR body's Merge Danger section, with `**Door:** one-way` and which door. Keep the Door line to the verdict alone: `**Door:** two-way`, or `**Door:** one-way: <the door>`. Put the reasoning on the lines below it. The check reads only the first word after `**Door:**`.
 
 ## Scoping a PR
 
