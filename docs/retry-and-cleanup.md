@@ -4,7 +4,7 @@ How agentflows restarts a failed Implement chain, and how it cleans up the workt
 
 ## Retry build
 
-When the Implement chain inside a ticket-to-fix or investigate-and-decide run fails, gets stuck or is abandoned, **Retry build** starts it again with the approved plan. It skips triage and plan approval, and it works in the worktree the failed attempt left when that folder still exists.
+When the Implement chain inside a larger run, such as ticket-to-fix or investigate-and-decide, has failed or been cancelled, **Retry build** starts it again with the approved plan. A chain that is still running or paused gets no button until it ends. It skips triage and plan approval, and it works in the worktree the failed attempt left when that folder still exists.
 
 ### When the button shows
 
@@ -41,7 +41,7 @@ Nothing else writes to that folder, so cleanup looks only there. It never touche
 
 ### At run end
 
-The server watches each open run and its subflow runs (`watchRun` in `src/server/server.ts`). When a run ends, in any end state, the server reads its flow worktree from the "worktree" step and calls `stopServersIn` on it. `stopServersIn` lists the processes that listen on a TCP port, keeps those whose working folder is the worktree or inside it, and sends each one `SIGTERM`. That stops Metro and other dev servers an agent left running. It never stops a process by port alone or one outside the worktree.
+The server watches each open run and its subflow runs (`watchRun` in `src/server/server.ts`). Watchers live in memory: on start, and every 30 seconds after (`REWATCH_MS`), the server watches the open runs again, so a run that ended while the server was down is never watched, and its servers aren't stopped. When a run the server watches ends, in any end state, the server reads its flow worktree from the "worktree" step and calls `stopServersIn` on it. `stopServersIn` lists the processes that listen on a TCP port, keeps those whose working folder is the worktree or inside it, and sends each one `SIGTERM`. That stops Metro and other dev servers an agent left running. It never stops a process by port alone or one outside the worktree.
 
 The worktree itself stays, so Retry build can reuse it.
 
@@ -62,7 +62,7 @@ Then `sweepWorktrees` looks at each other worktree in the folder. "Idle for N da
 | With uncommitted work | 14 days | Only `node_modules` is deleted. The source and the changes stay. |
 | Either kind | less than that | Kept |
 
-Before it decides, the sweep deletes an idle worktree's untracked top-level `.env` and `.env.*` files: copies of the project's secrets (#133). A tracked file such as `.env.example` stays. A worktree whose only change was such a copy then counts as clean. A worktree that an open run works in, or that was used within its days, keeps them.
+Before it decides, the sweep deletes an idle worktree's untracked top-level `.env` and `.env.*` files: copies of the project's secrets (#133). A tracked file such as `.env.example` stays. A worktree whose only change was such a copy then counts as clean, and that sweep removes it. The idle window is chosen before the copies go, though: a copy git doesn't ignore makes the worktree count as having uncommitted work, so it waits the 14 days, not 7. A worktree that an open run works in, or that was used within its days, keeps them.
 
 A worktree with uncommitted work is never removed, and the sweep saves no patch. It never uses `--force` on a worktree.
 
@@ -72,7 +72,7 @@ The "worktree" step, and a runner agent step's worktree, copy `.env` and `.env.l
 
 ### Simulator leases
 
-The server doesn't release simulator leases. simlock doesn't let agents set their own agent id under Claude Code, so the server can't tell which leases a run holds. The device step in `flows/verify-ticket.flow.json` tells the agent to lease with `simlock lease ... --ttl 2h`, to release the lease when done, and to boot no simulator or emulator outside simlock. A lease the agent forgets expires after 2 hours.
+The server doesn't release simulator leases: nothing in `src/` calls simlock. The device step in `flows/verify-ticket.flow.json` tells the agent to lease with `simlock lease ... --ttl 2h`, to release the lease when done, and to boot no simulator or emulator outside simlock. A lease the agent forgets expires after 2 hours.
 
 ### What a run can leave behind
 
