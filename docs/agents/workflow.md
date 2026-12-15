@@ -249,10 +249,10 @@ head=$(gh pr view <n> --json headRefOid --jq .headRefOid)
 
    ```sh
    reviewed <n> | grep -qx "$head" && echo ok || echo "head ${head:0:7} not reviewed"
-   [ "$(gh api repos/adamTrz/agentflows/commits/$head/check-runs --jq '[.check_runs[] | select(.name == "verify" and .conclusion != "skipped") | .conclusion] | unique | join(",")')" = success ] && echo ok || echo "CI not green on ${head:0:7}"
+   [ "$(gh api repos/adamTrz/agentflows/commits/$head/check-runs --jq '[.check_runs[] | select((.name == "verify" or .name == "verify-node24") and .conclusion != "skipped") | .conclusion] | unique | join(",")')" = success ] && echo ok || echo "CI not green on ${head:0:7}"
    ```
 
-   A `verify` run the `edited` event skips doesn't count; at least one run must have passed, and none failed.
+   This reads both `verify` and `verify-node24` (Node 24, the lowest Node `engines` allows), so a change that breaks only on Node 24 holds the merge too. A run the `edited` event skips doesn't count; at least one run must have passed, and none failed.
 
 5. **Apex Sentinel passed on the head it merges.** This must print `ok`, with `sentinel_ok` defined as in [Agent review](#agent-review):
 
