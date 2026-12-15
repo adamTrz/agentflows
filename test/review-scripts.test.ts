@@ -1,0 +1,133 @@
+// scripts/sentinel.sh, scripts/agent-review.sh and scripts/merge-gate.sh, the review and merge-gate checks from
+// docs/agents/workflow.md, run against a fake `gh` that serves fixed API answers.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import test from "node:test";
+
+const scripts = new URL("../scripts/", import.meta.url).pathname;
+const sha = "1234567890abcdef1234567890abcdef12345678";
+
+// The fake gh serves `gh api <path>` from fixtures[<path>], `gh pr view <n>` from fixtures["pr"] and
+// `gh pr diff <n>` from fixtures["diff"], applying --jq with `jq -r` as gh does. A missing fixture is a failing call.
+const fakeGh = (fixtures: Record<string, unknown>) => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-review-scripts-"));
+  const names: Record<string, string> = {};
+  Object.entries(fixtures).forEach(([key, value], i) => {
+    names[key] = `f${i}`;
+    writeFileSync(join(dir, `f${i}`), typeof value === "string" ? value : JSON.stringify(value));
+  });
+  const lookup = Object.entries(names)
+    .map(([key, file]) => `    ${JSON.stringify(key)}) f=${file} ;;`)
+    .join("\n");
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/usr/bin/env bash
+jqf=""; args=("$@")
+for ((i = 0; i < \${#args[@]}; i++)); do [ "\${args[i]}" = --jq ] && jqf=\${args[i+1]}; done
+case "$1 $2" in
+  "api graphql") key=graphql ;;
+  "api "*) for a in "\${@:2}"; do case $a in -*) ;; *) key=$a; break ;; esac; done ;;
+  "pr view") key=pr ;;
+  "pr diff") key=diff ;;
+  *) echo "fake gh: unexpected call: $*" >&2; exit 1 ;;
+esac
+f=""
+case $key in
+${lookup}
+esac
+[ -n "$f" ] || { echo "fake gh: no answer for $key" >&2; exit 1; }
+if [ -n "$jqf" ]; then jq -r "$jqf" "${dir}/$f"; else cat "${dir}/$f"; fi
+`,
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  return dir;
+};
+
+const run = (fixtures: Record<string, unknown>, script: string, ...args: string[]) => {
+  const result = spawnSync(join(scripts, script), args, {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${fakeGh(fixtures)}${delimiter}${process.env.PATH}` },
+  });
+  return { status: result.status, out: result.stdout.trim(), err: result.stderr };
+};
+
+const route = (diff: string | undefined, body: string | undefined) => {
+  const fixtures: Record<string, unknown> = {};
+  if (diff !== undefined) fixtures.diff = diff;
+  if (body !== undefined) fixtures.pr = { body };
+  const result = run(fixtures, "merge-gate.sh", "route", "7");
+  assert.equal(result.status, 0, result.err);
+  return result.out;
+};
+
+test("route reads the Door line in Merge Danger", () => {
+  assert.equal(route("src/a.ts\n", "## Summary\nx\n\n## Merge Danger\n**Door:** two-way\nwhy"), "two-way");
+  assert.equal(route("src/a.ts\n", "## Merge Danger\n**Door:** `two-way`"), "two-way");
+  assert.equal(route("src/a.ts\n", "## Merge Danger\n**Door:** One-way: the flow format"), "one-way: the flow format");
+  assert.equal(route("src/a.ts\n", "## Merge Danger\n**Door:** two-way\n## Merge Danger\n**Door:** one-way"), "two-way");
+});
+
+test("route sends a PR with no Door line in Merge Danger back to the author", () => {
+  const back = "no Door line: back to the author";
+  assert.equal(route("src/a.ts\n", "## Summary\n**Door:** two-way\n## Merge Danger\nnone"), back);
+  assert.equal(route("src/a.ts\n", "## Merge Danger\n**Door:** maybe"), back);
+  assert.equal(route("src/a.ts\n", undefined), back);
+});
+
+test("route holds a PR that touches a door path, whatever its Door line says", () => {
+  const doors = "src/model/flow.ts\nsrc/model/validate.ts\nsrc/model/run.ts\nsrc/runtime/interpreter.ts\nsrc/runner/runner.ts\nsrc/runner/host.ts\nsrc/runner/agents.ts\nsrc/server/runner-folders.ts\nsrc/home.ts\n.github/workflows/ci.yml\ndocs/adr/0001-x.md\nsentinel.config.yaml\n";
+  assert.equal(route(`README.md\n${doors}`, "## Merge Danger\n**Door:** two-way"), `one-way: ${doors.trim().split("\n").join(", ")}`);
+  assert.equal(route("docs/agents/workflow.md\nsentinel.config.yaml.bak\nsrc/model/flowx.ts\n", "## Merge Danger\n**Door:** two-way"), "two-way");
+});
+
+test("route holds a PR whose diff it can't read", () => {
+  assert.equal(route(undefined, "## Merge Danger\n**Door:** two-way"), "one-way: (diff unreadable)");
+});
+
+const sentinelRuns = `repos/adamTrz/agentflows/commits/${sha}/check-runs?check_name=Apex%20Sentinel&per_page=100`;
+const checkRun = (id: number, slug: string, status: string, conclusion: string | null) => ({ id, name: "Apex Sentinel", app: { slug }, status, conclusion, output: { title: "t" } });
+
+test("sentinel.sh ok passes only the newest Sentinel App run, when it completed with success", () => {
+  const ok = (runs: unknown[]) => run({ [sentinelRuns]: { check_runs: runs } }, "sentinel.sh", "ok", sha).out;
+  assert.equal(ok([checkRun(1, "apex-sentinel-staging", "completed", "failure"), checkRun(2, "apex-sentinel-staging", "completed", "success")]), "ok");
+  assert.equal(ok([checkRun(2, "apex-sentinel-staging", "completed", "success"), checkRun(3, "apex-sentinel-staging", "in_progress", null)]), "Apex Sentinel not passed on 1234567: in_progress/null");
+  assert.equal(ok([checkRun(9, "someone-else", "completed", "success")]), "Apex Sentinel not passed on 1234567: no run");
+  assert.equal(run({}, "sentinel.sh", "ok", sha).out, "Apex Sentinel not passed on 1234567: check runs unreadable");
+});
+
+test("merge-gate.sh ci needs verify and verify-node24 green on the head", () => {
+  const ci = (runs: unknown[]) => run({ [`repos/adamTrz/agentflows/commits/${sha}/check-runs`]: { check_runs: runs } }, "merge-gate.sh", "ci", sha).out;
+  assert.equal(ci([{ name: "verify", conclusion: "success" }, { name: "verify-node24", conclusion: "success" }, { name: "verify", conclusion: "skipped" }]), "ok");
+  assert.equal(ci([{ name: "verify", conclusion: "success" }, { name: "verify-node24", conclusion: "failure" }]), "CI not green on 1234567");
+});
+
+test("merge-gate.sh held is true only while the newest One-way door comment names the head", () => {
+  const held = (head: string) => run({ pr: { headRefOid: head, comments: [{ author: { login: "adamTrz" }, body: "One-way door: x. Held at 1234567." }] } }, "merge-gate.sh", "held", "7").out;
+  assert.equal(held(sha), "true");
+  assert.equal(held("abcdef1234567890abcdef1234567890abcdef12"), "false");
+});
+
+test("agent-review.sh reviewed lists CI round SHAs, then local reviews; failures counts since the last round", () => {
+  const comments = [
+    { user: { login: "github-actions[bot]" }, body: `<!-- agent-review round=1 sha=${sha} -->\nsummary` },
+    { user: { login: "adamTrz" }, body: "<!-- agent-review round=2 sha=abcdef1234567890abcdef1234567890abcdef12 --> not the workflow" },
+    { user: { login: "github-actions[bot]" }, body: "Agent review round 2 failed: x" },
+    { user: { login: "github-actions[bot]" }, body: "Agent review round 2 failed: y" },
+  ];
+  const fixtures = {
+    "repos/adamTrz/agentflows/issues/7/comments": comments,
+    "repos/adamTrz/agentflows/pulls/7/reviews": [{ body: "Local review of x by t", commit_id: "fedcba" }, { body: null, commit_id: "nope" }],
+  };
+  assert.equal(run(fixtures, "agent-review.sh", "reviewed", "7").out, `${sha}\nfedcba`);
+  assert.equal(run(fixtures, "agent-review.sh", "failures", "7").out, "2");
+  assert.equal(run(fixtures, "agent-review.sh", "last-comment", "7").out, "Agent review round 2 failed: y");
+});
+
+test("each script refuses an unknown command", () => {
+  for (const script of ["sentinel.sh", "agent-review.sh", "merge-gate.sh", "sweep.sh"]) {
+    assert.notEqual(run({}, script, "nope", "7").status, 0, script);
+  }
+});
