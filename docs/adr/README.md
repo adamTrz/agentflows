@@ -1,6 +1,6 @@
 # Architecture decision records
 
-One decision per file, `NNNN-slug.md`, numbered in the order the decisions were made. The file names are the index: `ls docs/adr`, then open only the ADRs that touch your work.
+One decision per file, `NNNN-slug.md`, numbered in the order of the old entries they replace: by their first D number, then the two v2-only entries (v2 11, v2 13). A new ADR takes the next number. The file names are the index: `ls docs/adr`, then open only the ADRs that touch your work.
 
 ## What gets an ADR
 

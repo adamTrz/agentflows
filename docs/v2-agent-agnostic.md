@@ -171,7 +171,7 @@ A flow keeps `model: { instanceId, model, options }` per flow and per node. The 
 | Provider available, model not offered | readiness warning; at start, pick another model of that provider (default: the agent's default) | "Copilot does not offer gpt-6.1-terra here. Run those 4 steps on: [auto]" |
 | Provider missing, another one present | readiness warning, save and run allowed; the Start dialog asks once per missing provider and remembers the answer per machine | "This flow uses Copilot for 5 steps. You have Claude Code. Run them on: [Claude, opus]. Remember for this machine: [x]" |
 | Options the target lacks (effort name differs) | mapped by meaning (`effort` and `reasoning_effort`); otherwise dropped | the step's inspector lists "dropped: reasoning_effort=high" |
-| Two nodes meant to use different models end up on one (D7 claim checks) | allowed | readiness note: "Reviewer and claim checker run on the same model; the check is weaker" |
+| Two nodes meant to use different models end up on one (claim checks, SPEC 12 question 3) | allowed | readiness note: "Reviewer and claim checker run on the same model; the check is weaker" |
 | No agent at all | flows without agent nodes run; flows with agents are refused at start | "No coding agent found. Install Claude Code or Copilot CLI, then reload." |
 
 Rejected: silent fallback (the user would not know a review ran on another model) and refusing to run (makes most shipped flows useless with one agent). The substitution is recorded on the run, so the run canvas and Usage show the model that actually ran.

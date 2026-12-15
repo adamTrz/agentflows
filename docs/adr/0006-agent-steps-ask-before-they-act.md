@@ -2,7 +2,7 @@
 
 Status: accepted.
 - Adam, 2026-12-07: "Yes, I agree to both of them" (Chief of staff chat, replying to its request to reply "D14 agreed"; earlier, on #127's options, "agree with your recommendation").
-- The rest of v2 decision 5, confirmed by Adam on 2026-12-02 ("all as recommended"), updated 2026-12-03 (no Settings screen; the default lives in the user's `config.json`).
+- The rest of v2 decision 5: answered by Adam on 2026-12-02, "all as recommended" ([v2 decision log](https://github.com/adamTrz/agentflows/blob/1da44fb6a667d2d9847cb5dd50cf77592d6ad86a/docs/v2/agent-agnostic/decisions.md), decision 5), updated 2026-12-03 (no Settings screen; the default lives in the user's `config.json`).
 
 Replaces: D14, v2 5.
 

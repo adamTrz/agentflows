@@ -1,6 +1,6 @@
 # The built-in runner by default, as its own process; T3's engine when configured
 
-Status: accepted. v2 decisions 1 and 3, confirmed by Adam on 2026-12-02 ("all as recommended", recorded in the v2 decision log).
+Status: accepted. Answered by Adam on 2026-12-02: "all as recommended" ([v2 decision log](https://github.com/adamTrz/agentflows/blob/1da44fb6a667d2d9847cb5dd50cf77592d6ad86a/docs/v2/agent-agnostic/decisions.md), decisions 1 and 3).
 Replaces: D2, v2 1, v2 3.
 
 A flow compiles to one self-contained workflow file that runs on the built-in Flows runner or, when `AGENTFLOWS_T3_CLI` is set, on T3 Code's Workflows engine; the Start dialog has a per-run engine switch and each run is tagged with its engine. The runner is a separate detached process per run that owns `runs/<id>/lock`, and the server only watches the runs folder, so restarting the server kills neither a run nor its agents.
