@@ -120,6 +120,13 @@ test("route holds a PR that touches any path in the One-way doors table", () => 
   }
 });
 
+test("the docs run every merge-gate script from the origin/main checkout, never from the working one", () => {
+  for (const name of readdirSync(agentDocs).filter((n) => n.endsWith(".md"))) {
+    const plain = readFileSync(join(agentDocs, name), "utf8").match(/(?<![/"])scripts\/(sentinel|agent-review|merge-gate)\.sh [a-z]+/g);
+    assert.equal(plain, null, `${name} runs ${plain?.join(", ")} without "$gate"`);
+  }
+});
+
 test("route holds a PR whose diff it can't read", () => {
   assert.equal(route(undefined, "## Merge Danger\n**Door:** two-way"), "one-way: (diff unreadable)");
 });
