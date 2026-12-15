@@ -9,6 +9,9 @@ import { readRunFacts, runFacts, type JournalEvent } from "../src/runs/run-facts
 const runs = join(new URL(".", import.meta.url).pathname, "fixtures", "run-facts", "runs");
 const facts = (id: string) => readRunFacts(join(runs, id))!;
 const detailOf = (id: string): RunDetail => JSON.parse(readFileSync(join(runs, id, "run.json"), "utf8"));
+const journalOf = (id: string): JournalEvent[] => readFileSync(join(runs, id, "log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+/** Events in time order, as the runner appends them. */
+const inOrder = (events: JournalEvent[]) => events.sort((a, b) => a.at.localeCompare(b.at));
 const spent = (detail: RunDetail, name: string) => {
   const s = detail.steps.find((x) => x.name === name)!;
   return Date.parse(s.endedAt!) - Date.parse(s.startedAt);
@@ -86,18 +89,22 @@ test("what a real-agent run adds: tokens and the model per attempt, queue time, 
       { kind: "prompt", text: "Your session was interrupted" },
     ].map((l) => JSON.stringify(l)).join("\n"),
   };
-  const journal: JournalEvent[] = [
-    { at: at("build", 0), event: "step_queued", step: "build", set: { detail: "Queued" } },
-    { at: at("build", 12), event: "step_updated", step: "build", set: { detail: "Build it." } },
-  ];
+  // build waited 12ms for an agent slot: later events move 12ms on, as they would have.
+  const slotAt = journalOf("finished").find((e) => e.step === "build" && e.event === "step_updated" && typeof e.set?.detail === "string")!.at;
+  const later = (e: JournalEvent) => (e.at >= slotAt ? { ...e, at: new Date(Date.parse(e.at) + 12).toISOString() } : e);
+  const journal = inOrder([
+    ...[...journalOf("finished"), { at: question.startedAt, event: "step_started", step: question.name }, { at: question.endedAt, event: "step_completed", step: question.name }].map(later),
+    { at: slotAt, event: "step_queued", step: "build", set: { detail: "Queued" } },
+  ]);
   const f = runFacts(d, transcripts, journal);
   const build = f.steps.find((s) => s.step === "build")!;
   assert.deepEqual(build.tokens, { input: 300, output: 30, total: 3300, cost: { amount: 1.5, currency: "USD" } });
-  assert.deepEqual(f.tokens, build.tokens);
+  // The draft steps reported no usage, so the run's tokens are build's and its cost is left out.
+  assert.deepEqual(f.tokens, { ...build.tokens, cost: null });
   assert.deepEqual(f.models, [{ step: "build/attempt-2", agent: "claude", requested: "opus", reported: "claude-opus-5-5", substitution: { from: "opus", to: "sonnet" } }]);
   assert.equal(build.queuedMs, 12);
   assert.equal(build.personMs, 20);
-  assert.equal(build.workMs, spent(d, "build") + spent(d, "build/attempt-2") - 12 - 20);
+  assert.equal(build.workMs, spent(d, "build") + spent(d, "build/attempt-2") - 20);
   assert.equal(build.corrections, 0);
   assert.deepEqual(build.permissions, [
     { step: "build/attempt-2/permission-1", title: "Run rm -rf build", allowed: false, by: "person", waitedMs: 20 },
@@ -107,11 +114,15 @@ test("what a real-agent run adds: tokens and the model per attempt, queue time, 
   assert.equal(f.steps.some((s) => s.step.includes("permission")), false, "a permission question belongs to its step, not a visit of its own");
 });
 
-test("a run's cost is left out when one step reported none, rather than shown short", () => {
+test("a run's cost is left out when an agent step reported none, or no usage at all, rather than shown short", () => {
   const d = detailOf("finished");
-  d.steps.find((s) => s.name === "draft")!.usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2, cost: { amount: 1, currency: "USD" } };
+  const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2, cost: { amount: 1, currency: "USD" } };
+  for (const s of d.steps) if (s.kind === "agent") s.usage = usage;
+  assert.deepEqual(runFacts(d).tokens, { input: 4, output: 4, total: 8, cost: { amount: 4, currency: "USD" } });
   d.steps.find((s) => s.name === "draft#2")!.usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
-  assert.deepEqual(runFacts(d).tokens, { input: 2, output: 2, total: 4, cost: null });
+  assert.deepEqual(runFacts(d).tokens, { input: 4, output: 4, total: 8, cost: null });
+  delete d.steps.find((s) => s.name === "draft#2")!.usage;
+  assert.deepEqual(runFacts(d).tokens, { input: 3, output: 3, total: 6, cost: null });
 });
 
 test("an open run's ending is open, and its running step's time runs to the run's last update", () => {
@@ -122,4 +133,50 @@ test("an open run's ending is open, and its running step's time runs to the run'
   const f = runFacts(d);
   assert.deepEqual(f.ending, { kind: "open", status: "waiting" });
   assert.equal(f.steps.find((s) => s.step === "review")?.personMs, Date.parse(d.run.updatedAt) - Date.parse(review.startedAt));
+});
+
+test("time the runner was down doesn't count: a step's time stops at the last event before the resume", () => {
+  const d = detailOf("finished");
+  const plus = (iso: string, h: number) => new Date(Date.parse(iso) + h * 3_600_000).toISOString();
+  // The runner died during draft#2 and was resumed four hours later; the step started again and finished.
+  const journal = journalOf("finished");
+  const i = journal.findIndex((e) => e.event === "step_completed" && e.step === "draft#2");
+  const completed = journal[i];
+  const lastBefore = journal[i - 1].at;
+  const resumedAt = plus(lastBefore, 4);
+  const later = journal.slice(i).map((e) => ({ ...e, at: plus(e.at, 4) }));
+  const withRestart = [...journal.slice(0, i), { at: resumedAt, event: "run_resumed" }, { at: resumedAt, event: "step_started", step: "draft#2" }, ...later];
+  const step = d.steps.find((s) => s.name === "draft#2")!;
+  step.endedAt = plus(completed.at, 4);
+  const f = runFacts(d, {}, withRestart);
+  const draft2 = f.steps.find((s) => s.step === "draft#2")!;
+  assert.equal(draft2.workMs, Date.parse(lastBefore) - Date.parse(step.startedAt) + (Date.parse(completed.at) - Date.parse(journal[i - 1].at)));
+  assert.ok(draft2.workMs < 3_600_000);
+  // Without the journal, startedAt to endedAt spans the outage.
+  assert.ok(runFacts(d).steps.find((s) => s.step === "draft#2")!.workMs > 4 * 3_600_000 - 1);
+});
+
+test("a step still waiting for an agent slot counts as queued, not as agent time", () => {
+  const d = detailOf("cancelled");
+  Object.assign(d.run, { status: "running", detail: null, endedAt: null, updatedAt: "2026-12-15T10:20:00.000Z" });
+  d.steps.push({ name: "build", kind: "agent", status: "running", attempts: 1, detail: "Queued", threadId: null, result: null, startedAt: "2026-12-15T10:00:00.000Z", endedAt: null });
+  const journal = [{ at: "2026-12-15T10:00:00.000Z", event: "step_started", step: "build" }, { at: "2026-12-15T10:00:00.000Z", event: "step_queued", step: "build", set: { detail: "Queued" } }];
+  const build = runFacts(d, {}, journal).steps.find((s) => s.step === "build")!;
+  assert.deepEqual({ queuedMs: build.queuedMs, workMs: build.workMs }, { queuedMs: 20 * 60_000, workMs: 0 });
+});
+
+test("a run cancelled during a retry ends cancelled in that step, though an earlier attempt failed", () => {
+  const d = detailOf("failed");
+  Object.assign(d.run, { status: "cancelled", detail: "cancelled from the terminal" });
+  d.steps.find((s) => s.name === "build/attempt-2")!.detail = "Cause([Fail(Error: cancelled)])";
+  const f = runFacts(d);
+  assert.deepEqual(f.ending, { kind: "cancelled", step: "build", reason: "cancelled from the terminal" });
+  assert.deepEqual(f.failedAttempts.map((a) => a.step), ["build"]);
+});
+
+test("a subflow step names its child run, even after a cancel overwrote the step's detail", () => {
+  const d = detailOf("cancelled");
+  d.steps.push({ name: "check", kind: "step", status: "failed", attempts: 1, detail: "cancelled", threadId: null, result: null, startedAt: d.run.endedAt!, endedAt: d.run.endedAt });
+  const journal = [...journalOf("cancelled"), { at: d.run.endedAt!, event: "step_updated", step: "check", set: { detail: "child cancelled.check" } }];
+  assert.equal(runFacts(d, {}, journal).steps.find((s) => s.step === "check")?.childRun, "cancelled.check");
 });

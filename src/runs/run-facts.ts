@@ -2,7 +2,7 @@
 // and the step transcripts). Phase 1 of docs/research/run-evaluation.md; the run page's scorecard (#438) and the retro
 // (#440) read these. Read only: no format change, nothing written.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { attemptOf, isPermissionStep, nodeIdOfStep, outcomeOf } from "../model/flow.ts";
 import { BY_PERSON } from "../model/permission.ts";
 import { readRun } from "../runner/host.ts";
@@ -49,7 +49,11 @@ export type StepFacts = {
   exit: string | null;
   /** A Human step's reason, when the person gave one. */
   reason: string | null;
-  /** A Human step answered with a choice other than its first. */
+  /**
+   * A Human step answered with a choice other than its first. The flow format has no field that marks a choice as a
+   * rejection, so this goes by the shipped flows' habit of putting the go-ahead first (approve, implement, push); a
+   * routing question (small, medium, large) is counted too. Read it with the step's `exit` and `reason`.
+   */
   rejected: boolean;
   attempts: number;
   failedAttempts: FailedAttempt[];
@@ -65,7 +69,7 @@ export type StepFacts = {
   childRun: string | null;
 };
 
-/** A Human answer other than the step's first choice, or a permission a person denied. */
+/** A Human answer other than the step's first choice (see StepFacts.rejected), or a permission a person denied. */
 export type Reject = { step: string; choice: string; reason: string | null };
 
 export type RunFacts = {
@@ -130,19 +134,46 @@ function correctionsIn(transcript: Record<string, unknown>[]) {
   return n;
 }
 
-/** Time from each `step_queued` to the step's next event, per step name: the wait for an agent slot. */
-function queuedTimes(journal: JournalEvent[]) {
-  const out = new Map<string, number>();
-  const since = new Map<string, string>();
+/**
+ * What the journal says about each step's time: how long it ran (`step_started` to its end, as often as it started),
+ * how long it waited for an agent slot (`step_queued` to its next event), and the child run a subflow step started.
+ * A runner that died leaves spans open: they close at the last event before `run_resumed`, so the time the runner was
+ * down doesn't count. Spans still open at the end close at `until`.
+ */
+function timeline(journal: JournalEvent[], until: string) {
+  const ran = new Map<string, number>();
+  const queued = new Map<string, number>();
+  const child = new Map<string, string>();
+  const running = new Map<string, string>();
+  const waiting = new Map<string, string>();
+  const add = (into: Map<string, number>, step: string, from: string, to: string) => into.set(step, (into.get(step) ?? 0) + ms(from, to));
+  const closeAll = (at: string) => {
+    for (const [step, from] of running) add(ran, step, from, at);
+    for (const [step, from] of waiting) add(queued, step, from, at);
+    running.clear();
+    waiting.clear();
+  };
+  let last = until;
   for (const e of journal) {
+    if (e.event === "run_resumed") closeAll(last);
+    last = e.at;
     if (!e.step) continue;
-    if (e.event === "step_queued") since.set(e.step, e.at);
-    else if (since.has(e.step) && !(e.event === "step_updated" && e.set?.detail === QUEUED)) {
-      out.set(e.step, (out.get(e.step) ?? 0) + ms(since.get(e.step)!, e.at));
-      since.delete(e.step);
+    if (e.event === "step_queued") waiting.set(e.step, e.at);
+    else if (waiting.has(e.step) && !(e.event === "step_updated" && e.set?.detail === QUEUED)) {
+      add(queued, e.step, waiting.get(e.step)!, e.at);
+      waiting.delete(e.step);
     }
+    if (e.event === "step_started") running.set(e.step, e.at);
+    else if ((e.event === "step_completed" || e.event === "step_failed") && running.has(e.step)) {
+      add(ran, e.step, running.get(e.step)!, e.at);
+      running.delete(e.step);
+    }
+    const detail = e.event === "step_updated" ? str(e.set?.detail) : null;
+    const id = detail && /^child (\S+)$/.exec(detail)?.[1];
+    if (id) child.set(e.step, id);
   }
-  return out;
+  closeAll(until);
+  return { ran, queued, child };
 }
 
 function addTokens(into: Tokens | null, u: Usage | undefined): Tokens | null {
@@ -156,18 +187,22 @@ function addTokens(into: Tokens | null, u: Usage | undefined): Tokens | null {
 const sumTokens = (all: (Tokens | null)[]) =>
   all.reduce<Tokens | null>((acc, t) => (t ? addTokens(acc, { inputTokens: t.input, outputTokens: t.output, totalTokens: t.total, ...(t.cost ? { cost: t.cost } : {}) }) : acc), null);
 
-/** Whether some counted step reported no cost: then the run's cost is left out rather than shown short. */
-const costMissing = (steps: StepFacts[]) => steps.some((s) => s.tokens && !s.tokens.cost);
+/** Whether some agent step reported no cost, or no usage at all: then the run's cost is left out rather than shown short. */
+const costMissing = (steps: StepFacts[]) => steps.some((s) => s.kind === "agent" && !s.tokens?.cost);
 
 /**
- * The facts of one run, from its record, its journal (log.jsonl, for queue times) and its agent steps' transcripts.
- * Pure: the caller reads the files (see readRunFacts). Steps are listed in the order they started; a subflow's steps
+ * The facts of one run, from its record, its journal (log.jsonl: queue times, time across a runner restart, subflow
+ * runs) and its agent steps' transcripts. Without a journal, a step's time is its startedAt to endedAt, which spans any
+ * time the runner was down. Pure: the caller reads the files (see readRunFacts). Steps are listed in the order they started; a subflow's steps
  * are in its own run, named by `childRun`.
  */
 export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journal: JournalEvent[] = []): RunFacts {
   const { run } = detail;
   const until = run.endedAt ?? run.updatedAt;
-  const queued = queuedTimes(journal);
+  const times = timeline(journal, until);
+  const spent = (s: RunStep) => (journal.length ? (times.ran.get(s.name) ?? 0) : ms(s.startedAt, s.endedAt ?? until));
+  // Steps whose last attempt failed, and whether a cancel stopped it, for the ending.
+  const stopped = new Map<string, boolean>();
   const sorted = [...detail.steps].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const outcomes = new Map<string, string | null>();
   for (const s of sorted) {
@@ -189,6 +224,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   for (const [name, { attempts, questions }] of visits) {
     if (!attempts.length) continue;
     const last = attempts.at(-1)!;
+    if (last.status === "failed") stopped.set(name, wasCancelled(last));
     const result = last.result as Record<string, unknown> | null;
     const value = (result?.value ?? null) as Record<string, unknown> | null;
     const failedAttempts = attempts
@@ -198,7 +234,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     const permissions: PermissionFact[] = [
       ...questions.map((q) => {
         const answer = q.result as { choice?: unknown } | null;
-        return { step: q.name, title: str(q.request?.title), allowed: answer ? answer.choice === "approve" : null, by: BY_PERSON, waitedMs: ms(q.startedAt, q.endedAt ?? until) };
+        return { step: q.name, title: str(q.request?.title), allowed: answer ? answer.choice === "approve" : null, by: BY_PERSON, waitedMs: spent(q) };
       }),
       ...attempts.flatMap((a, i) =>
         transcript[i]
@@ -206,9 +242,9 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
           .map((u) => ({ step: a.name, title: str(u.title), allowed: typeof u.allowed === "boolean" ? u.allowed : null, by: String(u.by), waitedMs: null })),
       ),
     ];
-    const askedPerson = questions.reduce((n, q) => n + ms(q.startedAt, q.endedAt ?? until), 0);
-    const duration = attempts.reduce((n, a) => n + ms(a.startedAt, a.endedAt ?? until), 0);
-    const queuedMs = attempts.reduce((n, a) => n + (queued.get(a.name) ?? 0), 0);
+    const askedPerson = questions.reduce((n, q) => n + spent(q), 0);
+    const duration = attempts.reduce((n, a) => n + spent(a), 0);
+    const queuedMs = attempts.reduce((n, a) => n + (times.queued.get(a.name) ?? 0), 0);
     const isAsk = last.kind === "ask";
     const choices = last.request?.choices ?? [];
     const first = choices.length ? (typeof choices[0] === "string" ? choices[0] : choices[0].value) : null;
@@ -234,7 +270,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
       models: attempts.flatMap((a) =>
         a.ran ? [{ step: a.name, agent: a.ran.agent, requested: a.ran.requested, reported: a.ran.reported, substitution: a.ran.substitution ?? null }] : [],
       ),
-      childRun: /^child (\S+)$/.exec(last.detail ?? "")?.[1] ?? null,
+      childRun: times.child.get(name) ?? /^child (\S+)$/.exec(last.detail ?? "")?.[1] ?? null,
     });
   }
 
@@ -245,7 +281,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     runId: run.runId,
     workflow: run.workflow,
     status: run.status,
-    ending: endingOf(detail, steps),
+    ending: endingOf(detail, stopped),
     startedAt: run.startedAt,
     endedAt: run.endedAt,
     durationMs: ms(run.startedAt, until),
@@ -268,14 +304,14 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
   };
 }
 
-function endingOf(detail: RunDetail, steps: StepFacts[]): Ending {
+function endingOf(detail: RunDetail, stopped: Map<string, boolean>): Ending {
   const { status, result, detail: why } = detail.run;
   if (isOpenRun(status) && status !== "paused") return { kind: "open", status };
   if (status === "completed") {
     const r = result as { ending?: unknown; message?: unknown } | null;
     return { kind: "end", node: str(r?.ending) ?? "", message: str(r?.message) };
   }
-  const stoppedIn = (cancelled: boolean) => steps.filter((s) => s.status === "failed" && (s.failedAttempts.length === 0) === cancelled).at(-1)?.step ?? null;
+  const stoppedIn = (cancelled: boolean) => [...stopped].filter(([, c]) => c === cancelled).at(-1)?.[0] ?? null;
   if (status === "cancelled") return { kind: "cancelled", step: stoppedIn(true), reason: why };
   return { kind: "failed", status, step: stoppedIn(false), error: errorText(why) };
 }
@@ -288,7 +324,7 @@ function readTranscripts(dir: string): Transcripts {
     for (const f of readdirSync(d)) {
       const file = join(d, f);
       if (statSync(file).isDirectory()) walk(file);
-      else if (f.endsWith(".jsonl")) out[relative(root, file).slice(0, -".jsonl".length)] = readFileSync(file, "utf8");
+      else if (f.endsWith(".jsonl")) out[relative(root, file).split(sep).join("/").slice(0, -".jsonl".length)] = readFileSync(file, "utf8");
     }
   };
   if (existsSync(root)) walk(root);
