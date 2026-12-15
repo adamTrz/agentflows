@@ -77,7 +77,7 @@ The file holds the flow, its sim script, and the text files of the skills it dec
 agentflows import release-notes.agentflows.json
 ```
 
-Before it writes anything, the import shows what the flow will run on their machine: its command steps, its agent steps that approve their own requests, and the subflows it runs. It offers each skill in the file that no skill folder there has; nothing is written until they tick it and pick **Import**.
+Before it writes anything, the import shows what the flow will run on their machine: its command steps, its agent steps that approve their own requests, and the subflows it runs. It offers each skill in the file that no skill folder there has; nothing is written until they pick **Import**, and a skill is written only if they tick it.
 
 ![The Import flow dialog with release-notes.agentflows.json read: it goes into project my-app, its one command step is git log --oneline -20, and changelog-style is ticked to be written into .claude/skills, with its SKILL.md listed](assets/10-import.png)
 
