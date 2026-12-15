@@ -190,7 +190,7 @@ const USAGE = `agentflows <command>
                                   flows); --logs adds the scrubbed ends of the failed step's output, log.jsonl
                                   and runner.log. Logs that don't fit in the link are left out of it and
                                   printed; --copy puts them (else the whole report) on the clipboard, macOS only
-  facts <run> [--json]            what happened in a Flows runner run, its subflow runs' included, read from the
+  facts <run> [--json]            what happened in a Flows runner run, its subflow runs included, read from the
                                   data folder's run folders: how it ended, the time agents worked, waited for a
                                   slot and waited on a person, tokens, nodes that ran more than once, failed
                                   attempts, correction prompts, Human answers other than a step's first choice
@@ -913,7 +913,8 @@ try {
     }
     case "facts": {
       if (!rest[0]) throw new Error("Which run? agentflows facts <run> [--json]");
-      const report = readFacts(values.runs ?? home().runsDir, rest[0]);
+      // Reads only: the runs folder isn't created, as home() would.
+      const report = readFacts(join(resolveHome(values.root), "runs"), rest[0]);
       console.log(values.json ? JSON.stringify(factsJson(report), null, 2) : renderFacts(report));
       break;
     }
