@@ -93,21 +93,39 @@ The PR must be open and its branch must be in this repo, not a fork.
 
 ## What each flow costs: the Usage page
 
-**Usage** in the top bar adds up runs with real agents, on the Flows runner and, when T3 is set up, on T3. Simulated runs aren't counted, and subflows count toward the run that started them.
+Where did my tokens go this week? **Usage** in the top bar answers it. It adds up every run with real agents, on the Flows runner and, when T3 is set up, on T3, and shows them over time: which days were heavy, which agent and model spent the most, and which flows and runs did it. Simulated runs aren't counted, and subflows count toward the run that started them.
 
-**Usage history** shows the last 30 days by day at first. The buttons switch to 7 days, 90 days (by week) or all time (by month), and **By** groups any range by day, week or month. The totals above the chart add up the range: runs, agent time, tokens in and out, and cost. The chart draws tokens, cost or runs for each day, week or month, split **By agent** or **By model**, and the table under it splits the totals the same way. Hover a bar for its numbers. Click it to list only its runs in the tables below, and click it again, or **Show the whole range**, to list them all. From the keyboard, Tab reaches the chart once, the arrow keys move between bars, and Enter picks one.
+![The Usage page over the last 30 days by day: 16 runs, 2 h 10 min of agent time, 1.6M tokens in and 81k out, and a cost of $6.60 plus 3 runs with no price. A bar chart of tokens per day, split into claude and copilot, then the same totals by agent, where copilot's cost reads unknown](assets/09-usage.png)
+
+### Usage history
+
+The page opens on the last 30 days, by day. The buttons switch to 7 days, 90 days (by week) or all time (by month), and **By** groups any range by day, week or month. The totals above the chart add up the range: runs, agent time, tokens in and out, and cost.
+
+The chart draws **Tokens**, **Cost** or **Runs** for each day, week or month, split **By agent** or **By model**, and the table under it splits the totals the same way. Hover a bar for its numbers. Click it to list only its runs in the tables below, and click it again, or **Show the whole range**, to list them all. From the keyboard, Tab reaches the chart once, the arrow keys move between bars, and Enter picks one.
 
 A run counts in the day, week or month it started in, all of it: a run that starts at 23:30 and ends after midnight counts its tokens, agent time and cost on the day it started. Days, weeks (from Monday) and months follow serve's local time.
 
-A cost is only what the agent reported: on the runner only Claude reports one, and T3 reports none. Flows never estimates a price, so a cost no agent reported reads **unknown**, and a total that is partly priced says how many runs had no price, as in "$4.20 + 3 runs with no price". This holds for every cost on the page, the tables included; a run still going isn't counted as one with no price yet. The **?** button next to such a cost names where to check it in the agent itself: `/usage` in Claude Code (`/cost` is the same), `/usage` in Copilot CLI, and in Codex `/status` for the session's tokens or `/usage` for a ChatGPT sign-in's account usage. When the chart draws cost and the range has costs in more than one currency, it draws the largest one and names the ones it leaves out; the totals keep them all.
+### When a cost reads "unknown"
 
-`agentflows usage --json` prints the same totals for a script or an agent, from the running serve ([Reference](reference.md#cli-commands)).
+A cost is only what the agent reported: on the runner only Claude reports one, and T3 reports none. Flows never estimates a price, so a cost no agent reported reads **unknown**, and a total that is partly priced says how many runs had no price, as in "$6.60 + 3 runs with no price". This holds for every cost on the page, the tables included; a run still going isn't counted as one with no price yet.
 
-The page counts only the runs in this serve's data folder, and names it; `agentflows serve` prints it when it starts too. The page says when T3 runs are missing: when serve is set up for T3 but can't read T3's database, or when T3 is on this machine but serve was started without `AGENTFLOWS_T3_CLI`. Start serve with it set to count them. With no T3 on the machine, the page says nothing about it. **All projects** counts every project's runs, not only the current one's.
+The **?** button next to such a cost names where to check it in the agent itself: `/usage` in Claude Code (`/cost` is the same), `/usage` in Copilot CLI, and in Codex `/status` for the session's tokens or `/usage` for a ChatGPT sign-in's account usage. When the chart draws cost and the range has costs in more than one currency, it draws the largest one and names the ones it leaves out; the totals keep them all.
+
+### Which runs it counts
+
+The page counts only the runs in this serve's data folder, and shows that folder's path under the buttons; `agentflows serve` prints it when it starts too. A second serve with another `--root` keeps its own runs, which this page doesn't see. The page says when T3 runs are missing: when serve is set up for T3 but can't read T3's database, or when T3 is on this machine but serve was started without `AGENTFLOWS_T3_CLI`. Start serve with it set to count them. With no T3 on the machine, the page says nothing about it. **All projects** counts every project's runs, not only the current one's.
 
 The tables below, **Usage by flow** and **Usage by run**, list the range's runs, or the picked day's, week's or month's: agent steps, agent time, tokens in and out, the largest context, cost and models. On the runner, every agent reports tokens, and the context size isn't read yet.
 
-![The Usage page: Usage by flow with Babysit CI and Fix and test, then Usage by run, each with agent steps, agent time, tokens in and out, largest context, cost and models](assets/09-usage.png)
+### From a script: `agentflows usage --json`
+
+`agentflows usage --json` prints the same history for a script or an agent, from the running serve. Give it the `--root` serve uses, since it reads serve's API token there:
+
+```sh
+agentflows usage --json --range 7d --root <data folder>
+```
+
+`--range` and `--by` match the page's buttons, and `--project <folder>` counts one project's runs. See [Reference](reference.md#cli-commands) for the fields.
 
 ## When Codex runs out of its ChatGPT plan's usage
 

@@ -28,7 +28,7 @@ Open the link `serve` prints. It ends in `#token=…`, the API token, which chan
 - **Flows:** each card names its layer. `built-in` flows ship with the package. Your own flows are `personal`, and flows committed in a repo are `project` ([Use Flows in your repo](your-repo.md)).
 - **Project** (top right): the repo runs work in. It lists the repos you ran `agentflows init` in, then the git repos in `~/Documents/GitHub` (set `projectDirs` in `config.json` for other folders), then "Other folder…".
 - **Runs:** every run with its status. `needs you` means a Human step waits for an answer. Click a run to open its canvas.
-- **Usage** (top bar): what each flow spent. See [The Usage page](running.md#what-each-flow-costs-the-usage-page).
+- **Usage** (top bar): where your tokens went, day by day, by agent and model. See [The Usage page](running.md#what-each-flow-costs-the-usage-page).
 - The chip in the header says where new runs go: "Runs use the Flows runner", or "Runs use the simulator" when `agents.json` is there but doesn't load.
 
 ## Try a flow without spending tokens

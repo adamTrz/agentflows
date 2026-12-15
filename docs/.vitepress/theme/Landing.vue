@@ -11,6 +11,8 @@ import babysitShot from "../../guide/assets/08-babysit-push.png";
 import startShot from "../../guide/assets/04-substitution.png";
 import continueShot from "../../guide/assets/05-continue.png";
 import usageShot from "../../guide/assets/09-usage.png";
+import shareShot from "../../guide/assets/10-share.png";
+import reportShot from "../../guide/assets/07-report.png";
 
 // The hero diagram's blocks, drawn twice: one row on wide screens, stacked at phone width. Each block takes its kind's colour token.
 // `at` is a block's top-left corner (blocks are `w` wide, 50 high), or the condition diamond's centre and half-width
@@ -52,13 +54,14 @@ const feats = [
   { color: "var(--flows-agent)", title: "Stop babysitting CI", text: "babysit-ci reads a PR's failing checks, has an agent fix them, and asks \"Push this fix?\" before each push. Three rounds at most, never a force push.", img: babysitShot, alt: "A babysit-ci run waiting at \"Push this fix?\" after the agent proposed a fix", link: "/guide/running#fix-failing-ci-babysit-ci" },
   { color: "var(--flows-cond)", title: "Claude, Copilot or Codex, checked before you start", text: "The Start dialog checks each step's model and the skills the flow relies on, and asks what to run a missing model on.", img: startShot, pos: "left 49%", alt: "The Start dialog noting a missing skill and asking what to run a missing model on", link: "/guide/readiness" },
   { color: "var(--vp-c-brand-1)", title: "Continue in T3, Claude or Copilot", text: "On macOS, when a run ends, carry its work on in a new conversation in the app you use, from a brief you can read and edit first.", img: continueShot, alt: "The Continue in dialog with T3 Code, Claude and GitHub Copilot, and the brief", link: "/guide/continue" },
-  { color: "var(--flows-end)", title: "See what each flow costs", text: "The Usage page adds up agent steps, time, tokens and cost, by flow and by run.", img: usageShot, alt: "The Usage page: tokens and cost by flow and by run", link: "/guide/running#what-each-flow-costs-the-usage-page" },
+  { color: "var(--flows-end)", title: "See where your tokens went", text: "Usage history by day, week or month, split by agent and model, down to each flow and run. A cost no agent reported reads unknown: Flows never guesses a price.", img: usageShot, alt: "The Usage page: a 30-day chart of tokens per day split by claude and copilot, with totals of runs, agent time, tokens and cost", link: "/guide/running#what-each-flow-costs-the-usage-page" },
+  { color: "var(--flows-human)", title: "Share a flow with your team", text: "Copy a flow you built into the repo, or export it to one file for a teammate to import. The internal skills it relies on can go with it.", img: shareShot, alt: "The Share flow dialog: the flow copied to the project, and an offer to copy the changelog-style skill into the repo's .claude/skills", link: "/guide/your-repo#share-a-flow" },
+  { color: "var(--flows-cmd)", title: "Report a problem, scrubbed", text: "A pre-filled GitHub issue from a run or any page, with paths and secrets scrubbed. You tick what goes in, and nothing is sent until you submit it.", img: reportShot, alt: "The Report a problem dialog with the facts sent with the report, each with a checkbox, and the logs left off", link: "/guide/report" },
 ];
 
 const also = [
   { text: "Flows per repo", link: "/guide/your-repo" },
   { text: "The Copilot app canvas", link: "/guide/copilot-app" },
-  { text: "Report a problem, scrubbed", link: "/guide/report" },
   { text: "The ten built-in flows", link: "/guide/reference#built-in-flows" },
 ];
 </script>
