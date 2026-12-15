@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,9 +13,9 @@ const runs = join(root, "runs");
 const subflowRoot = join(repo, "test", "fixtures", "sim-save");
 const withSubflow = join(subflowRoot, "runs");
 
-const facts = (args: string[]) =>
+const facts = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
   new Promise<{ code: number; out: string; err: string }>((done) =>
-    execFile(process.execPath, [join(repo, "src", "cli.ts"), "facts", ...args], (e, stdout, stderr) => done({ code: e ? Number(e.code ?? 1) : 0, out: stdout, err: stderr })),
+    execFile(process.execPath, [join(repo, "src", "cli.ts"), "facts", ...args], { env }, (e, stdout, stderr) => done({ code: e ? Number(e.code ?? 1) : 0, out: stdout, err: stderr })),
   );
 
 test("agentflows facts prints a short summary: the ending, the time, then only the facts that say something, each with its step", async () => {
@@ -162,4 +162,27 @@ test("durations read in the largest units that matter", () => {
   assert.deepEqual([duration(850), duration(1500), duration(59_960), duration(95_000), duration(120_000), duration(4_000_000), duration(7_200_000)], ["850 ms", "1.5 s", "1 min", "1 min 35 s", "2 min", "1 h 6 min", "2 h"]);
   assert.deepEqual([tokens(950), tokens(1234), tokens(100_001), tokens(950_000), tokens(999_960), tokens(2_500_000)], ["950", "1.2k", "100k", "950k", "1M", "2.5M"]);
   assert.deepEqual([money(0), money(0.004), money(0.0123), money(1.5), money(1234.4)], ["0", "0.004", "0.012", "1.50", "1234"]);
+});
+
+test("agentflows facts scrubs what it prints, in both forms: a secret environment value, the project folder, its repo link and other paths", async () => {
+  // Fake values only. A copy of the failed sim run whose project is a git repo, failing with all of them in its error.
+  const dataRoot = mkdtempSync(join(tmpdir(), "flows-facts-"));
+  const project = join(dataRoot, "Secret Project");
+  mkdirSync(project);
+  execFileSync("git", ["init", "-q", project]);
+  execFileSync("git", ["-C", project, "remote", "add", "origin", "https://github.com/acme/secret-repo.git"]);
+  cpSync(join(runs, "failed"), join(dataRoot, "runs", "failed"), { recursive: true });
+  const file = join(dataRoot, "runs", "failed", "run.json");
+  const d = JSON.parse(readFileSync(file, "utf8"));
+  const secret = "plain-fake-value-0123";
+  d.run.input = { project };
+  d.run.detail = `Cause([Fail(Error: push from ${project} with ${secret} and sk-ant-api03-FAKEfakeFAKEfakeFAKE0123 to https://github.com/acme/secret-repo/pull/3 failed in /opt/some one/x/y)])`;
+  writeFileSync(file, JSON.stringify(d));
+  const env = { ...process.env, FAKE_API_TOKEN: secret };
+  const error = "push from <project> with <token> and <token> to <project> failed in <path>";
+  const json = await facts(["failed", "--json", "--root", dataRoot], env);
+  assert.equal(JSON.parse(json.out).run.ending.error, error);
+  const plain = await facts(["failed", "--root", dataRoot], env);
+  assert.equal(plain.out.split("\n")[0], `failed (flow-facts): failed in build (paused): ${error}`);
+  for (const out of [json.out, plain.out]) assert.doesNotMatch(out, /Secret Project|plain-fake|sk-ant|secret-repo|some one/);
 });
