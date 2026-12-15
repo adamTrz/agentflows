@@ -1,0 +1,117 @@
+{
+  "run": {
+    "runId": "failed",
+    "workflow": "flow-facts",
+    "version": 1,
+    "title": "Facts: run",
+    "status": "paused",
+    "detail": "Cause([Fail(Error: timed out after 30 minutes)])",
+    "result": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "input": {},
+    "engine": "runner",
+    "startedAt": "2026-12-15T08:52:13.600Z",
+    "updatedAt": "2026-12-15T08:52:13.979Z",
+    "endedAt": null
+  },
+  "steps": [
+    {
+      "name": "draft",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": "Draft it.\n\n## How to finish\n\nThis is step \"Draft\" of the flow \"Facts\". When done, submit your result as JSON `{ \"exit\": <one exit id>, \"message\": <what the next step needs: outcome, evidence, file paths> }`. Exits:\n- `done`: Done\n\nIf you created or changed something people can open (a file, a screenshot, a pull request, a work item, a comment), end the message with one line per item: `Produced: <absolute path or URL>`. Do not create anything just to list it.",
+      "threadId": "sim-thread-failed-draft",
+      "result": {
+        "value": {
+          "exit": "done",
+          "message": "Draft."
+        },
+        "thread": "sim-thread-failed-draft"
+      },
+      "startedAt": "2026-12-15T08:52:13.602Z",
+      "endedAt": "2026-12-15T08:52:13.637Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    },
+    {
+      "name": "review",
+      "kind": "ask",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "result": {
+        "choice": "approve"
+      },
+      "startedAt": "2026-12-15T08:52:13.638Z",
+      "endedAt": "2026-12-15T08:52:13.893Z",
+      "request": {
+        "title": "Approve the draft?",
+        "choices": [
+          {
+            "value": "approve",
+            "description": "Approve"
+          },
+          {
+            "value": "reject",
+            "description": "Reject",
+            "requireReason": true
+          }
+        ],
+        "data": {
+          "flow": "facts",
+          "node": "review",
+          "message": "Draft."
+        }
+      }
+    },
+    {
+      "name": "build/outcome",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "result": {
+        "ok": false,
+        "error": "timed out after 30 minutes"
+      },
+      "startedAt": "2026-12-15T08:52:13.895Z",
+      "endedAt": "2026-12-15T08:52:13.938Z"
+    },
+    {
+      "name": "build",
+      "kind": "agent",
+      "status": "failed",
+      "attempts": 1,
+      "detail": "Cause([Fail(Error: timed out after 30 minutes)])",
+      "threadId": "sim-thread-failed-build",
+      "result": null,
+      "startedAt": "2026-12-15T08:52:13.896Z",
+      "endedAt": "2026-12-15T08:52:13.936Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    },
+    {
+      "name": "build/attempt-2",
+      "kind": "agent",
+      "status": "failed",
+      "attempts": 1,
+      "detail": "Cause([Fail(Error: timed out after 30 minutes)])",
+      "threadId": "sim-thread-failed-build/attempt-2",
+      "result": null,
+      "startedAt": "2026-12-15T08:52:13.939Z",
+      "endedAt": "2026-12-15T08:52:13.977Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "run": {
+    "runId": "cancelled",
+    "workflow": "flow-facts",
+    "version": 1,
+    "title": "Facts: run",
+    "status": "cancelled",
+    "detail": "cancelled from the terminal",
+    "result": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "input": {},
+    "engine": "runner",
+    "startedAt": "2026-12-15T08:52:13.134Z",
+    "updatedAt": "2026-12-15T08:52:13.398Z",
+    "endedAt": "2026-12-15T08:52:13.398Z"
+  },
+  "steps": [
+    {
+      "name": "draft",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": "Draft it.\n\n## How to finish\n\nThis is step \"Draft\" of the flow \"Facts\". When done, submit your result as JSON `{ \"exit\": <one exit id>, \"message\": <what the next step needs: outcome, evidence, file paths> }`. Exits:\n- `done`: Done\n\nIf you created or changed something people can open (a file, a screenshot, a pull request, a work item, a comment), end the message with one line per item: `Produced: <absolute path or URL>`. Do not create anything just to list it.",
+      "threadId": "sim-thread-cancelled-draft",
+      "result": {
+        "value": {
+          "exit": "done",
+          "message": "Only draft."
+        },
+        "thread": "sim-thread-cancelled-draft"
+      },
+      "startedAt": "2026-12-15T08:52:13.137Z",
+      "endedAt": "2026-12-15T08:52:13.173Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    },
+    {
+      "name": "review",
+      "kind": "ask",
+      "status": "failed",
+      "attempts": 1,
+      "detail": "cancelled",
+      "threadId": null,
+      "result": null,
+      "startedAt": "2026-12-15T08:52:13.174Z",
+      "endedAt": "2026-12-15T08:52:13.395Z",
+      "request": {
+        "title": "Approve the draft?",
+        "choices": [
+          {
+            "value": "approve",
+            "description": "Approve"
+          },
+          {
+            "value": "reject",
+            "description": "Reject",
+            "requireReason": true
+          }
+        ],
+        "data": {
+          "flow": "facts",
+          "node": "review",
+          "message": "Only draft."
+        }
+      }
+    }
+  ]
+}

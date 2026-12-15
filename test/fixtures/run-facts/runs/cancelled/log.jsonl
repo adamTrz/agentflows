@@ -1,0 +1,13 @@
+{"at":"2026-12-15T08:52:13.134Z","event":"run_started","run":{"runId":"cancelled","workflow":"flow-facts","version":1,"title":"flow-facts","status":"running","detail":null,"result":null,"parentRunId":null,"parentStep":null,"input":{},"engine":"runner","startedAt":"2026-12-15T08:52:13.134Z","updatedAt":"2026-12-15T08:52:13.134Z","endedAt":null}}
+{"at":"2026-12-15T08:52:13.136Z","event":"run_titled","set":{"title":"Facts: run"}}
+{"at":"2026-12-15T08:52:13.137Z","event":"step_started","step":"draft","kind":"agent"}
+{"at":"2026-12-15T08:52:13.137Z","event":"step_updated","step":"draft","set":{"session":{"cwd":"/tmp","runtimeMode":"approval-required"}}}
+{"at":"2026-12-15T08:52:13.138Z","event":"step_updated","step":"draft","set":{"detail":"Draft it.\n\n## How to finish\n\nThis is step \"Draft\" of the flow \"Facts\". When done, submit your result as JSON `{ \"exit\": <one exit id>, \"message\": <what the next step needs: outcome, evidence, file paths> }`. Exits:\n- `done`: Done\n\nIf you created or changed something people can open (a file, a screenshot, a pull request, a work item, a comment), end the message with one line per item: `Produced: <absolute path or URL>`. Do not create anything just to list it."}}
+{"at":"2026-12-15T08:52:13.140Z","event":"step_updated","step":"draft","set":{"threadId":"sim-thread-cancelled-draft"}}
+{"at":"2026-12-15T08:52:13.173Z","event":"step_completed","step":"draft","set":{"status":"completed","result":{"value":{"exit":"done","message":"Only draft."},"thread":"sim-thread-cancelled-draft"},"endedAt":"2026-12-15T08:52:13.173Z"}}
+{"at":"2026-12-15T08:52:13.174Z","event":"step_started","step":"review","kind":"ask"}
+{"at":"2026-12-15T08:52:13.174Z","event":"step_updated","step":"review","set":{"request":{"title":"Approve the draft?","choices":[{"value":"approve","description":"Approve"},{"value":"reject","description":"Reject","requireReason":true}],"data":{"flow":"facts","node":"review","message":"Only draft."}}}}
+{"at":"2026-12-15T08:52:13.174Z","event":"run_waiting","set":{"status":"waiting","detail":"question review"}}
+{"at":"2026-12-15T08:52:13.392Z","event":"run_running","set":{"status":"running","detail":null}}
+{"at":"2026-12-15T08:52:13.395Z","event":"step_failed","step":"review","set":{"status":"failed","detail":"cancelled","endedAt":"2026-12-15T08:52:13.395Z"}}
+{"at":"2026-12-15T08:52:13.398Z","event":"run_ended","set":{"status":"cancelled","detail":"cancelled from the terminal","endedAt":"2026-12-15T08:52:13.398Z"}}
