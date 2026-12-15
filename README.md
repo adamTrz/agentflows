@@ -11,7 +11,7 @@ A simulated `implement-chain` run on the canvas, wrapped into two rows at the da
 
 ## Quick start
 
-Needs Node 26. The package is `agentflows-studio`, and its command is `agentflows`. Use 0.5.0 or later: in 0.4.0, agent steps fail when the package comes from npm (#174).
+Needs Node 24 or newer. The package is `agentflows-studio`, and its command is `agentflows`. Use 0.5.0 or later: in 0.4.0, agent steps fail when the package comes from npm (#174).
 
 ```sh
 npm i -g agentflows-studio@latest    # or run `npx agentflows-studio@latest <command>`
@@ -61,7 +61,7 @@ Built-in flows: `implement-chain`, `two-axis-review`, `verify-ticket`, `morning-
 ## Run it from a checkout
 
 ```sh
-npm install                                   # exact pins
+npm install                                   # exact pins (on Node 24, needs npm 11.16 or newer: npm i -g npm@11.16)
 npm test                                      # simulator and validation tests
 npm run build:web                             # editor and canvas into web/dist
 node src/cli.ts check --root .sandbox/home    # readiness of every flow
@@ -74,7 +74,7 @@ npm run site:dev                              # the docs site (docs/.vitepress) 
 npm pack                                      # builds web/dist and dist/, then the tarball
 ```
 
-`serve` runs `agentflows doctor` first and stops on a failure: Node below 26 (running, or first on PATH), an agent's command missing from PATH (only agents named in `agents.json` or `--agents` fail; a missing default warns, and fails only when no default agent can start), a fixture or the worktrees folder under an `AGENTS.md` or `CLAUDE.md`, `AZURE_DEVOPS_EXT_PAT` set when the project's tracker is GitHub, or a stale, missing or unstamped `web/dist` while `AGENTFLOWS_NO_WEB_BUILD=1` keeps serve from rebuilding it (run `npm run build:web` first). Each failure names its fix. It also warns, without stopping serve, when the data folder, runs root or worktrees root lets group or other users in, and prints the `chmod 700 <path>` that fixes it; doctor never changes a mode itself. `--skip-doctor` starts it anyway (`npm run serve -- --skip-doctor`).
+`serve` runs `agentflows doctor` first and stops on a failure: Node below 24 (running, or first on PATH), an agent's command missing from PATH (only agents named in `agents.json` or `--agents` fail; a missing default warns, and fails only when no default agent can start), a fixture or the worktrees folder under an `AGENTS.md` or `CLAUDE.md`, `AZURE_DEVOPS_EXT_PAT` set when the project's tracker is GitHub, or a stale, missing or unstamped `web/dist` while `AGENTFLOWS_NO_WEB_BUILD=1` keeps serve from rebuilding it (run `npm run build:web` first). Each failure names its fix. It also warns, without stopping serve, when the data folder, runs root or worktrees root lets group or other users in, and prints the `chmod 700 <path>` that fixes it; doctor never changes a mode itself. `--skip-doctor` starts it anyway (`npm run serve -- --skip-doctor`).
 
 In a checkout, `serve` rebuilds `web/dist` once it is listening when the build no longer matches the source, such as after a pull, and warns loudly if that rebuild fails. Pages show "Rebuilding" until it ends; `AGENTFLOWS_NO_WEB_BUILD=1` turns the rebuild off.
 

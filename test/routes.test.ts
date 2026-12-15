@@ -2,7 +2,6 @@ import "./git-isolation.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +12,9 @@ import { openHome } from "../src/home.ts";
 import { startServer } from "../src/server/server.ts";
 import type { FlowLibrary, Usage } from "../web/src/api.ts";
 import { memoryRun, memoryRuns } from "./memory-runs.ts";
+import { sqliteModule } from "../src/runs/t3-db.ts";
+
+const { DatabaseSync } = sqliteModule();
 
 // Some tests aim at ~/.t3 to see it refused: a shell that allows writing there must not let them.
 delete process.env.AGENTFLOWS_ALLOW_LIVE_T3;

@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type { StepCost } from "./run-usage.ts";
 
 /** The T3 home this machine uses: `T3CODE_HOME`, or `~/.t3`. */
@@ -11,6 +11,28 @@ export const t3Home = () => process.env.T3CODE_HOME ?? join(homedir(), ".t3");
 
 /** T3's database file under `t3HomeDir`: where T3 keeps its runs, so it's there once T3 has run on this machine. */
 export const t3DbFile = (t3HomeDir: string) => join(t3HomeDir, "userdata", "statev2.sqlite");
+
+let sqlite: typeof import("node:sqlite") | undefined;
+
+/**
+ * `node:sqlite`, loaded on first use. Node 24 marks it experimental and prints an ExperimentalWarning when it loads; a
+ * static import would print it on every CLI command, even `--help`. Loading it here, with that one warning dropped,
+ * keeps it quiet. Node 26 loads it without a warning.
+ */
+export function sqliteModule(): typeof import("node:sqlite") {
+  if (sqlite) return sqlite;
+  const emit = process.emitWarning;
+  process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
+    if (String(warning instanceof Error ? warning.message : warning).startsWith("SQLite is an experimental feature")) return;
+    return (emit as (...args: unknown[]) => void).call(process, warning, ...rest);
+  }) as typeof process.emitWarning;
+  try {
+    sqlite = process.getBuiltinModule("node:sqlite");
+  } finally {
+    process.emitWarning = emit;
+  }
+  return sqlite;
+}
 
 /**
  * Opens T3's database under `t3HomeDir` read-only and returns `read(db)`, or `fallback` when the file is missing or a
@@ -21,7 +43,7 @@ export function readT3Db<T>(t3HomeDir: string, read: (db: DatabaseSync) => T, fa
   if (!existsSync(file)) return fallback;
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(file, { readOnly: true });
+    db = new (sqliteModule().DatabaseSync)(file, { readOnly: true });
     return read(db);
   } catch (e) {
     onError(e as Error);

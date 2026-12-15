@@ -23,7 +23,7 @@ Project suggestions come from `projectDirs` in `config.json` (default `~/Documen
 | Single binary (Node SEA) | low, no Node | high (per OS builds, signing) | Later |
 | `curl \| sh` | low | medium, trust cost | No |
 
-- **npm.** Node refuses to strip types from `.ts` files under `node_modules` ([Node TypeScript docs](https://nodejs.org/api/typescript.html)), so the package must ship compiled JS. `tsc` (already a devDependency) can emit it with `rewriteRelativeImportExtensions`; no new dependency. `web/dist` (1.9 MB) must be prebuilt and shipped. `engines` says `>=26`; Node 26 is now the latest LTS ([Node releases](https://nodejs.org/en/about/previous-releases)), so this is acceptable, but `node:sqlite` and type stripping also exist on 24, so `>=24` could widen the audience: on Node 24.13 the tests passed and a served sim ran, with an experimental SQLite warning. Kept at `>=26` for now.
+- **npm.** Node refuses to strip types from `.ts` files under `node_modules` ([Node TypeScript docs](https://nodejs.org/api/typescript.html)), so the package must ship compiled JS. `tsc` (already a devDependency) can emit it with `rewriteRelativeImportExtensions`; no new dependency. `web/dist` (1.9 MB) must be prebuilt and shipped. `engines` says `>=24` since #445: `node:sqlite` and type stripping exist on 24 (maintenance LTS until April 2028, [Node releases](https://nodejs.org/en/about/previous-releases)), the suite passes on 24.13, and agentflows loads `node:sqlite` with its experimental warning dropped (D28). Development and releases stay on 26 (`.node-version`).
 - **Homebrew core** requires 75 stars (225 when self-submitted), a repo older than 30 days and stable tagged releases ([Acceptance Policy](https://docs.brew.sh/Package-Acceptance-Policy), [Acceptable Formulae](https://docs.brew.sh/Acceptable-Formulae)). A tap has no gate; its formula can `depends_on "node"` and install the npm tarball.
 - **SEA.** `node --build-sea` exists since 25.5, ESM entry supported, assets via `node:sea`, still "Active development"; macOS needs at least ad hoc `codesign` ([SEA docs](https://nodejs.org/api/single-executable-applications.html)). Asset reads would replace `readFileSync` of `web/dist`. **Bun compile** gained `node:sqlite` only in 1.4 ([Bun 1.4](https://bun.com/blog/bun-v1.4)). Skip both until Node-free installs are asked for.
 
@@ -32,7 +32,7 @@ Project suggestions come from `projectDirs` in `config.json` (default `~/Documen
 ```json
 "bin": { "agentflows": "dist/src/cli.js" },
 "files": ["dist", "web/dist", "!web/dist/.source-stamp.json", "flows", "sims", "scripts/notifier.applescript"],
-"engines": { "node": ">=26" },
+"engines": { "node": ">=24" },
 "repository": { "type": "git", "url": "git+https://github.com/<owner>/<repo>.git" }
 ```
 
