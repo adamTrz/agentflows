@@ -1,0 +1,191 @@
+{
+  "run": {
+    "runId": "finished",
+    "workflow": "flow-facts",
+    "version": 1,
+    "title": "Facts: run",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "ending": "shipped",
+      "message": "Built."
+    },
+    "parentRunId": null,
+    "parentStep": null,
+    "input": {},
+    "engine": "runner",
+    "startedAt": "2026-12-15T08:52:12.201Z",
+    "updatedAt": "2026-12-15T08:52:12.924Z",
+    "endedAt": "2026-12-15T08:52:12.924Z"
+  },
+  "steps": [
+    {
+      "name": "draft",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": "Draft it.\n\n## How to finish\n\nThis is step \"Draft\" of the flow \"Facts\". When done, submit your result as JSON `{ \"exit\": <one exit id>, \"message\": <what the next step needs: outcome, evidence, file paths> }`. Exits:\n- `done`: Done\n\nIf you created or changed something people can open (a file, a screenshot, a pull request, a work item, a comment), end the message with one line per item: `Produced: <absolute path or URL>`. Do not create anything just to list it.",
+      "threadId": "sim-thread-finished-draft",
+      "result": {
+        "value": {
+          "exit": "done",
+          "message": "First draft."
+        },
+        "thread": "sim-thread-finished-draft"
+      },
+      "startedAt": "2026-12-15T08:52:12.203Z",
+      "endedAt": "2026-12-15T08:52:12.239Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    },
+    {
+      "name": "review",
+      "kind": "ask",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "result": {
+        "choice": "reject",
+        "reason": "It misses the empty-string case."
+      },
+      "startedAt": "2026-12-15T08:52:12.240Z",
+      "endedAt": "2026-12-15T08:52:12.495Z",
+      "request": {
+        "title": "Approve the draft?",
+        "choices": [
+          {
+            "value": "approve",
+            "description": "Approve"
+          },
+          {
+            "value": "reject",
+            "description": "Reject",
+            "requireReason": true
+          }
+        ],
+        "data": {
+          "flow": "facts",
+          "node": "review",
+          "message": "First draft."
+        }
+      }
+    },
+    {
+      "name": "draft#2",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": "Draft it.\n\n## Incoming message\n\nIt misses the empty-string case.\n\n---\nFirst draft.\n\n## How to finish\n\nThis is step \"Draft\" of the flow \"Facts\". When done, submit your result as JSON `{ \"exit\": <one exit id>, \"message\": <what the next step needs: outcome, evidence, file paths> }`. Exits:\n- `done`: Done\n\nIf you created or changed something people can open (a file, a screenshot, a pull request, a work item, a comment), end the message with one line per item: `Produced: <absolute path or URL>`. Do not create anything just to list it.",
+      "threadId": "sim-thread-finished-draft#2",
+      "result": {
+        "value": {
+          "exit": "done",
+          "message": "Second draft, with the empty string."
+        },
+        "thread": "sim-thread-finished-draft#2"
+      },
+      "startedAt": "2026-12-15T08:52:12.498Z",
+      "endedAt": "2026-12-15T08:52:12.575Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    },
+    {
+      "name": "review#2",
+      "kind": "ask",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "result": {
+        "choice": "approve"
+      },
+      "startedAt": "2026-12-15T08:52:12.576Z",
+      "endedAt": "2026-12-15T08:52:12.834Z",
+      "request": {
+        "title": "Approve the draft?",
+        "choices": [
+          {
+            "value": "approve",
+            "description": "Approve"
+          },
+          {
+            "value": "reject",
+            "description": "Reject",
+            "requireReason": true
+          }
+        ],
+        "data": {
+          "flow": "facts",
+          "node": "review",
+          "message": "Second draft, with the empty string."
+        }
+      }
+    },
+    {
+      "name": "build/outcome",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "result": {
+        "ok": false,
+        "error": "the agent's turn was cut short: refusal"
+      },
+      "startedAt": "2026-12-15T08:52:12.836Z",
+      "endedAt": "2026-12-15T08:52:12.879Z"
+    },
+    {
+      "name": "build",
+      "kind": "agent",
+      "status": "failed",
+      "attempts": 1,
+      "detail": "Cause([Fail(Error: the agent's turn was cut short: refusal)])",
+      "threadId": "sim-thread-finished-build",
+      "result": null,
+      "startedAt": "2026-12-15T08:52:12.837Z",
+      "endedAt": "2026-12-15T08:52:12.877Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    },
+    {
+      "name": "build/attempt-2",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": "Build it.\n\n## Incoming message\n\nSecond draft, with the empty string.\n\n## How to finish\n\nThis is step \"Build\" of the flow \"Facts\". When done, submit your result as JSON `{ \"exit\": <one exit id>, \"message\": <what the next step needs: outcome, evidence, file paths> }`. Exits:\n- `done`: Done\n\nIf you created or changed something people can open (a file, a screenshot, a pull request, a work item, a comment), end the message with one line per item: `Produced: <absolute path or URL>`. Do not create anything just to list it.",
+      "threadId": "sim-thread-finished-build/attempt-2",
+      "result": {
+        "value": {
+          "exit": "done",
+          "message": "Built."
+        },
+        "thread": "sim-thread-finished-build/attempt-2"
+      },
+      "startedAt": "2026-12-15T08:52:12.880Z",
+      "endedAt": "2026-12-15T08:52:12.919Z",
+      "session": {
+        "cwd": "/tmp",
+        "runtimeMode": "approval-required"
+      }
+    },
+    {
+      "name": "shipped",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "result": "Built.",
+      "startedAt": "2026-12-15T08:52:12.920Z",
+      "endedAt": "2026-12-15T08:52:12.921Z"
+    }
+  ]
+}
