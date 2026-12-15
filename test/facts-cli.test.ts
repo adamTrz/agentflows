@@ -138,9 +138,13 @@ test("the plain form keeps each fact on one line: an agent's or a person's text 
   report.run.rejects = [{ step: "review", choice: "reject", reason: "Two things:\n- tests\n\u001b[31mred\u001b[0m" }];
   report.run.failedAttempts = [{ step: "build", attempt: 1, error: "x".repeat(400) }];
   const lines = renderFacts(report).split("\n");
-  assert.ok(lines.includes("  rejected: review answered reject: Two things: - tests [31mred [0m"));
+  assert.ok(lines.includes("  rejected: review answered reject: Two things: - tests red"));
   assert.ok(lines.includes(`  failed attempt: build: ${"x".repeat(300 - "failed attempt: build: ".length - 3)}...`));
   assert.equal(oneLine("a\tb\r\nc\u0000d"), "a b c d");
+  // Whole escape sequences go, not only their ESC byte: colours, cursor moves, a C1 CSI, an OSC link and title.
+  assert.equal(oneLine("\u001b[1;31mred\u001b[0m \u001b[2K\u001b[10;5Hmoved \u009b31mc1\u009b0m"), "red moved c1");
+  assert.equal(oneLine("\u001b]8;;https://example.com\u0007link\u001b]8;;\u0007 \u001b]0;title\u001b\\done"), "link done");
+  assert.equal(oneLine("x\u001bcy"), "xy");
 });
 
 test("a subflow run whose record names a run above it is read once, not forever", () => {

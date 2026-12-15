@@ -131,8 +131,12 @@ export function money(amount: number) {
 }
 
 /** A fact on one line: an agent's or a person's text may hold newlines or terminal escape codes; long text is cut. */
+// Whole terminal escape sequences, then any other control character: a CSI (`ESC [ ... final`, or C1 `\u009b`), an
+// OSC (`ESC ] ... BEL` or `ESC \`, as a link or a window title), or any other two-byte `ESC x`.
+const ANSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)?|\u001b[ -~]?/g;
+
 export function oneLine(text: string, max = 300) {
-  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  const flat = text.replace(ANSI, "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 3)}...` : flat;
 }
 
