@@ -2,18 +2,24 @@
 // docs/agents/workflow.md, run against a fake `gh` that serves fixed API answers.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 
 const scripts = new URL("../scripts/", import.meta.url).pathname;
+const agentDocs = new URL("../docs/agents/", import.meta.url).pathname;
 const sha = "1234567890abcdef1234567890abcdef12345678";
 
 // The fake gh serves `gh api <path>` from fixtures[<path>], `gh pr view <n>` from fixtures["pr"] and
 // `gh pr diff <n>` from fixtures["diff"], applying --jq with `jq -r` as gh does. A missing fixture is a failing call.
+const fakeDirs: string[] = [];
+after(() => {
+  for (const dir of fakeDirs) rmSync(dir, { recursive: true, force: true });
+});
 const fakeGh = (fixtures: Record<string, unknown>) => {
   const dir = mkdtempSync(join(tmpdir(), "t3f-review-scripts-"));
+  fakeDirs.push(dir);
   const names: Record<string, string> = {};
   Object.entries(fixtures).forEach(([key, value], i) => {
     names[key] = `f${i}`;
@@ -83,6 +89,29 @@ test("route holds a PR that touches a door path, whatever its Door line says", (
   assert.equal(route("docs/agents/workflow.md\nsentinel.config.yaml.bak\nsrc/model/flowx.ts\n", "## Merge Danger\n**Door:** two-way"), "two-way");
 });
 
+test("route holds a PR whose Door line says one-way, even when it touches no door path", () => {
+  assert.equal(route("src/a.ts\n", "## Merge Danger\n**Door:** one-way"), "one-way:");
+});
+
+// The One-way doors table in docs/agents/ and the `doors` regex in merge-gate.sh must list the same paths.
+test("route holds a PR that touches any path in the One-way doors table", () => {
+  const doc = readdirSync(agentDocs)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => readFileSync(join(agentDocs, name), "utf8"))
+    .find((text) => text.includes("| Door | Paths |"));
+  assert.ok(doc, "no One-way doors table in docs/agents/");
+  const rows = doc.split("| Door | Paths |")[1].split("\n").slice(2);
+  const paths = rows
+    .slice(0, rows.findIndex((line) => !line.startsWith("|")))
+    .filter((line) => !(line.split("|")[2] ?? "").trim().startsWith("none"))
+    .flatMap((line) => [...(line.split("|")[2] ?? "").replace(/\([^)]*\)/g, "").matchAll(/`([^`]+)`/g)].map((m) => m[1]));
+  assert.ok(paths.length >= 14, `only ${paths.length} paths read from the table`);
+  for (const path of paths) {
+    const file = path.endsWith("/") ? `${path}x.yml` : path;
+    assert.equal(route(`README.md\n${file}\n`, "## Merge Danger\n**Door:** two-way"), `one-way: ${file}`, path);
+  }
+});
+
 test("route holds a PR whose diff it can't read", () => {
   assert.equal(route(undefined, "## Merge Danger\n**Door:** two-way"), "one-way: (diff unreadable)");
 });
@@ -102,6 +131,27 @@ test("merge-gate.sh ci needs verify and verify-node24 green on the head", () => 
   const ci = (runs: unknown[]) => run({ [`repos/adamTrz/agentflows/commits/${sha}/check-runs`]: { check_runs: runs } }, "merge-gate.sh", "ci", sha).out;
   assert.equal(ci([{ name: "verify", conclusion: "success" }, { name: "verify-node24", conclusion: "success" }, { name: "verify", conclusion: "skipped" }]), "ok");
   assert.equal(ci([{ name: "verify", conclusion: "success" }, { name: "verify-node24", conclusion: "failure" }]), "CI not green on 1234567");
+  assert.equal(ci([]), "CI not green on 1234567");
+  assert.equal(ci([{ name: "verify", conclusion: "skipped" }, { name: "verify-node24", conclusion: "skipped" }]), "CI not green on 1234567");
+  assert.equal(ci([{ name: "verify", conclusion: null }]), "CI not green on 1234567");
+  assert.equal(run({}, "merge-gate.sh", "ci", sha).out, "CI not green on 1234567");
+});
+
+test("merge-gate.sh code-owner succeeds only when GitHub wants a review and verify and pr-title passed", () => {
+  const codeOwner = (decision: string | undefined, runs: unknown[] | undefined) => {
+    const fixtures: Record<string, unknown> = {};
+    if (decision !== undefined) fixtures.pr = { reviewDecision: decision };
+    if (runs !== undefined) fixtures[`repos/adamTrz/agentflows/commits/${sha}/check-runs`] = { check_runs: runs };
+    return run(fixtures, "merge-gate.sh", "code-owner", "7", sha).status;
+  };
+  const green = [{ name: "verify", conclusion: "success" }, { name: "pr-title", conclusion: "success" }, { name: "verify", conclusion: "skipped" }];
+  assert.equal(codeOwner("REVIEW_REQUIRED", green), 0);
+  assert.notEqual(codeOwner("APPROVED", green), 0);
+  assert.notEqual(codeOwner("REVIEW_REQUIRED", [{ name: "verify", conclusion: "success" }, { name: "pr-title", conclusion: "failure" }]), 0);
+  assert.notEqual(codeOwner("REVIEW_REQUIRED", [{ name: "verify", conclusion: "success" }]), 0);
+  assert.notEqual(codeOwner("REVIEW_REQUIRED", undefined), 0);
+  assert.notEqual(codeOwner(undefined, green), 0);
+  assert.notEqual(run({}, "merge-gate.sh", "code-owner", "7").status, 0);
 });
 
 test("merge-gate.sh held is true only while the newest One-way door comment names the head", () => {
