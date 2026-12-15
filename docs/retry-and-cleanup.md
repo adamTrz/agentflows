@@ -1,97 +1,85 @@
-# Retry build and run cleanup: spec
+# Retry build and worktree cleanup
 
-Status: built, not yet tried on a live T3 run. Where the build differs from the design below:
+How agentflows restarts a failed Implement chain, and how it cleans up the worktrees runs leave behind. This page describes the code as built. Git history keeps the earlier design.
 
-- Simulator leases: simlock forbids agents from setting their own agent id under Claude Code, so the server cannot tell which leases a run holds and releases none. Agents lease with `--ttl 2h` and release when done; a forgotten lease expires.
-- Retention goes by worktree state, not by run outcome: idle 7 days and clean removes the worktree (and its `flows/*` branch when it has no commit of its own); idle 14 days with uncommitted work deletes node_modules only. "Idle" means no file outside node_modules and .git changed in that time. A worktree with uncommitted work is never removed, so no patch is saved.
-- Untracked top-level `.env` / `.env.*` copies are the one exception: an idle worktree loses them before the sweep decides, so a worktree whose only change was such a copy counts as clean (#133).
-- A worktree an open run works in is skipped whatever its idle time, `.env` copies included: a runner run's (from its `run.json`) and a T3 run's, subflow runs included (its "worktree" step, or the `worktree` its input names) (#262). When a T3 CLI is configured but T3's runs can't be listed, or an open one can't be shown or its input read, the sweep keeps every worktree that day.
-- No ownership record: the sweep only looks inside the flows' own worktrees folder (`AGENTFLOWS_WORKTREES`, default `~/.agentflows/worktrees`), which nothing else writes to.
-- Not built: the worktree size and the "Delete now" button on the run page.
-- `.env` and `.env.local` are copied from the checkout only when `project.json` sets `"copyEnv": true` (#133); `.wayfinder` is not linked.
+## Retry build
 
-## Part 1: Retry build
+When the Implement chain inside a ticket-to-fix or investigate-and-decide run fails, gets stuck or is abandoned, **Retry build** starts it again with the approved plan. It skips triage and plan approval, and it works in the worktree the failed attempt left when that folder still exists.
 
-### Goal
+### When the button shows
 
-When the Implement chain inside a ticket-to-fix (or investigate-and-decide) run fails, gets stuck or is abandoned, start it again without redoing triage and plan approval, in the worktree the failed attempt left behind.
+`retryOf` in `src/runs/open-runs.ts` decides it. A run's page shows **Retry build** when all of these hold:
 
-### What exists today
+- The run is a root run, not a subflow run, and it has ended.
+- Its flow has a subflow step that runs `implement-chain`, and the run has a child run from that step. The newest such child is the one retried.
+- That child run has ended, and it didn't end at "Approved to ship" (`ship-approved`).
+- `implement-chain` is in the flow library the page has loaded.
 
-- implement-chain skips planning when it gets a non-empty `message` (`has-plan`).
-- A run started on its own already accepts `message` and `worktree` in its input (`src/runtime/interpreter.ts:253`), and `POST /api/flows/:id/runs` passes any input keys through (`src/server/server.ts:423`).
-- With `worktree` given, the flow makes no worktree and its agents and commands work in the given one (`interpreter.ts:100`, `:128`, `:210`).
-- The child run's own input (`workflow_runs.input_json`) holds the approved plan as `message`, plus project, ticket, verify and base. Its "worktree" step result holds the worktree path.
+### What it starts
 
-### Behavior
+The button opens the start dialog for `implement-chain`, filled with the child run's own input. That input holds the approved plan as `message`, plus the project, ticket, verify command and base. The dialog adds `worktree` when the child's worktree still exists: the `worktree` from the child's input, or else the one its "worktree" step made (`runWorktree` in `src/server/cleanup.ts`). When that folder is gone, the dialog leaves `worktree` out and the run makes a fresh one. The dialog says which of the two will happen.
 
-1. A parent run page shows **Retry build** when the parent is not running or waiting, it has an Implement chain child, and that child did not end at "Approved to ship" (or the child failed or was cancelled).
-2. Clicking it opens the start dialog for implement-chain, filled with the child's input, plus `worktree` set to the child's worktree when that folder still exists. Missing folder: no `worktree`, so the run makes a fresh one. The dialog says which of the two will happen.
-3. Start launches a root implement-chain run. It starts at Build with the plan; no triage, no plan approval.
-4. The new run's page links back to the parent ("Retry of <parent run>"), and the parent's page lists its retries.
+The new run is a root `implement-chain` run:
 
-### Changes
+- Its first node, "Plan given?" (`has-plan`), sees the plan in `message` and goes straight to Build.
+- With `worktree` in its input, the run makes no worktree of its own, and its agents and commands work in the given one. A run started on its own accepts `message` and `worktree` in its input (the input schema at the end of `src/runtime/interpreter.ts`).
 
-- `server.ts`: `runInputs()` also returns child runs' input (today root runs only). `getDetail` adds `retry: { input, worktree, worktreeExists }` to a parent detail when rule 1 holds, reading the worktree from the child's "worktree" step result.
-- `server.ts`: `POST /api/flows/:id/runs` accepts `retryOf`, stored in `<data>/runs/retries.json` (runId to parent runId), so both pages can link.
-- `App.tsx`: the Retry build button next to Run again, using the same `RunDialog` with `prefill`.
-- Sims: the same, from the sim run's child record.
-- Test: a sim ticket-to-fix run whose build fails, then a retry that starts at "build", reuses the worktree path and creates no new worktree.
+### Links between the runs
 
-### Not in scope
+The start request carries `retryOf`, the parent's run id. `noteRetry` in `src/runs/open-runs.ts` stores it in `<data>/runs/retries.json`, a map from the new run's id to the parent's. The new run's page shows **Retry of an earlier run**, which opens the parent. The parent's page shows **Retry 1**, **Retry 2** and so on, one per retry.
 
-Retrying any step other than Implement chain, retrying inside a running parent, and carrying the retry's result back into the parent run (the parent stays ended; the retry has its own outcome).
+The retry has its own outcome. The parent stays ended, and nothing the retry does changes it.
 
-## Part 2: Run cleanup
+## Worktree cleanup
+
+Flow worktrees live in one folder: `AGENTFLOWS_WORKTREES`, or `~/.agentflows/worktrees` when it is unset (`worktreesRoot` in `src/home.ts`). The `--root` data folder doesn't move it. Two kinds of worktree go there:
+
+- The flow's own worktree, made by the "worktree" step (the shell command near the end of `src/runtime/interpreter.ts`), on a `flows/<folder name>` branch.
+- A runner agent step's worktree, when the step asks for one (`newWorktree` in `src/runner/host.ts`), named the same way.
+
+Nothing else writes to that folder, so cleanup looks only there. It never touches worktrees outside it, such as `~/.t3/worktrees` or a worktree passed in as `worktree`.
+
+### At run end
+
+The server watches each open run and its subflow runs (`watchRun` in `src/server/server.ts`). When a run ends, in any end state, the server reads its flow worktree from the "worktree" step and calls `stopServersIn` on it. `stopServersIn` lists the processes that listen on a TCP port, keeps those whose working folder is the worktree or inside it, and sends each one `SIGTERM`. That stops Metro and other dev servers an agent left running. It never stops a process by port alone or one outside the worktree.
+
+The worktree itself stays, so Retry build can reuse it.
+
+### The daily sweep
+
+The server runs `sweepKeepingOpenRuns` 10 seconds after it starts, then once a day (`SWEEP_EVERY_MS`). It logs each worktree it removed or trimmed.
+
+It first collects the worktrees open runs work in, and keeps them whatever their idle time:
+
+- Runner runs: `openRunFolders` reads each run's `run.json`. For a run that hasn't ended, it keeps the flow worktree and each agent step's working folder.
+- T3 runs, when a T3 CLI is configured: `openT3RunFolders` in `src/runs/t3-runs.ts` lists T3's open `flow-` runs and keeps the worktree each one made, or was given in its `worktree` input. When T3's runs can't be read, the sweep keeps every worktree that day and logs why.
+
+Then `sweepWorktrees` looks at each other worktree in the folder. "Idle for N days" means no file outside `node_modules` and `.git` changed in that time.
+
+| Worktree | Idle for | What happens |
+| --- | --- | --- |
+| Clean (`git status --porcelain` is empty) | 7 days | Removed with `git worktree remove`, then `git worktree prune`. Its `flows/*` branch is deleted when no other branch or remote holds its commits. |
+| With uncommitted work | 14 days | Only `node_modules` is deleted. The source and the changes stay. |
+| Either kind | less than that | Kept |
+
+Before it decides, the sweep deletes an idle worktree's untracked top-level `.env` and `.env.*` files: copies of the project's secrets (#133). A tracked file such as `.env.example` stays. A worktree whose only change was such a copy then counts as clean. A worktree that an open run works in, or that was used within its days, keeps them.
+
+A worktree with uncommitted work is never removed, and the sweep saves no patch. It never uses `--force` on a worktree.
+
+### Copying `.env`
+
+The "worktree" step, and a runner agent step's worktree, copy `.env` and `.env.local` from the project's checkout only when the project's `.agentflows/project.json` sets `"copyEnv": true` (#133). A repo whose install needs a token from `.env` has to set it, or Build in a flow worktree fails and Retry build has nothing to retry.
+
+### Simulator leases
+
+The server doesn't release simulator leases. simlock doesn't let agents set their own agent id under Claude Code, so the server can't tell which leases a run holds. The device step in `flows/verify-ticket.flow.json` tells the agent to lease with `simlock lease ... --ttl 2h`, to release the lease when done, and to boot no simulator or emulator outside simlock. A lease the agent forgets expires after 2 hours.
 
 ### What a run can leave behind
 
-| Resource | Source | Cleaned today |
-| --- | --- | --- |
-| Worktree and `flows/*` branch | `interpreter.ts:210-224` | no |
-| node_modules and build output, about 3 to 6 GB per worktree | Build installs dependencies | no |
-| Metro or other dev servers | agents start them on their own | no |
-| Simulator leases | `simlock` in the verify-ticket device step | only if the agent releases |
-| Android emulators | agents boot them outside simlock | no |
-| Logs in `<data>/runs/` | server | kept on purpose, small |
-
-Nothing has piled up yet: `~/.agentflows/worktrees` does not exist and no `flows/*` branches exist.
-
-### Design
-
-A server job, not a flow step: a step cannot run after a run fails, gets stuck or is cancelled, while the server's `watchRun` (`server.ts:254-287`) sees every end.
-
-1. **Ownership record.** When the worktree step makes a worktree, record runId, path, branch, base and start time in `.runs/owned/<runId>.json`. Agents get `AGENTFLOWS_RUN=<runId>`, and the prompts tell them to lease simulators with `simlock lease --agent-id $AGENTFLOWS_RUN --ttl 2h`.
-2. **At run end (any end state):**
-   - Release simlock leases tagged with this runId, then `xcrun simctl shutdown <udid>`.
-   - Stop processes listening on a port whose working directory is inside the run's worktree.
-   - Keep the worktree.
-3. **Sweep, daily and at server start**, over owned worktrees only:
-   - Failed, stuck, cancelled or abandoned: after 14 days, delete node_modules only. Source and diff stay for Retry build, which reinstalls.
-   - Approved to ship: remove once its branch is merged or gone, or after 7 days if `git status --porcelain` is empty.
-   - Rejected: save `git diff HEAD` to `.runs/<runId>.patch`, then remove after 7 days if clean. With uncommitted work it stays and is shown in the UI.
-   - Then `git worktree prune`, and delete the local `flows/*` branch only when it has no commits that exist nowhere else.
-4. **UI.** The run page shows the worktree, its size, and "kept for retry, cleaned on <date>", with a **Delete now** button that asks before deleting uncommitted work.
-
-### Never
-
-- Delete a worktree with uncommitted or untracked changes without a click, other than the untracked top-level `.env` / `.env.*` copies, which the sweep deletes from an idle worktree before it decides (#133).
-- Touch worktrees the run did not make: `~/.t3/worktrees`, `mi-worktrees` siblings, or one passed in as `worktree`.
-- Kill a process outside the run's worktree, or kill by port alone.
-- Release a lease not tagged with the runId; no global `simlock cleanup` or `simlock nuke`.
-- Use `--force` or `git branch -D` on unmerged work.
-
-### Related bug
-
-Fixed: the worktree step copies `.env` and `.env.local` (`src/runtime/interpreter.ts`), since #133 only when the project's `.agentflows/project.json` sets `"copyEnv": true`. A repo like this one, whose install needs a token from `.env`, has to set it, or Build in a flow worktree fails again and Retry build has nothing to retry. Before that, the interpreter's `git worktree add` did not copy `.env`, which `mi-worktrees add` does, so `bun install` got a 401 from the private registry and Build in a flow worktree failed on the mobile repo. Retry build depends on Build working at all.
-
-## Open questions (defaults unconfirmed)
-
-1. Retention before node_modules goes for failed or abandoned runs: 14 days.
-2. Approved to ship: remove the worktree when its branch is merged or gone: yes.
-3. Rejected: keep a patch in `.runs/` before removal: yes.
-4. Can `simlock release` filter by agent id? Not checked. Fallback: record the lease ids the agent prints.
-5. Emulators booted outside simlock: forbid it in prompts rather than clean it up.
-6. Order: `.env` fix first, then Retry build, then cleanup.
-
-Implement it?
+| Resource | Cleaned by |
+| --- | --- |
+| Flow worktree and its `flows/*` branch | The daily sweep |
+| `node_modules` and build output | The sweep, with the worktree, or alone after 14 idle days with uncommitted work |
+| Metro and other dev servers started in the flow worktree | `stopServersIn` at run end |
+| Simulator leases | The agent's release, or the 2-hour lease expiry |
+| Logs in `<data>/runs/` | Kept on purpose |
