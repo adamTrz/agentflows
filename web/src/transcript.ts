@@ -121,5 +121,5 @@ export function resumeCommand(agent: string | null, sessionId: string | undefine
   return null;
 }
 
-/** A step's cost as the agent reported it, or "n/a" where it reports none (decision 10). */
+/** A step's cost as the agent reported it, or "n/a" where it reports none (docs/guide/running.md). */
 export const costLabel = (cost: Usage["cost"] | null | undefined) => (cost ? `${cost.currency === "USD" ? "$" : `${cost.currency} `}${cost.amount.toFixed(cost.amount < 1 ? 3 : 2)}` : "n/a");

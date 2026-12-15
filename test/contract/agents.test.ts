@@ -25,7 +25,7 @@ const CANCEL_BOUND_MS = 30_000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const readLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-/** The cheapest model per agent (decision 14). Codex's is GPT-6-Luna, "Fast and affordable model for easier tasks" in its models list. */
+/** The cheapest model per agent (testing.md section 3). Codex's is GPT-6-Luna, "Fast and affordable model for easier tasks" in its models list. */
 const CELLS = [
   { id: "claude", model: "haiku" },
   { id: "copilot", model: "auto" },

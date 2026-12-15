@@ -185,7 +185,7 @@ export async function installedSkills(config: AgentConfig, opts: DetectOptions, 
   return out;
 }
 
-/** Only the plain names, as the skill readiness note (decision 9) matches them against prompts. */
+/** Only the plain names, as the skill readiness note (SPEC 4) matches them against prompts. */
 export const plainNames = (skills: InstalledSkills): InstalledSkills =>
   Object.fromEntries(Object.entries(skills).map(([id, found]) => [id, new Map([...found].filter(([name]) => !name.includes(":")))]));
 

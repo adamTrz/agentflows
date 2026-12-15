@@ -5,8 +5,7 @@ How the engineering skills should consume this repo's domain documentation when 
 ## Before exploring, read these
 
 - **`CONTEXT.md`** at the repo root.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in.
-- **`DECISIONS.md`** at the repo root: the decision log that predates `docs/adr/`. Read the entries that touch your area.
+- **`docs/adr/`**: read ADRs that touch the area you're about to work in. Its README says what earns an ADR, how one is approved, and where the old `D<n>` and `v2 <n>` decision numbers went.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
@@ -17,8 +16,8 @@ This is a single-context repo:
 ```
 /
 ├── CONTEXT.md
-├── DECISIONS.md
 ├── docs/adr/
+│   ├── README.md
 │   └── 0001-<decision>.md
 └── src/
 ```

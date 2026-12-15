@@ -47,7 +47,7 @@ export type Usage = {
     startedAt: string;
     endedAt: string | null;
     engine: RunEngine;
-    /** `cost` is only on runner runs, where the agent reports it (decision 10). */
+    /** `cost` is only on runner runs, where the agent reports it (docs/guide/running.md). */
     agents: { agent?: string | null; model: string | null; ms: number; context: number | null; window: number | null; turns: number; counted: number; inputTokens: number; outputTokens: number; cost?: StepUsage["cost"] | null }[];
   }[];
 };

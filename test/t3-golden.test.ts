@@ -188,7 +188,7 @@ test("every shipped step that checkSkills says names a skill also says what to d
   assert.deepEqual(naming.sort(), ["implement-chain/pr-draft", "investigate-and-decide/grill", "investigate-and-decide/investigate", "investigate-and-decide/write-up", "verify-ticket/device"]);
 });
 
-// #163: babysit-ci may push (the D8 exception, D25), but only behind its own "Push this fix?" each round.
+// #163: babysit-ci may push (ADR-0005's one exception), but only behind its own "Push this fix?" each round.
 // A step pushes or commits when a line of its prompt or command starts with the git command: "Never run git push" is a rule, not a push.
 const writesGit = (n: { kind: string; prompt?: string; command?: string }) => /^\s*git (push|commit)\b/m.test(n.kind === "agent" ? n.prompt! : n.kind === "command" ? n.command! : "");
 
@@ -196,7 +196,7 @@ test("only babysit-ci's Push step commits or pushes, in every shipped flow and t
   const library = loadLibrary(join(root, "flows"));
   const writers = [...library.values()].flatMap((f) => f.nodes.filter(writesGit).map((n) => `${f.id}/${n.id}`));
   assert.deepEqual(writers, ["babysit-ci/push"]);
-  // D8 holds for the implement chain: nothing in it commits or pushes, and it is not a subflow of babysit-ci.
+  // ADR-0005 holds for the implement chain: nothing in it commits or pushes, and it is not a subflow of babysit-ci.
   assert.ok(!library.get("babysit-ci")!.nodes.some((n) => n.kind === "subflow" && n.flow !== "ci-gate"), "babysit-ci runs only ci-gate as a subflow");
 });
 
@@ -300,7 +300,7 @@ test("babysit-ci stops on pass, timeout, a Stop after a Don't push, after 3 roun
 // #163 review: a step with full access must not get text the PR's author or CI logs control as its incoming message.
 // Each shipped full-access step is fed only by command steps whose success output is fixed text: no template value, and
 // no `$` in any line that prints on the way to exit 0 (a failure line, `... || { echo ...; exit 1; }`, goes to an ending).
-// The implement chain's Build is the documented exception: it gets the approved plan and review findings by design (D14).
+// The implement chain's Build is the documented exception: it gets the approved plan and review findings by design (ADR-0006).
 test("every step that feeds a full-access step prints fixed text, so nothing from the PR or the logs reaches it", () => {
   const library = loadLibrary(join(root, "flows"));
   const fed: string[] = [];

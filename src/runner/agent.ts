@@ -13,7 +13,7 @@ export type SessionUpdate = { kind: string } & Record<string, unknown>;
 /** Why a backend's signal aborted, as `signal.reason`: the run was cancelled, or the step ran out of time. */
 export type AbortReason = "cancel" | "timeout";
 
-/** How a step answers its agent's permission requests (decision 5). */
+/** How a step answers its agent's permission requests (ADR-0006). */
 export { RUNTIME_MODES, type RuntimeMode } from "../model/flow.ts";
 
 /** A permission request in words a person can judge: the tool call's title and what it would do. */
@@ -151,7 +151,7 @@ type Turn = Awaited<ReturnType<AgentSession["prompt"]>>;
  * Opens a session, prompts the brief, and asks again up to twice until a submitted result decodes.
  * Without `decode` the reply text is the result, as on T3. Only a turn that ended normally counts.
  * The limit covers opening and every prompt, and pauses while a permission question is open. When it runs out, the
- * turn is cancelled and an accepted result that lands within the grace period still completes the step (decision 7).
+ * turn is cancelled and an accepted result that lands within the grace period still completes the step (SPEC 6).
  * On a run cancel the turn is cancelled too and waited for, so its result and usage reach the transcript, then discarded.
  * The session is closed on every outcome, within CLOSE_LIMIT_MS.
  */

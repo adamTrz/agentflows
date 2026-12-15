@@ -47,7 +47,7 @@ export function SubstitutionQuestion({ question, picks, onPicks }: { question: Q
 
 /**
  * Non-blocking notes for a start: each declared skill a step's agent lacks (#45), and on the runner a prompt naming a
- * skill the step's agent lacks (decision 9).
+ * skill the step's agent lacks (SPEC 4).
  */
 export function SkillNotes({ flowId, mode, agent, project, refresh }: { flowId: string; mode: "runner" | "t3"; agent: string; project: string | null; refresh: unknown }) {
   const [notes, setNotes] = useState<Issue[]>([]);

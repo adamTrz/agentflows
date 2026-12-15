@@ -7,7 +7,7 @@ import type { HandoffTarget } from "../handoff.ts";
 /** Who runs it: the Flows runner on simulated agents (`sim`) or real ones (`runner`), or T3's Workflows engine. */
 export type RunSource = "sim" | "runner" | "t3";
 
-/** The engine a run is on (decision 3). */
+/** The engine a run is on (ADR-0001). */
 export type RunEngine = "runner" | "t3";
 export const engineOf = (source: RunSource): RunEngine => (source === "t3" ? "t3" : "runner");
 

@@ -10,7 +10,7 @@ The CI reviewer (`.github/workflows/agent-review.yml`) reads this file from the 
 - **Spec · wrong** or **Spec · missing**: the PR contradicts the issue, or leaves out something it asks for.
 - **Standards · hard violation**: something that is false or breaks a written rule, not a matter of taste:
   - a false claim: a command, path, flag, label, file or behaviour that doesn't exist or doesn't work as stated;
-  - a contradicted rule: text or code that goes against AGENTS.md, `docs/agents/*.md`, DECISIONS.md or an ADR;
+  - a contradicted rule: text or code that goes against AGENTS.md, `docs/agents/*.md` or an ADR;
   - a wrong status: a checkbox, `Closes`, "done", "Confirmed" or a status line that the diff, tests or linked evidence don't back.
 
   In code, bugs and broken behaviour count here too.

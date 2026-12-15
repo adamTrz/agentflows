@@ -1,6 +1,6 @@
 # Flows
 
-Spec in [SPEC.md](SPEC.md), decisions in [DECISIONS.md](DECISIONS.md). Commands: `package.json` scripts and `node src/cli.ts --help`.
+Spec in [SPEC.md](SPEC.md), decisions in [docs/adr/](docs/adr/). Commands: `package.json` scripts and `node src/cli.ts --help`.
 
 - **Verify**: `npm run verify`. Typecheck also runs on pre-commit, but the hook skips it when `node_modules` is missing, as in a fresh worktree. Run `npm ci` to turn it on.
 - **Data folder**: `npm run serve` keeps its data in `.sandbox/home`; pass `--root .sandbox/home` to other CLI commands.
@@ -21,7 +21,7 @@ The five default triage labels. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context: `CONTEXT.md`, `docs/adr/` and `DECISIONS.md` at the root. See `docs/agents/domain.md`.
+Single-context: `CONTEXT.md` at the root and `docs/adr/`. See `docs/agents/domain.md`.
 
 ### Workflow
 

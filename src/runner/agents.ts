@@ -1,4 +1,4 @@
-// The agent config (decision 4): which ACP agents the runner can start, the T3 instance ids they stand for, and the
+// The agent config (SPEC 6): which ACP agents the runner can start, the T3 instance ids they stand for, and the
 // mapping a run resolves at start from each agent step's model to the agent and model it runs on.
 import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,7 +60,7 @@ export const modelKey = (sel: ModelSelection | undefined) => (sel ? `${sel.insta
 const isStrings = (v: unknown, min = 0): v is string[] => Array.isArray(v) && v.length >= min && v.every((s) => typeof s === "string" && s !== "");
 
 /** The defaults, with `<data folder>/agents.json` laid over them per id: a field it sets replaces the default's. */
-// shortcut: agents.json is read from the data folder (decision 11's current root); it moves with the user data folder of the publish-npm thread.
+// shortcut: agents.json is read from the data folder (ADR-0014); it moves with the user data folder of the publish-npm thread.
 export function loadAgents(file: string): AgentConfig {
   const config: AgentConfig = structuredClone(DEFAULT_AGENTS);
   if (!existsSync(file)) return config;
@@ -286,7 +286,7 @@ export async function checkModels(
   }
 }
 
-/** The claude-agent-acp version the runner is tested with, and how to install it; users install it themselves (decision 4). */
+/** The claude-agent-acp version the runner is tested with, and how to install it; users install it themselves (SPEC 6). */
 export const CLAUDE_ACP = { version: "0.113.0", install: "npm install -g @agentclientprotocol/claude-agent-acp@0.113.0" };
 /** The codex-acp version the runner is pinned to (it releases about weekly); it brings its own `codex`, so no separate install. */
 export const CODEX_ACP = { version: "2.13.0", install: "npm install -g @agentclientprotocol/codex-acp@2.13.0" };
@@ -412,7 +412,7 @@ export const unusedSubstitutions = (library: Map<string, Flow>, subs: Substituti
  * included, against what detection found for the agent it resolves to (through `pick` and the substitutions as `start`
  * does), and each step's runtime mode against the mode setting that agent offers (approval-required needs one). `runtimeMode` is the per-user default.
  * A step whose agent is missing or cannot run here, or whose model it does not offer, is a warning that names the
- * substitution to add (decision 6); with `--agent`, or once a substitution maps it, the same problem is an error.
+ * substitution to add (SPEC 6); with `--agent`, or once a substitution maps it, the same problem is an error.
  * A path in a subflow is prefixed with its flow id.
  */
 export function checkRunner(
@@ -508,7 +508,7 @@ export function runRecorded(runsDir: string, runId: string, sim: () => AgentBack
   return runRunner(runsDir, runId, start.agents && start.models ? agentsBackend({ ...start, agents: start.agents, models: start.models }) : sim());
 }
 
-/** A flow-file model this machine cannot run as written, for the Start dialog to ask what to run it on (decision 6). */
+/** A flow-file model this machine cannot run as written, for the Start dialog to ask what to run it on (SPEC 6). */
 export type Ask = { key: string; why: string; steps: string[]; /** The store's saved target for the key, when that target fails. */ saved?: string };
 
 /** The names of the steps that open a session on each model key, subflows included. */
@@ -566,7 +566,7 @@ const namesSkill = (prompt: string, name: string) => {
 };
 
 /**
- * The skill readiness note (decision 9): a warning, never an error, for each agent step whose prompt names a skill that
+ * The skill readiness note (SPEC 4): a warning, never an error, for each agent step whose prompt names a skill that
  * some agent here has and the step's own agent does not. Only names found in some skill folder count, and only where
  * the prompt names them as a skill (`namesSkill`), so ordinary words in a prompt do not warn. A step that resolves to no agent is left to the model checks.
  */

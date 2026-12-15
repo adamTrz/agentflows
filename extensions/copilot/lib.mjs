@@ -231,14 +231,14 @@ const summarizeFlow = (flow, source) => ({
 const optionalName = (input, key) => {
   const v = input?.[key];
   if (v === undefined || v === null || v === "") return undefined;
-  // Keep this regex in step with NAME in src/server/server.ts; the extension imports nothing from src/ (D13).
+  // Keep this regex in step with NAME in src/server/server.ts; the extension imports nothing from src/ (SPEC 7.4).
   if (typeof v !== "string" || !/^[^\s\p{Cc}-][^\s\p{Cc}]*$/u.test(v)) throw new ActionError("bad_input", `${key} is a name such as claude, with no spaces, that does not start with "-".`);
   return v;
 };
 
 /** The fixed sections of a hand-off brief (#390, decision 5). */
 const BRIEF_SECTIONS = ["Goal", "Done so far", "Decisions made", "Files and links", "Open questions"];
-/** The most characters serve takes in a brief; keep in step with BRIEF_LIMIT in src/model/brief.ts (D13: no import). */
+/** The most characters serve takes in a brief; keep in step with BRIEF_LIMIT in src/model/brief.ts (SPEC 7.4: no import). */
 const BRIEF_LIMIT = (16_000).toLocaleString("en-US");
 
 const FLOW_ID = /^[a-z0-9-]+$/;
