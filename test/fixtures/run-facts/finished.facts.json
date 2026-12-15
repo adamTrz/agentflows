@@ -6,8 +6,7 @@
     "status": "completed",
     "ending": {
       "kind": "end",
-      "node": "shipped",
-      "message": "Built."
+      "node": "shipped"
     },
     "startedAt": "2026-12-15T08:52:12.201Z",
     "endedAt": "2026-12-15T08:52:12.924Z",
@@ -185,7 +184,7 @@
         "visit": 1,
         "kind": "step",
         "status": "completed",
-        "exit": "Built.",
+        "exit": null,
         "reason": null,
         "rejected": false,
         "attempts": 1,

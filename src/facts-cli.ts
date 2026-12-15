@@ -54,7 +54,7 @@ const modelJson = (m: RunFacts["models"][number]) => ({
 function endingJson(e: Ending) {
   switch (e.kind) {
     case "end":
-      return { kind: e.kind, node: e.node, message: e.message };
+      return { kind: e.kind, node: e.node };
     case "failed":
       return { kind: e.kind, status: e.status, step: e.step, error: e.error };
     case "cancelled":

@@ -39,7 +39,7 @@ test("agentflows facts --json prints every fact, versioned, with the subflow run
   assert.equal(code, 0);
   const json = JSON.parse(out);
   assert.equal(json.version, 1);
-  assert.deepEqual(json.run.ending, { kind: "end", node: "shipped", message: "Shipped after one retry." });
+  assert.deepEqual(json.run.ending, { kind: "end", node: "shipped" });
   assert.deepEqual(json.run.visits.find((v: { node: string }) => v.node === "draft"), { node: "draft", count: 2, steps: ["draft", "draft#2"] });
   assert.deepEqual(json.subflows.map((f: { runId: string }) => f.runId), ["run-loop.sub"]);
   assert.match(renderFacts(readFacts(withSubflow, "run-loop")), /\nsubflow run-loop\.sub \(flow-check\): ended at pass\n/);
@@ -52,6 +52,15 @@ test("agentflows facts --json prints the documented shape: the finished run's fa
   const { code, out } = await facts(["finished", "--json", "--root", root]);
   assert.equal(code, 0);
   assert.deepEqual(JSON.parse(out), JSON.parse(readFileSync(join(root, "finished.facts.json"), "utf8")));
+});
+
+test("agentflows facts --json prints each other ending's documented shape: failed, cancelled and open", async () => {
+  const ending = async (run: string) => JSON.parse((await facts([run, "--json", "--root", root])).out).run.ending;
+  assert.deepEqual(await ending("failed"), { kind: "failed", status: "paused", step: "build", error: "timed out after 30 minutes" });
+  assert.deepEqual(await ending("cancelled"), { kind: "cancelled", step: "review", reason: "cancelled from the terminal" });
+  const report = readFacts(runs, "cancelled");
+  report.run.ending = { kind: "open", status: "waiting" };
+  assert.deepEqual(factsJson(report).run.ending, { kind: "open", status: "waiting" });
 });
 
 test("the --json shape of what a sim run doesn't have: tokens, a cost, a permission question and a model", () => {
