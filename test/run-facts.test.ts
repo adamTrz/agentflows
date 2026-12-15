@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { RunDetail, RunStep } from "../src/model/run.ts";
@@ -335,6 +337,7 @@ test("an error keeps no token, no path with a space in it, no cwd: path and no f
     "fetch https://api.example.com/v1/x?access_token=FAKEfake0123fake4567 failed",
     `ENOENT: no such file or directory, open '${FAKE.home}/Documents/x/y.json'`,
     "ENOENT: open '/Volumes/Work Disk/repo/x.json'",
+    "ENOENT: open /Volumes/Work Disk/repo/x.json failed",
     "spawn failed, cwd:/home/someone/repo/sub",
     "cannot read file:///home/someone/repo/x.ts",
   ];
@@ -347,6 +350,7 @@ test("an error keeps no token, no path with a space in it, no cwd: path and no f
       "fetch https://api.example.com/v1/x?access_token=<token> failed",
       "ENOENT: no such file or directory, open '<path>'",
       "ENOENT: open '<path>'",
+      "ENOENT: open <path> failed",
       "spawn failed, cwd:<path>",
       "cannot read <path>",
     ],
@@ -389,4 +393,52 @@ test("a question left open when the runner died has no tool; the one asked after
     runFacts(d, transcripts).permissions.map((p) => [p.step, p.tool, p.allowed]),
     [["build/permission-1", null, null], ["build/permission-2", "edit", true]],
   );
+});
+
+test("an End node's message is never an exit: every End node the flow has, not only the one the run ended at", () => {
+  const d = detailOf("cancelled");
+  const t = d.run.endedAt!;
+  // A branch reached its End node "early" with a short message; the run was then cancelled in another branch.
+  d.steps.push(made("early", "step", "completed", "Done", t, t), made("pick", "step", "completed", "otherwise", t, t));
+  const exits = (ends?: Set<string>) => runFacts(d, {}, [], scrubber(), ends).steps.filter((s) => s.step === "early" || s.step === "pick").map((s) => s.exit);
+  assert.deepEqual(exits(new Set(["early"])), [null, "otherwise"]);
+});
+
+test("the model an agent reports is scrubbed and cut as an error is", () => {
+  const d = detailOf("finished");
+  d.steps.find((s) => s.name === "build")!.ran = { agent: "local", requested: null, via: "default", reported: `/home/someone/models/x.gguf\n${"y".repeat(900)}` };
+  assert.equal(runFacts(d).models[0].reported, "<path>");
+});
+
+/** A copy of a recorded run in a fresh runs folder, with its project a git repo whose origin is `origin`. */
+function runWithProject(id: string, origin: string) {
+  const root = mkdtempSync(join(tmpdir(), "flows-facts-"));
+  const project = join(root, "Secret Project");
+  mkdirSync(project);
+  execFileSync("git", ["init", "-q", project]);
+  execFileSync("git", ["-C", project, "remote", "add", "origin", origin]);
+  cpSync(join(runs, id), join(root, "runs", id), { recursive: true });
+  return { root, project, dir: join(root, "runs", id) };
+}
+
+test("readRunFacts scrubs with this machine's context: a secret environment value, the run's project folder and its repo's links", () => {
+  const { project, dir } = runWithProject("failed", "https://github.com/acme/secret-repo.git");
+  const file = join(dir, "run.json");
+  const d = JSON.parse(readFileSync(file, "utf8")) as RunDetail;
+  const secret = "plain-fake-value-0123";
+  d.run.input = { project };
+  d.run.detail = `Cause([Fail(Error: push from ${project} with ${secret} to https://github.com/acme/secret-repo/pull/3 failed)])`;
+  // workflow.ts as the runner writes it: the flow's End node is "shipped", so its step's result is no exit.
+  d.steps.push(made("shipped", "step", "completed", "Done", d.run.updatedAt, d.run.updatedAt));
+  writeFileSync(file, JSON.stringify(d));
+  const flows = { facts: { nodes: [{ id: "build", kind: "agent" }, { id: "shipped", kind: "end" }] } };
+  writeFileSync(join(dir, "workflow.ts"), `// Generated\nconst PREFIX = "flow-facts";\nconst ORDER = ["facts"];\nconst FLOWS = ${JSON.stringify(flows, null, 2)};\nconst DEFAULT_RUNTIME_MODE = undefined;\n`);
+  process.env.FAKE_API_TOKEN = secret;
+  try {
+    const f = readRunFacts(dir)!;
+    assert.deepEqual(f.ending, { kind: "failed", status: "paused", step: "build", error: "push from <project> with <token> to <project> failed" });
+    assert.equal(f.steps.find((s) => s.step === "shipped")?.exit, null);
+  } finally {
+    delete process.env.FAKE_API_TOKEN;
+  }
 });

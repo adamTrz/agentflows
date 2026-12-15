@@ -8,6 +8,8 @@ import { BY_PERSON } from "../model/permission.ts";
 import { readRun } from "../runner/host.ts";
 import { NO_SCRUB, scrubText, type ScrubContext } from "../report.ts";
 import { scrubContext } from "../report-facts.ts";
+import { originOf } from "../home.ts";
+import { flowIdOf } from "../compiler/compile.ts";
 import { QUEUED, isOpenRun, type DroppedOption, type MappedOption, type RunDetail, type RunStatus, type RunStep, type Usage } from "../model/run.ts";
 
 /**
@@ -43,8 +45,8 @@ export type ToolKind = (typeof TOOL_KINDS)[number];
 const toolKind = (v: unknown): ToolKind | null => (typeof v !== "string" ? null : (TOOL_KINDS as readonly string[]).includes(v) ? (v as ToolKind) : "other");
 
 /**
- * The agent and model one attempt of an agent step ran on, as the step records it (runner runs with real agents only),
- * with the flow's options the agent took (`options`) and the ones it dropped, with why (`dropped`, its `why` scrubbed
+ * The agent and model one attempt of an agent step ran on, as the step records it (runner runs with real agents only).
+ * `reported` is the agent's own word for its model, scrubbed and cut as an error is. With the flow's options the agent took (`options`) and the ones it dropped, with why (`dropped`, its `why` scrubbed
  * and cut as an error is: it may hold the agent's refusal text).
  */
 export type ModelFact = {
@@ -153,8 +155,13 @@ export type Scrub = (text: string) => string;
 const FILE_URL = /\bfile:\/\/[^\s'"`<>()]+/gi;
 /** A quoted absolute path, spaces and all: `'/Users/A B/x'`, `"C:\\x y\\z"`. */
 const QUOTED_PATH = /(['"`])(?:[A-Za-z]:[\\/]|~[\\/]|\/)[^'"`\n]*\1/g;
-/** An absolute path, at least one folder deep, after a space, `:` (`cwd:/x/y`) or `=`, but not a URL's path. */
-const MACHINE_PATH = /(?<![\w.\\/-])(?:[A-Za-z]:[\\/]|~[\\/]|\/)(?:[^\s\\/'"`()[\]<>]+[\\/])+[^\s\\/'"`()[\]<>]*/g;
+/**
+ * An absolute path, at least one folder deep, after a space, `:` (`cwd:/x/y`) or `=`, but not a URL's path. A folder's
+ * name may hold spaces (`/Volumes/Work Disk/repo/x`): a word goes with the path while a `/` follows it, so prose after a
+ * path whose next word has a slash in it (`/a/b to c/d`) goes too, which errs toward taking out. The last name can't be
+ * told from the prose after it, so `/x/My File.txt` keeps `File.txt`.
+ */
+const MACHINE_PATH = /(?<![\w.\\/-])(?:[A-Za-z]:[\\/]|~[\\/]|\/)(?:[^\s\\/'"`()[\]<>]+(?: [^\s\\/'"`()[\]<>]+)*[\\/])+[^\s\\/'"`()[\]<>]*/g;
 
 /**
  * The scrubber facts use: the report's (`scrubText`: the home and project folders, the run's inputs, secret
@@ -258,8 +265,11 @@ const sumTokens = (all: (Tokens | null)[]) =>
  * runs) and its agent steps' transcripts. Without a journal, a step's time is its startedAt to endedAt, which spans any
  * time the runner was down. Pure: the caller reads the files (see readRunFacts). Steps are listed in the order they started; a subflow's steps
  * are in its own run, named by `childRun`.
+ * `ends` are the ids of the flow's End nodes, when the run folder's compiled flow says (see endNodesOf): an End step's
+ * result is its message, never an exit. Without them, an End step is told by being the run's ending, or by a result
+ * that doesn't look like an exit's id.
  */
-export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journal: JournalEvent[] = [], scrub: Scrub = scrubber()): RunFacts {
+export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journal: JournalEvent[] = [], scrub: Scrub = scrubber(), ends: ReadonlySet<string> | null = null): RunFacts {
   const { run } = detail;
   const until = run.endedAt ?? run.updatedAt;
   const errorText = (d: string | null) => cleanText(errorMessage(d), scrub);
@@ -330,7 +340,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
     // An agent's exit, a command's exit code, or the exit a condition picked (its result is the exit itself). An End
     // node's result is its message, agent text that isn't an exit: left out, as is any result that isn't an exit's id.
     const named = str(last.result);
-    const isEnd = last.kind === "step" && nodeIdOfStep(name) === endedAt;
+    const isEnd = last.kind === "step" && (ends ? ends.has(nodeIdOfStep(name)) : nodeIdOfStep(name) === endedAt);
     const exit = isAsk ? choice : (str(value?.exit) ?? (typeof result?.code === "number" ? String(result.code) : !isEnd && named && EXIT_ID.test(named) ? named : null));
     const ranAttempts = attempts.filter((a) => a.threadId || a.usage);
     if (last.kind === "agent" && ranAttempts.length) reached.add(name);
@@ -360,7 +370,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
                 step: a.name,
                 agent: a.ran.agent,
                 requested: a.ran.requested,
-                reported: a.ran.reported,
+                reported: cleanText(a.ran.reported, scrub) ?? "",
                 substitution: a.ran.substitution ?? null,
                 options: a.ran.options ?? [],
                 dropped: (a.ran.dropped ?? []).map((d) => ({ ...d, why: cleanText(d.why, scrub) ?? "" })),
@@ -437,5 +447,23 @@ export function readRunFacts(dir: string): RunFacts | undefined {
   const detail = readRun(dir);
   if (!detail) return undefined;
   const log = existsSync(join(dir, "log.jsonl")) ? readFileSync(join(dir, "log.jsonl"), "utf8") : "";
-  return runFacts(detail, readTranscripts(dir), lines(log) as JournalEvent[], scrubber(scrubContext({ run: detail })));
+  return runFacts(detail, readTranscripts(dir), lines(log) as JournalEvent[], scrubber(scrubContext({ run: detail, origin: originOf })), endNodesOf(dir, detail.run.workflow));
+}
+
+/**
+ * The End node ids of a run's flow, from the flow the run folder's workflow.ts compiled in (its `const FLOWS = {...};`
+ * JSON, src/compiler/compile.ts). Null when there is no workflow.ts or it can't be read.
+ */
+export function endNodesOf(dir: string, workflow: string): Set<string> | null {
+  try {
+    const source = readFileSync(join(dir, "workflow.ts"), "utf8");
+    const start = source.indexOf("const FLOWS = ");
+    const end = source.indexOf("\n};\n", start);
+    if (start < 0 || end < 0) return null;
+    const flows = JSON.parse(source.slice(start + "const FLOWS = ".length, end + 2)) as Record<string, { nodes?: { id: string; kind: string }[] }>;
+    const nodes = flows[flowIdOf(workflow)]?.nodes;
+    return nodes ? new Set(nodes.filter((n) => n.kind === "end").map((n) => n.id)) : null;
+  } catch {
+    return null;
+  }
 }
