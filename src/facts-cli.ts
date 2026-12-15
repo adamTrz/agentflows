@@ -123,11 +123,17 @@ export function tokens(n: number) {
   return k < 1000 ? `${k}k` : `${Math.round(n / 100_000) / 10}M`;
 }
 
-/** 0.004 -> "0.004", 1.5 -> "1.50", 1234.4 -> "1234": two significant digits under 1, cents up to 100, whole above. */
+const UNDER_ONE = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2, roundingMode: "trunc", useGrouping: false });
+
+/**
+ * 0.004 -> "0.004", 0.999 -> "0.99", 1.5 -> "1.50", 1234.4 -> "1234": two significant digits under 1, cut rather than
+ * rounded, so a cost under a dollar never reads as a whole one (and 1e-7 isn't written in exponent form); cents up to
+ * 100, whole above.
+ */
 export function money(amount: number) {
   if (amount >= 100) return amount.toFixed(0);
   if (amount >= 1) return amount.toFixed(2);
-  return amount ? String(Number(amount.toPrecision(2))) : "0";
+  return amount ? UNDER_ONE.format(amount) : "0";
 }
 
 /** A fact on one line: an agent's or a person's text may hold newlines or terminal escape codes; long text is cut. */
@@ -165,7 +171,7 @@ function runSummary(f: RunFacts) {
   for (const c of f.corrections) out.push(`correction prompts: ${c.step}, ${c.count}`);
   for (const r of f.rejects) out.push(`rejected: ${r.step} answered ${r.choice}${r.reason ? `: ${r.reason}` : ""}`);
   for (const p of f.permissions)
-    out.push(`permission: ${p.step}${p.tool ? ` ${p.tool}` : ""}, ${p.allowed === null ? "unanswered" : p.allowed ? "allowed" : "denied"} by ${p.by}${p.waitedMs !== null ? ` after ${duration(p.waitedMs)}` : ""}`);
+    out.push(`permission: ${p.step}${p.tool ? ` ${p.tool}` : ""}, ${p.allowed === null ? "unanswered" : p.allowed ? "allowed" : "denied"}${p.by ? ` by ${p.by}` : ""}${p.waitedMs !== null ? ` after ${duration(p.waitedMs)}` : ""}`);
   for (const m of f.models) out.push(`model: ${m.step} on ${m.agent}, asked ${m.requested ?? "the default"}, reported ${m.reported}${m.substitution ? ` (substituted ${m.substitution.from} -> ${m.substitution.to})` : ""}`);
   return out.map((l) => oneLine(l)).join("\n  ");
 }

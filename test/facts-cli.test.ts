@@ -126,10 +126,11 @@ test("the plain form names each permission question's step, the tool asked for, 
     { step: "build/attempt-2/permission-1", tool: "execute", allowed: false, by: "person", waitedMs: 95_000 },
     { step: "build/attempt-2", tool: "read", allowed: true, by: "auto", waitedMs: null },
     { step: "build/attempt-2", tool: null, allowed: true, by: "agentflows", waitedMs: null },
+    { step: "build/attempt-2/permission-2", tool: null, allowed: null, by: null, waitedMs: null },
   ];
   assert.match(
     renderFacts(report),
-    /\n {2}permission: build\/attempt-2\/permission-1 execute, denied by person after 1 min 35 s\n {2}permission: build\/attempt-2 read, allowed by auto\n {2}permission: build\/attempt-2, allowed by agentflows$/,
+    /\n {2}permission: build\/attempt-2\/permission-1 execute, denied by person after 1 min 35 s\n {2}permission: build\/attempt-2 read, allowed by auto\n {2}permission: build\/attempt-2, allowed by agentflows\n {2}permission: build\/attempt-2\/permission-2, unanswered$/,
   );
 });
 
@@ -161,7 +162,7 @@ test("a subflow run whose record names a run above it is read once, not forever"
 test("durations read in the largest units that matter", () => {
   assert.deepEqual([duration(850), duration(1500), duration(59_960), duration(95_000), duration(120_000), duration(4_000_000), duration(7_200_000)], ["850 ms", "1.5 s", "1 min", "1 min 35 s", "2 min", "1 h 6 min", "2 h"]);
   assert.deepEqual([tokens(950), tokens(1234), tokens(100_001), tokens(950_000), tokens(999_960), tokens(2_500_000)], ["950", "1.2k", "100k", "950k", "1M", "2.5M"]);
-  assert.deepEqual([money(0), money(0.004), money(0.0123), money(1.5), money(1234.4)], ["0", "0.004", "0.012", "1.50", "1234"]);
+  assert.deepEqual([money(0), money(0.004), money(0.0123), money(0.999), money(1e-7), money(1.5), money(1234.4)], ["0", "0.004", "0.012", "0.99", "0.0000001", "1.50", "1234"]);
 });
 
 test("agentflows facts scrubs what it prints, in both forms: a secret environment value, the project folder, its repo link and other paths", async () => {
