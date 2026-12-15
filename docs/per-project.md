@@ -111,7 +111,7 @@ Confirmed by Adam on 2026-12-02. #16 copies the example flows into a new data fo
 
 ## 7. Order
 
-Lands after #16, because both touch `cli.ts` and the settings code. Steps 1 to 6 above are one change: #30, #31 and #32 share one PR. If it grows too large to review, stack #31 and #32 on #30 (`docs/agents/workflow.md`). `init` (#33) is a second PR and needs only #30.
+Lands after #16, because both touch `cli.ts` and the settings code. Steps 1 to 6 above are one change: #30, #31 and #32 share one PR. If it grows too large to review, stack #31 and #32 on #30 (`docs/agents/pr.md`). `init` (#33) is a second PR and needs only #30.
 
 ## 8. Related
 

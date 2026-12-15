@@ -1,5 +1,5 @@
 #!/bin/sh
-# The orchestrator's sweep (docs/agents/workflow.md, Orchestrator).
+# The orchestrator's sweep (docs/agents/orchestrator.md).
 # Usage:
 #   scripts/sweep.sh prs      one line per idle open PR: number, idle since, labels, title. The release-please PR is left out.
 #                             A PR is idle when nothing has updated it for more than 1 h and it has no label, is labelled

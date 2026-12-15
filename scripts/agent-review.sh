@@ -1,5 +1,5 @@
 #!/bin/sh
-# Queries for a PR's review rounds and threads (docs/agents/workflow.md: Agent review, Orchestrator, Merging).
+# Queries for a PR's review rounds and threads (docs/agents/pr-reviews.md, orchestrator.md, merging.md).
 # Usage:
 #   scripts/agent-review.sh threads <pr>        the review threads as JSON: each thread's id, isResolved, path, line,
 #                                                and each comment's databaseId, author and body

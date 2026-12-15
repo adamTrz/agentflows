@@ -1,6 +1,6 @@
 #!/bin/sh
 # Apex Sentinel, Callstack's AI pull request reviewer, as the review and merge steps read it
-# (docs/agents/workflow.md: Agent review, Author agent, Orchestrator, Merging).
+# (docs/agents/pr-reviews.md, orchestrator.md, merging.md).
 # Its names are set here and nowhere else: the bot login, which is also the App slug, is the
 # `sentinel` line below. To move to the production App, change that line. If that App's login and
 # slug differ, split the variable in two. The check name `Apex Sentinel` is the same on both.

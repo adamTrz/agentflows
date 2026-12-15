@@ -1,5 +1,5 @@
 // scripts/sentinel.sh, scripts/agent-review.sh and scripts/merge-gate.sh, the review and merge-gate checks from
-// docs/agents/workflow.md, run against a fake `gh` that serves fixed API answers.
+// docs/agents/pr-reviews.md and merging.md, run against a fake `gh` that serves fixed API answers.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

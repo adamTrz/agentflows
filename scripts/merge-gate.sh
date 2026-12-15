@@ -1,5 +1,5 @@
 #!/bin/sh
-# The merge gate's checks (docs/agents/workflow.md: Merging, One-way doors).
+# The merge gate's checks (docs/agents/merging.md: Merging, One-way doors).
 # Usage:
 #   scripts/merge-gate.sh route <pr>             "two-way", "one-way: <reason>" or "no Door line: back to the author"
 #   scripts/merge-gate.sh held <pr>              "true" when the PR is held for Adam at a one-way door, else "false"
@@ -12,7 +12,7 @@ set -u
 usage='usage: scripts/merge-gate.sh route <pr> | held <pr> | ci <sha> | code-owner <pr> <sha>'
 
 # The routing check reads the diff and the Door line in Merge Danger.
-# `doors` is the paths column of the One-way doors table in docs/agents/workflow.md: change both together.
+# `doors` is the paths column of the One-way doors table in docs/agents/merging.md: change both together.
 route() {
   doors='^(src/model/(flow|validate|run)\.ts|src/runtime/interpreter\.ts|src/runner/(runner|host|agents)\.ts|src/server/runner-folders\.ts|src/home\.ts|\.github/workflows/|docs/adr/|sentinel\.config\.yaml$|scripts/(merge-gate|sentinel|agent-review)\.sh$)'
   files=$(gh pr diff "$1" --name-only) || files='(diff unreadable)'
