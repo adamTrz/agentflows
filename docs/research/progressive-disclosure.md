@@ -359,9 +359,18 @@ The approval rule stays as it is: only Adam's own words approve a decision. It m
 
 The brief sentence "(see DECISIONS.md)" then points at that README.
 
-### 8.4 Questions for Adam
+### 8.4 Outcome
 
-1. **Process decisions:** do D12, D21 and the triage half of D15 belong in `docs/agents/` with a one-line why (this note's recommendation), or as ADRs? Example: if Sentinel is swapped for another reviewer next month, is that a doc edit or a superseded ADR?
-2. **Unconfirmed entries:** migrate the 19 `Unconfirmed` entries as `proposed` ADRs, or use the migration to have you accept or drop each one?
-3. **The v2 log:** fold `docs/v2/agent-agnostic/decisions.md` into the same `docs/adr/` (this note's recommendation), or leave it as v2's history?
-4. **The old file:** delete `DECISIONS.md` after the move, or keep a stub that maps each `D<n>` to its new home? Commits, PRs and `workflow.md` cite `D15`, `D21` and others.
+Adam settled section 8 in a grilling session on 2026-12-14 and 2026-12-15, agreeing to every recommendation. The move is PR #452.
+
+1. **Process decisions:** D12, D21 and the triage half of D15 went to `docs/agents/workflow.md`, each with a one-line why. Swapping a reviewer is a doc edit.
+2. **Unconfirmed entries:** the move doubled as a review. Adam accepted each ADR candidate (D3, D4, D5, D8, D20, D24, D26). No ADR is `proposed`. D13 went to SPEC only.
+3. **The v2 log:** folded into `docs/adr/` and deleted. v2 1 and 3 merged with D2, and v2 5 with D14.
+4. **The old file:** deleted. `docs/adr/README.md` maps every `D<n>` and `v2 <n>` to its new home and links both old files at the last commit that had them.
+
+Also agreed:
+- ADRs use the minimal template plus a required `Status:` line, and hold only the decision, the why and the alternatives worth keeping.
+- They are numbered in the order the decisions were made.
+- The approval rule lives in `docs/adr/README.md`.
+- `docs/adr/` is a one-way door, so Adam merges ADR changes.
+- That makes 15 ADRs.
