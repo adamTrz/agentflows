@@ -193,7 +193,7 @@ const USAGE = `agentflows <command>
   facts <run> [--json]            what happened in a Flows runner run, its subflow runs included, read from the
                                   data folder's run folders: how it ended, the time agents worked, waited for a
                                   slot and waited on a person, tokens, nodes that ran more than once, failed
-                                  attempts, correction prompts, Human answers other than a step's first choice
+                                  attempts, correction prompts, rejects (Human answers that ask for a reason)
                                   with their reasons, permission questions and the model each step ran on. Each
                                   fact names its step. --json prints all of them per step, for a script or an
                                   agent, starting with "version": 1. Not for T3 runs, whose record is in T3
@@ -913,6 +913,7 @@ try {
     }
     case "facts": {
       if (!rest[0]) throw new Error("Which run? agentflows facts <run> [--json]");
+      if (values.runs !== undefined) throw new Error("agentflows facts reads the runs folder of a data folder: pass --root <folder>, not --runs.");
       // Reads only: the runs folder isn't created, as home() would.
       const report = readFacts(join(resolveHome(values.root), "runs"), rest[0]);
       console.log(values.json ? JSON.stringify(factsJson(report), null, 2) : renderFacts(report));
