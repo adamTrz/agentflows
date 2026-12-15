@@ -1,4 +1,4 @@
-// The Start dialog's substitution question (decision 6) and what a run shows of the substitutions it used.
+// The Start dialog's substitution question (SPEC 6) and what a run shows of the substitutions it used.
 import { NOT_REPORTED, type RunStep, type RunView, type StepRan } from "../../src/model/run.ts";
 import type { Ask } from "../../src/runner/agents.ts";
 

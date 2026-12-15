@@ -1,4 +1,4 @@
-// Model substitutions (decision 6): what a flow-file provider and model runs on here, per user and across all flows,
+// Model substitutions (SPEC 6): what a flow-file provider and model runs on here, per user and across all flows,
 // and the flow's model options mapped by meaning onto the options the target session offers.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,7 +20,7 @@ export type SubstitutionStore = { file: string; map: Substitutions };
 export const NO_SUBSTITUTIONS: SubstitutionStore = { file: "substitutions.json", map: {} };
 
 /** The store in a data folder. */
-// shortcut: read from the data folder (decision 11's current root); it moves with the user data folder of the publish-npm thread.
+// shortcut: read from the data folder (ADR-0014); it moves with the user data folder of the publish-npm thread.
 export const substitutionStore = (dataDir: string): SubstitutionStore => ({ file: substitutionsFile(dataDir), map: loadSubstitutions(substitutionsFile(dataDir)) });
 
 /** `"claude/opus"` or `"claude"`; the model is everything after the first slash. */

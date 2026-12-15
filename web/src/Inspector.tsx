@@ -414,7 +414,7 @@ function stopNote(s: RunStep, run: RunView["run"]): string {
   const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ? cleanError(s.detail) : "no error was given"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
   const why = run.status === "cancelled" ? `\n\nThe run was cancelled: ${run.detail ?? "no reason was recorded"}.` : "";
-  // The runner's own timeout (decision 8) names its limit; T3 has none.
+  // The runner's own timeout (SPEC 6) names its limit; T3 has none.
   const limit = /\btimed out after ([^)\]]+)/.exec(s.detail ?? "")?.[1];
   if (limit) return `Timed out after ${limit}.${answer}${why}`;
   return `This step ${what} after running ${duration(s.startedAt, s.endedAt)}.${answer}${why}`;

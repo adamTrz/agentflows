@@ -198,7 +198,7 @@ finish() {
 # the whole file before the first prompt, so an edit mid-run can't break it.
 # ──────────────────────────────────────────────────────────────────────────
 
-# Repo settings for outsider intake (D15, docs/research/external-contributions.md section 4.5).
+# Repo settings for outsider intake (ADR-0007, docs/research/external-contributions.md section 4.5).
 # Adam runs this; agents never change repo settings. Each stage opens the settings page, says what
 # to set, then reads the setting back with `gh api` and says what is still off. The npm stage is the
 # exception: GitHub's API can't read npm's settings, so it asks Adam to confirm instead.

@@ -148,7 +148,7 @@ export function joinSources(flow: Flow, joinId: string): string[] {
   return [...new Set(flow.edges.filter((e) => e.to === joinId).map((e) => e.from))];
 }
 
-/** How an agent step answers its agent's permission requests (decision 5). */
+/** How an agent step answers its agent's permission requests (ADR-0006). */
 export const RUNTIME_MODES = ["full-access", "auto", "auto-accept-edits", "approval-required"] as const;
 export type RuntimeMode = (typeof RUNTIME_MODES)[number];
 /** The modes that approve every permission request; anything else asks a person, except for the runner's own submit_output, which it allows itself (#273). */

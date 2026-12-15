@@ -23,7 +23,7 @@ export type Config = {
   defaults?: Record<string, ProjectDefaults>;
   projectDirs?: string[];
   knownProjects?: string[];
-  /** The runtime mode of agent nodes that set none (decision 5). */
+  /** The runtime mode of agent nodes that set none (ADR-0006). */
   runtimeMode?: RuntimeMode;
   /** Per project root, the hash of each `.agentflows/` flow and sim file the user trusted (#165, `src/trust.ts`). */
   trustedProjects?: Record<string, Record<string, string>>;

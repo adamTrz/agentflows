@@ -16,7 +16,7 @@ Status: approved by Adam on 2026-12-02 (decisions 12 to 14), updated after the r
 The fake ACP agent is a small script under `test/fixtures/` that speaks ACP over stdio and follows a scenario file (like `sims/*.sim.json`, but at the protocol level). The contract tests and the fake share one scenario list, so a fake that drifts from a real agent shows up as a contract failure on the next adapter upgrade. The scenario format covers:
 - Session state kept in a file under the test's temp folder, so a new fake process restores a session on `session/resume` or `session/load` after the runner (and the first fake) is killed.
 - A log of every prompt the fake receives, so the crash-resume test can assert that only the `submit_output` prompt was sent after the resume.
-- A late `end_turn` after `session/cancel` as a variant, because a real Claude cancel did that once in two attempts (decisions.md, decision 7).
+- A late `end_turn` after `session/cancel` as a variant, because a real Claude cancel did that once in two attempts (SPEC 6 says how the runner handles it).
 
 Contract assertions that real agents can vary on:
 - "Cancel stops a turn": the turn ends within 30 seconds of the cancel, the runner records `cancelled` and discards a late result. It does not assert `stopReason: cancelled`.
@@ -44,14 +44,14 @@ Contents:
 
 Two homes:
 
-1. **Local generated repo** (`scripts/make-sample-repo.sh`, extended to copy the template): `git init`, one baseline commit, no remote, under `.sandbox/` (for `npm test`; live runs use a folder outside the checkout, see 2.2). Recreated before each run. Used by `npm test` end to end sim runs, the contract tests, and implement chain live runs. Works offline and with no GitHub account.
+1. **Local generated repo** (`scripts/make-sample-repo.sh`, extended to copy the template): `git init`, one local "fixture baseline" commit (the review and implement flows diff against a base ref, and a repo with no commit has none; the fixture is never pushed), no remote, under `.sandbox/` (for `npm test`; live runs use a folder outside the checkout, see 2.2). Recreated before each run. Used by `npm test` end to end sim runs, the contract tests, and implement chain live runs. Works offline and with no GitHub account.
 2. **GitHub playground** (`adamTrz/agentflows-playground`, private): the same template pushed as `main`, plus issues and open PRs, so flows that read GitHub (`pr-review`, `two-axis-review` with a PR, `verify-ticket`, `morning-digest`, `ticket-to-fix` with an issue) have real data.
 
 Recommendation: both. The local repo keeps every per-change test free of network and accounts; the playground covers the GitHub-reading flows that a local repo cannot.
 
 ### 2.1 Seeding the playground (to be run once, after approval)
 
-A script, `scripts/seed-playground.sh <owner/repo>` (step 7b, #37), idempotent, writes only to the repo it is given:
+A script, `scripts/seed-playground.ts <owner/repo>` (step 7b, #37; TypeScript, since it reads `gh` JSON and is tested end to end in `npm test`), idempotent, writes only to `adamTrz/agentflows-playground`, pinned in the script:
 - It refuses any `owner/repo` other than the one in `.sandbox/playground.json` (gitignored with `.sandbox/`), exiting non-zero before any `gh` or `git` call. A test covers this.
 - `--dry-run` prints one line per item below, in the table's order, and makes no `gh` write or `git push`.
 - `--reset` is described after the table.
@@ -70,7 +70,9 @@ PRs A and B stay open and are never merged, so the data is the same on every run
 
 The shipped flows are draft only, so nothing applies the `agentflows-run` label today and reset's "close labelled items" has nothing to do yet. It is there for the seed script's own items and any future flow option that posts.
 
-Reset: `scripts/seed-playground.sh --reset` moves `main` and the `seed/*` branches back to their tags (force push, playground only), closes issues and PRs labelled `agentflows-run`, deletes `flows/*` branches. Running reset is a push, so it is run by Adam or with his OK each time.
+Each seed branch gets its own tag (`baseline-fix-duration`, `baseline-slugify-shortcut`) next to `baseline`, so reset has a point to go back to. Seeding stops before any write when a seed ref already holds another commit. Tests use `--remote <local bare repo>` with a stand-in `gh` in `AGENTFLOWS_GH`, no token and an unreachable `GH_HOST`.
+
+Reset: `scripts/seed-playground.ts --reset` moves `main` and the `seed/*` branches back to their tags on the remote (made from the template only when a tag is missing, so the playground stays stable when the template changes) (force push, playground only), closes issues and PRs labelled `agentflows-run`, deletes `flows/*` branches. Running reset is a push, so it is run by Adam or with his OK each time. To roll the playground forward after the template or a seed PR changes, delete the `baseline*` tags on the remote, then run `--reset`.
 
 ### 2.2 Pointing flows at it
 
@@ -125,7 +127,7 @@ Where results go: `docs/v2/agent-agnostic/e2e-log.md`, committed with the step 1
 ## 5. Answers (2026-12-02)
 
 - T1. Both homes: the local generated repo and the playground.
-- T2. Seed content as in 2.1. Writes go to the playground only (decision 13).
+- T2. Seed content as in 2.1. Writes go to the playground only (ADR-0015).
 - T3. Template in this public repo; the seed script refuses any repo but the configured one.
 - T4. Codex left out for now. Superseded: Codex is in the config since #115, and its cells are in section 6.
 - T5. Contract tests on the cheapest model: `haiku` for Claude, `auto` for Copilot (and `gpt-6-luna` for Codex, section 6).

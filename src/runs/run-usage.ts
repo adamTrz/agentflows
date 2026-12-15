@@ -15,7 +15,7 @@ export type HeavyStep = { runId: string; step: string; perTurn: number; times: n
 
 /**
  * A run's total, as `GET /api/runs` and `GET /api/runs/<id>` serve it. `costs` holds one sum per currency, never added
- * across currencies (decision 10); `costMissing` is true when some agent step reported no cost, as every T3 step does.
+ * across currencies (docs/guide/running.md); `costMissing` is true when some agent step reported no cost, as every T3 step does.
  */
 export type RunCost = { steps: number; turns: number; inputTokens: number; outputTokens: number; totalTokens: number; costs: Cost[]; costMissing: boolean; heavy: HeavyStep[] };
 

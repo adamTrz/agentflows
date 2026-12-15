@@ -68,7 +68,7 @@ The judge is a flow, the same way the retro is (`docs/retro.md`). It's an agent 
 
 Caveats:
 
-- Use a different model than the one that did the work, as claim checks already do (D7, still marked Unconfirmed in `DECISIONS.md`). A different model can mean a different provider; see section 5.
+- Use a different model than the one that did the work, as claim checks already do (D7, now SPEC 12, question 3; see `docs/adr/README.md`). A different model can mean a different provider; see section 5.
 - Calibrate the judge against human ratings before trusting it. Report its agreement rate.
 - A judge costs a full agent turn per run. Run it on demand or on a sample, not on every run.
 - The run's messages contain text from tickets and PRs. Run the judge in `approval-required` with no write tools (D14).

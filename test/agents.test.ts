@@ -657,7 +657,7 @@ test("detection records the models and options an agent offers, and runner readi
     });
     const flow = (model: string) => oneStep(s.dir, "Do it.", { instanceId: "fakeInstance", model });
     assert.deepEqual(checkFull(flow("m2"), config, detected), { errors: [], warnings: [] });
-    // A model the agent does not offer is a warning that names the substitution to add (decision 6), an error once mapped.
+    // A model the agent does not offer is a warning that names the substitution to add (SPEC 6), an error once mapped.
     assert.deepEqual(checkFull(flow("m3"), config, detected), {
       errors: [],
       warnings: [

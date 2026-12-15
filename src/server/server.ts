@@ -358,7 +358,7 @@ export function startServer(opts: ServerOptions) {
           notify(`${flow.name} needs you`, (s as any).request?.title ?? s.name, runId);
         }
       for (const s of detail.steps)
-        // The runner has real timeouts (decision 8), so the "looks stuck" guess is for T3 runs only.
+        // The runner has real timeouts (SPEC 6), so the "looks stuck" guess is for T3 runs only.
         if (source === "t3" && s.kind === "agent" && s.status === "running" && Date.now() - Date.parse(s.startedAt) > STUCK_MS && !stuck.has(s.name)) {
           stuck.add(s.name);
           notify(`${flow.name} looks stuck`, `"${flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name}" has not finished in 30 minutes.`, runId);
@@ -627,7 +627,7 @@ export function startServer(opts: ServerOptions) {
     ["POST", /^\/api\/flows\/([a-z0-9-]+)\/readiness$/, (_m, body) => ({ issues: checkReadiness(body, library()) })],
     [
       // Non-blocking notes for the Start dialog, read from files and the agents' plugin lists (no agent session), never
-      // blocking a start: each declared skill a step's agent lacks (#45), and on the runner the skill note (decision 9).
+      // blocking a start: each declared skill a step's agent lacks (#45), and on the runner the skill note (SPEC 4).
       // A T3 start (`mode: "t3"`) runs each model as written, so its agent is the one agents.json maps the instance id to.
       "POST",
       /^\/api\/flows\/([a-z0-9-]+)\/runner-notes$/,
