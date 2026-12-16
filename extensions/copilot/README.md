@@ -35,6 +35,8 @@ starts. agentflows never cuts a brief.
 
 ## Install
 
+Step by step, with the checks and the common failures: [docs/guide/copilot-app.md](../../docs/guide/copilot-app.md).
+
 - **User scope**: link or copy this folder to `~/.copilot/extensions/agentflows`, so every session loads it.
   `scripts/copilot-canvas-check.sh` makes the link, and moves an old one (and its `config.json`) over from
   `.github/extensions/agentflows`.

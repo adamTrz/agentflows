@@ -26,6 +26,8 @@ agentflows start two-axis-review --input project=$PWD --agent claude --model son
 
 `start` blocks until the run ends or pauses, and Ctrl-C cancels it. A run started from the terminal shows on the canvas of any `agentflows serve` that uses the same data folder.
 
+To start and follow runs from the GitHub Copilot app's chat instead, install its extension: [The Copilot app canvas](copilot-app.md).
+
 ## Watch it live
 
 The run canvas is read only and updates as the run goes. Each step gets a badge: Queued, Working, Needs you, Done (×N for a step visited more than once), or Problem. The exits taken turn bold, with green wires, and the rest are dimmed.

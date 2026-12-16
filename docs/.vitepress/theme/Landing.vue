@@ -61,7 +61,7 @@ const feats = [
 
 const also = [
   { text: "Flows per repo", link: "/guide/your-repo" },
-  { text: "The Copilot app canvas", link: "/guide/copilot-app" },
+  { text: "Run flows from the Copilot app: install the extension", link: "/guide/copilot-app" },
   { text: "The ten built-in flows", link: "/guide/reference#built-in-flows" },
 ];
 </script>

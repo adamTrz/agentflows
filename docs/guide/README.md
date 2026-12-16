@@ -11,7 +11,7 @@ Flows lets you draw a graph of steps for coding agents and run it. Agents, peopl
 7. [Hand off to a flow](hand-off.md): start a run from a Claude Code or Copilot CLI conversation, with a brief of the work so far
 8. [Report a problem](report.md): a pre-filled, scrubbed GitHub issue from a run, any page or the CLI
 9. [Use Flows in your repo](your-repo.md): `agentflows init`, project flows, sharing a flow and its skills with your team, which layer wins
-10. [The Copilot app canvas](copilot-app.md): the canvas next to the Copilot chat
+10. [The Copilot app canvas](copilot-app.md): install the extension, then open, start and answer runs from the GitHub Copilot app's chat
 11. [Reference](reference.md): CLI commands, the built-in flows, the data folder, `agents.json`, `substitutions.json`, block types
 
 The screenshots come from `npm run docs:capture`. The recordings and the real Claude run were made by hand. [assets/README.md](assets/README.md) has the details.
