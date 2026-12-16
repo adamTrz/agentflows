@@ -7,6 +7,7 @@ import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Us
 import type { RunCost } from "../../src/runs/run-usage.ts";
 import type { UsageHistory, UsageRange, UsageUnit } from "../../src/runs/usage-history.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
+import type { ServedFacts } from "./scorecard.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import type { Question } from "./substitution.ts";
 import type { AgentModels } from "../../src/server/agent-models.ts";
@@ -154,6 +155,8 @@ export const api = {
   run: (id: string) => call<ShownRun>("GET", `/api/runs/${encodeURIComponent(id)}`),
   answer: (id: string, step: string, choice: string, reason?: string) =>
     call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/answer`, { step, choice, reason }),
+  /** The run's facts for its scorecard (#438), as `agentflows facts --json` prints a run's. */
+  facts: (id: string) => call<ServedFacts>("GET", `/api/runs/${encodeURIComponent(id)}/facts`),
   transcript: (id: string, step: string) => call<Transcript>("GET", `/api/runs/${encodeURIComponent(id)}/transcript/${encodeURIComponent(step)}`),
   cancel: (id: string, reason: string) => call<{ ok: true }>("POST", `/api/runs/${encodeURIComponent(id)}/cancel`, { reason }),
   /** "Continue in <App>" (#303): the brief and each app's state; then serve launches the app with the brief as edited. */

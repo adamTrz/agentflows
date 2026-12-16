@@ -4,7 +4,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { duration, factsJson, money, oneLine, readFacts, renderFacts, tokens } from "../src/facts-cli.ts";
+import { factsJson, oneLine, readFacts, renderFacts } from "../src/facts-cli.ts";
+import { duration, money, tokens } from "../src/runs/facts-format.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 // Sim runs recorded by test/fixtures/run-facts/record.ts, and sim save's run with a subflow run.

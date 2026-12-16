@@ -426,3 +426,18 @@ button.link:hover:not(:disabled) { text-decoration: underline; }
 .why-failed { border: 1px solid color-mix(in srgb, var(--destructive) 45%, transparent); border-radius: 6px; padding: 8px; margin: 6px 0; }
 .why-failed-title { font-weight: 600; color: var(--destructive); }
 .why-failed .failure-error { white-space: pre-wrap; word-break: break-word; margin: 4px 0; font-size: 13px; }
+
+/* The run's scorecard (#438), at the top of its pane. */
+.scorecard { margin-bottom: 8px; }
+.scorecard h3 { margin-top: 0; }
+.scorecard-later { margin: 0 0 8px; }
+.scorecard-ending { --tone: var(--muted-foreground); font-weight: 600; border-left: 3px solid var(--tone); padding-left: 8px; margin-bottom: 2px; overflow-wrap: anywhere; }
+.scorecard-ending.tone-good { --tone: var(--success); }
+.scorecard-ending.tone-bad { --tone: var(--destructive); }
+.scorecard-ending.tone-busy { --tone: var(--info); }
+.scorecard-ending button.link { font-weight: 600; text-align: left; }
+.scorecard-details { margin-top: 6px; }
+.scorecard-details .facts { margin-top: 4px; }
+.scorecard-row { display: contents; }
+.scorecard-row ul { margin: 0; padding: 0; list-style: none; }
+.scorecard-row button.link { text-align: left; font-size: inherit; }
