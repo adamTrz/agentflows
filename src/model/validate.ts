@@ -171,6 +171,17 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
   const lib = new Map(library).set(flow.id, flow);
   const out = (id: string) => flow.edges.filter((e) => e.from === id);
 
+  // render stops the run on a filter other than |sh and |raw (#408), so a typo such as {{x|shh}} blocks the start here.
+  const filters = (text: unknown, path: string, who?: string) => {
+    for (const { whole, filter } of unknownFilters(text))
+      add(
+        "unknown_filter",
+        path,
+        `${who ? `${who} has ${whole} in its ${path.split(".").at(-1)}` : `The flow's project has ${whole}`}: "|${filter}" is not a template filter, so the run would stop there. The filters are |sh and |raw.`,
+      );
+  };
+  filters(flow.project, "project");
+
   if (flow.start.length === 0) add("start_required", "start", "Wire the flow input to at least one node.");
   flow.start.forEach((id, i) => {
     const kind = byId.get(id)?.kind;
@@ -181,6 +192,13 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
     const at = pathOf(node.id);
     if (!node.name.trim()) add("name_required", `${at}.name`, "Give the node a name.");
     const exits = exitsOf(node, lib);
+    const who = `"${node.name}"`;
+    if (node.kind === "agent") filters(node.prompt, `${at}.prompt`, who);
+    if (node.kind === "human") filters(node.title, `${at}.title`, who);
+    if (node.kind === "command") {
+      filters(node.command, `${at}.command`, who);
+      filters(node.cwd, `${at}.cwd`, who);
+    }
     for (const edge of out(node.id)) {
       if (!exits.some((x) => x.id === edge.exit))
         add("unknown_exit", `edges[${flow.edges.indexOf(edge)}].exit`, `"${node.name}" has no exit "${edge.exit}".`);
@@ -319,7 +337,7 @@ const RENDERED = /^\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*([^}\s]*)\s*)?\}\}$/;
  * The distinct `{{…}}` in `text` that render leaves as written (#375): a shape its pattern doesn't match, such as
  * `{{nodes['x'].message}}`, or a path whose root isn't message, input or nodes. Each match starts at the last `{{` before
  * its `}}`, as render's does, so `{{{message}}}` and `{{ then {{message}}` aren't flagged. An unknown filter isn't
- * listed: render stops the run on it instead.
+ * listed: render stops the run on it, so readiness reports it as `unknown_filter` instead (#408).
  */
 const unrenderedTemplates = (text: unknown): string[] =>
   [...new Set([...(isStr(text) ? text : "").matchAll(/\{\{(?!\{)(?:(?!\{\{)[\s\S])*?\}\}/g)].map((m) => m[0]))].filter((whole) => {
@@ -328,6 +346,14 @@ const unrenderedTemplates = (text: unknown): string[] =>
     const root = path.split(".")[0];
     return !(path === "message" || root === "input" || root === "nodes");
   });
+
+/** The distinct templates in `text` whose filter render throws on (#408): any but |sh and |raw, an empty one included. */
+const unknownFilters = (text: unknown): { whole: string; filter: string }[] => {
+  const seen = new Map<string, string>();
+  for (const m of (isStr(text) ? text : "").matchAll(new RegExp(RENDERED.source.slice(1, -1), "g")))
+    if (m[2] !== undefined && m[2] !== "sh" && m[2] !== "raw") seen.set(m[0], m[2]);
+  return [...seen].map(([whole, filter]) => ({ whole, filter }));
+};
 
 // A value an agent or a run's starter can steer: in a command it must say how it goes to the shell.
 const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;

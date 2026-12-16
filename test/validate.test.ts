@@ -467,3 +467,29 @@ test("flowWarnings names each unknown key on a subflow node, and says how a subf
   assert.deepEqual(flowWarnings(base({ start: ["a"], nodes: [{ ...agent("a"), inputs: {} } as Flow["nodes"][number]] })), [], "only subflow nodes");
   assert.deepEqual(flowWarnings({ ...calling({ inputs: {} }), nodes: "x" } as unknown as Flow), [], "an invalid flow gets its validation errors, not warnings");
 });
+
+// #408: render stops the run on a filter other than |sh and |raw, so readiness refuses the flow before it starts.
+test("readiness names each unknown template filter by node and field, since it would stop the run (#408)", () => {
+  const unknown = (f: Flow) => checkReadiness(f).filter((i) => i.code === "unknown_filter").map((i) => [i.path, i.message]);
+  const prompt = (text: string) => base({ start: ["a"], nodes: [{ ...agent("a"), prompt: text }] });
+  const [found, ...more] = unknown(prompt("Read {{input.x|shh}} and go."));
+  assert.deepEqual(more, []);
+  assert.equal(found[0], "nodes[0].prompt");
+  assert.match(found[1], /^"a" has \{\{input\.x\|shh\}\} in its prompt: "\|shh" is not a template filter, so the run would stop there\. The filters are \|sh and \|raw\.$/);
+  for (const ok of ["{{input.x|sh}}", "{{ input.x | raw }}", "{{input.x}}", "{{nodes['x'].message|shh}}"]) assert.deepEqual(unknown(prompt(ok)), [], ok);
+  for (const bad of ["{{input.x|}}", "{{input.x|sh|raw}}", "{{message|SH}}"]) assert.deepEqual(unknown(prompt(bad)).map(([p]) => p), ["nodes[0].prompt"], bad);
+  assert.equal(unknown(prompt("{{input.x|shh}} and {{input.x|shh}}")).length, 1, "one issue per template and field, not per use");
+
+  const everywhere = base({
+    project: "/work/{{input.repo|lower}}",
+    start: ["h"],
+    nodes: [
+      { id: "h", kind: "human", name: "Ask", title: "OK {{nodes.a.message|trim}}?", choices: [{ id: "y", name: "y" }, { id: "n", name: "n" }] },
+      { id: "c", kind: "command", name: "Run", command: "echo {{input.x|shh}}", cwd: "/w/{{input.dir|quote}}" },
+    ],
+    edges: [{ from: "h", exit: "y", to: "c" }],
+  });
+  assert.deepEqual(unknown(everywhere).map(([p]) => p), ["project", "nodes[0].title", "nodes[1].command", "nodes[1].cwd"]);
+  assert.match(unknown(everywhere)[0][1], /^The flow's project has \{\{input\.repo\|lower\}\}: "\|lower" is not a template filter/);
+  assert.deepEqual(flowWarnings(prompt("{{input.x|shh}}")), [], "a readiness issue, not a warning");
+});
