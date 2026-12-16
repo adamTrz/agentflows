@@ -13,7 +13,8 @@ import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import { failedAttemptSteps, retriedSteps, shownExitOfStep } from "./graph.ts";
-import { caughtErrorOf, childRunOf, cleanError, failingStep, isOwnStep, lastLines, lastStep, stepFailure, stepOutput, TAIL_LINES, transcriptText, type Failure } from "./failure.ts";
+import { caughtErrorOf, childRunOf, cleanError, isOwnStep, lastLines, lastStep, stepFailure, TAIL_LINES, type Failure } from "./failure.ts";
+import { cachedFailureLog, readFailureLog, type FailureLogText } from "./failure-log.ts";
 import { entryKeyOf, historyItems, isOpenAsk, lastAttempt, openAtFirst, paneScrollTop, runSummary, visitsOf, when, type HistoryItem } from "./run-history.ts";
 import type { HandoffNote } from "./handoff.ts";
 import { idHint, kindHint, retriesHint, retryDelayHint, runThreadWord, threadWord, timeoutHint } from "./hostText.ts";
@@ -401,7 +402,6 @@ export const duration = (from: string, to: string | null) => {
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
-// T3 only says "cancelled" or gives a short error; say how long the step ran and why the run stopped.
 /** What a failed step that journaled no result adds under "Why it failed": how long it ran, that the agent gave no answer, and why the run stopped. Its error is already shown. */
 function stopContext(s: RunStep, run: RunView["run"]): string | null {
   const ran = s.endedAt ? `It ran ${duration(s.startedAt, s.endedAt)}${s.detail === "cancelled" ? " before it was cancelled" : ""}.` : "";
@@ -410,6 +410,7 @@ function stopContext(s: RunStep, run: RunView["run"]): string | null {
   return [ran, answer, why].filter(Boolean).join(" ") || null;
 }
 
+// T3 only says "cancelled" or gives a short error; say how long the step ran and why the run stopped.
 function stopNote(s: RunStep, run: RunView["run"]): string {
   const what = s.detail === "cancelled" ? "was cancelled" : `failed (${s.detail ? cleanError(s.detail) : "no error was given"})`;
   const answer = s.kind === "agent" ? " The agent had not returned an answer." : "";
@@ -781,36 +782,6 @@ function Visit({ flow, node, steps, detail, failedAttempts, onOpenRun }: { flow:
   );
 }
 
-type FailureLogText = { text: string; from: string | null; note: string | null; error?: ShownError };
-
-/** A failed step's fetched log, read once per finished step attempt: a re-render or a remount reads it from here, so a live canvas never runs `t3 thread show` again. */
-const failureLogs = new Map<string, Promise<FailureLogText>>();
-const MAX_FAILURE_LOGS = 50;
-
-function readFailureLog(kind: "transcript" | "child", detail: RunView, step: RunStep, childRunId: string | null): Promise<FailureLogText> {
-  const runId = detail.run.runId;
-  const t3 = detail.source === "t3";
-  const failed = (e: unknown): FailureLogText => ({ text: "", from: null, note: null, error: shown(e) });
-  if (kind === "transcript") {
-    if (detail.source === "sim") return Promise.resolve({ text: "", from: null, note: "A simulated run keeps no agent log." });
-    return api.transcript(runId, step.name).then((t) => {
-      const text = transcriptText(transcriptEntries(t.lines));
-      return { text, from: t3 ? "T3 thread" : "transcript", note: text ? null : t3 ? "T3 kept no messages for this step." : "The agent's session journaled nothing." };
-    }, failed);
-  }
-  if (!childRunId) return Promise.resolve({ text: "", from: null, note: "The subflow run could not be found." });
-  return api.run(childRunId).then(async (child): Promise<FailureLogText> => {
-    const at = failingStep(child.steps);
-    if (!at) return { text: "", from: null, note: "The subflow run journaled no steps." };
-    const out = stepOutput(at);
-    const from = `subflow step ${at.name} (${at.status})`;
-    // An agent step the subflow failed at: its transcript's last lines, where the engine keeps one.
-    if (at.kind !== "agent" || child.source === "sim") return { text: out, from, note: null };
-    const text = await api.transcript(childRunId, at.name).then((t) => transcriptText(transcriptEntries(t.lines)), () => "");
-    return text ? { text: `${out}\n\n${text}`, from: `${from} and its ${child.source === "t3" ? "T3 thread" : "transcript"}`, note: null } : { text: out, from, note: null };
-  }, failed);
-}
-
 /** A failed step's log as text: a command's output at once; an agent's transcript or a subflow's failing step fetched once per finished attempt, when the step is opened. */
 function useFailureLog(failure: Failure, detail: RunView, step: RunStep): FailureLogText | null {
   const log = failure.log;
@@ -820,16 +791,8 @@ function useFailureLog(failure: Failure, detail: RunView, step: RunStep): Failur
   useEffect(() => {
     if (log.kind !== "transcript" && log.kind !== "child") return;
     let live = true;
-    let read = failureLogs.get(key);
-    if (!read) {
-      read = readFailureLog(log.kind, detail, step, childRunId);
-      // Only a finished attempt's log is final; one read while the step still runs is not kept.
-      if (step.endedAt) {
-        failureLogs.set(key, read);
-        if (failureLogs.size > MAX_FAILURE_LOGS) failureLogs.delete(failureLogs.keys().next().value!);
-      }
-    }
-    read.then((x) => live && setFetched({ key, log: x }));
+    const kind = log.kind;
+    cachedFailureLog(key, !!step.endedAt, () => readFailureLog(kind, detail, step, childRunId, api)).then((x) => live && setFetched({ key, log: x }));
     return () => void (live = false);
     // `key` holds everything the read depends on; detail and step are new objects on every poll.
   }, [key]);
