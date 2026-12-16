@@ -71,6 +71,21 @@ test("an input key that is neither a path field nor a known read or search optio
   assert.deepEqual(read(join(f.step, "a.md"), { absolute_path: "x" }).unknownKeys, ["absolute_path"]);
 });
 
+test("a known key of the wrong type fails closed, since the path it hides is dropped from the details", (t) => {
+  const f = folders(t);
+  const locatedRead = (rawInput: unknown) => f.inside(permissionDetails({ title: "Read", kind: "read", locations: [{ path: join(f.step, "a.md") }], rawInput }));
+  assert.equal(locatedRead({ path: ["/etc/passwd"] }), false, "a path key holding an array");
+  assert.equal(locatedRead({ file_path: { p: "/etc/passwd" } }), false, "a path key holding an object");
+  assert.equal(locatedRead({ file_path: 7 }), false, "a path key holding a number");
+  assert.equal(locatedRead({ file_path: " " }), false, "a blank path");
+  assert.equal(locatedRead({ command: { run: "cat /etc/passwd" } }), false, "a command the details can't show");
+  assert.equal(locatedRead({ offset: "1; cat /etc/passwd" }), false, "an option of the wrong type");
+  assert.equal(f.inside(permissionDetails({ title: "Read", kind: "read", locations: [{ path: join(f.step, "a.md") }, { path: ["/etc/passwd"] }] })), false, "a location whose path isn't a string");
+  assert.equal(f.inside(permissionDetails({ title: "Read", kind: "read", locations: { path: "/etc/passwd" } })), false, "locations that aren't a list");
+  assert.equal(f.inside(read(join(f.step, "a.md"), { offset: null, limit: null })), true, "a null field is one left out");
+  assert.deepEqual(read(join(f.step, "a.md"), { path: ["/etc/passwd"] }).unknownKeys, ["path"]);
+});
+
 test("a symlink inside a folder that points outside it still asks, through the link or a path under it", (t) => {
   const f = folders(t);
   symlinkSync(join(f.outside, "secret"), join(f.step, "link"));
