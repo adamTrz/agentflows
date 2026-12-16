@@ -5,7 +5,7 @@ Every change reaches `main` through this pipeline, in order. Each step's rules a
 1. **Tickets**: [tickets.md](tickets.md)
 2. **Implement**: [tickets.md](tickets.md)
 3. **Review**: [pr.md](pr.md)
-4. **PR body**, with the Door line: [pr.md](pr.md)
+4. **PR body**, with the Door line: [pr.md](pr.md); screenshots for a visual PR: [pr-screenshots.md](pr-screenshots.md)
 5. **Open the PR**, scoping and stacking: [pr.md](pr.md)
 6. **Agent review**: [pr-reviews.md](pr-reviews.md); a skipped or failed CI round: [ci-review-limits.md](ci-review-limits.md)
 7. **Merge**, one-way doors and local reviews: [merging.md](merging.md)
