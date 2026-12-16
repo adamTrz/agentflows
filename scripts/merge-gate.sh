@@ -14,7 +14,7 @@ usage='usage: scripts/merge-gate.sh route <pr> | held <pr> | ci <sha> | code-own
 # The routing check reads the diff and the Door line in Merge Danger.
 # `doors` is the paths column of the One-way doors table in docs/agents/merging.md: change both together.
 route() {
-  doors='^(src/model/(flow|validate|run)\.ts|src/runtime/interpreter\.ts|src/runner/(runner|host|agents)\.ts|src/server/runner-folders\.ts|src/home\.ts|\.github/workflows/|docs/adr/|sentinel\.config\.yaml$|scripts/(merge-gate|sentinel|agent-review)\.sh$)'
+  doors='^(src/model/(flow|validate|run)\.ts|src/runtime/interpreter\.ts|src/runner/(runner|host|agents)\.ts|src/server/runner-folders\.ts|src/home\.ts|\.github/workflows/|docs/adr/|sentinel\.config\.yaml$|scripts/(merge-gate|sentinel|agent-review)\.sh$|docs/agents/merging\.md$)'
   files=$(gh pr diff "$1" --name-only) || files='(diff unreadable)'
   paths=$(printf '%s\n' "$files" | grep -E "$doors|^\(diff unreadable\)$" | paste -sd, - | sed 's/,/, /g')
   door=$(gh pr view "$1" --json body --jq .body | awk '/^## /{m = ($0 ~ /^## Merge Danger/)} m' | grep -m1 '\*\*Door:\*\*' | sed -E 's/^\*\*Door:\*\* *//; s/`//g')
