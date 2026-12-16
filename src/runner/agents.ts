@@ -339,7 +339,7 @@ async function probe<T>(agent: AcpAgent, signal: AbortSignal | undefined, timeou
         onUpdate: (u) => {
           if (u.kind === "agent" && u.info && typeof u.info === "object") info = u.info as Detection["info"];
         },
-        permission: async () => false,
+        permission: async () => ({ allowed: false }),
       },
       stop,
     );

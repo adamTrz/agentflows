@@ -6,6 +6,31 @@
 export const BY_RUNNER = "agentflows";
 /** A person answered the step's question. */
 export const BY_PERSON = "person";
+/** The runner allowed a read or search inside the step's folder or the run's own files, without asking (#478). */
+export const BY_FOLDERS = "own-folders";
+
+/** The runner allowed a request like one a person approved for this step (#478). */
+export const BY_STEP_APPROVAL = "approved-for-step";
+
+/**
+ * A permission question's answers (#478). The runner keeps "approve for this step" itself and answers each later request
+ * of the same kind in the step with allow-once; it never picks the agent's allow-always, which can outlast the step.
+ */
+export const APPROVE = "approve";
+export const APPROVE_FOR_STEP = "approve for this step";
+export const DENY = "deny";
+/** Whether a permission question's answer allowed the request. */
+export const approves = (choice: unknown) => choice === APPROVE || choice === APPROVE_FOR_STEP;
+
+/**
+ * What "approve for this step" covers: requests of the same tool kind, the same MCP server and tool for an MCP call,
+ * and the same title for a call of no known kind.
+ */
+export function sameKind(d: PermissionDetails | undefined, title: string): string {
+  if (d?.mcp) return `mcp ${d.mcp.server} ${d.mcp.tool}`;
+  const kind = d?.toolKind && d.toolKind !== "other" ? d.toolKind : undefined;
+  return kind ? `kind ${kind}` : `title ${title}`;
+}
 
 /**
  * What a permission question shows (#479), read from the agent's tool call: its ACP tool kind, the command, files or URL it

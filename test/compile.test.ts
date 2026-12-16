@@ -20,7 +20,7 @@ test("T3 output keeps the exec runShell and the interpreter byte for byte; runne
     const runner = compileFlow(id, library, "runner").source;
     assert.equal(runner.split("\n")[1], `import { spawn } from "node:child_process";`, id);
     assert.doesNotMatch(runner, /[^.]exec\(/, id);
-    assert.match(runner, /runShell\(signal, command, cwd, node\.timeout\)/, id);
+    assert.match(runner, /runShell\(signal, files, command, cwd, node\.timeout\)/, id);
   }
 });
 

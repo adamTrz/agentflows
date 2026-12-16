@@ -25,7 +25,7 @@ const inner = flowOf("inner", ["look"], [{ id: "look", kind: "agent", name: "Loo
 const outer = flowOf("outer", ["review"], [{ id: "review", kind: "subflow", name: "Review", flow: "inner" }, { id: "end", kind: "end", name: "End" }], [["review", "seen", "end"]]);
 const library = new Map([outer, inner].map((f) => [f.id, f]));
 const runLibrary = (() => ({ get: (id: string) => library.get(id), sourceOf: () => "built-in", invalid: [] })) as unknown as RunLibrary;
-const script: SimScript = { agents: { look: [{ exit: "done", message: "Looked.", delayMs: 50, permissions: [{ title: "Read change.txt", toolKind: "read", input: { path: "/tmp/change.txt" } }] }] } };
+const script: SimScript = { agents: { look: [{ exit: "done", message: "Looked.", delayMs: 50, permissions: [{ title: "Read change.txt", toolKind: "read", input: { path: "/elsewhere/change.txt" } }] }] } };
 
 const read = (runsDir: string, runId: string) => readRun(join(runsDir, runId)) as RunDetail;
 async function until<T>(what: string, get: () => T | undefined | false) {

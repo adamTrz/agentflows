@@ -5,10 +5,12 @@
 // shortcut: Ctrl-C or SIGTERM on a runner started by hand leaves its command running (only cancel.json, a timeout or a resume kills the group); add a SIGINT/SIGTERM handler that kills live groups when someone hits it.
 // shortcut: SIGKILL with no TERM grace, so a killed git command can leave a lock behind; send SIGTERM and wait a moment first when that bites.
 // shortcut: a process that leaves the group (setsid, a daemon) survives cancel and timeout; inherent to group kills.
+// AGENTFLOWS_RUN_FILES names the run's own files folder (`<run folder>/files`, which may not exist yet), where a command
+// can keep a file its agent steps read without asking (#478). T3 output has no such folder, so a command falls back.
 // --- inline below ---
-const runShell = (signal, command, cwd, timeout = "30 minutes") =>
+const runShell = (signal, files, command, cwd, timeout = "30 minutes") =>
   new Promise((resolve) => {
-    const child = spawn("/bin/sh", ["-c", command], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("/bin/sh", ["-c", command], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, AGENTFLOWS_RUN_FILES: files } });
     if (child.pid) RUNNER.groupStarted(child.pid);
     let stdout = "";
     let stderr = "";

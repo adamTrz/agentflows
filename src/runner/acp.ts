@@ -337,11 +337,13 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           } else {
             try {
               // The person sees the announced call's title and input (an MCP call's server and tool), with the request's own fields over them.
-              allowed = await o.permission(describe(merged(announced, params?.toolCall), options.flatMap((op) => (op.kind ? [op.kind] : []))), turn.signal);
+              ({ allowed } = await o.permission(describe(merged(announced, params?.toolCall), options.flatMap((op) => (op.kind ? [op.kind] : []))), turn.signal));
             } catch {
               return { outcome: { outcome: "cancelled" } };
             }
           }
+          // Allow-once first, "approve for this step" included: the runner keeps that approval itself (#478), because an agent's
+          // allow-always can outlast the step (Claude saves it as a rule in the project's .claude/settings.local.json).
           const kinds = allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"];
           const pick = kinds.map((k) => options.find((op) => op.kind === k)).find(Boolean);
           if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
