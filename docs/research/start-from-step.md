@@ -1,6 +1,6 @@
 # Start a run from a given step: design
 
-Issue: #387. Adam asked for this design on 2026-12-16. Status: decided, nothing built. Revised after review 6369459908 on #470; Adam's decisions are in section 6.
+Issue: #387. Adam asked for this design on 2026-12-16. Status: decided, with open questions in §6 (Still open); nothing built. Revised after review 6369459908 on #470; Adam's decisions are in section 6.
 
 **The first cut** (decision 2): `agentflows start <flow> --from <run>` and a **Run again from here** button. They rerun a stopped run from where it stopped, with the person's edits to the flow. `--at` (an earlier step) and edited outputs come later, if people ask; their design stays below, so the later tickets don't have to redo it.
 
@@ -14,7 +14,7 @@ What they want: start a run at a chosen step. The steps before it are not run ag
 
 ### What already exists
 
-- **Continue in…** (SPEC 7.1) moves a finished run into a conversation in T3 Code, Claude or Copilot, where the person can redo the work by hand with an agent. It can't rerun the flow's later steps as a flow, with their checks and approvals; that is the gap this design fills.
+- **Continue in…** (SPEC 7.1) moves a finished run into a conversation in T3 Code, Claude or Copilot, where the person can redo the work by hand with an agent. Today it takes only completed runs and refuses stopped, cancelled and paused ones (a failed step pauses a run); #389 renames it to **Hand off…** and opens it to any run. It can't rerun the flow's later steps as a flow, with their checks and approvals; that is the gap this design fills.
 - **Replay by step name.** Both engines journal each step's result under its name, and a replay returns the journaled result instead of running the step again (`journaled` in `src/runner/host.ts`; T3 does the same in its own database). Step names are a pure function of the graph and the journaled results (SPEC 3.3), so a resume walks the same path. The walker keeps no state of its own: `ctx.nodes`, `ctx.threads`, visit counts and condition arrivals are all rebuilt by walking the journal.
 - **Retry build** (`docs/retry-and-cleanup.md`) starts implement-chain at Build by passing `message` (the approved plan) and `worktree` (the folder the failed attempt left) as payload. That is a hand-made version of "start from a step" for one flow: it works because implement-chain branches on whether `message` is empty.
 - **The simulator** answers agent steps from a sim file at no cost, and `sim save` turns a finished run into one. So a run that reaches a late step can already be made without tokens; what's missing is starting there.
@@ -225,10 +225,18 @@ No flow-file field: the flow format doesn't change.
 
 ### Decided
 
-Each of these was decided by Adam on 2026-12-16, in chat with the chief of staff, answering "agree" or "agree with recommendations" to the zoomed-out overview of this design (recorded on #387: https://github.com/adamTrz/agentflows/issues/387#issuecomment-7770436668).
+Decided by Adam on 2026-12-16, in chat with the chief of staff, answering the zoomed-out overview of this design (recorded on #387: https://github.com/adamTrz/agentflows/issues/387#issuecomment-7770436668).
+
+Agreed by Adam on 2026-12-16: "agree" (decision 1).
 
 1. **Journal replay.** Copy the old run's steps, rather than typing earlier outputs into the start (Option A).
+
+Agreed by Adam on 2026-12-16: "agree" (decision 2).
+
 2. **The smallest cut first.** "Rerun from where it stopped, with my edits": `--from` alone, plus a **Run again from here** button. `--at` and edited outputs come later, if people ask.
+
+Agreed by Adam on 2026-12-16: "agree with recommendations" (decisions 3, 4 and 5).
+
 3. **A paused source is cancelled as part of the new start.**
 4. **Starting from an earlier step is allowed** when the worktree already holds later changes, once the person has seen the list of later steps and accepted the tree as it is (later cut).
 5. **Editing a step's output reruns every step after it**, approvals included (later cut).
