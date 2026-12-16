@@ -1,6 +1,6 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,6 +64,19 @@ async function until<A>(check: () => A, what: string, ms = 10000): Promise<NonNu
   for (const start = Date.now(); Date.now() - start < ms; await wait(50)) {
     const got = check();
     if (got) return got;
+  }
+  throw new Error(`gave up waiting for ${what}`);
+}
+
+/**
+ * Polls until `check` returns something truthy while `child` runs. A cold runner start takes many seconds on a busy
+ * machine (#428), so the deadline only catches a hang; the runner exiting first fails at once, with its output.
+ */
+async function untilWhile<A>(child: ChildProcess & { output: () => string }, check: () => A, what: string, ms = 120000): Promise<NonNullable<A>> {
+  for (const start = Date.now(); Date.now() - start < ms; await wait(50)) {
+    const got = check();
+    if (got) return got;
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the runner exited (${child.exitCode ?? child.signalCode}) before ${what}:\n${child.output()}`);
   }
   throw new Error(`gave up waiting for ${what}`);
 }
@@ -711,31 +724,34 @@ test("approval-required from start.json holds through runRunner after a runner d
     writeFileSync(file, JSON.stringify({ log, state: join(dir, "state.json"), continues, sessions: [{ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }] } satisfies Scenario));
     const pids = () => readLines(log).flatMap((l) => ("pid" in l ? [l.pid as number] : []));
     prepareRun(runsDir, "r", () => compileFlow("resume", new Map([["resume", oneAgentFlow(dir)]]), "runner"), workflowName("resume"), {}, "approval-required");
-    const runner = () => spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+    const runner = () => {
+      const child = spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stderr.on("data", (d) => (out += d));
+      return Object.assign(child, { output: () => out });
+    };
     const events = () => readLines(join(runsDir, "r", "log.jsonl"));
     // run.json lags the log by one write, so the new runner's question is the one opened after run_resumed, not the dead runner's.
     const asked = (resumed: boolean) => {
       const since = resumed ? events().find((e) => e.event === "run_resumed")?.at : "";
       return since !== undefined && live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running" && s.startedAt >= since);
     };
-    const runners: ReturnType<typeof spawn>[] = [];
+    const runners: ChildProcess[] = [];
     try {
       const first = runner();
       runners.push(first);
-      await until(() => asked(false), "the first runner's question");
+      await untilWhile(first, () => asked(false), "the first runner's question");
       first.kill("SIGKILL");
       await once(first, "exit");
       // An answer meant for the dead runner's question is not taken for the new one.
       answerQuestion(runsDir, "r", "a/permission-1", "deny");
       const second = runner();
       runners.push(second);
-      let out = "";
-      second.stdout!.on("data", (d) => (out += d));
-      second.stderr!.on("data", (d) => (out += d));
-      await until(() => asked(true), "the question asked again");
+      await untilWhile(second, () => asked(true), "the question asked again");
       answerQuestion(runsDir, "r", "a/permission-1", "approve");
       const [code] = await once(second, "exit");
-      assert.equal(code, 0, out);
+      assert.equal(code, 0, second.output());
       const detail = readRun(join(runsDir, "r"))!;
       assert.equal(detail.run.status, "completed", `${continues}: ${detail.run.detail}`);
       assert.deepEqual(readLines(log).filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }], "only the new question's answer reached the agent");

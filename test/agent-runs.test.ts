@@ -141,6 +141,9 @@ test("the runner adapter reads a run folder made on the fake ACP agent: tags, us
 /** Starts the server on its own adapters over the data folder, with no T3. */
 async function serve(t: test.TestContext, { data, stops }: { data: string; stops: string[] }) {
   const server = startServer({ home: openHome(data), token: "test-token", port: 0, workflowsDir: null, t3Cli: null, notify: () => {} });
+  // fetch reuses its kept-alive socket. A test process stalled past the server's 5 s idle limit sends on a socket the
+  // server has just closed, and gets ECONNRESET (#428), so the idle limit is well past any stall a busy machine makes.
+  server.keepAliveTimeout = 120_000;
   await once(server, "listening");
   t.after(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

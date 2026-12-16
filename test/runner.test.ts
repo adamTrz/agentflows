@@ -324,7 +324,9 @@ test("a command timeout takes the fail exit with a timed out line", async () => 
   const { ending, message } = detail.run.result as { ending: string; message: string };
   assert.equal(ending, "failed");
   assert.match(message, /exit code 1/);
-  assert.match(message, /started\n\[timed out after 1 second\]\n\nexit code 1\n\$ echo started; sleep 60$/);
+  // Under load the shell can outlive its killed child long enough to report it on stderr ("Killed: 9  sleep 60", #428),
+  // and stderr follows stdout, so whole lines may sit between the output and the timed out line.
+  assert.match(message, /^started\n(?:.*\n)*\[timed out after 1 second\]\n\nexit code 1\n\$ echo started; sleep 60$/);
 });
 
 test("a timed-out command ends even when a process that left its group holds the output pipe", { timeout: 15000 }, async () => {
@@ -332,7 +334,7 @@ test("a timed-out command ends even when a process that left its group holds the
   const pid = join(runsDir, "pid");
   try {
     const detail = await simulate("escape", lib(oneCommand("escape", escapeCommand(pid), { timeout: "1 second" })), {}, script({}), runsDir, "escape");
-    assert.match((detail.run.result as { message: string }).message, /^\[timed out after 1 second\]\n\nexit code 1\n\$ /);
+    assert.match((detail.run.result as { message: string }).message, /^(?:.*\n)*\[timed out after 1 second\]\n\nexit code 1\n\$ /, "the shell may report its killed child first (#428)");
   } finally {
     sweep(pidsIn(pid));
   }
