@@ -100,7 +100,12 @@ test("a command node whose last visit exited non-zero shows failed only when the
   assert.equal(status(unwired, [step("build", 3)], "completed"), "failed", "no edge leaves its fail exit");
   assert.equal(status(unwired, [step("build", 0)], "completed"), "completed", "a passing command");
   assert.equal(status(fixLoop, [step("build", 3), step("fix", 0), step("build#2", 0)], "completed"), "completed", "the fix loop handled the fail exit");
-  assert.equal(status(fixLoop, [step("build", 3)], "stopped"), "failed", "the run stopped at it");
+  for (const run of ["stopped", "paused", "cancelled"] as const) {
+    assert.equal(status(unwired, [step("build", 3)], run), "failed", `unhandled, run ${run} at it`);
+    assert.equal(status(fixLoop, [step("build", 3)], run), "failed", `fail exit handled, but the run ${run} at it before the fix ran`);
+  }
+  assert.equal(status(fixLoop, [step("build", 3)], "running"), "completed", "fail exit handled and the run goes on: not a problem");
+  assert.equal(status(fixLoop, [step("build", 3), step("fix", 0)], "stopped"), "completed", "fail exit handled and the run stopped later, at the fix");
   assert.equal(status(unwired, [step("build", 3), step("build/attempt-2", 0)], "completed"), "completed", "a retry passed: the last attempt's exit counts");
   assert.equal(status(unwired, [step("build", 0), step("build/attempt-2", 3)], "stopped"), "failed", "the last attempt failed");
 });
