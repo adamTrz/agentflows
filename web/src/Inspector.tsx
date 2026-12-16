@@ -562,7 +562,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, onSele
   const tookLine = running ? `running for ${duration(detail.run.startedAt, null)}` : detail.run.endedAt ? `took ${duration(detail.run.startedAt, detail.run.endedAt)}` : "";
   return (
     <div className="inspector" ref={pane}>
-      <Scorecard flow={flow} runId={detail.run.runId} status={detail.run.status} onSelect={onSelect} />
+      <Scorecard flow={flow} runId={detail.run.runId} status={detail.run.status} changedAt={detail.run.endedAt ?? detail.run.updatedAt} onSelect={onSelect} />
       <section className={`run-summary tone-${summary.tone}`} aria-label="Run summary">
         <div className="run-summary-kicker">
           {summary.kicker}

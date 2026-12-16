@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { flowIdOf, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
-import { isOpenRun, type Origin, type RunView } from "../model/run.ts";
+import { engineOf, isOpenRun, type Origin, type RunSource, type RunView } from "../model/run.ts";
 import { readStart } from "../runner/runner.ts";
 import { readOrigin } from "../model/brief.ts";
 import { briefFromRun, handoffRefusal, isRecordableRunId, readHandoffs } from "../handoff.ts";
@@ -189,14 +189,16 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
     },
     /**
      * The run's facts (#438), as `agentflows facts --json` prints a run's: a Flows runner run's from its folder (its
-     * journal and transcripts too), a T3 run's from its view alone. `recorded` says which: on T3 there is no journal or
-     * transcript, so correction prompts, auto-answered permissions, queue time, tokens and models aren't known.
+     * journal and transcripts too), a T3 run's from its record alone. `recorded` says which: without the journal and
+     * transcripts, correction prompts, auto-answered permissions, queue time, tokens and models aren't known.
      */
-    async facts(runId: string): Promise<{ run: RunFactsJson; recorded: { journal: boolean; transcripts: boolean } }> {
-      const shown = await view(runId);
-      const fromFolder = shown.runFolder ? readRunFacts(shown.runFolder) : undefined;
-      const facts = fromFolder ?? runFacts(shown, {}, [], scrubber(scrubContext({ run: shown, origin: originOf })));
-      return { run: runJson(facts), recorded: { journal: !!fromFolder, transcripts: !!fromFolder } };
+    async facts(runId: string): Promise<{ run: RunFactsJson; source: RunSource; recorded: { journal: boolean; transcripts: boolean } }> {
+      const from = source.sourceOf(runId);
+      const folder = join(runsDir, runId);
+      const fromFolder = engineOf(from) === "runner" && existsSync(folder) ? readRunFacts(folder) : undefined;
+      const detail = fromFolder ? null : await source.detail(runId);
+      const facts = fromFolder ?? runFacts(detail!, {}, [], scrubber(scrubContext({ run: detail, origin: originOf })));
+      return { run: runJson(facts), source: from, recorded: { journal: !!fromFolder, transcripts: !!fromFolder } };
     },
     /** What a problem report about the run is built from, or the general report's with no run; scrubbed of `token`. */
     async reportInputs(runId: string | null, token: string | null) {

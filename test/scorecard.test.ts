@@ -19,6 +19,7 @@ const flow = {
   edges: [],
 } as unknown as Flow;
 const recorded = { journal: true, transcripts: true };
+const source = "runner" as const;
 
 test("a step reads as its node's name plus what its step name adds, and links to the node only when the flow has it", () => {
   assert.deepEqual(stepFact(flow, "draft#2"), { name: "Draft #2", node: "draft" });
@@ -27,7 +28,7 @@ test("a step reads as its node's name plus what its step name adds, and links to
 });
 
 test("a finished run's scorecard: the ending, a summary of what went wrong, then each fact linked to its node", () => {
-  const card = scorecard(flow, { run: finished, recorded });
+  const card = scorecard(flow, { run: finished, source, recorded });
   assert.deepEqual(card.ending, { text: "Ended at Shipped", node: "shipped", tone: "good" });
   assert.equal(card.summary, "Took 723 ms · 2 loops · 1 failed attempt · 1 correction prompt · 1 reject");
   assert.equal(card.notRecorded, null);
@@ -48,19 +49,22 @@ test("a finished run's scorecard: the ending, a summary of what went wrong, then
 
 test("a run with nothing wrong says so; tokens and cost show when steps reported them", () => {
   const clean: RunFactsJson = { ...finished, visits: [], failedAttempts: [], corrections: [], rejects: [], tokens: { input: 1200, output: 300, total: 1500, cost: { amount: 0.42, currency: "USD" } } };
-  const card = scorecard(flow, { run: clean, recorded });
+  const card = scorecard(flow, { run: clean, source, recorded });
   assert.equal(card.summary, "Took 723 ms · no loops, failures, rejects or correction prompts · 1.5k tokens");
   assert.deepEqual(card.rows.find((r) => r.label === "Tokens")!.facts, [{ text: "1.2k in, 300 out, 0.42 USD", node: null }]);
-  const noCost = scorecard(flow, { run: { ...clean, tokens: { ...clean.tokens!, cost: null } }, recorded });
+  const noCost = scorecard(flow, { run: { ...clean, tokens: { ...clean.tokens!, cost: null } }, source, recorded });
   assert.match(noCost.rows.find((r) => r.label === "Tokens")!.facts[0].text, /cost not reported by every step$/);
 });
 
 test("a failed or cancelled run's ending names its step and why; a T3 run says once what T3 doesn't record", () => {
-  const failed = scorecard(flow, { run: { ...finished, ending: { kind: "failed", status: "paused", step: "build", error: "timed out" } }, recorded });
+  const failed = scorecard(flow, { run: { ...finished, ending: { kind: "failed", status: "paused", step: "build", error: "timed out" } }, source, recorded });
   assert.deepEqual(failed.ending, { text: "Failed in Build (paused): timed out", node: "build", tone: "bad" });
-  const cancelled = scorecard(flow, { run: { ...finished, ending: { kind: "cancelled", step: "review", reason: "not needed" } }, recorded });
+  const cancelled = scorecard(flow, { run: { ...finished, ending: { kind: "cancelled", step: "review", reason: "not needed" } }, source, recorded });
   assert.deepEqual(cancelled.ending, { text: "Cancelled in Review: not needed", node: "review", tone: "neutral" });
-  const t3 = scorecard(flow, { run: { ...finished, visits: [], failedAttempts: [], corrections: [], rejects: [] }, recorded: { journal: false, transcripts: false } });
+  const t3 = scorecard(flow, { run: { ...finished, visits: [], failedAttempts: [], corrections: [], rejects: [] }, source: "t3", recorded: { journal: false, transcripts: false } });
   assert.equal(t3.summary, "Took 723 ms · no loops, failures or rejects");
   assert.match(t3.notRecorded!, /not recorded on T3\.$/);
+  // A runner run whose folder couldn't be read isn't a T3 run.
+  const unread = scorecard(flow, { run: finished, source, recorded: { journal: false, transcripts: false } });
+  assert.match(unread.notRecorded!, /left out: this run's folder couldn't be read\.$/);
 });

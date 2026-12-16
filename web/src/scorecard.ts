@@ -1,10 +1,11 @@
 // The run page's scorecard (#438): a run's facts (src/runs/run-facts.ts, as GET /api/runs/<id>/facts serves them), as
 // lines a person reads at the top of the run's pane. Each fact names the step it comes from and links to that step's node.
 import { nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
+import type { RunSource } from "../../src/model/run.ts";
 import { duration, money, tokens, type RunFactsJson } from "../../src/runs/facts-format.ts";
 
-/** What the facts route serves: the facts, and whether the run's journal and transcripts were there to read (not on T3). */
-export type ServedFacts = { run: RunFactsJson; recorded: { journal: boolean; transcripts: boolean } };
+/** What the facts route serves: the facts, where the run ran, and whether its journal and transcripts were there to read (never on T3). */
+export type ServedFacts = { run: RunFactsJson; source: RunSource; recorded: { journal: boolean; transcripts: boolean } };
 
 /** One fact: its text, and the canvas node it links to (null when the flow has no node by that id). */
 export type Fact = { text: string; node: string | null };
@@ -28,7 +29,8 @@ export function stepFact(flow: Flow, step: string): { name: string; node: string
 /** The scorecard of a run that has stopped moving: completed, failed (paused or stopped) or cancelled. */
 export function scorecard(flow: Flow, served: ServedFacts): Scorecard {
   const f = served.run;
-  const onT3 = !served.recorded.journal && !served.recorded.transcripts;
+  const onT3 = served.source === "t3";
+  const unread = !served.recorded.journal && !served.recorded.transcripts;
   const at = (step: string, text: (name: string) => string): Fact => {
     const s = stepFact(flow, step);
     return { text: text(s.name), node: s.node };
@@ -52,7 +54,7 @@ export function scorecard(flow: Flow, served: ServedFacts): Scorecard {
     f.rejects.length && plural(f.rejects.length, "reject"),
   ].filter(Boolean);
   // On T3 nothing says whether an agent needed a correction prompt, so "none" would claim more than is known.
-  const none = onT3 ? "no loops, failures or rejects" : "no loops, failures, rejects or correction prompts";
+  const none = unread ? "no loops, failures or rejects" : "no loops, failures, rejects or correction prompts";
   const summary = [`Took ${duration(f.durationMs)}`, problems.length ? problems.join(" · ") : none, f.tokens && `${tokens(f.tokens.total)} tokens`].filter(Boolean).join(" · ");
 
   const t = f.time;
@@ -90,6 +92,7 @@ export function scorecard(flow: Flow, served: ServedFacts): Scorecard {
       ),
     },
   ].filter((r) => r.facts.length);
-  const notRecorded = onT3 ? "Correction prompts, queue time, tokens, models and permissions answered without a person are not recorded on T3." : null;
+  const unknown = "Correction prompts, queue time, tokens, models and permissions answered without a person";
+  const notRecorded = onT3 ? `${unknown} are not recorded on T3.` : unread ? `${unknown} are left out: this run's folder couldn't be read.` : null;
   return { ending, summary, notRecorded, rows };
 }

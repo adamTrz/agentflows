@@ -9,13 +9,16 @@ import { scorecard, type Fact, type ServedFacts } from "./scorecard.ts";
 /**
  * The run's scorecard (#438), at the top of its pane: how it ended, then its loops, failed attempts, correction prompts,
  * rejects, permission questions, time, tokens and models, each linked to its step's node. Read once the run has stopped
- * moving (ended, or paused on a failure) and again only when its status changes, never on each update while it runs.
+ * moving (ended, or paused on a failure) and again only when it stops again, never on each update while it runs.
  */
-export function Scorecard({ flow, runId, status, onSelect }: { flow: Flow; runId: string; status: RunStatus; onSelect: (node: string) => void }) {
+export function Scorecard({ flow, runId, status, changedAt, onSelect }: { flow: Flow; runId: string; status: RunStatus; changedAt: string; onSelect: (node: string) => void }) {
   // A paused run failed and waits for a resume: its facts are worth reading now; a resume makes it running again.
   const moving = isOpenRun(status) && status !== "paused";
   const [facts, setFacts] = useState<{ key: string; served: ServedFacts } | { key: string; error: ShownError } | null>(null);
-  const key = `${runId}:${status}`;
+  // A resumed run that pauses again keeps its status, so the key also takes when the run last changed; a stopped run
+  // doesn't change, so this reads once per stop. `tries` reads again after a failed read.
+  const [tries, setTries] = useState(0);
+  const key = `${runId}:${status}:${changedAt}:${tries}`;
   useEffect(() => {
     if (moving) return;
     let live = true;
@@ -46,9 +49,14 @@ export function Scorecard({ flow, runId, status, onSelect }: { flow: Flow; runId
       <h3>Scorecard</h3>
       {!current && <p className="muted small">Reading the run's facts…</p>}
       {current && "error" in current && (
-        <ErrorNote className="muted small" error={current.error}>
-          Can't read this run's facts:
-        </ErrorNote>
+        <>
+          <ErrorNote className="muted small" error={current.error}>
+            Can't read this run's facts:
+          </ErrorNote>
+          <button className="link small" onClick={() => setTries((n) => n + 1)}>
+            Try again
+          </button>
+        </>
       )}
       {current &&
         "served" in current &&
