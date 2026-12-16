@@ -20,6 +20,7 @@ agentflows run <run> [--runs dir]
 agentflows doctor [folder ...] [--agents id,...] [--yes]
 agentflows serve [--port 4747] [--skip-doctor]
 agentflows wait <run> [--port 4747]
+agentflows facts <run> [--json]
 agentflows usage --json [--range 7d|30d|90d|all] [--by day|week|month] [--project <folder>] [--port 4747]
 agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]
 agentflows report [run] [--what <text>] [--kind agentflows|flow|agent] [--logs] [--copy]
@@ -44,6 +45,7 @@ agentflows install <flow> [--force] [--trust] [--port 4747]
 | `doctor` | Checks the machine: Node 24 or newer, each agent's command on PATH, and the other things `serve` needs. Each failure names its fix. A data folder, runs root or worktrees root that group or other users can open only warns, with the `chmod 700 <path>` to run. An agent that lacks a declared skill warns too, and doctor offers the install command, as `init` does; `--yes` only prints it |
 | `serve` | The editor and run canvas on `http://127.0.0.1:<port>`. It runs `doctor` first and stops on a failure, unless `--skip-doctor` |
 | `wait` | Blocks until a run ends, pauses, is stuck or needs you, then prints its summary |
+| `facts` | Prints what happened in a Flows runner run, its subflow runs included, read from the run folders in the data folder, so it needs no running serve. It shows how the run ended and the time in all, plus how long agents worked, waited for an agent slot and waited on a person. It also shows tokens in and out and their cost, when every step reported one. Each of these, when it happened, is named with its step: nodes that ran more than once, failed attempts, correction prompts sent to an agent, rejects (Human answers the flow asks a reason for) with their reasons, permission questions with the kind of tool asked for, and the model each step asked for and the one the agent reported. `--json` prints all of it per step, for a script or an agent ([The facts JSON](#the-facts-json)). It finds the run in the `--root` data folder, the one serve uses; `--runs` isn't taken. It doesn't read T3 runs, whose record is in T3 |
 | `usage --json` | Prints the [Usage page](running.md#what-each-flow-costs-the-usage-page)'s history from the running server as JSON: runs, agent time, tokens in and out, and cost per day, week or month, by agent and by model. It covers the last 30 days by day, unless `--range` (`7d`, `30d`, `90d`, `all`) or `--by` (`day`, `week`, `month`) says otherwise: `90d` groups by week and `all` by month. It counts every project's runs, or only those of `--project`, which must be an existing folder; a worktree counts as its main checkout. The JSON starts with `"version": 1`, which goes up only when its shape changes in a way that breaks a reader. A cost is only what an agent reported; `unpriced` counts the runs with a step that reported none, and nothing is estimated |
 | `handoff` | macOS only. Continues a finished top-level run in a new conversation in T3 Code, Claude or the GitHub Copilot app. Prints the brief and asks `y/N`. `--to` picks the app (else the one the run was started from, else the first available), `--edit` opens the brief in `$VISUAL` or `$EDITOR` first, and `--yes` skips the question, which it needs with no terminal or with `CI` set. Each hand-off is added to `runs/<run>/handoffs.json` ([Continue a run in another app](continue.md)) |
 | `report` | Prints a scrubbed problem report for adamTrz/agentflows and a link to GitHub's issue form, filled in, and opens the link in a browser when there is one. You check it and submit it on GitHub; nothing is sent until you do. With a run: its engine, agents, flow, failed step, error and declared skills; without one, version and OS only. `--what` says what happened (asked on a terminal), `--kind` is `agentflows` (default), `flow` (only for a flow agentflows ships) or `agent`, `--logs` adds the scrubbed ends of the logs, and `--copy` (macOS) copies the logs when they don't fit in the link, else the whole report ([Report a problem](report.md)) |
@@ -56,6 +58,46 @@ Global flags:
 - `--project <folder>`: the repo to use. Without it, commands use the repo you run them in, when it has a committed `.agentflows/`. `usage` is the exception: without `--project` it counts every project's runs.
 - `--trust` (on `sim`, `start`, `install` and `compile --out`): trust the project's flow and sim files without being asked ([Use Flows in your repo](your-repo.md)). With no terminal, or with `CI` set, these commands stop at an untrusted project unless you pass it.
 - `--agents id,...`: use only these agents. `--agent id [--model m]`: run every step on one agent.
+
+### The facts JSON
+
+`agentflows facts <run> --json` prints `{ "version": 1, "run": <facts>, "subflows": [<facts>, ...] }`. `subflows` holds every subflow run the run started, at any depth, depth first, each in the order it started.
+
+`version` goes up only when the shape changes in a way that breaks a reader: a field renamed, removed, or given a new meaning. A new field doesn't change it, so a reader should ignore keys it doesn't know. Every time is in milliseconds; every timestamp is an ISO 8601 string in UTC. `null` means the run doesn't record it, as each field below says.
+
+Each run's facts:
+
+| Field | What it is |
+| --- | --- |
+| `runId`, `workflow` | The run's id and its flow's id |
+| `status` | The run's status: `running`, `waiting`, `paused`, `completed`, `stopped` or `cancelled` |
+| `ending` | How it ended, by `kind`. `end`: it reached the End node `node`. The End message isn't in the facts: it is the last agent's text, with its paths, and the run page shows it. `failed`: it paused or stopped on an error (`status`), in `step`, with `error`, scrubbed as `failedAttempts` errors are; either is `null` when the run doesn't say. `cancelled`: in `step` (`null` if no step was running), with the cancel's `reason`, the text the person gave, as typed (`null` without one). `open`: not ended yet, with its `status` |
+| `startedAt`, `endedAt` | When it started and ended; `endedAt` is `null` while it is open |
+| `durationMs` | Start to end, or to its last update while open |
+| `time` | `agentMs`: agent steps' working time. `queuedMs`: time steps waited for an agent slot. `personMs`: time a person took, on Human steps and permission questions. Each adds up over steps, so with parallel branches it can be more than `durationMs` |
+| `tokens` | `input`, `output` and `total` tokens over the run. `null` when no step reported usage (as on sim runs). `cost` is `{ amount, currency }`, an agent-reported cost only, nothing estimated; it is `null` unless every step that reached an agent reported a cost, in the same currency |
+| `visits` | Each node that ran, in the order first reached: `node`, `count` (above 1 is a loop) and `steps`, the step name of each visit (`draft`, `draft#2`) |
+| `failedAttempts`, `corrections`, `rejects`, `permissions`, `models` | Every step's entries of the same name (below), gathered. `corrections` lists `{ step, count }` for the steps that had any |
+| `steps` | One entry per visit, in the order they started (below). A subflow's steps are in its own run |
+
+Each entry of `steps`:
+
+| Field | What it is |
+| --- | --- |
+| `step`, `node`, `visit` | The visit's step name (`draft#2`), its node and which visit it was (2) |
+| `kind` | `agent`, `ask` (a Human step) or `step` (anything else: a command, a condition, a subflow, an End node) |
+| `status` | `running`, `completed` or `failed`: the last attempt's |
+| `exit` | The last attempt's exit: an agent's exit, a Human step's choice, a command's exit code, or the exit a condition picked. `null` while it runs, when it failed without one, and on every End node, whose result is its message |
+| `reason` | A Human step's reason: the person's text as typed, not scrubbed or cut. `null` when none was given or it isn't a Human step |
+| `rejected` | `true` when a Human step was answered with a choice the flow marks `requireReason`, its mark of a reject. Any other answer, a routing one included, is `false`. `rejects` lists these as `{ step, choice, reason }` |
+| `attempts` | How many times it started, retries and reruns after a resume included |
+| `failedAttempts` | `{ step, attempt, error }` for each attempt that failed. `step` is the attempt's step name (`build/attempt-2`). `error` is the error's first line, scrubbed as a [problem report](report.md) is: the home folder, the run's project folder, its repo's `owner/name` and links, the run's input values, secret-looking environment values and anything shaped like a key or token are taken out. Any other absolute path, quoted path or `file://` link becomes `<path>`; an unquoted path whose folder names hold spaces goes whole, but a file name with a space keeps its last word. It is cut at 500 characters. `null` when there was none. A cancel isn't a failure |
+| `corrections` | Prompts sent to the agent after the first in a session, because its turn ended with no result or one that didn't fit |
+| `permissions` | `{ step, tool, allowed, by, waitedMs }` for each permission question. `step` is the question's own step when a person was asked (`build/permission-1`), else the attempt's. `tool` is the kind of tool call the agent named, one of ACP's: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other` (any other kind an agent sends is `other`); `null` when it named none; the call itself is left out, since it holds commands and paths. `by` is who answered: `person`, the runtime mode that approved it, or `agentflows` for the runner's own tools. A question nobody answered (a cancel, or a runner that stopped, left it open) has `allowed`, `by` and `waitedMs` all `null`. `waitedMs` is the time a person took to answer, `null` when no person answered. A denied permission isn't in `rejects` |
+| `workMs`, `queuedMs`, `personMs` | The step's working time with the queue and waits on a person taken out (`0` on a Human step), its wait for an agent slot, and the time a person took |
+| `tokens` | As the run's, for this step's attempts; `null` when none reported usage |
+| `models` | `{ step, agent, requested, reported, substitution, options, dropped }` for each attempt of an agent step on a real agent: the agent, the model asked for (`null` for the agent's default) and the one the agent reported, in the agent's own words, scrubbed and cut as an error is, a substitution `{ from, to }` or `null`, the flow's options it took `{ id, value }` and the ones it dropped `{ id, value, why }`, `why` scrubbed and cut as an error is |
+| `childRun` | The run a subflow step started, else `null` |
 
 ## Built-in flows
 

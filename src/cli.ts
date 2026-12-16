@@ -19,6 +19,7 @@ import { readStart, requestCancel } from "./runner/runner.ts";
 import { readRun } from "./runner/host.ts";
 import { simOf } from "./sim/run.ts";
 import { simFromRun, writeSimScript } from "./sim/save.ts";
+import { factsJson, readFacts, renderFacts } from "./facts-cli.ts";
 import { startServer } from "./server/server.ts";
 import { installFlow } from "./t3-install.ts";
 import { t3Home } from "./runs/t3-db.ts";
@@ -189,6 +190,13 @@ const USAGE = `agentflows <command>
                                   flows); --logs adds the scrubbed ends of the failed step's output, log.jsonl
                                   and runner.log. Logs that don't fit in the link are left out of it and
                                   printed; --copy puts them (else the whole report) on the clipboard, macOS only
+  facts <run> [--json]            what happened in a Flows runner run, its subflow runs included, read from the
+                                  data folder's run folders: how it ended, the time agents worked, waited for a
+                                  slot and waited on a person, tokens, nodes that ran more than once, failed
+                                  attempts, correction prompts, rejects (Human answers that ask for a reason)
+                                  with their reasons, permission questions and the model each step ran on. Each
+                                  fact names its step. --json prints all of them per step, for a script or an
+                                  agent, starting with "version": 1. Not for T3 runs, whose record is in T3
   wait <run> [--port 4747]        block until the run ends, pauses, is stuck or needs you; prints its summary
   usage --json [--range 7d|30d|90d|all] [--by day|week|month] [--project <folder>] [--port 4747]   print the
                                   Usage page's history from the running server as JSON: runs, agent time, tokens
@@ -213,7 +221,7 @@ const USAGE = `agentflows <command>
                                   The ci-gate flow wraps this, for a flow to drop in as a subflow
 
 --root <folder> is the data folder for config.json, flows/ and runs/ (default AGENTFLOWS_HOME, else
-~/.agentflows). init, flows, check, agents, compile, sim, sim save, copy, export, import, answer, start, run, serve, handoff, doctor and report use it; install and
+~/.agentflows). init, flows, check, agents, compile, sim, sim save, copy, export, import, answer, start, run, serve, handoff, doctor, report and facts use it; install and
 wait and usage talk to the running server, which uses the folder it was started with: they read its token from that
 folder, so pass the same --root.
 
@@ -901,6 +909,14 @@ try {
         }
         await new Promise((r) => setTimeout(r, 5000));
       }
+      break;
+    }
+    case "facts": {
+      if (!rest[0]) throw new Error("Which run? agentflows facts <run> [--json]");
+      if (values.runs !== undefined) throw new Error("agentflows facts reads the runs folder of a data folder: pass --root <folder>, not --runs.");
+      // Reads only: the runs folder isn't created, as home() would.
+      const report = readFacts(join(resolveHome(values.root), "runs"), rest[0]);
+      console.log(values.json ? JSON.stringify(factsJson(report), null, 2) : renderFacts(report));
       break;
     }
     case "usage": {
