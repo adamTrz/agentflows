@@ -805,6 +805,8 @@ export function startServer(opts: ServerOptions) {
     // The same reports, read with a JSON body; nothing is written or sent (the token guards them as it does every read).
     ["POST", /^\/api\/report$/, (_m, body, req) => reportFor(null, req, body)],
     ["POST", /^\/api\/runs\/([^/]+)\/report$/, (m, body, req) => reportFor(decodeURIComponent(m[1]), req, body)],
+    // The run page's scorecard (#438): the run's facts, as `agentflows facts --json` prints them. Read only.
+    ["GET", /^\/api\/runs\/([^/]+)\/facts$/, (m) => runs.facts(decodeURIComponent(m[1]))],
     ["GET", /^\/api\/runs\/([^/]+)\/transcript\/(.+)$/, (m) => runs.transcript(decodeURIComponent(m[1]), decodeURIComponent(m[2]))],
     [
       "POST",

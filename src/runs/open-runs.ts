@@ -4,12 +4,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { flowIdOf, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
-import { isOpenRun, type Origin, type RunView } from "../model/run.ts";
+import { engineOf, isOpenRun, type Origin, type RunSource, type RunView } from "../model/run.ts";
 import { readStart } from "../runner/runner.ts";
 import { readOrigin } from "../model/brief.ts";
 import { briefFromRun, handoffRefusal, isRecordableRunId, readHandoffs } from "../handoff.ts";
 import { originOf } from "../home.ts";
-import { projectOf, reportInputs } from "../report-facts.ts";
+import { projectOf, reportInputs, scrubContext } from "../report-facts.ts";
+import { readRunFacts, runFacts, scrubber } from "./run-facts.ts";
+import { runJson, type RunFactsJson } from "./facts-format.ts";
 import type { OpenRunsCheck } from "../t3-install.ts";
 import { runWorktree } from "../server/cleanup.ts";
 import { agentRuns } from "./agent-runs.ts";
@@ -184,6 +186,19 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
         : lib.invalid.filter((f) => f.id === shown.flowId).map((f) => `${f.file} did not load, so the brief shows the run's ids instead of its names: ${f.issues.map((i) => i.message).join("; ")}`);
       const built = briefFromRun(shown, { flow, produced: shown.produced, repo: originOf(folder), runFolder: shown.runFolder });
       return { view: shown, folder, brief: built.brief, warnings: [...flowWarnings, ...built.warnings] };
+    },
+    /**
+     * The run's facts (#438), as `agentflows facts --json` prints a run's: a Flows runner run's from its folder (its
+     * journal and transcripts too), a T3 run's from its record alone. `recorded` says which: without the journal and
+     * transcripts, correction prompts, auto-answered permissions, queue time, tokens and models aren't known.
+     */
+    async facts(runId: string): Promise<{ run: RunFactsJson; source: RunSource; recorded: { journal: boolean; transcripts: boolean } }> {
+      const from = source.sourceOf(runId);
+      const folder = join(runsDir, runId);
+      const fromFolder = engineOf(from) === "runner" && existsSync(folder) ? readRunFacts(folder) : undefined;
+      const detail = fromFolder ? null : await source.detail(runId);
+      const facts = fromFolder ?? runFacts(detail!, {}, [], scrubber(scrubContext({ run: detail, origin: originOf })));
+      return { run: runJson(facts), source: from, recorded: { journal: !!fromFolder, transcripts: !!fromFolder } };
     },
     /** What a problem report about the run is built from, or the general report's with no run; scrubbed of `token`. */
     async reportInputs(runId: string | null, token: string | null) {

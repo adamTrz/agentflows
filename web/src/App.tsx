@@ -1660,7 +1660,7 @@ function RunView({ runId, library: activeLibrary, sources, settings, go }: { run
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
-        <RunInspector clicks={clicks} flow={flow} detail={detail} selected={flow.nodes.find((n) => n.id === selected) ?? null} onOpenRun={(id) => go(`#/run/${id}`)} handoffNote={handoffNote} />
+        <RunInspector clicks={clicks} flow={flow} detail={detail} selected={flow.nodes.find((n) => n.id === selected) ?? null} onOpenRun={(id) => go(`#/run/${id}`)} onSelect={(id) => (setSelected(id), setClicks((c) => c + 1))} handoffNote={handoffNote} />
       </div>
     </div>
   );

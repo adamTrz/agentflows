@@ -28,6 +28,7 @@ import { heavyStep, heavyText, tokens } from "./run-cost.ts";
 import { HEAVY, type HeavyStep } from "../../src/runs/run-usage.ts";
 import { committedBaseRef, continuedFrom, DEFAULT_BASE_REF, type ModeSettings, runtimeModeDefault, runtimeModePatch, workspaceDefault, workspacePatch, worktreePatch } from "./step-options.ts";
 import { cancelWording, topRunId } from "./run-page.ts";
+import { Scorecard } from "./Scorecard.tsx";
 
 /** An output file's URL with the API token, since images, videos and links cannot send a header (#130). */
 const fileUrl = (path: string) => withToken(rawFileUrl(path));
@@ -511,11 +512,11 @@ function Outputs({ paths }: { paths: string[] }) {
 }
 
 /**
- * The run's right pane (#330): a summary card (how the run stands, its outcome, the question that waits on you), what it
+ * The run's right pane (#330): the scorecard (#438), a summary card (how the run stands, its outcome, the question that waits on you), what it
  * produced, and History: hand-offs, the ending, each step and the start, newest first, each one opening in place. A click on
  * a step on the canvas opens that step's entry and scrolls only the pane to it.
  */
-export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handoffNote }: { flow: Flow; detail: ShownRun; selected: FlowNode | null; clicks: number; onOpenRun: (id: string) => void; handoffNote: HandoffNote | null }) {
+export function RunInspector({ flow, detail, selected, clicks, onOpenRun, onSelect, handoffNote }: { flow: Flow; detail: ShownRun; selected: FlowNode | null; clicks: number; onOpenRun: (id: string) => void; onSelect: (node: string) => void; handoffNote: HandoffNote | null }) {
   const failedAttempts = failedAttemptSteps(detail.steps);
   const open = detail.steps.filter(isOpenAsk);
   const result = detail.run.result as { ending?: string; message?: string } | null;
@@ -561,6 +562,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, handof
   const tookLine = running ? `running for ${duration(detail.run.startedAt, null)}` : detail.run.endedAt ? `took ${duration(detail.run.startedAt, detail.run.endedAt)}` : "";
   return (
     <div className="inspector" ref={pane}>
+      <Scorecard flow={flow} run={detail.run} onSelect={onSelect} />
       <section className={`run-summary tone-${summary.tone}`} aria-label="Run summary">
         <div className="run-summary-kicker">
           {summary.kicker}
