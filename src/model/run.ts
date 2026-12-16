@@ -1,6 +1,7 @@
 // Run shapes shared by the runner, the server and the canvas. A run's record (run.json) uses the shape
 // `t3 workflow show --json` uses, so the canvas reads runner runs and T3 runs the same way.
 
+import type { PermissionDetails } from "./permission.ts";
 import type { Flow, ModelSelection, RuntimeMode } from "./flow.ts";
 import type { HandoffTarget } from "../handoff.ts";
 
@@ -18,7 +19,12 @@ export type RunStatus = "running" | "waiting" | "paused" | "completed" | "stoppe
 export type StepStatus = "running" | "completed" | "failed";
 
 /** What a Human step asks; T3 sends choices as plain values, the server folds in their descriptions. */
-export type AskRequest = { title?: string; choices?: ({ value: string; description?: string; requireReason?: boolean } | string)[]; data?: { message?: string } };
+export type AskRequest = {
+  title?: string;
+  choices?: ({ value: string; description?: string; requireReason?: boolean } | string)[];
+  /** `permission` is set on an agent step's permission question (#479); `message` carries its input as text too, for older readers. */
+  data?: { message?: string; permission?: PermissionDetails };
+};
 
 /** Tokens of one turn or a whole step. `cost` is the session's running total, only where the agent reports it. */
 export type Usage = {
@@ -155,7 +161,7 @@ export type ListedRun = {
   endedAt?: string | null;
 };
 
-/** A run as `GET /api/runs` lists it. `needsYou` is true while a Human step waits for an answer. */
+/** A run as `GET /api/runs` lists it. `needsYou` is true while a Human step or a permission question waits for an answer, in the run or in one of its child runs (#480). */
 export type RunSummary = RunTags & {
   runId: string;
   flowId: string;

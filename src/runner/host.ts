@@ -160,7 +160,7 @@ function askPermission(run: RunState, step: string, request: PermissionRequest, 
   const file = answerFile(run.dir, name);
   // A runner that died with this question open may have left an answer meant for an earlier attempt.
   rmSync(file, { force: true });
-  const ask: AskRequest = { title: `${step} asks permission: ${request.title}`, choices: ["approve", "deny"], data: { message: request.text } };
+  const ask: AskRequest = { title: `${step} asks permission: ${request.title}`, choices: ["approve", "deny"], data: { message: request.text, ...(request.details ? { permission: request.details } : {}) } };
   run.emit({ event: "step_started", step: name, kind: "ask" });
   run.emit({ event: "step_updated", step: name, set: { request: ask } });
   questionOpened(run, name);

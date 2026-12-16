@@ -15,7 +15,7 @@ import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
 import { SUBMIT_SERVER, SUBMIT_TOOLS } from "./submit-mcp.ts";
-import { BY_RUNNER } from "../model/permission.ts";
+import { BY_RUNNER, permissionDetails } from "../model/permission.ts";
 
 // By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no submit-mcp.ts (#174).
 export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
@@ -105,11 +105,19 @@ export type ModelLine = { kind: "model" } & StepRan;
 
 type PermissionOption = { optionId: string; name?: string; kind?: string };
 
-/** The request in words: the tool call's title and its input. */
-const describe = (toolCall: any) => {
+/** The request in words: the tool call's title and its input, and the details a question shows (#479). */
+const describe = (toolCall: any, offers?: string[]) => {
   const input = toolCall?.rawInput === undefined ? "" : JSON.stringify(toolCall.rawInput, null, 2);
-  return { title: String(toolCall?.title ?? "a tool call"), text: input.length > 2000 ? `${input.slice(0, 2000)}...` : input, ...(typeof toolCall?.kind === "string" ? { toolKind: toolCall.kind } : {}) };
+  return {
+    title: String(toolCall?.title ?? "a tool call"),
+    text: input.length > 2000 ? `${input.slice(0, 2000)}...` : input,
+    ...(typeof toolCall?.kind === "string" ? { toolKind: toolCall.kind } : {}),
+    details: permissionDetails(toolCall, offers),
+  };
 };
+
+/** The announced tool call with the request's fields over it; `_meta` merges, so the announcement's MCP mark stays. */
+const merged = (announced: any, call: any) => ({ ...announced, ...call, _meta: { ...announced?._meta, ...call?._meta } });
 
 /**
  * The runner's own tool a permission request is for, or undefined (#273). codex-acp's request for an MCP tool carries only
@@ -329,7 +337,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           } else {
             try {
               // The person sees the announced call's title and input (an MCP call's server and tool), with the request's own fields over them.
-              allowed = await o.permission(describe({ ...announced, ...params?.toolCall }), turn.signal);
+              allowed = await o.permission(describe(merged(announced, params?.toolCall), options.flatMap((op) => (op.kind ? [op.kind] : []))), turn.signal);
             } catch {
               return { outcome: { outcome: "cancelled" } };
             }
@@ -338,7 +346,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           const pick = kinds.map((k) => options.find((op) => op.kind === k)).find(Boolean);
           if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
           // ACP has no way to answer one request other than its options; "cancelled" ends the whole turn, so the step's failure says why.
-          const { title } = describe({ ...announced, ...params?.toolCall });
+          const { title } = describe(merged(announced, params?.toolCall));
           turn.cut = allowed
             ? `the agent asked to approve "${title}" but offered no option to allow it, so its turn was cancelled`
             : `the request "${title}" was denied and the agent offered no option to deny only that request, so its turn was cancelled`;

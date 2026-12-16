@@ -7,6 +7,8 @@ import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } fr
 import type { Issue } from "../../src/model/validate.ts";
 import { isActiveRun, isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken, type ShownRun } from "./api.ts";
+import { clip, INPUT_SHOWN, permissionView, TARGET_SHOWN } from "./permission-ask.ts";
+import type { PermissionDetails } from "../../src/model/permission.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
@@ -1005,6 +1007,53 @@ function AskCard({ runId, step }: { runId: string; step: RunStep }) {
 }
 
 
+/** Text the agent wrote, cut at `limit` with a way to see all of it; shown as plain text, never Markdown. */
+function Clipped({ text, limit, className }: { text: string; limit: number; className: string }) {
+  const [all, setAll] = useState(false);
+  const { shown, cut } = clip(text, limit);
+  return (
+    <>
+      <pre className={className}>{all ? text : shown}{cut && !all && "…"}</pre>
+      {cut && (
+        <button className="ghost small" onClick={() => setAll(!all)}>
+          {all ? "Show less" : `Show all ${text.length.toLocaleString()} characters`}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** An agent step's permission question (#479): what the agent wants to do, on what, and what an answer allows. */
+function PermissionAsk({ details }: { details: PermissionDetails }) {
+  const v = permissionView(details);
+  return (
+    <div className="report-body permission-ask">
+      <p className="permission-action">
+        The agent wants to <strong>{v.action}</strong>.
+      </p>
+      {v.target && (
+        <div className="permission-target">
+          <div className="field-label">{v.target.label}</div>
+          <Clipped key={v.target.text} text={v.target.text} limit={TARGET_SHOWN} className="permission-target-text" />
+        </div>
+      )}
+      {details.title !== v.target?.text && (
+        <p className="muted small">
+          Its description: <span className="permission-title">{details.title}</span>
+        </p>
+      )}
+      <p className="small">{v.allows}</p>
+      {details.input !== undefined && (
+        <details className="permission-details">
+          <summary className="small">Details: the whole input</summary>
+          <Clipped key={details.input} text={details.input} limit={INPUT_SHOWN} className="result" />
+          {details.inputLength !== undefined && <p className="muted small">The question kept the first {details.input.length.toLocaleString()} of {details.inputLength.toLocaleString()} characters; the step's transcript has the whole call.</p>}
+        </details>
+      )}
+    </div>
+  );
+}
+
 function AskMessage({ text }: { text: string }) {
   const v = splitVerdict(text);
   if (!v) return <Markdown className="report-body" text={text} />;
@@ -1034,7 +1083,7 @@ function AskDialog({ runId, step, title, onClose }: { runId: string; step: RunSt
         <h2>{title}</h2>
         <button onClick={() => ref.current?.close()}>Later</button>
       </header>
-      {step.request?.data?.message && <AskMessage text={step.request.data.message} />}
+      {step.request?.data?.permission ? <PermissionAsk details={step.request.data.permission} /> : step.request?.data?.message && <AskMessage text={step.request.data.message} />}
       <footer>
         <textarea rows={3} autoFocus placeholder="Your answer or a note" value={reason} onChange={(e) => setReason(e.target.value)} />
         {needText.length > 0 && !reason.trim() && <div className="muted small">{needText.join(", ")} needs text in the box first.</div>}
