@@ -41,15 +41,18 @@ export function simBackend(script: SimScript): AgentBackend {
       const answer = answers[Math.min(visit, answers.length) - 1];
       const submits = [...(answer.rejected ?? []), { exit: answer.exit, message: answer.message }];
       let turn = 0;
+      let asked = false;
       return {
         id: continueThread ?? `sim-thread-${runId}-${step}`,
         prompt: async (_text, signal) => {
-          if (turn === 0)
-            for (const p of answer.permissions ?? []) {
-              const text = p.input === undefined ? "" : JSON.stringify(p.input, null, 2);
-              onUpdate({ kind: "permission_requested", toolCall: { title: p.title, kind: p.toolKind, rawInput: p.input }, options: [] });
-              await permission({ title: p.title, text, ...(p.toolKind ? { toolKind: p.toolKind } : {}) }, signal);
-            }
+          // Once per visit, even when this prompt is cancelled and the runner prompts again.
+          const asking = asked ? [] : (answer.permissions ?? []);
+          asked = true;
+          for (const p of asking) {
+            const text = p.input === undefined ? "" : JSON.stringify(p.input, null, 2);
+            onUpdate({ kind: "permission_requested", toolCall: { title: p.title, kind: p.toolKind, rawInput: p.input }, options: [] });
+            await permission({ title: p.title, text, ...(p.toolKind ? { toolKind: p.toolKind } : {}) }, signal);
+          }
           await sleep(answer.delayMs ?? 1200, undefined, { signal });
           if (answer.fail !== undefined) throw new Error(answer.fail);
           const output = submits[Math.min(turn++, submits.length - 1)];

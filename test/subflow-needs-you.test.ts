@@ -77,18 +77,24 @@ test("a sim permission on a mode that approves asks nobody", async () => {
   assert.ok(!read(runsDir, child).steps.some((s) => s.kind === "ask"), "no question was opened");
 });
 
-test("the question nearest the top is found through grandchild runs, and a loop or an unreadable child is skipped", async () => {
-  const ask = { name: "pick", kind: "ask", status: "running", request: { title: "Pick one" } };
-  const runs: Record<string, { run: { status: string }; steps: (typeof ask)[]; children: { runId: string; step: string }[] }> = {
-    top: { run: { status: "running" }, steps: [], children: [{ runId: "gone", step: "a" }, { runId: "top.b", step: "b" }] },
-    "top.b": { run: { status: "running" }, steps: [], children: [{ runId: "top", step: "loop" }, { runId: "top.b.c", step: "c" }] },
+test("the question nearest the top is found through grandchild runs; a loop, an unreadable child and an ended Subflow step cost nothing", async () => {
+  type Step = { name: string; kind?: string; status: string; request?: { title: string } };
+  const ask: Step = { name: "pick", kind: "ask", status: "running", request: { title: "Pick one" } };
+  const sub = (name: string, status = "running"): Step => ({ name, kind: "subflow", status });
+  const runs: Record<string, { run: { status: string }; steps: Step[]; children: { runId: string; step: string }[] }> = {
+    top: { run: { status: "running" }, steps: [sub("a"), sub("done", "completed"), sub("b")], children: [{ runId: "gone", step: "a" }, { runId: "top.done", step: "done" }, { runId: "top.b", step: "b" }] },
+    "top.done": { run: { status: "completed" }, steps: [], children: [] },
+    "top.b": { run: { status: "running" }, steps: [sub("loop"), sub("c/start", "completed"), sub("c")], children: [{ runId: "top", step: "loop" }, { runId: "top.b.c", step: "c/start" }] },
     "top.b.c": { run: { status: "waiting" }, steps: [ask], children: [] },
   };
+  const reads: string[] = [];
   const readKid = async (id: string) => {
+    reads.push(id);
     if (!runs[id]) throw new Error("no run");
     return { ...runs[id], runId: id };
   };
   assert.deepEqual(await questionInChildren({ ...runs.top, runId: "top" }, readKid), { runId: "top.b.c", step: "pick", title: "Pick one", via: { runId: "top.b", step: "b" } });
+  assert.deepEqual(reads, ["gone", "top.b", "top.b.c"], "the ended Subflow step's child and the loop back to the top are never read");
   runs["top.b.c"].run.status = "completed";
   assert.equal(await questionInChildren({ ...runs.top, runId: "top" }, readKid), null, "an ended child's question is not open");
 });

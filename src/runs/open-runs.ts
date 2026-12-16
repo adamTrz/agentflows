@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { flowIdOf, type Library } from "../compiler/compile.ts";
 import { nodeIdOfStep, type Flow } from "../model/flow.ts";
-import { engineOf, isOpenRun, type Origin, type RunSource, type RunView } from "../model/run.ts";
+import { engineOf, isActiveRun, isOpenRun, type Origin, type RunSource, type RunView } from "../model/run.ts";
 import { readStart } from "../runner/runner.ts";
 import { readOrigin } from "../model/brief.ts";
 import { briefFromRun, handoffRefusal, isRecordableRunId, readHandoffs } from "../handoff.ts";
@@ -64,15 +64,17 @@ export type NeedsYouIn = { runId: string; step: string; title: string; via: { ru
 type Asked = { runId: string; run: { status: string }; steps: { name: string; kind?: string; status: string; request?: { title?: unknown } | null }[]; children?: { runId: string; step: string }[] };
 
 /**
- * The first open question in `detail`'s child runs, depth first, reading each open child with `read`. A child that can't
- * be read is skipped, and `seen` stops a loop.
+ * The first open question in `detail`'s child runs, depth first, reading with `read` only a child whose Subflow step is
+ * still running, so an ended child costs no read. A child that can't be read is skipped, and `seen` stops a loop.
  */
 export async function questionInChildren(detail: Asked, read: (runId: string) => Promise<Asked>, seen = new Set<string>([detail.runId])): Promise<NeedsYouIn | null> {
+  // T3 lists a child under its launch step `<step>/start`, whose own step carries the status.
+  const live = new Set(detail.steps.filter((s) => s.status === "running").map((s) => s.name));
   for (const c of detail.children ?? []) {
-    if (seen.has(c.runId)) continue;
+    if (seen.has(c.runId) || !(live.has(c.step) || live.has(c.step.replace(/\/start$/, "")))) continue;
     seen.add(c.runId);
     const kid = await read(c.runId).catch(() => null);
-    if (!kid || !isOpenRun(kid.run.status)) continue;
+    if (!kid || !isActiveRun(kid.run.status)) continue;
     const via = { runId: c.runId, step: c.step };
     const ask = kid.steps.find((s) => s.kind === "ask" && s.status === "running");
     if (ask) return { runId: c.runId, step: ask.name, title: typeof ask.request?.title === "string" ? ask.request.title : ask.name, via };
@@ -179,7 +181,7 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
       ...handoffsOf(runId),
       cost: runCost((await source.costs([{ runId, source: detail.source }], { turns: true })).get(runId) ?? []),
       runFolder: detail.engine === "runner" && existsSync(folder) ? folder : null,
-      needsYouIn: isOpenRun(detail.run.status) ? await questionInChildren({ ...detail, runId }, async (id) => ({ ...(await source.detail(id)), runId: id })) : null,
+      needsYouIn: isActiveRun(detail.run.status) ? await questionInChildren({ ...detail, runId }, async (id) => ({ ...(await source.detail(id)), runId: id })) : null,
     };
   };
 

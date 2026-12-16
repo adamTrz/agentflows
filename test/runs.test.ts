@@ -149,7 +149,8 @@ test("a run waiting on a permission question, or with an open question in a chil
   assert.deepEqual([asking.needsYou, asking.outcome], [true, "Needs you: Investigate asks permission"]);
   const inChild = summarize({ status: "running", detail: null }, { source: "sim", childWaiting: new Set(["r1"]) });
   assert.deepEqual([inChild.needsYou, inChild.outcome], [true, "Needs you: in a subflow"]);
-  assert.equal(summarize({ status: "running", detail: "build" }, { childWaiting: new Set(["r1"]) }).outcome, "Needs you: Implement");
+  assert.equal(summarize({ status: "running", detail: "investigate" }, { childWaiting: new Set(["r1"]) }).outcome, "Needs you: in a subflow", "not the node the parent is at");
+  assert.equal(summarize({ status: "paused", detail: "build" }, { childWaiting: new Set(["r1"]) }).needsYou, false, "a paused run waits on its runner, not on you");
   assert.equal(summarize({ status: "completed", result: { ending: "done" } }, { childWaiting: new Set(["r1"]) }).needsYou, false, "an ended run needs nobody");
   assert.equal(summarize({ status: "running" }, { childWaiting: new Set(["other"]) }).needsYou, false);
 });

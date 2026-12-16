@@ -9,7 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
 import { isPermissionStep, nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, flowWarnings, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
+import { isActiveRun, isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentOf, agentsFile, DEFAULT_AGENTS, loadAgents, type AgentConfig } from "../runner/agents.ts";
 import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
 import { substitutionStore } from "../runner/substitutions.ts";
@@ -144,15 +144,16 @@ export function summarizeRun(
   const at = !ending && r.detail ? String(r.detail).split(" ").pop()! : undefined;
   const atNode = at ? flow?.nodes.find((n) => n.id === nodeIdOfStep(at)) : undefined;
   // A Human step, an agent step's permission question, or either one open in a child run: each waits for a person (#480).
-  const asking = isOpenRun(r.status) && !ending && !!at && String(r.detail).startsWith("question ") && isPermissionStep(at);
-  const inChild = isOpenRun(r.status) && !ending && !!ctx.childWaiting?.has(runId);
-  const needsYou = atNode?.kind === "human" || asking || inChild;
+  const asking = isActiveRun(r.status) && !ending && !!at && String(r.detail).startsWith("question ") && isPermissionStep(at);
+  const own = atNode?.kind === "human" || asking;
+  const inChild = !own && isActiveRun(r.status) && !ending && !!ctx.childWaiting?.has(runId);
+  const needsYou = own || inChild;
   const outcome = ending
     ? (flow?.nodes.find((n) => n.id === ending)?.name ?? ending)
-    : atNode
-      ? `${needsYou ? "Needs you" : "At"}: ${atNode.name}${asking ? " asks permission" : ""}`
-      : inChild
-        ? "Needs you: in a subflow"
+    : inChild
+      ? "Needs you: in a subflow"
+      : atNode
+        ? `${needsYou ? "Needs you" : "At"}: ${atNode.name}${asking ? " asks permission" : ""}`
         : (r.detail ?? null);
   const subject = ctx.input ? aboutRun(flow, ctx.input) : flow && String(r.title).startsWith(`${flow.name}: `) ? String(r.title).slice(flow.name.length + 2) : r.title;
   const stuck =

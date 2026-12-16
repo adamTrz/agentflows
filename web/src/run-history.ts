@@ -1,7 +1,7 @@
 // The run view's right pane (#330): the summary card at the top and the History list under it, newest first.
 // Plain logic with no React, so the tests read it without a browser.
 import { attemptOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
-import { isOpenRun, type HandoffEntry, type RunStep, type RunView } from "../../src/model/run.ts";
+import { isActiveRun, isOpenRun, type HandoffEntry, type RunStep, type RunView } from "../../src/model/run.ts";
 import type { NeedsYouIn } from "../../src/runs/open-runs.ts";
 import { APP_NAMES } from "./handoff.ts";
 
@@ -94,7 +94,7 @@ export function runSummary(flow: Flow, detail: Pick<RunView, "run" | "steps"> & 
   if (run.status === "waiting" && ask) return { tone: "wait", kicker: "Needs you", headline: name(ask) };
   // A child run's question leaves this run running (#480).
   const via = detail.needsYouIn?.via;
-  if (isOpenRun(run.status) && via) return { tone: "wait", kicker: "Needs you", headline: flow.nodes.find((n) => n.id === nodeIdOfStep(via.step))?.name ?? via.step };
+  if (isActiveRun(run.status) && via) return { tone: "wait", kicker: "Needs you", headline: flow.nodes.find((n) => n.id === nodeIdOfStep(via.step))?.name ?? via.step };
   if (run.status === "running" || run.status === "waiting") return { tone: "busy", kicker: "Running", headline: live.length ? live.map(name).join(", ") : "Starting" };
   if (run.status === "paused") return { tone: "bad", kicker: "Paused", headline: live.length ? live.map(name).join(", ") : "Paused" };
   const kicker = run.status === "cancelled" ? "Cancelled" : "Stopped";

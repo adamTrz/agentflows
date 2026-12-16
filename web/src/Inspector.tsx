@@ -5,7 +5,7 @@ import { conversationOf } from "../../src/model/brief.ts";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
 import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
-import { isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
+import { isActiveRun, isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken, type ShownRun } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
@@ -590,7 +590,7 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, onSele
         {open.map((s) => (
           <AskCard key={s.name} runId={detail.run.runId} step={s} />
         ))}
-        {!open.length && running && detail.needsYouIn && (
+        {!open.length && isActiveRun(detail.run.status) && detail.needsYouIn && (
           <div className="ask" role="status">
             <div className="ask-title">A subflow needs an answer</div>
             <div className="small">{detail.needsYouIn.title}</div>
