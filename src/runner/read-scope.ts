@@ -27,13 +27,16 @@ const within = (path: string, folder: string) => {
 /**
  * Whether a request only reads or searches, and names paths that are all inside one of `folders`. Relative paths are
  * read against `cwd`. A request that names no path (a search of wherever the agent is) isn't one: the runner can't see
- * what it reads. Nor is one that also carries a command, a URL or an MCP tool, a path a tool may expand (`~`, `$HOME`),
+ * what it reads. Nor is one that also carries a command, a URL or an MCP tool, an input key that is neither a path field nor a known
+ * read or search option, a path a tool may expand (`~`, `$HOME`),
  * or a search pattern that is absolute or climbs with `..`.
  */
 export function readsInside(details: PermissionDetails | undefined, cwd: string, folders: string[]): boolean {
   if (!details?.toolKind || !LOOKING.has(details.toolKind) || !details.paths?.length) return false;
   // A command or a URL means the call does more than read the files it names.
   if (details.command || details.url || details.mcp) return false;
+  // An input key the details don't place may name another file: fails closed.
+  if (details.unknownKeys?.length) return false;
   // A tool may expand `~` or `$HOME` where resolve() takes them as a folder's name, so such a path counts as outside.
   if (details.paths.some(expands)) return false;
   // A glob pattern can name its own folder (`/home/me/**`, `~/**`, `../**`): a search with one that could leave the path

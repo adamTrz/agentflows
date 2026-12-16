@@ -61,6 +61,16 @@ test("a path a tool may expand, or a search pattern that names its own folder, s
   assert.equal(search("a..b"), true, "dots inside a regex aren't a climb");
 });
 
+test("an input key that is neither a path field nor a known read or search option fails closed", (t) => {
+  const f = folders(t);
+  assert.equal(f.inside(read(join(f.step, "a.md"), { offset: 1, limit: 20 })), true, "a range is a known option");
+  assert.equal(f.inside(permissionDetails({ title: "Grep", kind: "search", rawInput: { pattern: "x", path: f.step, glob: "*.ts", "-n": true, output_mode: "content" } })), true);
+  assert.equal(f.inside(read(join(f.step, "a.md"), { absolute_path: join(f.outside, "secret") })), false, "a path under a key the runner doesn't place");
+  assert.equal(f.inside(permissionDetails({ title: "Read", kind: "read", locations: [{ path: join(f.step, "a.md") }], rawInput: { target: join(f.outside, "secret") } })), false, "locations inside, an unknown key beside them");
+  assert.equal(f.inside(permissionDetails({ title: "Read", kind: "read", locations: [{ path: join(f.step, "a.md") }], rawInput: join(f.outside, "secret") })), false, "an input that isn't an object");
+  assert.deepEqual(read(join(f.step, "a.md"), { absolute_path: "x" }).unknownKeys, ["absolute_path"]);
+});
+
 test("a symlink inside a folder that points outside it still asks, through the link or a path under it", (t) => {
   const f = folders(t);
   symlinkSync(join(f.outside, "secret"), join(f.step, "link"));

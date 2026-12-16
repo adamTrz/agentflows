@@ -56,6 +56,11 @@ export type PermissionDetails = {
   pattern?: string;
   /** An MCP tool call's server and tool, only when the agent marks the call as one. */
   mcp?: { server: string; tool: string };
+  /**
+   * The input's keys that are neither a path field nor a known read or search option, or `["rawInput"]` for an input that
+   * isn't an object. A path may hide under any of them, so the runner never allows such a call itself (#478).
+   */
+  unknownKeys?: string[];
   /** The input as formatted JSON, cut at INPUT_LIMIT characters. */
   input?: string;
   /** The formatted input's whole length, when `input` was cut. */
@@ -68,6 +73,18 @@ export type PermissionDetails = {
 // Short, because run.json holds every question and is rewritten on every event; the step's transcript keeps the whole
 // tool call on its permission_requested line.
 export const INPUT_LIMIT = 800;
+
+/** The input fields a tool call names its files under. */
+const PATH_KEYS = ["file_path", "filePath", "path", "notebook_path"] as const;
+/**
+ * The other input fields a read or search may carry without naming a file: the command, URL and MCP fields the details
+ * show, and read and search options (a range, a pattern, filters, output shape).
+ */
+const KNOWN_KEYS = new Set<string>([
+  ...PATH_KEYS,
+  ...["command", "cmd", "url", "server", "tool", "pattern", "query"],
+  ...["offset", "limit", "pages", "view_range", "glob", "type", "output_mode", "-i", "-n", "-A", "-B", "-C", "context", "head_limit", "multiline", "ignore"],
+]);
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
 
@@ -88,8 +105,11 @@ export function permissionDetails(toolCall: any, offers?: string[]): PermissionD
   if (command) out.command = command;
   const located = Array.isArray(toolCall?.locations) ? toolCall.locations.map((l: any) => str(l?.path)).filter(Boolean) : [];
   // Both the locations and the input's own paths: the runner allows a read by its paths (#478), so none may hide.
-  const paths = [...located, ...[input.file_path, input.filePath, input.path, input.notebook_path].map(str).filter(Boolean)];
+  const paths = [...located, ...PATH_KEYS.map((k) => str(input[k])).filter(Boolean)];
   if (paths.length) out.paths = [...new Set(paths as string[])];
+  // Fails closed: a key the runner can't place may carry a path it can't see.
+  const unknown = raw !== undefined && (typeof raw !== "object" || raw === null || Array.isArray(raw)) ? ["rawInput"] : Object.keys(input).filter((k) => !KNOWN_KEYS.has(k));
+  if (unknown.length) out.unknownKeys = unknown;
   const url = str(input.url);
   if (url) out.url = url;
   const pattern = str(input.pattern) ?? str(input.query);
