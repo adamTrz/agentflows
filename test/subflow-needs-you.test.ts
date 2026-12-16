@@ -10,7 +10,7 @@ import type { Flow, FlowNode } from "../src/model/flow.ts";
 import type { RunDetail, RunView } from "../src/model/run.ts";
 import { answerQuestion, readRun } from "../src/runner/host.ts";
 import { openRuns, questionInChildren, type RunLibrary } from "../src/runs/open-runs.ts";
-import { runnerFolders } from "../src/server/runner-folders.ts";
+import { simRuns } from "../src/runs/sim-runs.ts";
 import { summarizeRun } from "../src/server/server.ts";
 import { startSim, type SimScript } from "../src/sim/run.ts";
 import { topRunsOf } from "../src/runs/t3-runs.ts";
@@ -46,7 +46,7 @@ test("a permission question in a subflow's child run makes the parent need you, 
   assert.equal(read(runsDir, "p").run.status, "running", "the parent itself is not waiting");
 
   // The run list: the parent needs you, so `wait` stops on it.
-  const listed = await runnerFolders(runsDir, "sim").list();
+  const listed = await simRuns(runsDir).list();
   assert.deepEqual([...listed.childWaiting!], ["p"]);
   const parent = listed.runs.find((r) => r.run.runId === "p")!.run;
   const summary = summarizeRun(parent, { source: "sim", flows: library, input: undefined, project: null, pr: null, ticket: null, childEnded: new Set(), childWaiting: listed.childWaiting, now: Date.now() });
@@ -64,7 +64,7 @@ test("a permission question in a subflow's child run makes the parent need you, 
   await ended;
   assert.equal(read(runsDir, "p").run.status, "completed");
   assert.equal((await runs.view("p")).needsYouIn, null);
-  assert.deepEqual([...(await runnerFolders(runsDir, "sim").list()).childWaiting!], []);
+  assert.deepEqual([...(await simRuns(runsDir).list()).childWaiting!], []);
 });
 
 test("a sim permission on a mode that approves asks nobody", async () => {

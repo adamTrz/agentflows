@@ -39,18 +39,13 @@ export function runnerFolders(runsDir: string, source: "sim" | "runner"): RunAda
     source,
     poll: { watch: 1000, canvas: 400 },
     has,
-    list: async () => {
-      const folders = readdirSync(runsDir).filter(has);
-      return {
-        runs: folders
-          .filter((d) => !d.includes("."))
-          .map((d) => readRun(join(runsDir, d))!.run)
-          .map((run) => ({ run, input: run.input ?? undefined })),
-        childEnded: new Set(),
-        // A child run's question leaves its parent `running`, so the list would not say the run needs you (#480).
-        childWaiting: new Set(folders.filter((d) => d.includes(".") && readRun(join(runsDir, d))?.run.status === "waiting").map(topRunOf)),
-      };
-    },
+    list: async () => ({
+      runs: readdirSync(runsDir)
+        .filter((d) => has(d) && !d.includes("."))
+        .map((d) => readRun(join(runsDir, d))!.run)
+        .map((run) => ({ run, input: run.input ?? undefined })),
+      childEnded: new Set(),
+    }),
     detail: async (runId) => {
       const detail = readRun(join(runsDir, runId))!;
       const children = readdirSync(runsDir)

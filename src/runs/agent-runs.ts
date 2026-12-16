@@ -9,6 +9,7 @@ import { readRun } from "../runner/host.ts";
 import type { RunAdapter, Transcript, UsageAgent, UsageRun } from "./run-source.ts";
 import type { StepCost } from "./run-usage.ts";
 import { runnerFolders, startOf, topRunOf } from "../server/runner-folders.ts";
+import { childWaitingIn } from "./child-waiting.ts";
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
@@ -169,7 +170,7 @@ export function agentRuns(runsDir: string): RunAdapter {
     },
     list: async () => {
       const listed = await folders.list();
-      return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })) };
+      return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })), childWaiting: childWaitingIn(runsDir, folders.has) };
     },
     detail: async (runId) => ({ ...(await folders.detail(runId)), agents: agentsOf(runId), ...pickOf(runId) }),
     transcript: async (...args) => transcript(...args),
