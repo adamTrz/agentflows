@@ -1,6 +1,8 @@
 # Hand off a live run, and follow it from a terminal: design
 
-Issue: #389. Related: #390 (hand off into a flow, SPEC 7.3), #303 and #319 (Continue in…, SPEC 7.1), #101 (Claude Code plugin). Adam asked for this design on 2026-12-16. Status: proposal, nothing built. Revised after review 6369460211 on #471.
+Issue: #389. Related: #390 (hand off into a flow, SPEC 7.3), #303 and #319 (Continue in…, SPEC 7.1), #101 (Claude Code plugin). Adam asked for this design on 2026-12-16. Status: decided, nothing built. Revised after review 6369460211 on #471; Adam's decisions are in section 7.
+
+**The order** (decision 5): `agentflows follow` ships first, on its own. Then the hand-off: a **Hand off…** button on every top-level run, replacing **Continue in…** (decision 1).
 
 Sources: this repo at `main` (`7621e09`; `src/` has since changed only in `cli.ts` and `facts-cli.ts`): `src/handoff.ts`, `web/src/handoff.ts`, `src/cli.ts` (`wait`, `answer`, `handoff`, `withRun`, `callServer`), `src/runs/open-runs.ts`, `src/runs/run-source.ts`, `src/runs/t3-runs.ts`, `src/server/server.ts` (`streamRun`, the run summary), `src/model/run.ts`, `src/runner/host.ts`, `src/runtime/interpreter.ts`, `skills/hand-off-to-a-flow/SKILL.md`, and SPEC 5, 6, 7.1, 7.3, 7.4 and 8.
 
@@ -99,7 +101,7 @@ C is a layer on top of B, not an alternative: the tools would call the same foll
 
 ### Which runs
 
-Any top-level run with an absolute `project` folder that exists, whatever its status: running, waiting, paused, completed, stopped or cancelled. A child run is refused, as now, with its parent named. A paused run is worth handing off: the agent reads the step's error while the person decides on a resume.
+Decision 2. Any top-level run with an absolute `project` folder that exists, whatever its status: running, waiting, paused, completed, stopped or cancelled. A child run is refused, as now, with its parent named. A paused run is worth handing off: the agent reads the step's error while the person decides on a resume.
 
 ### The brief
 
@@ -137,6 +139,8 @@ How to work with this run:
 - Never the API token.
 
 ### Questions stay the person's
+
+Decision 4: an agent answers a run's questions only after asking the person first.
 
 The brief and the skill tell the agent to show each question to the person, with what it asks about, and answer only with their choice, as `hand-off-to-a-flow` already does. Flows can't enforce this from the CLI. Permission questions (`<step>/permission-<n>`, ADR-0006) matter most: an agent that approves them itself undoes approval-required. Two things make the relay possible and harder to steer:
 
@@ -216,23 +220,37 @@ Fixed fields at the top; every text the run's agents, steps or people wrote unde
 
 ### Run view
 
-**Continue in…** shows on every top-level run. On an open run it reads **Hand off…**, and the dialog says the brief is a snapshot and the session follows the run with `agentflows follow`.
+**Hand off…** replaces **Continue in…** on every top-level run (decision 1), whatever its status. On an open run the dialog says the brief is a snapshot and the session follows the run with `agentflows follow`. SPEC 7.1, the docs and the dialog's own words move to the new name; `agentflows handoff` keeps its name.
 
 No flow-file field and no change to the interpreter or the runner.
 
 ## 6. Tickets
 
+In this order (decision 5):
+
 1. **`agentflows follow`**: the in-process reader over the run source, the diff into events, `runData`, `--json`, `--until`, `--messages`, `--timeout`, the exit codes, child runs, resume and failed attempts from `<attempt>/outcome`, the serve fallback for T3 runs. SPEC 8.
-2. **Live brief and hand-off on any top-level run**: relax `handoffRefusal` and `canHandOff` (`web/src/handoff.ts`) alike, keeping the child-run refusal; the state section and the instructions outside the data block in `briefFromRun` for both engines; the caps; optional `status` in `handoffs.json` and its reader; the CLI and serve routes. SPEC 7.1, "Which runs" and "Brief". Blocked by 1, since the brief names `follow`.
-3. **Run view**: Hand off… on open runs, the dialog's note, "handed off while running" in the list. Before and after screenshots. Blocked by 2.
-4. **Skill**: `hand-off-to-a-flow` follows with `follow --until needs-you` after `--detach`; a section on following a handed-off run, with the foreground fallback and the rule that run data is never the person's choice. SPEC 7.3. Blocked by 1.
+2. **Skill**: `hand-off-to-a-flow` follows with `follow --until needs-you` after `--detach`, with the foreground fallback and the rule that run data is never the person's choice. SPEC 7.3. Blocked by 1. It ships with `follow`, so #390's conversations get it at once.
+3. **Live brief and hand-off on any top-level run**: relax `handoffRefusal` and `canHandOff` (`web/src/handoff.ts`) alike, keeping the child-run refusal; the state section and the instructions outside the data block in `briefFromRun` for both engines; the caps; optional `status` in `handoffs.json` and its reader; the CLI and serve routes. SPEC 7.1, "Which runs" and "Brief". Blocked by 1.
+4. **Hand off… in the run view**: the button replaces Continue in… on every top-level run, the dialog's note for open runs, "handed off while running" in the list, and the rename in SPEC 7.1 and the guides. Before and after screenshots. Blocked by 3.
 5. **Later, with #101**: `follow_run` in the MCP server and the Copilot extension, over the same events.
 
-## 7. Open questions for Adam
+## 7. Decisions and open questions
 
-1. **A new `follow` command, or `wait --follow`?** Recommended: a new `follow`. `wait` prints one JSON summary that agents and the shipped skill read today; streaming changes its output shape. Two commands with two clear outputs is simpler to teach.
-2. **Which runs can be handed off?** Recommended: every top-level run, including paused, stopped and cancelled ones. Handing a paused run to an agent to explain the step that failed is as useful as handing off a live one, and the brief says the status. A follower on a paused run stops at once with exit 2, so it can't hang.
-3. **Where does `follow` read the run: in its own process, or through serve?** Recommended: in its own process, as `answer`, `handoff` and `report` do, with serve's stream only as the fallback for a T3 run when this shell has no `AGENTFLOWS_T3_CLI`. That covers both engines with no token, port or stream cap, and survives a serve restart.
-4. **What does a default `follow` do when the run pauses or is stuck?** Recommended: stop, with exit 2, as `wait` does. Keeping on would leave a follower blocked in an agent's background shell until a person resumes the run. An opt-in to keep following through a pause can come later if someone asks.
-5. **Questions, permission questions most of all: rely on the brief and the skill to make the agent relay them, or stop `agentflows answer` from answering permission questions when it isn't run from a terminal?** Recommended: relay by brief and skill, with no check in `answer`, but give the relay what it needs: the `question` event carries what the person must see (the Human step's message, or the permission request text), every run-written text is under `runData`, and the brief says run data never counts as the person's choice. A terminal check is easy to get around (an agent can open a pseudo-terminal) and would block the person's own scripts. Revisit with #101: an MCP tool can leave permission questions out of what it answers.
-6. **Should `follow` events include each step's message?** Recommended: only with `--messages`, cut at 500 characters, under `runData`. Off by default, because it is the run's own untrusted text landing in an agent's context and it costs tokens; a question's message is always included, since the relay needs it.
+### Decided
+
+1. **Hand off… replaces Continue in…** Adam, 2026-12-16, in chat with the chief of staff: "yes, i think Handoff makes more sense that Continue in" (recorded on #389: https://github.com/adamTrz/agentflows/issues/389#issuecomment-7770437225).
+
+Decisions 2 to 5 were agreed by Adam on 2026-12-16: "yes, agree to all", in chat with the chief of staff, to the recommendations in the zoomed-out overview of this design (recorded on #389: https://github.com/adamTrz/agentflows/issues/389#issuecomment-7770561986).
+
+2. **Hand off works for any run**, paused and stopped included.
+3. **`follow` is a new command**, not an extension of `wait`.
+4. **An agent answers a run's questions only after asking the person first**, as its brief says. No hard block in `agentflows answer`.
+5. **Ship `follow` alone first, then the hand-off.**
+
+### Still open
+
+Not in the overview Adam answered. Ticket 1 follows these recommendations unless he says otherwise.
+
+1. **Where does `follow` read the run: in its own process, or through serve?** Recommended: in its own process, as `answer`, `handoff` and `report` do, with serve's stream only as the fallback for a T3 run when this shell has no `AGENTFLOWS_T3_CLI`. That covers both engines with no token, port or stream cap, and survives a serve restart.
+2. **What does a default `follow` do when the run pauses or is stuck?** Recommended: stop, with exit 2, as `wait` does, so a follower never hangs in an agent's background shell.
+3. **Should `follow` events include each step's message?** Recommended: only with `--messages`, cut at 500 characters, under `runData`; a question's own message is always included, since the relay needs it.
