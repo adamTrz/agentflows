@@ -1,11 +1,22 @@
 // The run page's scorecard (#438): a run's facts (src/runs/run-facts.ts, as GET /api/runs/<id>/facts serves them), as
 // lines a person reads at the top of the run's pane. Each fact names the step it comes from and links to that step's node.
 import { nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
-import type { RunSource } from "../../src/model/run.ts";
+import { isOpenRun, type RunDetail, type RunSource } from "../../src/model/run.ts";
 import { duration, money, tokens, type RunFactsJson } from "../../src/runs/facts-format.ts";
 
 /** What the facts route serves: the facts, where the run ran, and whether its journal and transcripts were there to read (never on T3). */
 export type ServedFacts = { run: RunFactsJson; source: RunSource; recorded: { journal: boolean; transcripts: boolean } };
+
+/**
+ * Which read of the run's facts the scorecard wants now, as a key: null while the run is still moving (the scorecard
+ * shows a placeholder and reads nothing). A paused run failed and waits for a resume, so it counts as ended and is read.
+ * A resumed run that pauses again keeps its status, so the key also takes when the run last changed; a stopped run
+ * doesn't change, so the key stays put and the facts are read once per stop. `tries` asks again after a failed read.
+ */
+export function factsReadKey(run: Pick<RunDetail["run"], "runId" | "status" | "endedAt" | "updatedAt">, tries = 0): string | null {
+  if (isOpenRun(run.status) && run.status !== "paused") return null;
+  return `${run.runId}:${run.status}:${run.endedAt ?? run.updatedAt}:${tries}`;
+}
 
 /** One fact: its text, and the canvas node it links to (null when the flow has no node by that id). */
 export type Fact = { text: string; node: string | null };

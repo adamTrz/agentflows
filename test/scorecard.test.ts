@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
 import type { RunFactsJson } from "../src/runs/facts-format.ts";
-import { scorecard, stepFact } from "../web/src/scorecard.ts";
+import { factsReadKey, scorecard, stepFact } from "../web/src/scorecard.ts";
 
 const finished = JSON.parse(readFileSync(new URL("./fixtures/run-facts/finished.facts.json", import.meta.url), "utf8")).run as RunFactsJson;
 const flow = {
@@ -67,4 +67,26 @@ test("a failed or cancelled run's ending names its step and why; a T3 run says o
   // A runner run whose folder couldn't be read isn't a T3 run.
   const unread = scorecard(flow, { run: finished, source, recorded: { journal: false, transcripts: false } });
   assert.match(unread.notRecorded!, /left out: this run's folder couldn't be read\.$/);
+});
+
+test("the scorecard reads a run's facts only once the run stops: never while it goes, once when it pauses, again when a resumed run pauses again", () => {
+  const run = (status: string, updatedAt: string, endedAt: string | null = null) => ({ runId: "r1", status, updatedAt, endedAt }) as Parameters<typeof factsReadKey>[0];
+  // While the run goes, each update has a new updatedAt, and none of them asks for a read: the page shows the placeholder.
+  assert.equal(factsReadKey(run("running", "2026-12-16T10:00:00Z")), null);
+  assert.equal(factsReadKey(run("running", "2026-12-16T10:00:05Z")), null);
+  assert.equal(factsReadKey(run("waiting", "2026-12-16T10:00:09Z")), null);
+  // Paused on a failure: it counts as ended, so it is read, and the same pause read again asks for no new read.
+  const paused = factsReadKey(run("paused", "2026-12-16T10:01:00Z"));
+  assert.ok(paused);
+  assert.equal(factsReadKey(run("paused", "2026-12-16T10:01:00Z")), paused);
+  // Resumed: moving again, so nothing is read; paused again later: a new key, so a new read, though the status is the same.
+  assert.equal(factsReadKey(run("running", "2026-12-16T10:02:00Z")), null);
+  const pausedAgain = factsReadKey(run("paused", "2026-12-16T10:03:00Z"));
+  assert.ok(pausedAgain && pausedAgain !== paused);
+  // Ended: read once, keyed by when it ended; a retry after a failed read asks again.
+  const done = factsReadKey(run("completed", "2026-12-16T10:04:00Z", "2026-12-16T10:04:00Z"));
+  assert.ok(done && done !== pausedAgain);
+  assert.equal(factsReadKey(run("completed", "2026-12-16T10:04:00Z", "2026-12-16T10:04:00Z")), done);
+  assert.notEqual(factsReadKey(run("completed", "2026-12-16T10:04:00Z", "2026-12-16T10:04:00Z"), 1), done);
+  for (const status of ["stopped", "cancelled"]) assert.ok(factsReadKey(run(status, "2026-12-16T10:05:00Z", "2026-12-16T10:05:00Z")));
 });

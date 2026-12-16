@@ -1,35 +1,33 @@
 import { useEffect, useState } from "react";
 import type { Flow } from "../../src/model/flow.ts";
-import { isOpenRun, type RunStatus } from "../../src/model/run.ts";
+import type { RunDetail } from "../../src/model/run.ts";
 import { api } from "./api.ts";
 import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
-import { scorecard, type Fact, type ServedFacts } from "./scorecard.ts";
+import { factsReadKey, scorecard, type Fact, type ServedFacts } from "./scorecard.ts";
 
 /**
  * The run's scorecard (#438), at the top of its pane: how it ended, then its loops, failed attempts, correction prompts,
  * rejects, permission questions, time, tokens and models, each linked to its step's node. Read once the run has stopped
  * moving (ended, or paused on a failure) and again only when it stops again, never on each update while it runs.
  */
-export function Scorecard({ flow, runId, status, changedAt, onSelect }: { flow: Flow; runId: string; status: RunStatus; changedAt: string; onSelect: (node: string) => void }) {
-  // A paused run failed and waits for a resume: its facts are worth reading now; a resume makes it running again.
-  const moving = isOpenRun(status) && status !== "paused";
+export function Scorecard({ flow, run, onSelect }: { flow: Flow; run: RunDetail["run"]; onSelect: (node: string) => void }) {
   const [facts, setFacts] = useState<{ key: string; served: ServedFacts } | { key: string; error: ShownError } | null>(null);
-  // A resumed run that pauses again keeps its status, so the key also takes when the run last changed; a stopped run
-  // doesn't change, so this reads once per stop. `tries` reads again after a failed read.
+  // `tries` reads again after a failed read; when the scorecard reads is factsReadKey's to say.
   const [tries, setTries] = useState(0);
-  const key = `${runId}:${status}:${changedAt}:${tries}`;
+  const key = factsReadKey(run, tries);
+  const runId = run.runId;
   useEffect(() => {
-    if (moving) return;
+    if (key === null) return;
     let live = true;
     api.facts(runId).then(
       (served) => live && setFacts({ key, served }),
       (e) => live && setFacts({ key, error: shown(e) }),
     );
     return () => void (live = false);
-  }, [key, moving]);
+  }, [key]);
 
-  if (moving)
+  if (key === null)
     return (
       <p className="muted small scorecard-later" aria-label="Scorecard">
         Scorecard appears when the run ends.
