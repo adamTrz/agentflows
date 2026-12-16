@@ -321,3 +321,19 @@ test("the CLI trust list names each agent step that approves its own requests wi
   assert.match(refused.out, /agent steps set to full-access or auto-accept-edits approve their own requests without asking\./);
   assert.doesNotMatch(refused.out, /[\r\u001b]/);
 });
+
+// #408: an unknown template filter stops a run when it renders, so check refuses the flow with a non-zero exit.
+test("check refuses a flow with an unknown template filter, naming the node and field, and exits 1 (#408)", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-repo-")));
+  gitInit(root);
+  mkdirSync(join(root, ".agentflows", "flows"), { recursive: true });
+  const typo = { ...soloFlow, id: "typo", nodes: soloFlow.nodes.map((n) => (n.kind === "agent" ? { ...n, prompt: "Read {{input.project|shh}}." } : n)) };
+  writeFileSync(join(root, ".agentflows", "flows", "typo.flow.json"), JSON.stringify(typo));
+  writeFileSync(join(root, ".agentflows", "flows", "solo.flow.json"), JSON.stringify(soloFlow));
+  const data = join(mkdtempSync(join(tmpdir(), "flows-home-")), "data");
+  const refused = await inRepo(["check", "typo"], root, data);
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /^NOT READY typo v1 \(project\)$/m);
+  assert.match(refused.out, /^  unknown_filter at nodes\[0\]\.prompt: "Think" has \{\{input\.project\|shh\}\} in its prompt: "\|shh" is not a template filter/m);
+  assert.equal((await inRepo(["check", "solo"], root, data)).code, 0, "the same flow without the typo is ready");
+});

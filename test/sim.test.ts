@@ -394,8 +394,9 @@ test("two-axis-review marks a long PR body as cut at 2,000 characters, the way i
   assert.deepEqual(tools.temp(), [], "the change fit, so no temp folder is left");
 });
 
-// #95: render used to leave `{{x|shh}}` in the command as written; now the run stops before any shell runs it.
-test("a command with an unknown template filter stops the run and runs nothing", async () => {
+// #95: render used to leave `{{x|shh}}` in the command as written; render now throws on it (test/render.test.ts), and since
+// #408 readiness refuses the flow, so the run never starts and no shell runs it.
+test("a command with an unknown template filter is refused before the run starts, and runs nothing", async () => {
   const project = mkdtempSync(join(tmpdir(), "t3f-filter-"));
   const flow = {
     format: "agentflows/v1",
@@ -410,10 +411,10 @@ test("a command with an unknown template filter stops the run and runs nothing",
     ],
     edges: [{ from: "run", exit: "pass", to: "done" }, { from: "run", exit: "fail", to: "done" }],
   };
-  const detail = await simulate("bad-filter", new Map([["bad-filter", flow as never]]), { x: "y" }, { agents: {} } as never, mkdtempSync(join(tmpdir(), "t3f-runs-")), "r");
-  // A step that throws pauses the run, as any runner error does, with the error as the run's detail.
-  assert.equal(detail.run.status, "paused", JSON.stringify(detail.run));
-  assert.match(String(detail.run.detail), /unknown template filter "\|shh" in \{\{input\.x\|shh\}\}/);
+  await assert.rejects(
+    simulate("bad-filter", new Map([["bad-filter", flow as never]]), { x: "y" }, { agents: {} } as never, mkdtempSync(join(tmpdir(), "t3f-runs-")), "r"),
+    /unknown_filter at nodes\[0\]\.command: "Run" has \{\{input\.x\|shh\}\} in its command/,
+  );
   assert.ok(!existsSync(join(project, "ran.txt")), "the command never ran");
 });
 
