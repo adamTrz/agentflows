@@ -8,9 +8,10 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
 import { DEFAULT_RUNTIME_MODE, isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
+import { APPROVE, APPROVE_FOR_STEP, approves, DENY, offersOnce } from "../model/permission.ts";
 import { QUEUED, type AskRequest, type RunDetail, type RunStep } from "../model/run.ts";
 import { copiesEnv, ENV_FILES, ensureWorktreesRoot, projectRoot } from "../home.ts";
-import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionRequest, type RuntimeMode } from "./agent.ts";
+import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionAnswer, type PermissionRequest, type RuntimeMode } from "./agent.ts";
 
 type LogEvent =
   | { at: string; event: "run_started"; run: RunDetail["run"] }
@@ -150,9 +151,13 @@ const questionClosed = (run: RunState, name: string) => {
 
 const answerFile = (dir: string, question: string) => join(dir, "answers", `${question}.json`);
 
+/** A run's own files folder, where its commands keep files its agent steps read without asking (#478). */
+export const runFiles = (dir: string) => join(dir, "files");
+
 /**
  * Asks a person about an agent's permission request, as the question `<step>/permission-<n>`, answered like a Human
- * step. Resolves true on approve; rejects when the signal aborts first.
+ * step, with "approve for this step" for the step's later requests of the same kind (#478). Rejects when the signal aborts
+ * first.
  */
 function askPermission(run: RunState, step: string, request: PermissionRequest, signal: AbortSignal) {
   const n = 1 + run.detail.steps.filter((s) => s.name.startsWith(`${step}/permission-`)).length;
@@ -160,11 +165,11 @@ function askPermission(run: RunState, step: string, request: PermissionRequest, 
   const file = answerFile(run.dir, name);
   // A runner that died with this question open may have left an answer meant for an earlier attempt.
   rmSync(file, { force: true });
-  const ask: AskRequest = { title: `${step} asks permission: ${request.title}`, choices: ["approve", "deny"], data: { message: request.text, ...(request.details ? { permission: request.details } : {}) } };
+  const ask: AskRequest = { title: `${step} asks permission: ${request.title}`, choices: offersOnce(request.details) ? [APPROVE, APPROVE_FOR_STEP, DENY] : [APPROVE, DENY], data: { message: request.text, ...(request.details ? { permission: request.details } : {}) } };
   run.emit({ event: "step_started", step: name, kind: "ask" });
   run.emit({ event: "step_updated", step: name, set: { request: ask } });
   questionOpened(run, name);
-  return new Promise<boolean>((resolve, reject) => {
+  return new Promise<PermissionAnswer>((resolve, reject) => {
     const end = (set: Record<string, unknown>) => {
       clearInterval(timer);
       signal.removeEventListener("abort", abort);
@@ -179,7 +184,7 @@ function askPermission(run: RunState, step: string, request: PermissionRequest, 
       const answer = readJson(file) as { choice: string; reason?: string } | undefined;
       if (!answer) return;
       end({ status: "completed", result: answer });
-      resolve(answer.choice === "approve");
+      resolve({ allowed: approves(answer.choice), ...(answer.choice === APPROVE_FOR_STEP && offersOnce(request.details) ? { always: true } : {}) });
     }, 250);
     if (signal.aborted) abort();
     else signal.addEventListener("abort", abort, { once: true });
@@ -387,6 +392,7 @@ export function makeHost(registry: Definition[]) {
                       ...(continued ? { continueThread: continued } : {}),
                       ...(resume ? { resume } : {}),
                       cwd,
+                      readable: [runFiles(run.dir)],
                       options: session.model !== undefined ? { ...options, model: session.model } : options,
                       runtimeMode,
                       ...(returns ? { outputSchema: Schema.toJsonSchemaDocument(returns as Schema.Top).schema } : {}),
@@ -480,6 +486,12 @@ export function makeHost(registry: Definition[]) {
 let groupLog: ((event: Record<string, unknown>) => void) | undefined;
 const liveGroups = new Set<number>();
 const RUNNER = {
+  /** Effect.promise for a command, given the run's own files folder (#478); the compiler swaps it in (src/compiler/compile.ts). */
+  shell: <A>(f: (signal: AbortSignal, files: string) => Promise<A>) =>
+    Effect.gen(function* () {
+      const run = yield* CurrentRun;
+      return yield* Effect.promise((signal) => f(signal, runFiles(run.dir)));
+    }),
   groupStarted: (pgid: number, tmp?: string) => {
     liveGroups.add(pgid);
     groupLog?.({ event: "group_started", pgid, ...(tmp ? { tmp } : {}) });

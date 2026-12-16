@@ -29,11 +29,14 @@ test("a transcript reads as prompts, joined agent replies and each tool call onc
   );
 });
 
-test("an answered permission says who answered it: the runner for its own tool, a person, or the step's mode, and an unknown answerer only the answer", () => {
+test("an answered permission says who answered it: the runner for its own tool, for a read in its folders or a call approved for the step, a person, or the step's mode, and an unknown answerer only the answer", () => {
   const entries = transcriptEntries([
     { at, kind: "permission_answered", title: "agentflows: submit_output", text: "", allowed: true, by: "agentflows" },
     { at, kind: "permission_answered", title: "agentflows: submit_output", text: "", allowed: false, by: "agentflows" },
     { at, kind: "permission_answered", title: "rm -rf build", text: "", allowed: false, by: "person" },
+    { at, kind: "permission_answered", title: "npm test", text: "", allowed: true, always: true, by: "person" },
+    { at, kind: "permission_answered", title: "Read a.md", text: "", allowed: true, by: "own-folders" },
+    { at, kind: "permission_answered", title: "npm run lint", text: "", allowed: true, by: "approved-for-step" },
     { at, kind: "permission_answered", title: "gh pr create", text: "", allowed: true, by: "full-access" },
     { at, kind: "permission_answered", title: "git push", text: "", allowed: true, by: "" },
     { at, kind: "permission_answered", title: "npm publish", text: "", allowed: false, by: "someone-else" },
@@ -44,6 +47,9 @@ test("an answered permission says who answered it: the runner for its own tool, 
       "agentflows allowed its own tool without asking: agentflows: submit_output",
       "agentflows denied its own tool without asking: agentflows: submit_output",
       "Denied when asked: rm -rf build",
+      "Allowed for this step when asked: npm test",
+      "Allowed without asking, as it only reads inside the step's folder or the run's files: Read a.md",
+      "Allowed without asking, like a call approved for this step: npm run lint",
       "Allowed by the full-access mode: gh pr create",
       "Allowed: git push",
       "Denied: npm publish",

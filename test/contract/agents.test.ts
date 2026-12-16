@@ -173,7 +173,7 @@ function openSession(id: string, model: string, o: { runtimeMode: RuntimeMode; o
       options: { project: fixtureRepo(), model: sel },
       runtimeMode: o.runtimeMode,
       onUpdate: o.onUpdate,
-      permission: async () => true,
+      permission: async () => ({ allowed: true }),
       group: { started: (pgid) => o.groups.add(pgid), ended: () => {} },
       ...(o.resume ? { resume: o.resume } : {}),
     },

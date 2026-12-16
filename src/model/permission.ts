@@ -6,6 +6,38 @@
 export const BY_RUNNER = "agentflows";
 /** A person answered the step's question. */
 export const BY_PERSON = "person";
+/** The runner allowed a read or search inside the step's folder or the run's own files, without asking (#478). */
+export const BY_FOLDERS = "own-folders";
+
+/** The runner allowed a request like one a person approved for this step (#478). */
+export const BY_STEP_APPROVAL = "approved-for-step";
+
+/**
+ * A permission question's answers (#478). The runner keeps "approve for this step" itself and answers each later request
+ * of the same kind in the step with allow-once; it never picks the agent's allow-always, which can outlast the step.
+ */
+export const APPROVE = "approve";
+export const APPROVE_FOR_STEP = "approve for this step";
+export const DENY = "deny";
+/**
+ * Whether the runner can allow a request for one call only: it offers allow-once, or names no options (a simulated one).
+ * Otherwise allowing it picks the agent's allow-always, which can outlast the step, so the runner never does that by
+ * itself and doesn't offer "approve for this step" (#478).
+ */
+export const offersOnce = (d: PermissionDetails | undefined) => !d?.offers || d.offers.includes("allow_once");
+
+/** Whether a permission question's answer allowed the request. */
+export const approves = (choice: unknown) => choice === APPROVE || choice === APPROVE_FOR_STEP;
+
+/**
+ * What "approve for this step" covers: requests of the same tool kind, the same MCP server and tool for an MCP call,
+ * and the same title for a call of no known kind.
+ */
+export function sameKind(d: PermissionDetails | undefined, title: string): string {
+  if (d?.mcp) return `mcp ${d.mcp.server} ${d.mcp.tool}`;
+  const kind = d?.toolKind && d.toolKind !== "other" ? d.toolKind : undefined;
+  return kind ? `kind ${kind}` : `title ${title}`;
+}
 
 /**
  * What a permission question shows (#479), read from the agent's tool call: its ACP tool kind, the command, files or URL it
@@ -24,6 +56,11 @@ export type PermissionDetails = {
   pattern?: string;
   /** An MCP tool call's server and tool, only when the agent marks the call as one. */
   mcp?: { server: string; tool: string };
+  /**
+   * The input's keys that are neither a path field nor a known read or search option, or are of the wrong type for one;
+   * `["rawInput"]` for an input that isn't an object, and `locations` when a location has no path string. A path may hide under any of them, so the runner never allows such a call itself (#478).
+   */
+  unknownKeys?: string[];
   /** The input as formatted JSON, cut at INPUT_LIMIT characters. */
   input?: string;
   /** The formatted input's whole length, when `input` was cut. */
@@ -36,6 +73,37 @@ export type PermissionDetails = {
 // Short, because run.json holds every question and is rewritten on every event; the step's transcript keeps the whole
 // tool call on its permission_requested line.
 export const INPUT_LIMIT = 800;
+
+/** The input fields a tool call names its files under. */
+const PATH_KEYS = ["file_path", "filePath", "path", "notebook_path"] as const;
+
+const isString = (v: unknown) => typeof v === "string";
+const isPath = (v: unknown) => typeof v === "string" && v.trim() !== "";
+const isNumber = (v: unknown) => typeof v === "number";
+const isStrings = (v: unknown) => Array.isArray(v) && v.every(isString);
+/**
+ * Each input field the runner can place, with the type it must have: the path fields, the command, URL and MCP fields the
+ * details show, and read and search options (a range, a pattern, filters, output shape). A field of another type may hide
+ * a path the details don't show, so it counts as unknown.
+ */
+const KNOWN_KEYS = new Map<string, (v: unknown) => boolean>([
+  ...PATH_KEYS.map((k) => [k, isPath] as const),
+  ...["command", "cmd"].map((k) => [k, (v: unknown) => isString(v) || isStrings(v)] as const),
+  ...["url", "server", "tool", "pattern", "query", "pages", "glob", "type", "output_mode"].map((k) => [k, isString] as const),
+  ...["offset", "limit", "head_limit", "-A", "-B", "-C", "context"].map((k) => [k, isNumber] as const),
+  ...["-i", "-n", "multiline"].map((k) => [k, (v: unknown) => typeof v === "boolean"] as const),
+  ["view_range", (v: unknown) => Array.isArray(v) && v.every(isNumber)],
+  ["ignore", isStrings],
+]);
+
+/** The input's keys the runner can't place: unknown, or of the wrong type. `null` stands for a field left out. */
+function unknownKeys(raw: unknown, locations: unknown): string[] {
+  const out =
+    raw === undefined ? [] : raw === null || typeof raw !== "object" || Array.isArray(raw) ? ["rawInput"] : Object.entries(raw).filter(([k, v]) => v !== null && !KNOWN_KEYS.get(k)?.(v)).map(([k]) => k);
+  // A location whose path isn't one is dropped from the paths, so it counts too.
+  if (locations !== undefined && locations !== null && !(Array.isArray(locations) && locations.every((l) => isPath(l?.path)))) out.push("locations");
+  return out;
+}
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
 
@@ -55,8 +123,12 @@ export function permissionDetails(toolCall: any, offers?: string[]): PermissionD
   const command = Array.isArray(cmd) && cmd.every((c) => typeof c === "string") ? cmd.map(shellWord).join(" ") : str(cmd);
   if (command) out.command = command;
   const located = Array.isArray(toolCall?.locations) ? toolCall.locations.map((l: any) => str(l?.path)).filter(Boolean) : [];
-  const paths = located.length ? located : [input.file_path, input.filePath, input.path, input.notebook_path].map(str).filter(Boolean);
+  // Both the locations and the input's own paths: the runner allows a read by its paths (#478), so none may hide.
+  const paths = [...located, ...PATH_KEYS.map((k) => str(input[k])).filter(Boolean)];
   if (paths.length) out.paths = [...new Set(paths as string[])];
+  // Fails closed: a key the runner can't place, or one of the wrong type, may carry a path it can't see.
+  const unknown = unknownKeys(raw, toolCall?.locations);
+  if (unknown.length) out.unknownKeys = unknown;
   const url = str(input.url);
   if (url) out.url = url;
   const pattern = str(input.pattern) ?? str(input.query);

@@ -51,7 +51,7 @@ function targetOf(kind: string, d: PermissionDetails): PermissionView["target"] 
 }
 
 /** What each answer does, from the options the request offered; a request with no list (a simulated one) asks once per call. */
-function allowsOf(offers: string[] | undefined): string {
+function allowsOf(offers: string[] | undefined, forStep: string): string {
   const has = (k: string) => !offers || offers.includes(k);
   const approve = has("allow_once")
     ? "Approve allows this one call only; the agent asks again for the next one."
@@ -63,7 +63,9 @@ function allowsOf(offers: string[] | undefined): string {
     : has("reject_always")
       ? "Deny refuses it and the agent's later calls like it, and the agent goes on without them."
       : "Deny cancels the step's turn: the agent offered no way to refuse only this call.";
-  return `${approve} ${deny}`;
+  // Offered only with allow-once (offersOnce, src/model/permission.ts): the runner keeps it by answering allow-once each time.
+  const step = has("allow_once") ? ` Approve for this step also lets the agent ${forStep} again without asking until the step ends.` : "";
+  return `${approve}${step} ${deny}`;
 }
 
 export function permissionView(d: PermissionDetails): PermissionView {
@@ -80,7 +82,13 @@ export function permissionView(d: PermissionDetails): PermissionView {
           : d.paths?.length
             ? { label: "Path", text: d.paths.join("\n") }
             : null);
-  return { action: ACTIONS[kind], target, allows: allowsOf(d.offers) };
+  // The same rule as sameKind (src/model/permission.ts), which the runner keeps "approve for this step" by.
+  const forStep = d.mcp
+    ? `use ${d.mcp.tool} on ${d.mcp.server}`
+    : d.toolKind && d.toolKind !== "other"
+      ? (ACTIONS[d.toolKind]?.replace(/ a /, " any ") ?? `make any "${d.toolKind}" call`)
+      : `make this same call ("${d.title}")`;
+  return { action: ACTIONS[kind], target, allows: allowsOf(d.offers, forStep) };
 }
 
 /** The first `limit` characters and whether more were left out. */

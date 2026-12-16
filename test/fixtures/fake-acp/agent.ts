@@ -9,6 +9,8 @@ import { peer, RpcError, type Peer } from "../../../src/runner/jsonrpc.ts";
 export type Turn = {
   /** Text sent as agent_message_chunk updates. */
   say?: string;
+  /** Milliseconds the turn works before its permissions, so a test knows the step's clock has run at least this long. */
+  workMs?: number;
   /** Arguments for one submit_output call each, in order. */
   submit?: unknown[];
   /** Token counts returned on the prompt response. */
@@ -214,6 +216,7 @@ if (import.meta.main) {
       await once(child.stdout, "data");
     }
     if (turn.say) update(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: turn.say } });
+    if (turn.workMs) await new Promise((r) => setTimeout(r, turn.workMs));
     for (const [i, p] of (turn.permission ?? []).entries()) {
       const toolCallId = p.toolCallId ?? `perm-${s.turns}-${i}`;
       const kind = p.kind ?? "execute";

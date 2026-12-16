@@ -83,7 +83,7 @@ agentflows answer sim-implement-chain-mxemm0ck approve-ship approve
 
 The terminal checks an answer the way the run view does. It refuses a step that has no open question, a choice the question doesn't offer, and a choice that needs a reason when none is given. With `AGENTFLOWS_T3_CLI` set, it answers runs on T3 as well.
 
-Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve or deny. The one request they don't ask about is the step handing back its result through the runner's own `submit_output` tool.
+Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve, approve for this step, or deny. **Approve for this step** also allows the step's later requests of the same kind until the step ends: any command after a command, any edit after an edit, or the same MCP tool on the same server. A redone or resumed step asks again. It's offered only when the agent lets Flows allow one call at a time. Flows keeps this answer itself and tells the agent allow-once each time, so nothing is saved in the agent's own settings, such as Claude's `.claude/settings.local.json`. They don't ask about the step handing back its result through the runner's own `submit_output` tool, or about a read or search inside the step's folder or the run's own files folder.
 
 ## See why a step failed
 

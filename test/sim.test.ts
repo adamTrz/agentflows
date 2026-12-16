@@ -374,10 +374,12 @@ test("two-axis-review marks a long change as cut, in bytes, and names the per-ru
   assert.equal(whole.length, Number(cut[1]), "the count is in bytes");
   assert.notEqual(whole.toString("utf8").length, whole.length, "the diff holds multi-byte characters, so bytes and characters differ");
   assert.ok(whole.includes("BIG-START") && whole.includes("BIG-END"));
-  // The file sits alone in its own folder under TMPDIR, so one run's change never lands in another's file.
-  assert.equal(dirname(dirname(cut[2])), tools.tempDir);
+  // The file sits alone in its own folder in the run's own files, where its agent steps read it without asking (#478),
+  // and nothing is left under TMPDIR.
+  assert.equal(dirname(dirname(cut[2])), join(runsDir, "r", "files"));
   assert.match(basename(dirname(cut[2])), /^agentflows-change\./);
-  assert.deepEqual(tools.temp(), [basename(dirname(cut[2]))]);
+  assert.deepEqual(readdirSync(join(runsDir, "r", "files")), [basename(dirname(cut[2]))]);
+  assert.deepEqual(tools.temp(), []);
 });
 
 test("two-axis-review marks a long PR body as cut at 2,000 characters, the way it marks a long diff (#95)", async (t) => {

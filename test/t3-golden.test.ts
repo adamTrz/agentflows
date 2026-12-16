@@ -152,7 +152,7 @@ test("ci-gate waits with agentflows checks --wait and ends pass, fail or timeout
   // The Flows runner passes a command node's timeout to runShell in place of its 30-minute default, so 7 hours applies there
   // and outlasts the 6h cap on --timeout: the wait always ends by itself first.
   assert.equal(commands[0].timeout, "7 hours", "the runner step timeout is over the 6h cap on --timeout");
-  assert.match(compileFlow("ci-gate", library, "runner").source, /runShell\(signal, command, cwd, node\.timeout\)/);
+  assert.match(compileFlow("ci-gate", library, "runner").source, /runShell\(signal, files, command, cwd, node\.timeout\)/);
   assert.match(compileFlow("ci-gate", library, "runner").source, /"timeout": "7 hours"/);
   // T3 ignores a step timeout and cuts a command step at 30 minutes, so the default wait must end before that.
   assert.match(compileFlow("ci-gate", library).source, /exec\(command, \{ cwd, timeout: 30 \* 60 \* 1000/);

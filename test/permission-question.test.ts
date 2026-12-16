@@ -2,7 +2,7 @@
 // with the whole input behind Details.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -56,6 +56,8 @@ test("what an answer does follows the options the agent offered", () => {
   assert.match(allows(["allow_once"]), /Deny cancels the step's turn/);
   assert.match(allows(["reject_once"]), /approving cancels the step's turn/);
   assert.match(allows(), /this one call only/, "a simulated request with no list asks once per call");
+  assert.match(allows(["allow_once", "reject_once"]), /Approve for this step also lets the agent run any command again without asking until the step ends/);
+  assert.doesNotMatch(allows(["allow_always", "reject_once"]), /Approve for this step/, "not offered without allow-once (#478)");
 });
 
 test("a long input is cut at the limit and says its whole length; the page cuts it again behind Show all", () => {
@@ -66,7 +68,7 @@ test("a long input is cut at the limit and says its whole length; the page cuts 
   assert.deepEqual(clip("abc", 4), { shown: "abc", cut: false });
 });
 
-test("a permission question carries the tool call's details beside its text", async () => {
+test("a permission question carries the tool call's details beside its text", async (t) => {
   const flow: Flow = {
     format: "agentflows/v1", id: "one", name: "one", version: 1, inputs: [], project: "/tmp", start: ["look"],
     nodes: [{ id: "look", kind: "agent", name: "Look", prompt: "Look.", exits: [{ id: "done", name: "Done" }] }, { id: "end", kind: "end", name: "End" }],
@@ -76,6 +78,11 @@ test("a permission question carries the tool call's details beside its text", as
   const runsDir = mkdtempSync(join(tmpdir(), "flows-permission-"));
   const runner = startSim("one", new Map([["one", flow]]), {}, script, runsDir, "r", "approval-required");
   runner.ref();
+  // A failed assertion leaves the runner waiting on the question: stop it so the test run ends.
+  t.after(() => {
+    runner.kill();
+    rmSync(runsDir, { recursive: true, force: true });
+  });
   const ended = once(runner, "exit");
   const read = () => readRun(join(runsDir, "r")) as RunDetail | undefined;
   let ask;
@@ -84,7 +91,7 @@ test("a permission question carries the tool call's details beside its text", as
     if (!ask) await new Promise((r) => setTimeout(r, 50));
   }
   assert.ok(ask, "the question opened");
-  assert.deepEqual(ask.request?.data?.permission, { title: "Run tests", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}', offers: ["allow_once", "reject_once"] });
+  assert.deepEqual(ask.request?.data?.permission, { title: "Run tests", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}', offers: ["allow_once", "allow_always", "reject_once"] });
   assert.equal(ask.request?.data?.message, '{\n  "command": "npm test"\n}', "the text stays for older readers");
   answerQuestion(runsDir, "r", "look/permission-1", "approve");
   await ended;

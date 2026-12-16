@@ -23,9 +23,10 @@ const runnerInterpreterOf = () => {
   const end = INTERPRETER.indexOf("const render = ");
   if (start < 0 || end < start) throw new Error("runner seam: interpreter.ts no longer defines runShell before render");
   let source = INTERPRETER.slice(0, start) + RUNNER_SHELL + INTERPRETER.slice(end);
-  source = swap(source, /Effect\.promise\(\(\) =>(\s*)runShell\(/, "Effect.promise((signal) =>$1runShell(signal, ", 2);
+  // RUNNER.shell is Effect.promise with the run's own files folder (src/runner/host.ts), so a command can keep files there (#478).
+  source = swap(source, /Effect\.promise\(\(\) =>(\s*)runShell\(/, "RUNNER.shell((signal, files) =>$1runShell(signal, files, ", 2);
   if (!source.includes("const command = render(node.command, ")) throw new Error("runner seam: the command case no longer reads its node as `node`");
-  return (runnerInterpreter = swap(source, /runShell\(signal, command, cwd\)/, "runShell(signal, command, cwd, node.timeout)", 1));
+  return (runnerInterpreter = swap(source, /runShell\(signal, files, command, cwd\)/, "runShell(signal, files, command, cwd, node.timeout)", 1));
 };
 
 export class FlowIssues extends Error {

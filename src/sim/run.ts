@@ -52,8 +52,8 @@ export function simBackend(script: SimScript): AgentBackend {
           for (const p of asking) {
             const text = p.input === undefined ? "" : JSON.stringify(p.input, null, 2);
             const toolCall = { title: p.title, kind: p.toolKind, rawInput: p.input, ...(p.locations ? { locations: p.locations.map((path) => ({ path })) } : {}) };
-            onUpdate({ kind: "permission_requested", toolCall, options: [] });
-            await permission({ title: p.title, text, ...(p.toolKind ? { toolKind: p.toolKind } : {}), details: permissionDetails(toolCall, ["allow_once", "reject_once"]) }, signal);
+            onUpdate({ kind: "permission_requested", toolCall, options: ["allow_once", "allow_always", "reject_once"].map((kind) => ({ kind, optionId: kind, name: kind })) });
+            await permission({ title: p.title, text, ...(p.toolKind ? { toolKind: p.toolKind } : {}), details: permissionDetails(toolCall, ["allow_once", "allow_always", "reject_once"]) }, signal);
           }
           await sleep(answer.delayMs ?? 1200, undefined, { signal });
           if (answer.fail !== undefined) throw new Error(answer.fail);

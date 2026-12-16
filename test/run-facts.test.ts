@@ -455,3 +455,26 @@ test("a run a flow stopped ends failed in the step the stop interrupted", () => 
   assert.deepEqual(runFacts(d).ending, { kind: "failed", status: "stopped", step: "review", error: '"Review" was not answered in time' });
   assert.deepEqual(runFacts(d).failedAttempts, [], "an interrupted step didn't fail on its own: the stop's reason is the ending's error");
 });
+
+test("approve for this step: the person's answer is the person's, the runner's own allows between and after keep their own by, and tools stay paired", () => {
+  const d = detailOf("finished");
+  const build = d.steps.find((s) => s.name === "build")!;
+  const at = (plus: number) => new Date(Date.parse(build.startedAt) + plus).toISOString();
+  d.steps.push(
+    made("build/permission-1", "ask", "completed", { choice: "approve for this step" }, at(1), at(2)),
+    made("build/permission-2", "ask", "completed", { choice: "deny" }, at(5), at(6)),
+  );
+  const line = (toolKind: string, allowed: boolean, by: string) => JSON.stringify({ kind: "permission_answered", title: "x", text: "", toolKind, allowed, by });
+  const transcripts = {
+    build: [line("execute", true, "person"), line("read", true, "own-folders"), line("edit", false, "person"), line("execute", true, "approved-for-step")].join("\n"),
+  };
+  assert.deepEqual(
+    runFacts(d, transcripts).permissions.map((p) => [p.step, p.tool, p.allowed, p.by]),
+    [
+      ["build/permission-1", "execute", true, "person"],
+      ["build/permission-2", "edit", false, "person"],
+      ["build", "read", true, "own-folders"],
+      ["build", "execute", true, "approved-for-step"],
+    ],
+  );
+});

@@ -2,7 +2,8 @@
 // The correction loop and the step timeout live here once, for every backend.
 import { Duration, Effect } from "effect";
 import { APPROVING_MODES, type RuntimeMode } from "../model/flow.ts";
-import { BY_PERSON, type PermissionDetails } from "../model/permission.ts";
+import { BY_FOLDERS, BY_PERSON, BY_STEP_APPROVAL, offersOnce, sameKind, type PermissionDetails } from "../model/permission.ts";
+import { readsInside } from "./read-scope.ts";
 import type { Usage } from "../model/run.ts";
 
 export type { Usage };
@@ -19,6 +20,9 @@ export { RUNTIME_MODES, type RuntimeMode } from "../model/flow.ts";
 /** A permission request in words a person can judge: the tool call's title and what it would do. */
 export type PermissionRequest = { title: string; text: string; toolKind?: string; details?: PermissionDetails };
 
+/** A permission request's answer: `always` is "approve for this step", which the runner keeps for the step's later requests of the same kind (#478). */
+export type PermissionAnswer = { allowed: boolean; always?: boolean };
+
 export type OpenSession = {
   runId: string;
   step: string;
@@ -31,6 +35,8 @@ export type OpenSession = {
   group?: { started: (pgid: number, tmp?: string) => void; ended: (pgid: number) => void };
   /** The folder the session works in: the step's workspace, or for a continued session the one it opened in. */
   cwd: string;
+  /** More folders the step's agent may read and search in without asking: the run's own files folder (#478). */
+  readable?: string[];
   /** The step's agent options as the walker gave them, with a continued session's model: project, model, workspace, modes. */
   options: Record<string, unknown>;
   /** JSON Schema of the result the step accepts, for the backend's submit tool. Absent when the step takes the reply text. */
@@ -39,8 +45,8 @@ export type OpenSession = {
   runtimeMode: RuntimeMode;
   /** Receives updates from the moment the session starts opening, so a replayed history is kept too. */
   onUpdate: (update: SessionUpdate) => void;
-  /** Answers one of the agent's permission requests: true allows it. Rejects when the signal aborts first. */
-  permission: (request: PermissionRequest, signal: AbortSignal) => Promise<boolean>;
+  /** Answers one of the agent's permission requests. Rejects when the signal aborts first. */
+  permission: (request: PermissionRequest, signal: AbortSignal) => Promise<PermissionAnswer>;
 };
 
 /** Adds a turn's tokens to the step's; the cost is the latest one reported, a total for this agent process only (a continued session's cost restarts, seen on Claude). */
@@ -165,8 +171,8 @@ export const runSession = (
     opened: (sessionId: string) => void;
     update: (update: SessionUpdate) => void;
     usage?: (total: Usage) => void;
-    /** Asks a person about a permission request; true approves. Rejects when the signal aborts. */
-    ask: (request: PermissionRequest, signal: AbortSignal) => Promise<boolean>;
+    /** Asks a person about a permission request. Rejects when the signal aborts. */
+    ask: (request: PermissionRequest, signal: AbortSignal) => Promise<PermissionAnswer>;
   },
 ) =>
   Effect.callback<{ value: unknown; thread: string }, unknown>((resume, interrupted) => {
@@ -205,17 +211,33 @@ async function drive(
 
   // The transcript already holds the request's tool call, so its answer line keeps only the words.
   const answered = ({ details: _, ...words }: PermissionRequest) => words;
-  const permission = async (request: PermissionRequest, signal: AbortSignal) => {
+  // What a person approved for this step (#478). Kept per attempt: a redone or resumed step asks again.
+  const approvedForStep = new Set<string>();
+  const permission = async (request: PermissionRequest, signal: AbortSignal): Promise<PermissionAnswer> => {
     // Fails closed: only a mode known to approve skips the person.
     if (APPROVING_MODES.includes(open.runtimeMode)) {
       update({ kind: "permission_answered", ...answered(request), allowed: true, by: open.runtimeMode });
-      return true;
+      return { allowed: true };
+    }
+    // The runner allows a request itself only for one call: allowing one that offers no allow-once picks the agent's
+    // allow-always, which can outlast the step (#478).
+    const once = offersOnce(request.details);
+    // A read or search inside the step's folder or the run's own files asks nobody (#478, ADR-0006).
+    if (once && readsInside(request.details, open.cwd, [open.cwd, ...(open.readable ?? [])])) {
+      update({ kind: "permission_answered", ...answered(request), allowed: true, by: BY_FOLDERS });
+      return { allowed: true };
+    }
+    const kind = sameKind(request.details, request.title);
+    if (once && approvedForStep.has(kind)) {
+      update({ kind: "permission_answered", ...answered(request), allowed: true, by: BY_STEP_APPROVAL });
+      return { allowed: true };
     }
     clock.pause();
     try {
-      const allowed = await on.ask(request, signal);
-      update({ kind: "permission_answered", ...answered(request), allowed, by: BY_PERSON });
-      return allowed;
+      const answer = await on.ask(request, signal);
+      update({ kind: "permission_answered", ...answered(request), allowed: answer.allowed, ...(answer.always ? { always: true } : {}), by: BY_PERSON });
+      if (answer.allowed && answer.always) approvedForStep.add(kind);
+      return answer;
     } finally {
       clock.resume();
     }

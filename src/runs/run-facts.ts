@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { attemptOf, isPermissionStep, nodeIdOfStep, outcomeOf } from "../model/flow.ts";
-import { BY_PERSON } from "../model/permission.ts";
+import { approves, BY_PERSON } from "../model/permission.ts";
 import { readRun } from "../runner/host.ts";
 import { NO_SCRUB, scrubText, type ScrubContext } from "../report.ts";
 import { scrubContext } from "../report-facts.ts";
@@ -325,7 +325,7 @@ export function runFacts(detail: RunDetail, transcripts: Transcripts = {}, journ
         const mine = questions.filter((x) => attemptOfQuestion(x) === attemptOfQuestion(q) && isAnswered(x));
         const line = isAnswered(q) ? answered(attemptOfQuestion(q)).filter((u) => u.by === BY_PERSON)[mine.indexOf(q)] : undefined;
         if (!isAnswered(q)) return { step: q.name, tool: null, allowed: null, by: null, waitedMs: null };
-        return { step: q.name, tool: toolKind(line?.toolKind), allowed: answer!.choice === "approve", by: BY_PERSON, waitedMs: spent(q) };
+        return { step: q.name, tool: toolKind(line?.toolKind), allowed: approves(answer!.choice), by: BY_PERSON, waitedMs: spent(q) };
       }),
       ...attempts.flatMap((a) =>
         answered(a.name)

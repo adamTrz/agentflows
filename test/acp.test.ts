@@ -15,7 +15,7 @@ import { alive, answerQuestion, makeHost, newWorktree, readRun, runDefinition } 
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
 import { SUBMIT_TOOLS } from "../src/runner/submit-mcp.ts";
-import { BY_PERSON, BY_RUNNER } from "../src/model/permission.ts";
+import { BY_FOLDERS, BY_PERSON, BY_RUNNER, BY_STEP_APPROVAL } from "../src/model/permission.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
 import { simBackend } from "../src/sim/run.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
@@ -475,11 +475,66 @@ test("approval-required asks <step>/permission-<n> with the request text and its
       },
     );
     assert.equal(step.status, "completed", String(step.detail));
-    assert.deepEqual(waiting, { status: "waiting", kind: "ask", request: { title: "a asks permission: Run npm test", choices: ["approve", "deny"], data: { message: '{\n  "command": "npm test"\n}', permission: { title: "Run npm test", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}', offers: ["allow_once", "allow_always", "reject_once"] } } } });
+    assert.deepEqual(waiting, { status: "waiting", kind: "ask", request: { title: "a asks permission: Run npm test", choices: ["approve", "approve for this step", "deny"], data: { message: '{\n  "command": "npm test"\n}', permission: { title: "Run npm test", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}', offers: ["allow_once", "allow_always", "reject_once"] } } } });
     assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId }, { outcome: "selected", optionId }]);
     assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, s.status, (s.result as { choice: string }).choice]), [["a/permission-1", "completed", choice], ["a/permission-2", "completed", choice]]);
     assert.equal(detail.run.status, "completed");
   }
+});
+
+test("approval-required: a read inside the step's folder asks nobody, and approve for this step lets the step's later calls of that kind through (#478)", async () => {
+  const permission = [
+    { title: "Read notes.md", kind: "read", rawInput: { file_path: "notes.md" } },
+    { title: "Run npm test", kind: "execute", rawInput: { command: "npm test" } },
+    { title: "Run git push", kind: "execute", rawInput: { command: "git push" } },
+    { title: "Read /etc/hosts", kind: "read", rawInput: { file_path: "/etc/hosts" } },
+    { title: "Edit notes.md", kind: "edit", rawInput: { file_path: "notes.md" } },
+  ];
+  const asked: string[] = [];
+  const { step, log, detail, transcript } = await runOneStep({ name: "for-step", turns: [{ permission, submit: [{ exit: "done", message: "ok" }] }] }, {}, {
+    runtimeMode: "approval-required",
+    during: async (runsDir) => {
+      for (const [n, choice] of [[1, "approve for this step"], [2, "approve"], [3, "deny"]] as const) {
+        const q = await until(() => live(runsDir)?.steps.find((s) => s.name === `a/permission-${n}` && s.status === "running"), `question ${n}`);
+        asked.push(String(q.request?.title));
+        answerQuestion(runsDir, "r", q.name, choice);
+      }
+    },
+  });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(asked, ["a asks permission: Run npm test", "a asks permission: Read /etc/hosts", "a asks permission: Edit notes.md"], "the read inside and the second command asked nobody");
+  assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["a/permission-1", "a/permission-2", "a/permission-3"]);
+  // Approve for this step is the runner's own: the agent is only ever told allow-once.
+  assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission.optionId), ["allow", "allow", "allow", "allow", "reject"]);
+  assert.deepEqual(
+    transcript.filter((l) => l.kind === "permission_answered").map((l) => [l.title, l.allowed, l.by, l.always ?? false]),
+    [
+      ["Read notes.md", true, BY_FOLDERS, false],
+      ["Run npm test", true, BY_PERSON, true],
+      ["Run git push", true, BY_STEP_APPROVAL, false],
+      ["Read /etc/hosts", true, BY_PERSON, false],
+      ["Edit notes.md", false, BY_PERSON, false],
+    ],
+  );
+});
+
+test("approval-required: a request that offers no allow-once never gets approve for this step, and a read inside still asks (#478)", async () => {
+  // Allowing it would pick the agent's allow-always, which can outlast the step.
+  const options = [{ optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "reject", name: "Reject", kind: "reject_once" }];
+  const permission = [{ title: "Read notes.md", kind: "read", rawInput: { file_path: "notes.md" }, options }];
+  let choices: unknown;
+  const { step, detail, transcript } = await runOneStep({ name: "no-once", turns: [{ permission, submit: [{ exit: "done", message: "ok" }] }] }, {}, {
+    runtimeMode: "approval-required",
+    during: async (runsDir) => {
+      const q = await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running"), "the question");
+      choices = q.request?.choices;
+      answerQuestion(runsDir, "r", q.name, "deny");
+    },
+  });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(choices, ["approve", "deny"]);
+  assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["a/permission-1"]);
+  assert.ok(!transcript.some((l) => l.kind === "permission_answered" && l.by === BY_FOLDERS));
 });
 
 // As codex-acp 2.13.0 asks before an MCP tool in its read-only mode (#273).
@@ -678,19 +733,24 @@ test("a step waiting on a permission question longer than its timeout does not t
     return void (answeredAt = Date.now());
   };
   let answeredAt = 0;
-  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run.
-  const options = { runtimeMode: "approval-required", timeout: "2 seconds" };
-  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(3000) });
+  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run. The agent
+  // works `workMs` before it asks, so the clock has surely used that much when the question pauses it, however fast the
+  // step started: the check below doesn't hang on a start that used less than the runner's own latency.
+  const workMs = 1000;
+  const options = { runtimeMode: "approval-required", timeout: "3 seconds" };
+  const done = await runOneStep({ name: "perm", turns: [{ workMs, permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(4000) });
   assert.equal(done.step.status, "completed", String(done.step.detail));
 
-  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(3000) });
+  const hung = await runOneStep({ name: "perm", turns: [{ workMs, permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(4000) });
   assert.equal(hung.step.status, "failed");
-  assert.match(String(hung.step.detail), /timed out after 2 seconds/);
+  assert.match(String(hung.step.detail), /timed out after 3 seconds/);
   const cancelAt = Date.parse(hung.transcript.find((l) => l.kind === "cancel_sent").at);
   // The runner picks the answer up on its next poll, so the clock resumes when the question ends, not when the file lands.
   const resumedAt = Date.parse(hung.detail.steps.find((s) => s.name === "a/permission-1")!.endedAt!);
   assert.ok(resumedAt >= answeredAt && cancelAt > resumedAt, "the clock ran on after the answer");
-  assert.ok(cancelAt - resumedAt < 2000, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
+  // At least workMs of the 3 seconds was used before the question, so at most 2000 ms are left after it; half of workMs
+  // is slack for the runner's own latency.
+  assert.ok(cancelAt - resumedAt < 3000 - workMs / 2, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
 });
 
 test("a node with no runtimeMode asks before it acts when config.json sets none (#127); config.json's mode or the node's own wins", async () => {
@@ -1207,7 +1267,7 @@ async function openSignedIn(auth: Scenario["auth"], env?: Record<string, string>
   const backend = acpBackend({ id: "fake-acp", command: [process.execPath, FAKE, join(agent.dir, "scenario.json")], ...(env ? { env } : {}) });
   try {
     const session = await backend.open(
-      { runId: "r", step: "a", nodeId: "a", cwd: agent.dir, options: { project: agent.dir }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => false },
+      { runId: "r", step: "a", nodeId: "a", cwd: agent.dir, options: { project: agent.dir }, runtimeMode: "full-access", onUpdate: () => {}, permission: async () => ({ allowed: false }) },
       signal,
     );
     await session.close();
