@@ -177,7 +177,7 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
       add(
         "unknown_filter",
         path,
-        `${who ? `${who} has ${whole} in its ${path.split(".").at(-1)}` : `The flow's project has ${whole}`}: "|${filter}" is not a template filter, so the run would stop there. The filters are |sh and |raw.`,
+        `${who ? `${who} has ${whole} in its ${path.split(".").at(-1)}` : `The flow's project has ${whole}`}: "|${filter}" is not a template filter, so a run that reaches it stops there. The filters are |sh and |raw.`,
       );
   };
   filters(flow.project, "project");
@@ -331,8 +331,13 @@ export function flowWarnings(flow: Flow): Issue[] {
 /** The keys a subflow node is read with (SubflowNode in flow.ts); the interpreter reads none of the others. */
 const SUBFLOW_KEYS = new Set(["id", "kind", "name", "position", "notes", "flow"]);
 
-// The template shape render in src/runtime/interpreter.ts fills in; keep the two in step.
-const RENDERED = /^\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*([^}\s]*)\s*)?\}\}$/;
+/**
+ * The template shape render in src/runtime/interpreter.ts fills in, as a pattern body: path in group 1, filter in group 2.
+ * The interpreter is copied into each generated file and can't import it, so test/validate.test.ts checks that its
+ * pattern is this one.
+ */
+export const TEMPLATE_PATTERN = String.raw`\{\{\s*([a-zA-Z0-9_.-]+)\s*(?:\|\s*([^}\s]*)\s*)?\}\}`;
+const RENDERED = new RegExp(`^${TEMPLATE_PATTERN}$`);
 /**
  * The distinct `{{…}}` in `text` that render leaves as written (#375): a shape its pattern doesn't match, such as
  * `{{nodes['x'].message}}`, or a path whose root isn't message, input or nodes. Each match starts at the last `{{` before
@@ -350,7 +355,7 @@ const unrenderedTemplates = (text: unknown): string[] =>
 /** The distinct templates in `text` whose filter render throws on (#408): any but |sh and |raw, an empty one included. */
 const unknownFilters = (text: unknown): { whole: string; filter: string }[] => {
   const seen = new Map<string, string>();
-  for (const m of (isStr(text) ? text : "").matchAll(new RegExp(RENDERED.source.slice(1, -1), "g")))
+  for (const m of (isStr(text) ? text : "").matchAll(new RegExp(TEMPLATE_PATTERN, "g")))
     if (m[2] !== undefined && m[2] !== "sh" && m[2] !== "raw") seen.set(m[0], m[2]);
   return [...seen].map(([whole, filter]) => ({ whole, filter }));
 };

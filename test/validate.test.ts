@@ -6,7 +6,7 @@ import test from "node:test";
 import { compileFlow, FlowIssues } from "../src/compiler/compile.ts";
 import { stepSkills, type Flow } from "../src/model/flow.ts";
 import { checkModels, t3SetUp } from "../src/model/models.ts";
-import { checkReadiness, flowWarnings, validateFlow } from "../src/model/validate.ts";
+import { checkReadiness, flowWarnings, TEMPLATE_PATTERN, validateFlow } from "../src/model/validate.ts";
 import { simulate } from "../src/sim/run.ts";
 import { issuesByNode, toReactFlow } from "../web/src/graph.ts";
 
@@ -475,7 +475,7 @@ test("readiness names each unknown template filter by node and field, since it w
   const [found, ...more] = unknown(prompt("Read {{input.x|shh}} and go."));
   assert.deepEqual(more, []);
   assert.equal(found[0], "nodes[0].prompt");
-  assert.match(found[1], /^"a" has \{\{input\.x\|shh\}\} in its prompt: "\|shh" is not a template filter, so the run would stop there\. The filters are \|sh and \|raw\.$/);
+  assert.match(found[1], /^"a" has \{\{input\.x\|shh\}\} in its prompt: "\|shh" is not a template filter, so a run that reaches it stops there\. The filters are \|sh and \|raw\.$/);
   for (const ok of ["{{input.x|sh}}", "{{ input.x | raw }}", "{{input.x}}", "{{nodes['x'].message|shh}}"]) assert.deepEqual(unknown(prompt(ok)), [], ok);
   for (const bad of ["{{input.x|}}", "{{input.x|sh|raw}}", "{{message|SH}}"]) assert.deepEqual(unknown(prompt(bad)).map(([p]) => p), ["nodes[0].prompt"], bad);
   assert.equal(unknown(prompt("{{input.x|shh}} and {{input.x|shh}}")).length, 1, "one issue per template and field, not per use");
@@ -492,4 +492,9 @@ test("readiness names each unknown template filter by node and field, since it w
   assert.deepEqual(unknown(everywhere).map(([p]) => p), ["project", "nodes[0].title", "nodes[1].command", "nodes[1].cwd"]);
   assert.match(unknown(everywhere)[0][1], /^The flow's project has \{\{input\.repo\|lower\}\}: "\|lower" is not a template filter/);
   assert.deepEqual(flowWarnings(prompt("{{input.x|shh}}")), [], "a readiness issue, not a warning");
+});
+
+test("readiness reads templates with the same pattern render uses, so the two can't drift (#408)", () => {
+  const interpreter = readFileSync(new URL("../src/runtime/interpreter.ts", import.meta.url), "utf8");
+  assert.ok(interpreter.includes(`/${TEMPLATE_PATTERN}/g`), "render's pattern in src/runtime/interpreter.ts is TEMPLATE_PATTERN");
 });
