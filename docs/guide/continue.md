@@ -12,7 +12,7 @@ You can hand off the same run more than once.
 
 ## Start it
 
-- **Run view:** a finished run's header has **Continue in…**. That includes the [Copilot app canvas](copilot-app.md).
+- **Run view:** a finished run's header has **Continue in…**. That includes the run view in the Copilot app's canvas ([how to install it](copilot-app.md)).
 - **CLI:** `agentflows handoff <run> [--to t3|claude|copilot] [--edit] [--yes]`. See [below](#from-the-cli).
 
 ## The dialog
