@@ -335,11 +335,15 @@ test("morning-digest takes the login from the origin's host and names the accoun
   };
   const prs = prompt("prs");
   assert.match(prs, /`git remote get-url origin`/);
-  assert.match(prs, /if that is blank, run `gh api user --hostname <host> --jq \.login`/);
+  assert.match(prs, /If that is blank, run `gh api user --hostname <host> --jq \.login`/);
   assert.match(prs, /Never take the login gh has for another host/);
-  assert.match(prs, /Start your message with `Searched <owner>\/<repo> on <host> as <login>\.`/);
+  assert.match(prs, /Your first line is exactly one of:\n- `Searched <owner>\/<repo> on <host> as <login>\.`/);
   assert.match(prs, /`No open PRs in <owner>\/<repo> on <host>\.`/);
+  assert.match(prs, /`gh pr list --repo <host>\/<owner>\/<repo> /, "the list is of the repo the first line names");
+  assert.match(prs, /`PR list failed:`[^\n]*a failed read is not an empty repo/);
+  assert.match(prs, /as no login: `/);
   assert.doesNotMatch(prompt("board"), /\{\{input\.me\}\}/, "a GitHub login is not an Azure Boards identity");
-  assert.match(prompt("board"), /@Me/);
+  assert.match(prompt("board"), /`@Me`/);
+  assert.match(prompt("board"), /Start your message with `Board for <account>\.`/);
   assert.match(prompt("digest"), /names the account and host it searched/);
 });
