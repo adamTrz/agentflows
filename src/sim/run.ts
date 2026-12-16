@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import type { Flow } from "../model/flow.ts";
+import { permissionDetails } from "../model/permission.ts";
 import type { RunDetail } from "../model/run.ts";
 import type { AgentBackend, RuntimeMode } from "../runner/agent.ts";
 import { readRun } from "../runner/host.ts";
@@ -21,7 +22,7 @@ export type SimScript = {
  * tool kind and its input, as a real agent's request carries them. It goes through the step's runtime mode like a real
  * one: asked as a question on `approval-required`, approved by the runner on the other modes. A denial changes nothing.
  */
-export type SimPermission = { title: string; toolKind?: string; input?: unknown };
+export type SimPermission = { title: string; toolKind?: string; input?: unknown; locations?: string[] };
 
 /**
  * Agents answer from the script after their delay, which applies to every prompt. `permissions` are asked first, in order. `rejected` lists what the first
@@ -50,8 +51,9 @@ export function simBackend(script: SimScript): AgentBackend {
           asked = true;
           for (const p of asking) {
             const text = p.input === undefined ? "" : JSON.stringify(p.input, null, 2);
-            onUpdate({ kind: "permission_requested", toolCall: { title: p.title, kind: p.toolKind, rawInput: p.input }, options: [] });
-            await permission({ title: p.title, text, ...(p.toolKind ? { toolKind: p.toolKind } : {}) }, signal);
+            const toolCall = { title: p.title, kind: p.toolKind, rawInput: p.input, ...(p.locations ? { locations: p.locations.map((path) => ({ path })) } : {}) };
+            onUpdate({ kind: "permission_requested", toolCall, options: [] });
+            await permission({ title: p.title, text, ...(p.toolKind ? { toolKind: p.toolKind } : {}), details: permissionDetails(toolCall) }, signal);
           }
           await sleep(answer.delayMs ?? 1200, undefined, { signal });
           if (answer.fail !== undefined) throw new Error(answer.fail);

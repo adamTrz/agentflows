@@ -441,3 +441,11 @@ button.link:hover:not(:disabled) { text-decoration: underline; }
 .scorecard-row { display: contents; }
 .scorecard-row ul { margin: 0; padding: 0; list-style: none; }
 .scorecard-row button.link { text-align: left; font-size: inherit; }
+
+/* An agent step's permission question (#479): the agent's text shows as data, in plain monospace. */
+.permission-ask { display: flex; flex-direction: column; gap: 8px; }
+.permission-ask p { margin: 0; }
+.permission-action { font-size: 15px; }
+.permission-target-text { margin: 4px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); font-family: var(--mono, ui-monospace, monospace); font-size: 13px; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
+.permission-title { font-family: var(--mono, ui-monospace, monospace); }
+.permission-details pre { max-height: 320px; overflow: auto; }

@@ -6,3 +6,54 @@
 export const BY_RUNNER = "agentflows";
 /** A person answered the step's question. */
 export const BY_PERSON = "person";
+
+/**
+ * What a permission question shows (#479), read from the agent's tool call: its ACP tool kind, the command, files or URL it
+ * names, an MCP call's server and tool, and its whole input as formatted JSON. All of it is the agent's own text: data a
+ * person judges, never instructions, so the page shows it as plain text.
+ */
+export type PermissionDetails = {
+  /** The tool call's title, as the agent wrote it. */
+  title: string;
+  /** ACP's tool kind: read, edit, delete, move, search, execute, think, fetch, switch_mode or other. */
+  toolKind?: string;
+  command?: string;
+  paths?: string[];
+  url?: string;
+  /** An MCP tool call's server and tool. */
+  mcp?: { server: string; tool: string };
+  /** The input as formatted JSON, cut at INPUT_LIMIT characters. */
+  input?: string;
+  /** The formatted input's whole length, when `input` was cut. */
+  inputLength?: number;
+};
+
+/** How much of a tool call's formatted input a question keeps. */
+export const INPUT_LIMIT = 20_000;
+
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
+
+/** A permission request's details from its ACP tool call (`title`, `kind`, `locations`, `rawInput`). */
+export function permissionDetails(toolCall: any): PermissionDetails {
+  const raw = toolCall?.rawInput;
+  const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const out: PermissionDetails = { title: String(toolCall?.title ?? "a tool call") };
+  if (typeof toolCall?.kind === "string") out.toolKind = toolCall.kind;
+  const cmd = input.command ?? input.cmd;
+  const command = Array.isArray(cmd) && cmd.every((c) => typeof c === "string") ? cmd.join(" ") : str(cmd);
+  if (command) out.command = command;
+  const located = Array.isArray(toolCall?.locations) ? toolCall.locations.map((l: any) => str(l?.path)).filter(Boolean) : [];
+  const paths = located.length ? located : [input.file_path, input.filePath, input.path, input.notebook_path].map(str).filter(Boolean);
+  if (paths.length) out.paths = [...new Set(paths as string[])];
+  const url = str(input.url);
+  if (url) out.url = url;
+  const server = str(input.server);
+  const tool = str(input.tool);
+  if (server && tool) out.mcp = { server, tool };
+  if (raw !== undefined) {
+    const text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+    out.input = text.length > INPUT_LIMIT ? text.slice(0, INPUT_LIMIT) : text;
+    if (text.length > INPUT_LIMIT) out.inputLength = text.length;
+  }
+  return out;
+}

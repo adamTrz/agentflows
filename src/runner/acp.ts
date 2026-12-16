@@ -15,7 +15,7 @@ import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
 import { SUBMIT_SERVER, SUBMIT_TOOLS } from "./submit-mcp.ts";
-import { BY_RUNNER } from "../model/permission.ts";
+import { BY_RUNNER, permissionDetails } from "../model/permission.ts";
 
 // By this file's own extension: `.ts` from a checkout, `.js` from the built package, which ships no submit-mcp.ts (#174).
 export const SUBMIT_MCP = fileURLToPath(new URL(`./submit-mcp${extname(import.meta.url)}`, import.meta.url));
@@ -105,10 +105,15 @@ export type ModelLine = { kind: "model" } & StepRan;
 
 type PermissionOption = { optionId: string; name?: string; kind?: string };
 
-/** The request in words: the tool call's title and its input. */
+/** The request in words: the tool call's title and its input, and the details a question shows (#479). */
 const describe = (toolCall: any) => {
   const input = toolCall?.rawInput === undefined ? "" : JSON.stringify(toolCall.rawInput, null, 2);
-  return { title: String(toolCall?.title ?? "a tool call"), text: input.length > 2000 ? `${input.slice(0, 2000)}...` : input, ...(typeof toolCall?.kind === "string" ? { toolKind: toolCall.kind } : {}) };
+  return {
+    title: String(toolCall?.title ?? "a tool call"),
+    text: input.length > 2000 ? `${input.slice(0, 2000)}...` : input,
+    ...(typeof toolCall?.kind === "string" ? { toolKind: toolCall.kind } : {}),
+    details: permissionDetails(toolCall),
+  };
 };
 
 /**

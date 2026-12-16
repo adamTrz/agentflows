@@ -458,7 +458,7 @@ test("full-access, auto and auto-accept-edits approve permission requests withou
   }
 });
 
-test("approval-required asks <step>/permission-<n> with the request text; the run waits, and approve or deny picks the option", async () => {
+test("approval-required asks <step>/permission-<n> with the request text and its details (#479); the run waits, and approve or deny picks the option", async () => {
   for (const [choice, optionId] of [["approve", "allow"], ["deny", "reject"]]) {
     let waiting: unknown;
     const { step, log, detail } = await runOneStep(
@@ -475,7 +475,7 @@ test("approval-required asks <step>/permission-<n> with the request text; the ru
       },
     );
     assert.equal(step.status, "completed", String(step.detail));
-    assert.deepEqual(waiting, { status: "waiting", kind: "ask", request: { title: "a asks permission: Run npm test", choices: ["approve", "deny"], data: { message: '{\n  "command": "npm test"\n}' } } });
+    assert.deepEqual(waiting, { status: "waiting", kind: "ask", request: { title: "a asks permission: Run npm test", choices: ["approve", "deny"], data: { message: '{\n  "command": "npm test"\n}', permission: { title: "Run npm test", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}' } } } });
     assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId }, { outcome: "selected", optionId }]);
     assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, s.status, (s.result as { choice: string }).choice]), [["a/permission-1", "completed", choice], ["a/permission-2", "completed", choice]]);
     assert.equal(detail.run.status, "completed");

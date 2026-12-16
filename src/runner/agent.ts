@@ -2,7 +2,7 @@
 // The correction loop and the step timeout live here once, for every backend.
 import { Duration, Effect } from "effect";
 import { APPROVING_MODES, type RuntimeMode } from "../model/flow.ts";
-import { BY_PERSON } from "../model/permission.ts";
+import { BY_PERSON, type PermissionDetails } from "../model/permission.ts";
 import type { Usage } from "../model/run.ts";
 
 export type { Usage };
@@ -17,7 +17,7 @@ export type AbortReason = "cancel" | "timeout";
 export { RUNTIME_MODES, type RuntimeMode } from "../model/flow.ts";
 
 /** A permission request in words a person can judge: the tool call's title and what it would do. */
-export type PermissionRequest = { title: string; text: string; toolKind?: string };
+export type PermissionRequest = { title: string; text: string; toolKind?: string; details?: PermissionDetails };
 
 export type OpenSession = {
   runId: string;
@@ -203,16 +203,18 @@ async function drive(
   const timedOut = () => new Error(`timed out after ${limit}`);
   const stopError = () => (stop.signal.reason === "timeout" ? timedOut() : new Error("cancelled"));
 
+  // The transcript already holds the request's tool call, so its answer line keeps only the words.
+  const answered = ({ details: _, ...words }: PermissionRequest) => words;
   const permission = async (request: PermissionRequest, signal: AbortSignal) => {
     // Fails closed: only a mode known to approve skips the person.
     if (APPROVING_MODES.includes(open.runtimeMode)) {
-      update({ kind: "permission_answered", ...request, allowed: true, by: open.runtimeMode });
+      update({ kind: "permission_answered", ...answered(request), allowed: true, by: open.runtimeMode });
       return true;
     }
     clock.pause();
     try {
       const allowed = await on.ask(request, signal);
-      update({ kind: "permission_answered", ...request, allowed, by: BY_PERSON });
+      update({ kind: "permission_answered", ...answered(request), allowed, by: BY_PERSON });
       return allowed;
     } finally {
       clock.resume();
