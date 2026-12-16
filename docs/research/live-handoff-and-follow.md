@@ -1,6 +1,6 @@
 # Hand off a live run, and follow it from a terminal: design
 
-Issue: #389. Related: #390 (hand off into a flow, SPEC 7.3), #303 and #319 (Continue in…, SPEC 7.1), #101 (Claude Code plugin). Adam asked for this design on 2026-12-16. Status: decided, nothing built. Revised after review 6369460211 on #471; Adam's decisions are in section 7.
+Issue: #389. Related: #390 (hand off into a flow, SPEC 7.3), #303 and #319 (Continue in…, SPEC 7.1), #101 (Claude Code plugin). Adam asked for this design on 2026-12-16. Status: decided, with open questions in §7 (Still open); nothing built. Revised after review 6369460211 on #471; Adam's decisions are in section 7.
 
 **The order** (decision 5): `agentflows follow` ships first, on its own. Then the hand-off: a **Hand off…** button on every top-level run, replacing **Continue in…** (decision 1).
 
@@ -238,10 +238,11 @@ In this order (decision 5):
 
 ### Decided
 
-1. **Hand off… replaces Continue in…** Adam, 2026-12-16, in chat with the chief of staff: "yes, i think Handoff makes more sense that Continue in" (recorded on #389: https://github.com/adamTrz/agentflows/issues/389#issuecomment-7770437225).
+Agreed by Adam on 2026-12-16: "yes, i think Handoff makes more sense that Continue in" (decision 1; in chat with the chief of staff, recorded on #389: https://github.com/adamTrz/agentflows/issues/389#issuecomment-7770437225).
 
-Decisions 2 to 5 were agreed by Adam on 2026-12-16: "yes, agree to all", in chat with the chief of staff, to the recommendations in the zoomed-out overview of this design (recorded on #389: https://github.com/adamTrz/agentflows/issues/389#issuecomment-7770561986).
+Agreed by Adam on 2026-12-16: "yes, agree to all" (decisions 2 to 5; in chat with the chief of staff, to the recommendations in the zoomed-out overview of this design, recorded on #389: https://github.com/adamTrz/agentflows/issues/389#issuecomment-7770561986).
 
+1. **Hand off… replaces Continue in…** on every top-level run.
 2. **Hand off works for any run**, paused and stopped included.
 3. **`follow` is a new command**, not an extension of `wait`.
 4. **An agent answers a run's questions only after asking the person first**, as its brief says. No hard block in `agentflows answer`.
