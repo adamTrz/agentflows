@@ -475,8 +475,8 @@ test("(c) a normal multi-line log is unchanged by the window", () => {
   assert.ok(raw.split("\n").filter(Boolean).every((l) => /^\d+ m{2000}$/.test(l)), "every kept line is whole");
 });
 
-// GitHub's issue forms leave a dropdown at "None" whatever the link says (checked on the live form by option text and by
-// index), so the chosen kind has to survive as the first line of `what`, through the overflow cuts too.
+// The link fills the form's Kind text field (#379), and the chosen kind also leads `what`, so it stays in the issue's text
+// through the overflow cuts too.
 test("the kind is the first line of what in the link, and survives logs leaving the link and what being cut", () => {
   const facts: ReportFacts = {
     version: "0.10.0",
@@ -500,7 +500,7 @@ test("the kind is the first line of what in the link, and survives logs leaving 
   const q = new URL(fits.url).searchParams;
   assert.equal(q.get("what")!.split("\n")[0], `Kind: ${kind}`);
   assert.equal(q.get("what"), `Kind: ${kind}\n\n${what}`);
-  assert.equal(q.get("kind"), kind, "the parameter is still sent, though GitHub ignores it");
+  assert.equal(q.get("kind"), kind, "the parameter fills the form's Kind field");
   assert.ok(q.get("title")!.startsWith(`[${kind}] Build kept retrying`));
 
   // With the logs ticked the link overflows: the logs leave it, the kind line stays first, and the link stays in bounds.
