@@ -19,6 +19,13 @@ export const BY_STEP_APPROVAL = "approved-for-step";
 export const APPROVE = "approve";
 export const APPROVE_FOR_STEP = "approve for this step";
 export const DENY = "deny";
+/**
+ * Whether the runner can allow a request for one call only: it offers allow-once, or names no options (a simulated one).
+ * Otherwise allowing it picks the agent's allow-always, which can outlast the step, so the runner never does that by
+ * itself and doesn't offer "approve for this step" (#478).
+ */
+export const offersOnce = (d: PermissionDetails | undefined) => !d?.offers || d.offers.includes("allow_once");
+
 /** Whether a permission question's answer allowed the request. */
 export const approves = (choice: unknown) => choice === APPROVE || choice === APPROVE_FOR_STEP;
 

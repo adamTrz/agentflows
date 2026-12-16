@@ -518,6 +518,25 @@ test("approval-required: a read inside the step's folder asks nobody, and approv
   );
 });
 
+test("approval-required: a request that offers no allow-once never gets approve for this step, and a read inside still asks (#478)", async () => {
+  // Allowing it would pick the agent's allow-always, which can outlast the step.
+  const options = [{ optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "reject", name: "Reject", kind: "reject_once" }];
+  const permission = [{ title: "Read notes.md", kind: "read", rawInput: { file_path: "notes.md" }, options }];
+  let choices: unknown;
+  const { step, detail, transcript } = await runOneStep({ name: "no-once", turns: [{ permission, submit: [{ exit: "done", message: "ok" }] }] }, {}, {
+    runtimeMode: "approval-required",
+    during: async (runsDir) => {
+      const q = await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running"), "the question");
+      choices = q.request?.choices;
+      answerQuestion(runsDir, "r", q.name, "deny");
+    },
+  });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(choices, ["approve", "deny"]);
+  assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["a/permission-1"]);
+  assert.ok(!transcript.some((l) => l.kind === "permission_answered" && l.by === BY_FOLDERS));
+});
+
 // As codex-acp 2.13.0 asks before an MCP tool in its read-only mode (#273).
 const OWN_SUBMIT = { title: "mcp.agentflows.submit_output", mcp: { server: "agentflows", tool: "submit_output" }, rawInput: { exit: "done", message: "ok" } };
 

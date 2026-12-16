@@ -8,7 +8,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context, Duration, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
 import { DEFAULT_RUNTIME_MODE, isRuntimeMode, nodeIdOfStep, RUNTIME_MODES, type ModelSelection } from "../model/flow.ts";
-import { APPROVE, APPROVE_FOR_STEP, approves, DENY } from "../model/permission.ts";
+import { APPROVE, APPROVE_FOR_STEP, approves, DENY, offersOnce } from "../model/permission.ts";
 import { QUEUED, type AskRequest, type RunDetail, type RunStep } from "../model/run.ts";
 import { copiesEnv, ENV_FILES, ensureWorktreesRoot, projectRoot } from "../home.ts";
 import { addAttempt, resumePrompt, runSession, type AgentBackend, type DecodeOutput, type PermissionAnswer, type PermissionRequest, type RuntimeMode } from "./agent.ts";
@@ -165,7 +165,7 @@ function askPermission(run: RunState, step: string, request: PermissionRequest, 
   const file = answerFile(run.dir, name);
   // A runner that died with this question open may have left an answer meant for an earlier attempt.
   rmSync(file, { force: true });
-  const ask: AskRequest = { title: `${step} asks permission: ${request.title}`, choices: [APPROVE, APPROVE_FOR_STEP, DENY], data: { message: request.text, ...(request.details ? { permission: request.details } : {}) } };
+  const ask: AskRequest = { title: `${step} asks permission: ${request.title}`, choices: offersOnce(request.details) ? [APPROVE, APPROVE_FOR_STEP, DENY] : [APPROVE, DENY], data: { message: request.text, ...(request.details ? { permission: request.details } : {}) } };
   run.emit({ event: "step_started", step: name, kind: "ask" });
   run.emit({ event: "step_updated", step: name, set: { request: ask } });
   questionOpened(run, name);
@@ -184,7 +184,7 @@ function askPermission(run: RunState, step: string, request: PermissionRequest, 
       const answer = readJson(file) as { choice: string; reason?: string } | undefined;
       if (!answer) return;
       end({ status: "completed", result: answer });
-      resolve({ allowed: approves(answer.choice), ...(answer.choice === APPROVE_FOR_STEP ? { always: true } : {}) });
+      resolve({ allowed: approves(answer.choice), ...(answer.choice === APPROVE_FOR_STEP && offersOnce(request.details) ? { always: true } : {}) });
     }, 250);
     if (signal.aborted) abort();
     else signal.addEventListener("abort", abort, { once: true });

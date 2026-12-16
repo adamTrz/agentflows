@@ -63,7 +63,9 @@ function allowsOf(offers: string[] | undefined, forStep: string): string {
     : has("reject_always")
       ? "Deny refuses it and the agent's later calls like it, and the agent goes on without them."
       : "Deny cancels the step's turn: the agent offered no way to refuse only this call.";
-  return `${approve} Approve for this step also lets the agent ${forStep} again without asking until the step ends. ${deny}`;
+  // Offered only with allow-once (offersOnce, src/model/permission.ts): the runner keeps it by answering allow-once each time.
+  const step = has("allow_once") ? ` Approve for this step also lets the agent ${forStep} again without asking until the step ends.` : "";
+  return `${approve}${step} ${deny}`;
 }
 
 export function permissionView(d: PermissionDetails): PermissionView {

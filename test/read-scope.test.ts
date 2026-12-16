@@ -47,6 +47,20 @@ test("a path outside, a .. that climbs out, or one path of several outside still
   assert.equal(f.inside(read(`${f.step}-evil/x`)), false);
 });
 
+test("a path a tool may expand, or a search pattern that names its own folder, still asks", (t) => {
+  const f = folders(t);
+  assert.equal(f.inside(read("~/.ssh/id_rsa")), false, "~ is the home folder to the tool, a folder name to resolve()");
+  assert.equal(f.inside(read("$HOME/.ssh/id_rsa")), false);
+  const search = (pattern: string, path = ".") => f.inside(permissionDetails({ title: "Glob", kind: "search", rawInput: { pattern, path } }));
+  assert.equal(search("/Users/me/.aws/**"), false, "an absolute glob searches from its own folder");
+  assert.equal(search("~/.aws/**"), false);
+  assert.equal(search("../outside/**"), false);
+  assert.equal(search("src/../../outside/*"), false);
+  assert.equal(search("**/*.ts"), true);
+  assert.equal(search("API_KEY$"), true, "a regex may end with $");
+  assert.equal(search("a..b"), true, "dots inside a regex aren't a climb");
+});
+
 test("a symlink inside a folder that points outside it still asks, through the link or a path under it", (t) => {
   const f = folders(t);
   symlinkSync(join(f.outside, "secret"), join(f.step, "link"));

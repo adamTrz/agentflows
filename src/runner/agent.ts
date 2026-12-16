@@ -2,7 +2,7 @@
 // The correction loop and the step timeout live here once, for every backend.
 import { Duration, Effect } from "effect";
 import { APPROVING_MODES, type RuntimeMode } from "../model/flow.ts";
-import { BY_FOLDERS, BY_PERSON, BY_STEP_APPROVAL, sameKind, type PermissionDetails } from "../model/permission.ts";
+import { BY_FOLDERS, BY_PERSON, BY_STEP_APPROVAL, offersOnce, sameKind, type PermissionDetails } from "../model/permission.ts";
 import { readsInside } from "./read-scope.ts";
 import type { Usage } from "../model/run.ts";
 
@@ -219,13 +219,16 @@ async function drive(
       update({ kind: "permission_answered", ...answered(request), allowed: true, by: open.runtimeMode });
       return { allowed: true };
     }
+    // The runner allows a request itself only for one call: allowing one that offers no allow-once picks the agent's
+    // allow-always, which can outlast the step (#478).
+    const once = offersOnce(request.details);
     // A read or search inside the step's folder or the run's own files asks nobody (#478, ADR-0006).
-    if (readsInside(request.details, open.cwd, [open.cwd, ...(open.readable ?? [])])) {
+    if (once && readsInside(request.details, open.cwd, [open.cwd, ...(open.readable ?? [])])) {
       update({ kind: "permission_answered", ...answered(request), allowed: true, by: BY_FOLDERS });
       return { allowed: true };
     }
     const kind = sameKind(request.details, request.title);
-    if (approvedForStep.has(kind)) {
+    if (once && approvedForStep.has(kind)) {
       update({ kind: "permission_answered", ...answered(request), allowed: true, by: BY_STEP_APPROVAL });
       return { allowed: true };
     }

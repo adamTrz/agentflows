@@ -17,6 +17,8 @@ function real(path: string): string {
   }
 }
 
+const expands = (path: string) => path.startsWith("~") || path.includes("$");
+
 const within = (path: string, folder: string) => {
   const rel = relative(folder, path);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
@@ -25,12 +27,18 @@ const within = (path: string, folder: string) => {
 /**
  * Whether a request only reads or searches, and names paths that are all inside one of `folders`. Relative paths are
  * read against `cwd`. A request that names no path (a search of wherever the agent is) isn't one: the runner can't see
- * what it reads. Nor is one that also carries a command, a URL or an MCP tool.
+ * what it reads. Nor is one that also carries a command, a URL or an MCP tool, a path a tool may expand (`~`, `$HOME`),
+ * or a search pattern that is absolute or climbs with `..`.
  */
 export function readsInside(details: PermissionDetails | undefined, cwd: string, folders: string[]): boolean {
   if (!details?.toolKind || !LOOKING.has(details.toolKind) || !details.paths?.length) return false;
   // A command or a URL means the call does more than read the files it names.
   if (details.command || details.url || details.mcp) return false;
+  // A tool may expand `~` or `$HOME` where resolve() takes them as a folder's name, so such a path counts as outside.
+  if (details.paths.some(expands)) return false;
+  // A glob pattern can name its own folder (`/home/me/**`, `~/**`, `../**`): a search with one that could leave the path
+  // asks. A grep pattern is a regex, so `$` inside one is fine; one that looks like an absolute path asks too.
+  if (details.toolKind === "search" && details.pattern && (isAbsolute(details.pattern) || /^[~$]/.test(details.pattern) || /(^|[/\\])\.\.([/\\]|$)/.test(details.pattern))) return false;
   const roots = folders.map((f) => real(resolve(cwd, f)));
   return details.paths.every((p) => {
     const path = real(resolve(cwd, p));

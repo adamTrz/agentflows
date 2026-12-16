@@ -56,6 +56,8 @@ test("what an answer does follows the options the agent offered", () => {
   assert.match(allows(["allow_once"]), /Deny cancels the step's turn/);
   assert.match(allows(["reject_once"]), /approving cancels the step's turn/);
   assert.match(allows(), /this one call only/, "a simulated request with no list asks once per call");
+  assert.match(allows(["allow_once", "reject_once"]), /Approve for this step also lets the agent run any command again without asking until the step ends/);
+  assert.doesNotMatch(allows(["allow_always", "reject_once"]), /Approve for this step/, "not offered without allow-once (#478)");
 });
 
 test("a long input is cut at the limit and says its whole length; the page cuts it again behind Show all", () => {
