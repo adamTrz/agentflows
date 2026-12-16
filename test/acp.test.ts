@@ -733,19 +733,24 @@ test("a step waiting on a permission question longer than its timeout does not t
     return void (answeredAt = Date.now());
   };
   let answeredAt = 0;
-  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run.
-  const options = { runtimeMode: "approval-required", timeout: "2 seconds" };
-  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(3000) });
+  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run. The agent
+  // works `workMs` before it asks, so the clock has surely used that much when the question pauses it, however fast the
+  // step started: the check below doesn't hang on a start that used less than the runner's own latency.
+  const workMs = 1000;
+  const options = { runtimeMode: "approval-required", timeout: "3 seconds" };
+  const done = await runOneStep({ name: "perm", turns: [{ workMs, permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(4000) });
   assert.equal(done.step.status, "completed", String(done.step.detail));
 
-  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(3000) });
+  const hung = await runOneStep({ name: "perm", turns: [{ workMs, permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(4000) });
   assert.equal(hung.step.status, "failed");
-  assert.match(String(hung.step.detail), /timed out after 2 seconds/);
+  assert.match(String(hung.step.detail), /timed out after 3 seconds/);
   const cancelAt = Date.parse(hung.transcript.find((l) => l.kind === "cancel_sent").at);
   // The runner picks the answer up on its next poll, so the clock resumes when the question ends, not when the file lands.
   const resumedAt = Date.parse(hung.detail.steps.find((s) => s.name === "a/permission-1")!.endedAt!);
   assert.ok(resumedAt >= answeredAt && cancelAt > resumedAt, "the clock ran on after the answer");
-  assert.ok(cancelAt - resumedAt < 2000, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
+  // At least workMs of the 3 seconds was used before the question, so at most 2000 ms are left after it; half of workMs
+  // is slack for the runner's own latency.
+  assert.ok(cancelAt - resumedAt < 3000 - workMs / 2, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
 });
 
 test("a node with no runtimeMode asks before it acts when config.json sets none (#127); config.json's mode or the node's own wins", async () => {
