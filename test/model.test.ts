@@ -88,3 +88,19 @@ test("the settings page names a host GitHub Enterprise only when something says 
   assert.equal(hostLabel("gitlab.com", true), "gitlab.com");
   assert.equal(hostLabel("gitlab.example.com", false), "gitlab.example.com");
 });
+
+test("a command node whose last visit exited non-zero shows failed only when the flow doesn't handle it (#401)", () => {
+  const command = { id: "build", kind: "command", name: "Build", command: "exit 3" };
+  const flow = (edges: Flow["edges"]) => ({ nodes: [command, { id: "fix", kind: "agent", name: "Fix", prompt: "p", exits: [] }, { id: "end", kind: "end", name: "End" }], edges }) as unknown as Flow;
+  const step = (name: string, code: number): RunStep => ({ name, kind: "step", status: "completed", attempts: 1, detail: null, threadId: null, result: { code, output: "" }, startedAt: "", endedAt: "" });
+  const status = (f: Flow, steps: RunStep[], run: RunView["run"]["status"]) => nodeRuns(f, { steps, run: { status: run } } as RunView).get("build")?.status;
+  const unwired = flow([{ from: "build", exit: "pass", to: "end" }]);
+  const fixLoop = flow([{ from: "build", exit: "pass", to: "end" }, { from: "build", exit: "fail", to: "fix" }, { from: "fix", exit: "done", to: "build" }]);
+  assert.equal(status(unwired, [step("build", 3)], "stopped"), "failed", "the run stopped at an unhandled exit");
+  assert.equal(status(unwired, [step("build", 3)], "completed"), "failed", "no edge leaves its fail exit");
+  assert.equal(status(unwired, [step("build", 0)], "completed"), "completed", "a passing command");
+  assert.equal(status(fixLoop, [step("build", 3), step("fix", 0), step("build#2", 0)], "completed"), "completed", "the fix loop handled the fail exit");
+  assert.equal(status(fixLoop, [step("build", 3)], "stopped"), "failed", "the run stopped at it");
+  assert.equal(status(unwired, [step("build", 3), step("build/attempt-2", 0)], "completed"), "completed", "a retry passed: the last attempt's exit counts");
+  assert.equal(status(unwired, [step("build", 0), step("build/attempt-2", 3)], "stopped"), "failed", "the last attempt failed");
+});

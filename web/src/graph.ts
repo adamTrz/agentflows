@@ -2,6 +2,7 @@ import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
 import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, outcomeOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode, type ModelSelection } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
 import type { Issue } from "../../src/model/validate.ts";
+import { lastStep, stepFailure } from "./failure.ts";
 import { blockThreadWord, type ThreadWord } from "./hostText.ts";
 
 export const START_ID = "__start";
@@ -128,6 +129,16 @@ export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, N
     const live = entry.steps.filter((s) => s.status === "running");
     entry.status = live.some((s) => s.kind === "ask") ? "waiting" : live.length ? "running" : entry.steps.some((s) => s.status === "failed" && !handled.has(s.name)) ? "failed" : "completed";
     runs.set(id, entry);
+  }
+  // A command step always completes, with its exit code in the result, so a non-zero exit the flow doesn't handle shows
+  // as failed by the same rule as the Inspector's "Why it failed" (#401).
+  const last = lastStep(detail.steps);
+  for (const [id, entry] of runs) {
+    const node = flow.nodes.find((n) => n.id === id);
+    // The last attempt of the last visit: a retry journals as `<step>/attempt-<n>` after the attempts it replaced.
+    const visit = entry.steps.findLast((s) => !isPermissionStep(s.name) && !s.name.endsWith("/outcome"));
+    if (entry.status !== "completed" || node?.kind !== "command" || !visit || !detail.run) continue;
+    if (stepFailure(flow, node, visit, detail.run, visit === last)) entry.status = "failed";
   }
   return runs;
 }
