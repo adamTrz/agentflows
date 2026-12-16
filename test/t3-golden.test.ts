@@ -335,6 +335,8 @@ test("morning-digest takes the login from the origin's host and names the accoun
   };
   const prs = prompt("prs");
   assert.match(prs, /`git remote get-url origin`/);
+  assert.match(prs, /If <host> is not one of the hosts `gh auth status` lists, it may be an ssh alias[^\n]*`ssh -G <host>`/, "an alias with a dot, such as github.com-work, still resolves");
+  assert.match(prs, /If there is no origin remote, start your message with `Could not read: no origin remote\.` and stop\./);
   assert.match(prs, /If that is blank, run `gh api user --hostname <host> --jq \.login`/);
   assert.match(prs, /Never take the login gh has for another host/);
   assert.match(prs, /Your first line is exactly one of:\n- `Searched <owner>\/<repo> on <host> as <login>\.`/);
