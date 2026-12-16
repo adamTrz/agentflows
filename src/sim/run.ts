@@ -11,13 +11,20 @@ import { prepareRun, spawnRunner, type Handoff } from "../runner/runner.ts";
 
 export type SimScript = {
   /** Per agent node id: one entry per attempt (a step without retries has one attempt per visit); the last entry repeats. With `fail`, `exit` and `message` are unused. */
-  agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: unknown[]; fail?: string }[]>;
+  agents: Record<string, { exit: string; message: string; delayMs?: number; rejected?: unknown[]; fail?: string; permissions?: SimPermission[] }[]>;
   /** Per command node id: canned results instead of running the command. */
   commands?: Record<string, { code: number; output: string }[]>;
 };
 
 /**
- * Agents answer from the script after their delay, which applies to every prompt. `rejected` lists what the first
+ * A permission request the simulated agent makes on its first prompt, before it answers: the tool call's title, its ACP
+ * tool kind and its input, as a real agent's request carries them. It goes through the step's runtime mode like a real
+ * one: asked as a question on `approval-required`, approved by the runner on the other modes. A denial changes nothing.
+ */
+export type SimPermission = { title: string; toolKind?: string; input?: unknown };
+
+/**
+ * Agents answer from the script after their delay, which applies to every prompt. `permissions` are asked first, in order. `rejected` lists what the first
  * prompts submit instead of the answer (null submits nothing), so a script can exercise the runner's correction loop.
  * `fail` makes that visit's turn fail with the given error, as a crashed or broken agent would (#74).
  */
@@ -26,7 +33,7 @@ export function simBackend(script: SimScript): AgentBackend {
   const visits = new Map<string, number>();
   return {
     id: "sim",
-    open: async ({ runId, step, nodeId, continueThread, onUpdate }) => {
+    open: async ({ runId, step, nodeId, continueThread, onUpdate, permission }) => {
       const visit = (visits.get(nodeId) ?? 0) + 1;
       visits.set(nodeId, visit);
       const answers = script.agents[nodeId];
@@ -34,9 +41,18 @@ export function simBackend(script: SimScript): AgentBackend {
       const answer = answers[Math.min(visit, answers.length) - 1];
       const submits = [...(answer.rejected ?? []), { exit: answer.exit, message: answer.message }];
       let turn = 0;
+      let asked = false;
       return {
         id: continueThread ?? `sim-thread-${runId}-${step}`,
         prompt: async (_text, signal) => {
+          // Once per visit, even when this prompt is cancelled and the runner prompts again.
+          const asking = asked ? [] : (answer.permissions ?? []);
+          asked = true;
+          for (const p of asking) {
+            const text = p.input === undefined ? "" : JSON.stringify(p.input, null, 2);
+            onUpdate({ kind: "permission_requested", toolCall: { title: p.title, kind: p.toolKind, rawInput: p.input }, options: [] });
+            await permission({ title: p.title, text, ...(p.toolKind ? { toolKind: p.toolKind } : {}) }, signal);
+          }
           await sleep(answer.delayMs ?? 1200, undefined, { signal });
           if (answer.fail !== undefined) throw new Error(answer.fail);
           const output = submits[Math.min(turn++, submits.length - 1)];

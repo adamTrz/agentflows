@@ -70,7 +70,11 @@ When a run reaches a Human step, its status turns to `needs you` and the step's 
 
 ![implement-chain waiting at "Approve commit, push and PR?": the step is marked Needs you on the canvas, and the summary card at the top of the right pane says Needs you, with the question, an "Open the question" button and Cancel run](assets/05-run-waiting.png)
 
-Click **Open the question**, pick a choice, and add a reason when the choice asks for one. From a terminal:
+Click **Open the question**, pick a choice, and add a reason when the choice asks for one. An agent step's permission question shows the same way.
+
+A question inside a subflow shows on the parent run too: the run list says `needs you`, the Subflow node's badge says **Needs you**, and the summary card says **A subflow needs an answer**, with an **Open the question** button that opens the subflow run at its question.
+
+From a terminal:
 
 ```sh
 agentflows answer <run> <step> <choice> [reason]

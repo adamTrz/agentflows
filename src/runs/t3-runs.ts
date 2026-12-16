@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { isOpenRun, type RunDetail } from "../model/run.ts";
+import { isActiveRun, isOpenRun, type RunDetail } from "../model/run.ts";
 import { runWorktree } from "../server/cleanup.ts";
 import type { RunAdapter, Transcript } from "./run-source.ts";
 import type { StepCost } from "./run-usage.ts";
@@ -35,6 +35,32 @@ export const t3Command =
         err ? reject(new Error(`t3 ${args.join(" ")}: ${stderr || err.message}`.slice(0, 2000))) : resolveRun(stdout),
       );
     });
+
+/** The top-level run each of `runs` belongs to, climbing `parentRunId` through `all`; a loop stops the climb. */
+export function topRunsOf(all: { runId: string; parentRunId?: string | null }[], runs: { runId: string; parentRunId?: string | null }[]): Set<string> {
+  const parent = new Map(all.map((r) => [r.runId, r.parentRunId ?? null]));
+  const tops = new Set<string>();
+  for (const r of runs) {
+    let id = r.runId;
+    const seen = new Set([id]);
+    for (let up = parent.get(id); up && !seen.has(up); up = parent.get(id)) seen.add((id = up));
+    tops.add(id);
+  }
+  return tops;
+}
+
+/** Whether every run above `run`, climbing `parentRunId` through `all`, is active; a run missing from `all` or a loop is not. */
+function ancestorsActive(all: { runId: string; parentRunId?: string | null; status: unknown }[], run: { runId: string; parentRunId?: string | null }): boolean {
+  const byId = new Map(all.map((r) => [r.runId, r]));
+  const seen = new Set([run.runId]);
+  for (let up = run.parentRunId; up; ) {
+    const r = byId.get(up);
+    if (!r || seen.has(up) || !isActiveRun(String(r.status))) return false;
+    seen.add(up);
+    up = r.parentRunId;
+  }
+  return true;
+}
 
 /** The run ids passed to the `t3` CLI: no leading `-`, so an id can't read as an option, and no path characters. */
 export const isT3RunId = (runId: string) => /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(runId);
@@ -100,6 +126,9 @@ export function t3Runs(t3: T3Deps): RunAdapter {
         runs: all.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((run) => ({ run, input: inputs.get(run.runId) })),
         // A parent can miss its child's end and wait forever.
         childEnded: new Set(all.filter((c) => c.parentRunId && c.endedAt).map((c) => `${c.parentRunId}/${c.parentStep}`)),
+        // T3 also says `waiting` for a run at an agent step, so only a child at a question counts, and only while every
+        // run above it is still active: a child left waiting under an ended parent has nothing to answer.
+        childWaiting: topRunsOf(all, all.filter((c) => c.parentRunId && c.status === "waiting" && String(c.detail ?? "").startsWith("question ") && ancestorsActive(all, c))),
       };
     },
     // Normalizes `t3 workflow show --json` into the canvas shape; questions carry their request.

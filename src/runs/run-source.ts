@@ -29,8 +29,11 @@ export type RunAdapter = {
   poll: { watch: number; canvas: number };
   /** Whether this adapter holds the run. The first adapter that does serves it. */
   has(runId: string): boolean;
-  /** Top-level runs only; `childEnded` holds `<parentRunId>/<parentStep>` of each ended child run. */
-  list(): Promise<{ runs: AdapterListing[]; childEnded: ReadonlySet<string> }>;
+  /**
+   * Top-level runs only; `childEnded` holds `<parentRunId>/<parentStep>` of each ended child run, and `childWaiting` the
+   * top-level run ids with an open question in a child run at any depth (#480).
+   */
+  list(): Promise<{ runs: AdapterListing[]; childEnded: ReadonlySet<string>; childWaiting?: ReadonlySet<string> }>;
   detail(runId: string): Promise<AdapterDetail>;
   /** Delivers an answer the run source has already checked against the open question. */
   answer(runId: string, step: string, value: { choice: string; reason?: string }): Promise<void>;
@@ -48,7 +51,7 @@ export type RunAdapter = {
   costs?(runIds: string[], o: { turns: boolean }): Promise<Map<string, StepCost[]>>;
 };
 
-export type SourcedListing = AdapterListing & RunTags & { source: RunSource; childEnded: ReadonlySet<string> };
+export type SourcedListing = AdapterListing & RunTags & { source: RunSource; childEnded: ReadonlySet<string>; childWaiting: ReadonlySet<string> };
 export type SourcedDetail = Omit<AdapterDetail, "agents"> & RunTags & Pick<RunView, "source">;
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -72,7 +75,7 @@ export function createRunSource(adapters: RunAdapter[]) {
     /** Every adapter's top-level runs. */
     list: async (): Promise<SourcedListing[]> =>
       (await Promise.all(adapters.map(async (a) => ({ a, listed: await a.list() })))).flatMap(({ a, listed }) =>
-        listed.runs.map((r) => ({ ...r, source: a.source, engine: engineOf(a.source), agents: r.agents ?? [], childEnded: listed.childEnded })),
+        listed.runs.map((r) => ({ ...r, source: a.source, engine: engineOf(a.source), agents: r.agents ?? [], childEnded: listed.childEnded, childWaiting: listed.childWaiting ?? new Set<string>() })),
       ),
     detail,
     /** Checks the answer against the run's open question, then hands it to the run's adapter. */

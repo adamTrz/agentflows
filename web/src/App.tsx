@@ -446,7 +446,9 @@ function PrBadge({ pr }: { pr: PullRequest | null }) {
 
 // A finished run's outcome column says how it ended, so the badge stays neutral.
 const shownStatus = (status: string) => (status === "completed" ? "ended" : status);
-const statusLabel = (r: RunSummary) => (r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.needsYou ? "needs you" : "running");
+// A run whose child run waits on a question is still `running` itself, so `needsYou` decides it (#480).
+const statusLabel = (r: RunSummary) => (r.status === "running" && r.needsYou ? "needs you" : r.status !== "waiting" ? shownStatus(r.status) : r.stuck ? "stuck" : r.needsYou ? "needs you" : "running");
+const statusClass = (r: RunSummary) => (r.stuck ? "stuck" : r.needsYou && r.status === "running" ? "waiting" : shownStatus(r.status));
 
 function EngineTag({ run }: { run: Pick<RunSummary, "source" | "agents"> }) {
   if (run.source === "sim") return <span className="tag">simulated</span>;
@@ -647,7 +649,7 @@ function Home({ lib, settings, onSettings, go, onCreated, onDeleted }: { lib: Fl
               .map((r) => (
                 <tr key={r.runId} onClick={() => go(`#/run/${r.runId}`)}>
                   <td>
-                    <span className={`status status-${r.stuck ? "stuck" : shownStatus(r.status)}`}>{statusLabel(r)}</span>
+                    <span className={`status status-${statusClass(r)}`}>{statusLabel(r)}</span>
                   </td>
                   <td>
                     {r.flowName}

@@ -7,9 +7,9 @@ import { homedir, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { compileFlow, FlowIssues, flowIdOf, loadLibrary, workflowName } from "../compiler/compile.ts";
-import { nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
+import { isPermissionStep, nodeIdOfStep, type Flow, type FlowSource, type RuntimeMode } from "../model/flow.ts";
 import { checkReadiness, flowWarnings, validateFlow } from "../model/validate.ts";
-import { isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
+import { isActiveRun, isOpenRun, type ListedRun, type PullRequest, type RunSource, type RunSummary, type RunTags, type Ticket } from "../model/run.ts";
 import { agentOf, agentsFile, DEFAULT_AGENTS, loadAgents, type AgentConfig } from "../runner/agents.ts";
 import { checkDeclaredSkills, detectSkills, runCli, skillNeeds, type RunCli, type SkillsHere } from "../skills.ts";
 import { substitutionStore } from "../runner/substitutions.ts";
@@ -132,6 +132,8 @@ export function summarizeRun(
     ticket: Ticket | null;
     /** `<parentRunId>/<parentStep>` of each ended child run. */
     childEnded: ReadonlySet<string>;
+    /** Top-level run ids with an open question (a Human step or a permission question) in one of their child runs (#480). */
+    childWaiting?: ReadonlySet<string>;
     now: number;
   },
 ): Omit<RunSummary, "produced" | keyof RunTags> {
@@ -139,14 +141,25 @@ export function summarizeRun(
   const flowId = flowIdOf(r.workflow);
   const flow = ctx.flows.get(flowId);
   const ending = (r.result as { ending?: string } | null)?.ending;
-  const atNode = !ending && r.detail ? flow?.nodes.find((n) => n.id === nodeIdOfStep(String(r.detail).split(" ").pop()!)) : undefined;
-  const needsYou = atNode?.kind === "human";
-  const outcome = ending ? (flow?.nodes.find((n) => n.id === ending)?.name ?? ending) : atNode ? `${needsYou ? "Needs you" : "At"}: ${atNode.name}` : (r.detail ?? null);
+  const at = !ending && r.detail ? String(r.detail).split(" ").pop()! : undefined;
+  const atNode = at ? flow?.nodes.find((n) => n.id === nodeIdOfStep(at)) : undefined;
+  // A Human step, an agent step's permission question, or either one open in a child run: each waits for a person (#480).
+  const asking = isActiveRun(r.status) && !ending && !!at && String(r.detail).startsWith("question ") && isPermissionStep(at);
+  const own = atNode?.kind === "human" || asking;
+  const inChild = !own && isActiveRun(r.status) && !ending && !!ctx.childWaiting?.has(runId);
+  const needsYou = own || inChild;
+  const outcome = ending
+    ? (flow?.nodes.find((n) => n.id === ending)?.name ?? ending)
+    : inChild
+      ? "Needs you: in a subflow"
+      : atNode
+        ? `${needsYou ? "Needs you" : "At"}: ${atNode.name}${asking ? " asks permission" : ""}`
+        : (r.detail ?? null);
   const subject = ctx.input ? aboutRun(flow, ctx.input) : flow && String(r.title).startsWith(`${flow.name}: `) ? String(r.title).slice(flow.name.length + 2) : r.title;
   const stuck =
     ctx.source === "t3" &&
     r.status === "waiting" &&
-    (ctx.childEnded.has(`${runId}/${r.detail}`) || (atNode?.kind === "agent" && ctx.now - Date.parse(r.updatedAt) > STUCK_MS));
+    (ctx.childEnded.has(`${runId}/${r.detail}`) || (atNode?.kind === "agent" && !asking && ctx.now - Date.parse(r.updatedAt) > STUCK_MS));
   const { project, pr, ticket, source } = ctx;
   return { runId, flowId, flowName: flow?.name ?? flowId, subject, project, pr, ticket, status: r.status, outcome, needsYou, stuck, source, startedAt: r.startedAt, endedAt: r.endedAt ?? null };
 }
@@ -753,11 +766,11 @@ export function startServer(opts: ServerOptions) {
       /^\/api\/runs$/,
       () => withProjects(async (known) => {
         const lib = library();
-        const all = (await runs.list()).map(({ run, input, source, engine, agents, childEnded }) => {
+        const all = (await runs.list()).map(({ run, input, source, engine, agents, childEnded, childWaiting }) => {
           const project = runProject(run.runId, input?.project, known);
           const pr = input ? prOf(input, project) : null;
           const ticket = input ? ticketOf(input, defaultsOf(project).tickets) : null;
-          return { ...summarizeRun(run, { source, flows: lib, input, project, pr, ticket, childEnded, now: Date.now() }), engine, agents };
+          return { ...summarizeRun(run, { source, flows: lib, input, project, pr, ticket, childEnded, childWaiting, now: Date.now() }), engine, agents };
         });
         const counts = await producedCounts(all);
         // Each run's total (#381); turns are left uncounted here, so no transcript is read for the list.
