@@ -25,7 +25,7 @@ Read a step's file when you reach that step, not before. The whole pipeline, ste
 - Orchestrating (handing out tickets, tracking and merging PRs): `docs/agents/orchestrator.md`
 - Merging a PR: `docs/agents/merging.md`
 - Filing, triaging or labelling issues: `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md`
-- Inside a flow run: your step's prompt is your task. Claiming and reading tickets still follow the lines above; the rest of the pipeline applies only where the prompt asks for it.
+- Inside a flow run: your step's prompt is your task. Claiming tickets, reading them and committing still follow the lines above; the rest of the pipeline applies only where the prompt asks for it.
 
 If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
 
