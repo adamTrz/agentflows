@@ -1,6 +1,6 @@
 # Hand off a live run, and follow it from a terminal: design
 
-Issue: #389. Related: #390 (hand off into a flow, SPEC 7.3), #303 and #319 (Continue in…, SPEC 7.1), #101 (Claude Code plugin). Adam asked for this design on 2026-12-16. Status: decided, with open questions in §7 (Still open); nothing built. Revised after review 6369460211 on #471; Adam's decisions are in section 7.
+Issue: #389. Related: #390 (hand off into a flow, SPEC 7.3), #303 and #319 (Continue in…, SPEC 7.1), #101 (Claude Code plugin). Adam asked for this design on 2026-12-16. Status: decided; nothing built. Revised after review 6369460211 on #471; Adam's decisions are in section 7.
 
 **The order** (decision 5): `agentflows follow` ships first, on its own. Then the hand-off: a **Hand off…** button on every top-level run, replacing **Continue in…** (decision 1).
 
@@ -248,10 +248,8 @@ Agreed by Adam on 2026-12-16: "yes, agree to all" (decisions 2 to 5; in chat wit
 4. **An agent answers a run's questions only after asking the person first**, as its brief says. No hard block in `agentflows answer`.
 5. **Ship `follow` alone first, then the hand-off.**
 
-### Still open
+Agreed by Adam on 2026-12-16: "I agree with your design details recommendation as well" (decisions 6 to 8; in chat with the chief of staff, recorded on #389: https://github.com/adamTrz/agentflows/issues/389#issuecomment-7770874955).
 
-Not in the overview Adam answered. Ticket 1 follows these recommendations unless he says otherwise.
-
-1. **Where does `follow` read the run: in its own process, or through serve?** Recommended: in its own process, as `answer`, `handoff` and `report` do, with serve's stream only as the fallback for a T3 run when this shell has no `AGENTFLOWS_T3_CLI`. That covers both engines with no token, port or stream cap, and survives a serve restart.
-2. **What does a default `follow` do when the run pauses or is stuck?** Recommended: stop, with exit 2, as `wait` does, so a follower never hangs in an agent's background shell.
-3. **Should `follow` events include each step's message?** Recommended: only with `--messages`, cut at 500 characters, under `runData`; a question's own message is always included, since the relay needs it.
+6. **`follow` reads the run in its own process**, as `answer`, `handoff` and `report` do. Serve's stream is only the fallback for a T3 run when this shell has no `AGENTFLOWS_T3_CLI`. That covers both engines with no token, port or stream cap, and survives a serve restart.
+7. **A default `follow` stops with exit 2 when the run pauses or is stuck**, as `wait` does, so a follower never hangs in an agent's background shell.
+8. **Step messages print only with `--messages`**, cut at 500 characters, under `runData`. A question's own message always prints, since the relay needs it.
