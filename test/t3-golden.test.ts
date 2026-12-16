@@ -320,3 +320,26 @@ test("every step that feeds a full-access step prints fixed text, so nothing fro
     }
   assert.deepEqual(fed, ["babysit-ci/recheck -> push"]);
 });
+
+// #482: on a GitHub Enterprise repo the digest searched as the person's github.com login and found nothing. The `me` input
+// says what it wants, a blank one takes the login gh has for the origin's own host, and an empty result names whom it searched.
+test("morning-digest takes the login from the origin's host and names the account and host it searched", () => {
+  const digest = loadLibrary(join(root, "flows")).get("morning-digest")!;
+  const me = digest.inputs.find((i) => i.id === "me")!;
+  assert.ok(!me.required && !me.default, "a blank `me` is resolved by the step, not by a fixed default");
+  assert.match(me.description ?? "", /GitHub login on this repo's host/);
+  assert.match(me.description ?? "", /GitHub Enterprise/);
+  const prompt = (id: string) => {
+    const n = digest.nodes.find((x) => x.id === id)!;
+    return n.kind === "agent" ? n.prompt : "";
+  };
+  const prs = prompt("prs");
+  assert.match(prs, /`git remote get-url origin`/);
+  assert.match(prs, /if that is blank, run `gh api user --hostname <host> --jq \.login`/);
+  assert.match(prs, /Never take the login gh has for another host/);
+  assert.match(prs, /Start your message with `Searched <owner>\/<repo> on <host> as <login>\.`/);
+  assert.match(prs, /`No open PRs in <owner>\/<repo> on <host>\.`/);
+  assert.doesNotMatch(prompt("board"), /\{\{input\.me\}\}/, "a GitHub login is not an Azure Boards identity");
+  assert.match(prompt("board"), /@Me/);
+  assert.match(prompt("digest"), /names the account and host it searched/);
+});

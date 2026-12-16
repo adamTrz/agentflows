@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "morning-digest",
   "name": "Morning digest",
-  "version": 3,
+  "version": 4,
   "description": "PRs, board and bugs in one digest, then you pick the day's focus. Read only.",
   "inputs": [
     {
@@ -11,7 +11,7 @@
     },
     {
       "id": "me",
-      "description": "Name or login to filter on"
+      "description": "Your GitHub login on this repo's host: on GitHub Enterprise, your GHE login, not your github.com one. Leave blank to use the account gh is logged in to on the host of the project's origin remote."
     }
   ],
   "project": "{{input.project}}",
@@ -35,7 +35,7 @@
       "id": "prs",
       "kind": "agent",
       "name": "Pull requests",
-      "prompt": "READ ONLY: never comment, review, approve, merge or change anything. List open PRs in this repo with `gh pr list --state open --json number,title,author,reviewDecision,isDraft,updatedAt,reviewRequests,url`. Read CI for at most the 10 most recently updated PRs authored by {{input.me}}, one `agentflows checks <url>` each (the PR link names its own repo and host); for any more, write `CI not read (over 10)`. Read a PR's CI state only with `agentflows checks <url>`, never from a `gh` field: its first line is `checks: passing`, `failing`, `pending` or `none`, then one line per failing or pending check. If it prints no `checks:` line, write `CI read failed:` and the first line of its error output. If `agentflows` is not on PATH, write `CI not read: agentflows not on PATH`. Group: waiting on {{input.me}}'s review, authored by {{input.me}} (with CI state, the failing checks' names, and review state), others. One line each with number and title.",
+      "prompt": "READ ONLY: never comment, review, approve, merge or change anything. First settle whose PRs these are. Take <host>, <owner> and <repo> from this checkout's `origin` remote (`git remote get-url origin`: `https://<host>/<owner>/<repo>`, `git@<host>:<owner>/<repo>` or `ssh://git@<host>/<owner>/<repo>`, without `.git`). The login is \"{{input.me}}\"; if that is blank, run `gh api user --hostname <host> --jq .login` and use what it prints. Never take the login gh has for another host, such as github.com when origin is on GitHub Enterprise. If there is no origin remote, or that command fails, write `Login not found on <host>:` and the first line of its error output, then list the PRs without grouping by login. Start your message with `Searched <owner>/<repo> on <host> as <login>.` Below, <login> is that login. List open PRs in this repo with `gh pr list --state open --json number,title,author,reviewDecision,isDraft,updatedAt,reviewRequests,url`. If it lists none, write `No open PRs in <owner>/<repo> on <host>.` and stop. Read CI for at most the 10 most recently updated PRs authored by <login>, one `agentflows checks <url>` each (the PR link names its own repo and host); for any more, write `CI not read (over 10)`. Read a PR's CI state only with `agentflows checks <url>`, never from a `gh` field: its first line is `checks: passing`, `failing`, `pending` or `none`, then one line per failing or pending check. If it prints no `checks:` line, write `CI read failed:` and the first line of its error output. If `agentflows` is not on PATH, write `CI not read: agentflows not on PATH`. Group: waiting on <login>'s review, authored by <login> (with CI state, the failing checks' names, and review state), others. One line each with number and title. When a group is empty, say so with the login and host, as in `None authored by <login> on <host>.`",
       "exits": [
         {
           "id": "done",
@@ -51,7 +51,7 @@
       "id": "board",
       "kind": "agent",
       "name": "Azure board",
-      "prompt": "READ ONLY: never change state, assign, comment or create anything. Use `az boards query` with WIQL to list active work items assigned to {{input.me}} in the current iteration, and items in the current iteration that are unassigned and ready. One line each: id, type, state, title.",
+      "prompt": "READ ONLY: never change state, assign, comment or create anything. Use `az boards query` with WIQL to list active work items assigned to you (the `@Me` macro, the account `az` is logged in to) in the current iteration, and items in the current iteration that are unassigned and ready. One line each: id, type, state, title.",
       "exits": [
         {
           "id": "done",
@@ -96,7 +96,7 @@
         "instanceId": "claudeAgent",
         "model": "claude-sonnet-5-5"
       },
-      "prompt": "Turn the three lists below into one short morning digest for {{input.me}}: what needs them today first (reviews requested, their PRs with failing checks or requested changes), then board items, then new or severe bugs. Suggest one focus. No em-dashes or en-dashes.",
+      "prompt": "Turn the three lists below into one short morning digest for the login the Pull requests list names in its first line (`Searched <owner>/<repo> on <host> as <login>.`): what needs them today first (reviews requested, their PRs with failing checks or requested changes), then board items, then new or severe bugs. Suggest one focus. If the Pull requests list found no open PRs, none authored by or waiting on that login, or no login, say so in one line that names the account and host it searched, so a wrong account shows; never report that as a quiet day. No em-dashes or en-dashes.",
       "exits": [
         {
           "id": "done",
