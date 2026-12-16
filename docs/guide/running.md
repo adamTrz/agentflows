@@ -32,9 +32,35 @@ The run canvas is read only and updates as the run goes. Each step gets a badge:
 
 ![A finished two-axis-review run: Read the change, both reviews, both claim checks, Merge findings and Verify against the codebase all Done, ending at Clean, with the taken wires green](assets/05-run-done.png)
 
-Once the run ends, the panel on the right opens with its scorecard, the run's facts as `agentflows facts` reports them. It shows how the run ended and how long it took, a summary of what went wrong (loops, failed attempts, correction prompts, rejects) and the run's tokens. **Details** lists each of those, plus permission questions, the time agents worked and the time spent waiting on a person, and the model each step ran on. Each fact names its step. Click it to select that step on the canvas and open its entry. While the run is going, the scorecard says it appears when the run ends. A paused run that failed shows its scorecard too. On a T3 run, correction prompts, queue time, tokens, models and permissions answered without a person aren't recorded, and the scorecard says so once.
+Once the run ends, its [scorecard](#see-how-a-run-went-the-scorecard) opens at the top of the panel on the right.
 
 Below the scorecard is a summary card: how the run stands (ended, needs you, running or stopped), its ending and final message, or the question waiting for you. Below it are the files and links the run produced, then History: hand-offs, the ending, each step and the start, newest first. Open an entry to see its output; a step that ran more than once lists each run, and each run opens on its own. **Expand all** and **Collapse all** open or close every entry. Click a step on the canvas to open its entry: only the panel scrolls, so the canvas stays where it is. An opened subflow step has **Open subflow run**.
+
+## See how a run went: the scorecard
+
+When a run ends, the top of its panel says how it went: how it ended, how long it took, and what went wrong on the way.
+
+![The scorecard of a fix-and-test run that gave up: Ended at Gave up, with 3 loops, 3 correction prompts, 81.4k tokens. Details lists the time, the tokens, the loops Fix ×3, Test ×3 and Attempts ×3, a correction prompt on each Fix, and the model each Fix ran on](assets/11-scorecard-card.png)
+
+- **The first line** is how the run ended: at an End step, failed in a step, or cancelled.
+- **The summary** adds the time, loops, failed attempts, correction prompts, rejects and tokens. A clean run says "no loops, failures, rejects or correction prompts".
+- **Details** lists each of them by step, plus permission questions, the time agents worked and the time spent waiting on a person, and the model each step asked for and ran on.
+
+Each fact names its step. Click it to select that step on the canvas and open its entry in History. While the run is going, the panel says the scorecard appears when the run ends.
+
+A run that paused on a failure shows its scorecard too, so you see where it stopped and why before you resume it:
+
+![The scorecard of a paused run: Failed in Fix (paused): Internal error, with 1 failed attempt, and the failed attempt and model listed under Details](assets/11-scorecard-failed.png)
+
+On a T3 run, correction prompts, queue time, tokens, models and permissions answered without a person aren't recorded, and the scorecard says so once.
+
+### From a terminal: `agentflows facts`
+
+`agentflows facts <run>` prints the same facts, read from the run's folder, so serve needn't be running. It covers Flows runner runs, subflow runs included:
+
+![agentflows facts on the run that gave up: ended at gave-up, the time, the tokens, the loops fix, test and attempts ran 3 times each, a correction prompt on each fix, and the model of each fix](assets/11-facts.png)
+
+`--json` prints all of it per step, for a script or an agent. Give it the `--root` serve uses. The fields are in [Reference](reference.md#the-facts-json).
 
 ## Answer a Human step
 

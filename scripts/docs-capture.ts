@@ -261,6 +261,22 @@ function setUp() {
           },
         ],
       },
+      // Scene 11's scorecards. "loop": the first turn ends with no result, so the runner sends a correction prompt; the
+      // tests keep failing, so fix-and-test loops until it gives up. "fails": the agent errors, so the run pauses.
+      {
+        name: "loop",
+        match: "dashes in the middle",
+        turns: [
+          { say: "slugify.js lowercases the text and swaps each run of other characters for a dash.", usage: { inputTokens: 9600, outputTokens: 310, totalTokens: 9910 }, cost: 0.031 },
+          {
+            say: "Trimmed the dashes at each end of slugify's result.",
+            submit: [{ exit: "fixed", message: "slugify trims leading and trailing dashes." }],
+            usage: { inputTokens: 16400, outputTokens: 820, totalTokens: 17220 },
+            cost: 0.064,
+          },
+        ],
+      },
+      { name: "fails", match: "unicode", turns: [{ say: "Reading slugify.js.", fail: "Internal error" }] },
       {
         name: "fix",
         turns: [
@@ -373,10 +389,10 @@ function page(send: Send) {
     await waitFor(ready);
     await sleep(800);
   };
-  /** Terminal output as an image: the command and what it printed, in a dark box, wrapped at the viewport width. */
-  const terminal = async (name: string, command: string, output: string) => {
+  /** Terminal output as an image: the command and what it printed, in a dark box, wrapped at the viewport width or at `width`. */
+  const terminal = async (name: string, command: string, output: string, width = VIEW.width - 72) => {
     const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-    const html = `<body style="margin:0;background:#fff"><pre id="t" style="margin:16px;padding:16px 20px;background:#1d1b2e;color:#e8e6f5;border-radius:10px;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;width:${VIEW.width - 72}px"><span style="color:#8f8ff0">$ ${esc(command)}</span>\n${esc(output.trimEnd())}</pre></body>`;
+    const html = `<body style="margin:0;background:#fff"><pre id="t" style="margin:16px;padding:16px 20px;background:#1d1b2e;color:#e8e6f5;border-radius:10px;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;width:${width}px"><span style="color:#8f8ff0">$ ${esc(command)}</span>\n${esc(output.trimEnd())}</pre></body>`;
     await send("Page.navigate", { url: `data:text/html;base64,${Buffer.from(html).toString("base64")}` });
     await sleep(500);
     await shot(name, `document.getElementById("t")`, 0);
@@ -588,6 +604,43 @@ try {
   await p.click(p.byText("button", "Transcript (Flows)"));
   await sleep(800);
   await p.shot("05-transcript");
+
+  // Scene 11: the scorecard and `agentflows facts`. On the PR branch the dashes test fails whatever the fake agent says,
+  // so fix-and-test loops three times and gives up; a second run pauses when the agent errors.
+  const runnerStart = async (bug: string) => {
+    const before = new Set(readdirSync(join(HOME, "runs")));
+    await exited(cli(["start", NEW_FLOW, "--trust", "--input", `project=${DEMO}`, "--input", `bug=${bug}`, "--agent", "claude", "--model", "claude-opus-5-5"], DEMO));
+    const id = readdirSync(join(HOME, "runs")).find((d) => !before.has(d) && d.startsWith(`run-${NEW_FLOW}-`) && !d.includes("."));
+    if (!id) throw new Error(`${NEW_FLOW} (${bug}): no run started`);
+    return id;
+  };
+  execFileSync("git", ["checkout", "-q", PR_BRANCH], { cwd: DEMO, env });
+  let loopRun: string;
+  try {
+    loopRun = await runnerStart("slugify leaves dashes at each end, not only dashes in the middle");
+  } finally {
+    execFileSync("git", ["checkout", "-q", "main"], { cwd: DEMO, env });
+  }
+  if (runJson(loopRun)?.status !== "completed") throw new Error(`the looping run: ${JSON.stringify(runJson(loopRun))}`);
+  const failedRun = await runnerStart("slugify drops unicode letters");
+  if (runJson(failedRun)?.status !== "paused") throw new Error(`the failing run: ${JSON.stringify(runJson(failedRun))}`);
+  const scorecard = `document.querySelector("section.scorecard")`;
+  const scored = `${scorecard}?.querySelector(".scorecard-ending")`;
+  await p.go(`#/run/${loopRun}`, scored);
+  await p.shot("11-scorecard-card", scorecard, 8);
+  for (let i = 1; ; i++) {
+    await p.go(`#/run/${failedRun}`, scorecard);
+    const read = await p.waitFor(scored).then(() => true, () => false);
+    if (read) break;
+    const text = await p.evaluate(`${scorecard}.innerText`);
+    console.log(`paused run's scorecard, try ${i}: ${JSON.stringify(text)}; run ${JSON.stringify(runJson(failedRun))}`);
+    if (i === 3) throw new Error(`no scorecard on the paused run: ${text}`);
+  }
+  await p.shot("11-scorecard-failed", scorecard, 8);
+  const facts = spawnSync(process.execPath, [resolve("src/cli.ts"), "facts", loopRun, "--root", HOME], { env, cwd: DEMO, encoding: "utf8" });
+  if (facts.status !== 0) throw new Error(`agentflows facts: ${facts.stderr}`);
+  // Narrow, so it reads in the guide's column and on the landing page's card.
+  await p.terminal("11-facts", `agentflows facts ${loopRun}`, facts.stdout, 560);
 
   // Scene 6: the project's flows on the home page.
   await p.go("#/", p.byText(".card strong", "Fix and test"));
