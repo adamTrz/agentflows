@@ -22,17 +22,9 @@ If a skill is user-invoked only, read its `SKILL.md` and follow its steps.
 
 The `Agent review` workflow (`.github/workflows/agent-review.yml`) reviews a PR with `mattpocock-skills:code-review` when the PR gets the `agent-needs-review` label. The reviewer is Callstack Apex by default. The repo variable `REVIEW_PROVIDER=claude` switches it to Claude Sonnet 5.5; `scripts/setup-agent-review.sh` sets it up. The reviewer runs in a job with a read-only token and can't post anything. A later job posts its findings as inline comments and a summary comment, both as `github-actions[bot]`, and sets the next label. The summary carries the round marker. Only the workflow can post as `github-actions[bot]`, so nobody else can fake a round. Why Apex: Adam wants CI reviews on Apex, with his Claude seat as a one-variable fallback. The header of `agent-review.yml` explains how the workflow guards itself.
 
-**Apex Sentinel**, Callstack's AI pull request reviewer, also reviews every agent PR, before our rounds. It goes first because it re-reviews each push by itself, for free and with no cap, while one of our rounds takes about 15 minutes and is capped at 3: with ours last, a Sentinel fix never spends a round. It is installed on this repo as a GitHub App, and every agent PR is opened as `adamTrz`, the account that connected it, so Sentinel reviews each new commit on its own: a full review of the first one, a narrowed review of each later push. It posts a check named `Apex Sentinel`, a summary comment and inline findings. Its names are set here and nowhere else: the bot login, which is also the App slug, is `apex-sentinel-staging`, and every other mention in this file uses `$sentinel`. To move to the production App, change the first line below. If that App's login and slug differ, split the variable in two. The check name `Apex Sentinel` is the same on both. Define both once per shell:
+**Apex Sentinel**, Callstack's AI pull request reviewer, also reviews every agent PR, before our rounds. It goes first because it re-reviews each push by itself, for free and with no cap, while one of our rounds takes about 15 minutes and is capped at 3: with ours last, a Sentinel fix never spends a round. It is installed on this repo as a GitHub App, and every agent PR is opened as `adamTrz`, the account that connected it, so Sentinel reviews each new commit on its own: a full review of the first one, a narrowed review of each later push. It posts a check named `Apex Sentinel`, a summary comment and inline findings. Its name is set in `scripts/sentinel.sh` and nowhere else: the bot login, which is also the App slug. Every other mention in this file uses `$sentinel`. To move to the production App, change that script. The check name `Apex Sentinel` is the same on both. Run the gate scripts (`sentinel.sh`, `agent-review.sh`, `merge-gate.sh`) from a fresh checkout of `origin/main`, never from the working checkout, since a PR can edit them. Set it up, with the login, once per shell: `git fetch -q origin main && gate=$(mktemp -d)/gate && git worktree add -q --detach "$gate" origin/main && sentinel=$("$gate"/scripts/sentinel.sh login)`.
 
-```sh
-sentinel=apex-sentinel-staging  # bot login (@-mention) and App slug
-sentinel_ok() {
-  r=$(gh api "repos/adamTrz/agentflows/commits/$1/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '[.check_runs[] | select(.name == "Apex Sentinel" and .app.slug == "'"$sentinel"'")] | sort_by(.id) | last | if . then "\(.status)/\(.conclusion)" else "" end') || r='check runs unreadable'
-  [ "$r" = completed/success ] && echo ok || echo "Apex Sentinel not passed on ${1:0:7}: ${r:-no run}"
-}
-```
-
-`sentinel_ok <sha>` prints `ok` only when the newest `Apex Sentinel` check run from the Sentinel App on that commit has completed with `success`. It reads the newest so that a re-review of the same head (`@$sentinel review`) can pass. Otherwise it prints the reason, and no run at all holds the merge too. The `app.slug` filter drops a same-named check from a workflow or another App, which anyone with write access could post. Only `success` passes: `request_changes`, `block`, Skipped and Review failed all hold, and Draft means Sentinel hasn't reviewed yet. A grey (neutral) approve, which follows a `dislike`, passes GitHub but not this check. That costs nothing, because agents never dislike. If Adam dislikes a finding himself, he can merge himself. A green Sentinel check is not the review that condition 1 in [Merging](#merging) asks for.
+`"$gate"/scripts/sentinel.sh ok <sha>` prints `ok` only when the newest `Apex Sentinel` check run from the Sentinel App on that commit has completed with `success`. It reads the newest so that a re-review of the same head (`@$sentinel review`) can pass. Otherwise it prints the reason, and no run at all holds the merge too. The `app.slug` filter drops a same-named check from a workflow or another App, which anyone with write access could post. Only `success` passes: `request_changes`, `block`, Skipped and Review failed all hold, and Draft means Sentinel hasn't reviewed yet. A grey (neutral) approve, which follows a `dislike`, passes GitHub but not this check. That costs nothing, because agents never dislike. If Adam dislikes a finding himself, he can merge himself. A green Sentinel check is not the review that condition 1 in [Merging](#merging) asks for.
 
 [review-rules.md](review-rules.md) sets what the reviewer may block on; the workflow reads it from `main`. Each finding is either blocking (an inline comment, or a summary line when it has no line to go on) or a note (summary only, under `### Notes`). Only blocking findings count toward `agent-changes-requested`.
 
@@ -45,7 +37,7 @@ sentinel_ok() {
 | `agent-reviewing` | The round is running | Wait |
 | `agent-changes-requested` | The round left blocking findings | Author answers every thread, then re-requests |
 | `agent-reviewed` | No blocking findings (notes may remain), or no commits since the last round's findings were answered | The orchestrator (the agent that hands tickets to other agents, tracks their PRs and merges them) checks the threads |
-| `agent-ready-to-merge` | Every thread is answered and resolved, and `sentinel_ok` printed `ok` on the same head | The orchestrator checks and merges, as in [Merging](#merging) |
+| `agent-ready-to-merge` | Every thread is answered and resolved, and `"$gate"/scripts/sentinel.sh ok` printed `ok` on the same head | The orchestrator checks and merges, as in [Merging](#merging) |
 | `ready-for-human` | A second Sentinel review held the merge before round 1, round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret; or the PR opens a [one-way door](#one-way-doors) | Tell the orchestrator; it handles it as in [Orchestrator](#orchestrator) |
 
 ### Author agent
@@ -53,27 +45,21 @@ sentinel_ok() {
 Sentinel reviews first, then our rounds. Open the PR ready for review, not as a draft: Sentinel starts on it by itself.
 
 1. **Watch the PR**: use `watch_pull_request` and `until: "merged"`. The default `until` stops at checks, before the reviews land.
-2. **Sentinel first**: wait until `sentinel_ok <head>` prints `ok`, defined as in [Apex Sentinel](#agent-review). A first review takes about 4 minutes, and at most 490 seconds. For any other result, see [Sentinel results](#orchestrator). Answer its threads as in steps 3 and 4. Each fix push gets a narrowed review by itself, so wait for it again. Don't push while Sentinel is reviewing: a push supersedes the running review.
+2. **Sentinel first**: wait until `"$gate"/scripts/sentinel.sh ok <head>` prints `ok` (see [Apex Sentinel](#agent-review)). A first review takes about 4 minutes, and at most 490 seconds. For any other result, see [Sentinel results](#orchestrator). Answer its threads as in steps 3 and 4. Each fix push gets a narrowed review by itself, so wait for it again. Don't push while Sentinel is reviewing: a push supersedes the running review.
 3. **Answer every thread**, from either reviewer: either fix each finding or reply with the reason you won't. Reply on the thread itself, never as a top-level comment. A fix gets a reply too, such as `Fixed in <sha>`. Notes in our summary need no answer; take them or leave them. For a Sentinel thread:
-   - Start the reply with the mention, as the first thing in the comment: `@$sentinel Fixed in <sha>`, `@$sentinel Deferred to #<n>`, or `@$sentinel <the reason it won't be fixed>`. For example: `gh api repos/adamTrz/agentflows/pulls/<n>/comments/<id>/replies -f body="@$sentinel Fixed in <sha>"`. Sentinel reads every reply from the author but acts only on one that opens with the mention. Then it records the finding as fixed or deferred in its next summary.
+   - Start the reply with the mention, as the first thing in the comment (set `sentinel=$("$gate"/scripts/sentinel.sh login)` once per shell): `@$sentinel Fixed in <sha>`, `@$sentinel Deferred to #<n>`, or `@$sentinel <the reason it won't be fixed>`. For example: `gh api repos/adamTrz/agentflows/pulls/<n>/comments/<id>/replies -f body="@$sentinel Fixed in <sha>"`. Sentinel reads every reply from the author but acts only on one that opens with the mention. Then it records the finding as fixed or deferred in its next summary.
    - Sentinel answers at most 10 replies and re-checks a day per PR. Past that it reacts 😕. The reply still stands as our record, so don't post it again.
    - A minor or nit never turns the check red: an approve can carry open minors, as on #271 and #281. So condition 2 in [Merging](#merging) (every thread answered and resolved) is what holds them. Sentinel posts a major it couldn't verify as a minor, so judge a minor by its content, not its label.
    - Never reply `note`, `pivot`, `dislike` or `like`, and never comment `stop`. Only Adam decides that a finding is wrong, dismissed or stopped.
 4. **Resolve the threads you handled**: do it after the reply is posted and any fix is pushed. Sentinel never resolves a thread itself. Leave a thread open only when it needs Adam, and say so in the reply.
 5. **Our rounds**:
-   - Request round 1 with `gh pr edit <n> --add-label agent-needs-review` once `sentinel_ok` prints `ok` on the head, or Sentinel's result is Skipped (its daily budget is spent: our round may run, and the merge still waits for Sentinel). `npm run verify` must also pass, and the body must close its issue.
+   - Request round 1 with `gh pr edit <n> --add-label agent-needs-review` once `"$gate"/scripts/sentinel.sh ok` prints `ok` on the head, or Sentinel's result is Skipped (its daily budget is spent: our round may run, and the merge still waits for Sentinel). `npm run verify` must also pass, and the body must close its issue.
    - On `agent-changes-requested`, answer as in steps 3 and 4. Sentinel reviews your fix push by itself: it carries majors, blockers and open findings, and it counts a new minor or nit on code the push left alone in its summary without posting it. Wait for that review, and fold any new Sentinel finding into the same fix push, so one round covers both reviewers' fixes.
    - Then re-request: remove the label in case it's still there (`gh pr edit <n> --remove-label agent-needs-review`), then add it again with `gh pr edit <n> --add-label agent-needs-review`. Do this even if you only replied. With no new commits, the workflow marks the PR `agent-reviewed` without another round. With new commits, the round reviews them ([Merging](#merging), condition 3). After round 3, ask the orchestrator for a [local review](#local-review) instead.
 
 The cap is 3 rounds, counted from the workflow's summary comments. Failed and skipped runs post no summary, so they don't count. Neither does a run whose reviewer returned before both axes reported, or whose time budget refused a call (see [Limits](#limits)): it never sets `agent-reviewed`. If round 3 leaves blocking findings, the PR goes to `ready-for-human`, and so does any request after round 3.
 
-Before round 1, Sentinel has a cap too. Count its reviews on the PR whose verdict is `request_changes` or `block`. Approves, incomplete reviews (see [Sentinel results](#orchestrator)), Review failed and pushes that only fixed our reviewer's findings don't count. At the second one before round 1, the orchestrator labels the PR `ready-for-human`. Once our rounds start, our 3-round cap governs. Re-requesting Sentinel by hand doesn't reset the count. Run this before round 1. No `request_changes` or `block` run has been seen on this repo yet, so it doesn't parse the verdict: it prints one line per completed run that held the merge, with its conclusion and title, and you count the verdicts among them by reading the titles. A run whose title you can't place counts, so the cap errs toward Adam:
-
-```sh
-for c in $(gh pr view <n> --json commits --jq '.commits[].oid'); do
-  gh api "repos/adamTrz/agentflows/commits/$c/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '.check_runs[] | select(.app.slug == "'"$sentinel"'") | select(.status == "completed" and (.conclusion | IN("success", "neutral", "cancelled", "skipped") | not)) | "\(.conclusion) \(.output.title // "")"'
-done
-```
+Before round 1, Sentinel has a cap too. Count its reviews on the PR whose verdict is `request_changes` or `block`. Approves, incomplete reviews (see [Sentinel results](#orchestrator)), Review failed and pushes that only fixed our reviewer's findings don't count. At the second one before round 1, the orchestrator labels the PR `ready-for-human`. Once our rounds start, our 3-round cap governs. Re-requesting Sentinel by hand doesn't reset the count. Run `"$gate"/scripts/sentinel.sh holds <n>` before round 1. No `request_changes` or `block` run has been seen on this repo yet, so it doesn't parse the verdict: it prints one line per completed run that held the merge, with its conclusion and title, and you count the verdicts among them by reading the titles. A run whose title you can't place counts, so the cap errs toward Adam.
 
 ### Limits
 
@@ -84,19 +70,7 @@ done
 - **Debugging a stalled round**: set the repo variable `REVIEW_DEBUG_OUTPUT=true` (`gh variable set REVIEW_DEBUG_OUTPUT --body true`) to log the reviewer's full output, re-request one round, then delete the variable (`gh variable delete REVIEW_DEBUG_OUTPUT`). The logs are public, so leave it off otherwise.
 - **A PR that edits `agent-review.yml` can't be agent-reviewed**: that's the same check. Instead, a separate agent (not the author) runs a [local review](#local-review); the author answers it as in [Author agent](#author-agent).
 
-To list the threads, with each thread's `id` and each comment's `databaseId`:
-
-```sh
-gh api graphql -F owner=adamTrz -F name=agentflows -F pr=<n> -f query='
-  query($owner: String!, $name: String!, $pr: Int!) {
-    repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-      reviewThreads(first: 100) { nodes {
-        id isResolved path line
-        comments(first: 50) { nodes { databaseId author { login } body } }
-      } }
-    } }
-  }' --jq '.data.repository.pullRequest.reviewThreads.nodes'
-```
+To list the threads, with each thread's `id` and each comment's `databaseId`: `"$gate"/scripts/agent-review.sh threads <n>`.
 
 To reply to a thread, then resolve it:
 
@@ -110,68 +84,23 @@ gh api graphql -F id=<thread id> -f query='mutation($id: ID!) { resolveReviewThr
 The orchestrator owns every open agent PR until it merges, so none sits idle after its author thread ends.
 
 - **Watch**: when an agent opens a PR, the orchestrator calls `watch_pull_request` on it with `until: "merged"`, as well as the author.
-- **On `agent-reviewed`**: run the thread query above, and send any open thread back to the author. Then run the routing check in [One-way doors](#one-way-doors). Only a two-way PR whose every thread is resolved and has a reply after the review comment, and on whose head `sentinel_ok "$head"` prints `ok` (`head` read as in [Merging](#merging)), gets `agent-ready-to-merge`: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Merging is a separate check: see [Merging](#merging).
-- **Sweep**: while any agent PR is open, a `schedule_task` runs every 2 h and lists the idle ones (`schedule_task` is T3 Code's scheduling tool on the orchestrator's host, not repo code). A PR is idle when nothing has updated it for more than 1 h and it has no label, is labelled `agent-changes-requested`, or is labelled `agent-needs-review` or `ready-for-human` or edits `agent-review.yml` and no clean local review covers it yet. A clean local review is a [local review](#local-review) of the PR's head, with every review thread on the PR resolved. So an `agent-review.yml` PR whose local-review threads wait on the author stays listed, and a round-cap PR drops out once a clean local review covers its head. The release-please PR is left out:
+- **On `agent-reviewed`**: with `head` and `gate` set as in Merging, run `"$gate"/scripts/agent-review.sh open-threads <n>`, and send any open thread back to the author. Then run the routing check in [One-way doors](#one-way-doors). Only a two-way PR whose every thread is resolved and has a reply after the review comment, and on whose head `"$gate"/scripts/sentinel.sh ok "$head"` prints `ok` (`head` read as in [Merging](#merging)), gets `agent-ready-to-merge`: `gh pr edit <n> --remove-label agent-reviewed --add-label agent-ready-to-merge`. Merging is a separate check: see [Merging](#merging).
+- **Sweep**: while any agent PR is open, a `schedule_task` runs every 2 h and lists the idle ones (`schedule_task` is T3 Code's scheduling tool on the orchestrator's host, not repo code). A PR is idle when nothing has updated it for more than 1 h and it has no label, is labelled `agent-changes-requested`, or is labelled `agent-needs-review` or `ready-for-human` or edits `agent-review.yml` and no clean local review covers it yet. A clean local review is a [local review](#local-review) of the PR's head, with every review thread on the PR resolved. So an `agent-review.yml` PR whose local-review threads wait on the author stays listed, and a round-cap PR drops out once a clean local review covers its head. The release-please PR is left out. `"$gate"/scripts/sweep.sh prs` lists them, with `gate` set as in Merging.
 
-  ```sh
-  gh api graphql -F owner=adamTrz -F name=agentflows -f query='
-    query($owner: String!, $name: String!) {
-      repository(owner: $owner, name: $name) { pullRequests(states: OPEN, first: 100) { nodes {
-        number title updatedAt headRefOid
-        labels(first: 20) { nodes { name } }
-        files(first: 100) { nodes { path } }
-        reviews(first: 100) { nodes { body commit { oid } } }
-        reviewThreads(first: 100) { nodes { isResolved } }
-      } } }
-    }' --jq '
-    .data.repository.pullRequests.nodes[]
-    | [.labels.nodes[].name] as $l
-    | .headRefOid as $h
-    | (any(.reviews.nodes[]; ((.body // "") | startswith("Local review of ")) and .commit.oid == $h)
-       and all(.reviewThreads.nodes[]; .isResolved)) as $covered
-    | select(any($l[]; . == "autorelease: pending") | not)
-    | select(($l | length == 0)
-        or any($l[]; . == "agent-changes-requested")
-        or (any($l[]; . == "agent-needs-review") and ($covered | not))
-        or (any($l[]; . == "ready-for-human") and ($covered | not))
-        or (any(.files.nodes[]; .path == ".github/workflows/agent-review.yml") and ($covered | not)))
-    | select((.updatedAt | fromdateiso8601) < now - 3600)
-    | "#\(.number) idle since \(.updatedAt) [\($l | join(","))] \(.title)"'
-  ```
-
-  The same sweep flags open issues that aren't on the project, and lists the ones with no milestone. The orchestrator fixes each issue that is neither a dev-loop ticket nor a parked idea:
-
-  ```sh
-  gh issue list -R adamTrz/agentflows --state open --limit 500 --json number,title,projectItems --jq '
-    .[] | select(any(.projectItems[]; .title == "agentflows roadmap") | not) | "#\(.number) not on the project: \(.title)"'
-  gh issue list -R adamTrz/agentflows --state open --limit 500 --json number,title,milestone --jq '
-    .[] | select(.milestone == null) | "#\(.number) no milestone: \(.title)"'
-  ```
+  The same sweep flags open issues that aren't on the project, and lists the ones with no milestone. The orchestrator fixes each issue that is neither a dev-loop ticket nor a parked idea. `"$gate"/scripts/sweep.sh issues` lists both kinds.
 
   When the sweep, or any pass, finds a `ready-for-agent` issue to hand on, the orchestrator runs `scripts/pickup-check.sh <n> adamTrz/agentflows` first and hands it to an implementing agent only on `pick up:`. The brief tells that agent to read the ticket with `scripts/read-ticket.sh <n> adamTrz/agentflows`.
 
   The PR query lists every open PR, agent or not: run the agent-PR test in [Merging](#merging) on each one, and skip a PR the test rejects (not ours, or neither signal). Also skip a PR [held for Adam at a one-way door](#one-way-doors). A PR still labelled `agent-needs-review` an hour on had its round skipped or cut short, since a requested round moves to `agent-reviewing` within minutes: read the workflow's last comment (the command under `ready-for-human` below), have the author answer any inline comments it posted, and once the cause is gone (Apex is back, for an outage skip) re-request the round by removing and re-adding the label. A PR that edits `agent-review.yml` is skipped every time, so it gets a [local review](#local-review) instead. Send each other listed PR back to its author thread with what it waits on, or to a new author thread if that one has ended. A `ready-for-human` PR goes through the next bullet first.
-- **`ready-for-human`**: read why from the workflow's last comment, which says one of the phrases below:
+- **`ready-for-human`**: with `gate` set as in Merging, read why from the workflow's last comment (`"$gate"/scripts/agent-review.sh last-comment <n>`), which says one of the phrases below:
 
-  ```sh
-  gh api repos/adamTrz/agentflows/issues/<n>/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | gsub("\n"; " ")' | tail -n 1
-  ```
-
-  - `Agent review round <N> failed`: count the failures since the last finished round, since the comment alone doesn't say whether the orchestrator already re-requested. A round's summary comment resets the count, so an early failure doesn't count against a later one. On 1, it re-requests (`gh pr edit <n> --remove-label ready-for-human --add-label agent-needs-review`), or runs a [local review](#local-review). On 2 or more, it pings Adam:
-
-    ```sh
-    gh api repos/adamTrz/agentflows/issues/<n>/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body // "" | if startswith("<!-- agent-review round=") then "round" elif test("^Agent review round \\S+ failed") then "failed" else empty end' | awk '$0 == "round" { n = 0 } $0 == "failed" { n++ } END { print n + 0 }'
-    ```
+  - `Agent review round <N> failed`: count the failures since the last finished round with `"$gate"/scripts/agent-review.sh failures <n>`, since the comment alone doesn't say whether the orchestrator already re-requested. A round's summary comment resets the count, so an early failure doesn't count against a later one. On 1, it re-requests (`gh pr edit <n> --remove-label ready-for-human --add-label agent-needs-review`), or runs a [local review](#local-review). On 2 or more, it pings Adam.
   - `It happened before too` (a run that didn't finish, twice): the workflow's own retry counts as the re-request, so the orchestrator runs a [local review](#local-review), and pings Adam only if none can run.
   - `That was the last round` or `Agent review stopped` (the round cap): once the author has answered the threads, the orchestrator arranges a [local review](#local-review) of the commits since the last round.
   - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
   - `Kept \`ready-for-human\``: a skipped request kept an earlier outcome. Read the workflow comment before it for the reason.
   - None of these, and the PR is [held at a one-way door](#one-way-doors): it waits on Adam to merge. Leave it.
-- **Sentinel results**: when `sentinel_ok "$head"` prints anything but `ok`, read the check's state and title, with `head` read as in [Merging](#merging):
-
-  ```sh
-  gh api "repos/adamTrz/agentflows/commits/$head/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '.check_runs[] | select(.app.slug == "'"$sentinel"'") | "\(.status) \(.conclusion) \(.output.title)"'
-  ```
+- **Sentinel results**: when `"$gate"/scripts/sentinel.sh ok "$head"` prints anything but `ok`, set `sentinel=$("$gate"/scripts/sentinel.sh login)` and read the check's state and title with `"$gate"/scripts/sentinel.sh runs "$head"`, with `head` and `gate` set as in [Merging](#merging):
 
   - Pending (queued or in progress), or Superseded (a newer push is being reviewed): wait.
   - Draft (someone made the PR a draft): mark it ready with `gh pr ready <n>`, or comment `@$sentinel review`.
@@ -221,71 +150,54 @@ Who may merge, and which PRs:
 
   Not ours, or neither signal: don't merge it as an agent PR; comment why and leave it for Adam.
 
-The orchestrator may merge an agent PR only when all 5 conditions hold. Start by reading the head:
+The orchestrator may merge an agent PR only when all 5 conditions hold. Start by reading the head, and make a fresh checkout of `origin/main` to run the gate scripts from:
 
 ```sh
 head=$(gh pr view <n> --json headRefOid --jq .headRefOid)
+git fetch -q origin main && gate=$(mktemp -d)/gate && git worktree add -q --detach "$gate" origin/main
 ```
 
-1. **A reviewer other than the author reviewed it**: a CI review round, or a [local review](#local-review) by a different agent. A CI round can't be faked: only the workflow posts as `github-actions[bot]`. A local review can't be machine-checked, since every review posts as `adamTrz`: the orchestrator checks that the thread it names isn't the one it gave the ticket to, and names that thread in the merge comment. This lists every reviewed SHA, CI review rounds first, then local reviews; it must print at least one:
+The gate scripts run from `$gate`, never from the PR's branch or an old checkout, since a PR can edit them. If the checkout failed, every check fails and the merge holds. Remove it when done: `git worktree remove --force "$gate"`.
 
-   ```sh
-   reviewed() {
-     gh api repos/adamTrz/agentflows/issues/$1/comments --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | capture("^<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})").sha'
-     gh api repos/adamTrz/agentflows/pulls/$1/reviews --paginate --jq '.[] | select((.body // "") | startswith("Local review of ")) | .commit_id'
-   }
-   reviewed <n>
-   ```
+1. **A reviewer other than the author reviewed it**: a CI review round, or a [local review](#local-review) by a different agent. A CI round can't be faked: only the workflow posts as `github-actions[bot]`. A local review can't be machine-checked, since every review posts as `adamTrz`: the orchestrator checks that the thread it names isn't the one it gave the ticket to, and names that thread in the merge comment. `"$gate"/scripts/agent-review.sh reviewed <n>` lists every reviewed SHA, CI review rounds first, then local reviews; it must print at least one.
 
-2. **Every review thread has a reply and is resolved, and none is waiting on Adam**: a thread that waits on Adam stays open, so this covers it. Run the thread query in [Agent review](#agent-review), replacing its `--jq` with this one; it must print nothing:
-
-   ```sh
-   --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select((.isResolved | not) or (.comments.nodes | length) < 2) | "\(.path):\(.line) \(.comments.nodes[0].body[0:80])"'
-   ```
+2. **Every review thread has a reply and is resolved, and none is waiting on Adam**: a thread that waits on Adam stays open, so this covers it. `"$gate"/scripts/agent-review.sh open-threads <n>` must exit 0 and print nothing.
 
 3. **Every commit pushed after the last review was reviewed again.** A fix commit is unreviewed until a new round covers it: another CI review round while rounds remain, otherwise a [local review](#local-review) from the last reviewed SHA. Checked together with condition 4: the head must be a reviewed SHA, and a reviewed head covers every commit before it.
 
 4. **The head it merges is the one the last review covered, and CI passed on it.** Both must print `ok`:
 
    ```sh
-   reviewed <n> | grep -qx "$head" && echo ok || echo "head ${head:0:7} not reviewed"
-   [ "$(gh api repos/adamTrz/agentflows/commits/$head/check-runs --jq '[.check_runs[] | select((.name == "verify" or .name == "verify-node24") and .conclusion != "skipped") | .conclusion] | unique | join(",")')" = success ] && echo ok || echo "CI not green on ${head:0:7}"
+   "$gate"/scripts/agent-review.sh reviewed <n> | grep -qx "$head" && echo ok || echo "head ${head:0:7} not reviewed"
+   "$gate"/scripts/merge-gate.sh ci "$head"
    ```
 
    This reads both `verify` and `verify-node24` (Node 24, the lowest Node `engines` allows), so a change that breaks only on Node 24 holds the merge too. A run the `edited` event skips doesn't count; at least one run must have passed, and none failed.
 
-5. **Apex Sentinel passed on the head it merges.** This must print `ok`, with `sentinel_ok` defined as in [Agent review](#agent-review):
+5. **Apex Sentinel passed on the head it merges.** `"$gate"/scripts/sentinel.sh ok "$head"` must print `ok`.
 
-   ```sh
-   sentinel_ok "$head"
-   ```
-
-   Anything else holds the merge; [Sentinel results](#orchestrator) says what to do with each one. This also keeps a merge from cancelling a review that is still running, as on #272. A PR that was open before Sentinel was installed, or whose head Sentinel hasn't reviewed, gets `gh pr comment <n> --body "@$sentinel review"` first. Sentinel doesn't review a bot's PR, such as release-please's, on its own; Adam merges that one, so this condition doesn't apply to it. Sentinel ignores untrusted authors and `agent-review.yml` skips fork PRs, so an outsider's PR gets neither reviewer and goes to Adam, as above.
+   Anything else holds the merge; [Sentinel results](#orchestrator) says what to do with each one. This also keeps a merge from cancelling a review that is still running, as on #272. A PR that was open before Sentinel was installed, or whose head Sentinel hasn't reviewed, gets `gh pr comment <n> --body "@$sentinel review"` first (with `sentinel=$("$gate"/scripts/sentinel.sh login)`). Sentinel doesn't review a bot's PR, such as release-please's, on its own; Adam merges that one, so this condition doesn't apply to it. Sentinel ignores untrusted authors and `agent-review.yml` skips fork PRs, so an outsider's PR gets neither reviewer and goes to Adam, as above.
 
 Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. So the orchestrator runs the 5 checks itself, then squash merges that exact head and says which SHA was reviewed:
 
 ```sh
-if [ -n "$head" ] && [ "$(route <n>)" = two-way ] && [ "$(sentinel_ok "$head")" = ok ] && gh pr merge <n> --squash --match-head-commit "$head"; then
+route=$("$gate"/scripts/merge-gate.sh route <n>)
+if [ -n "$head" ] && [ "$route" = two-way ] && [ "$("$gate"/scripts/sentinel.sh ok "$head")" = ok ] && gh pr merge <n> --squash --match-head-commit "$head"; then
   gh pr comment <n> --body "Merged ${head:0:7}: reviewed at that SHA (by <reviewer>), threads resolved, CI green on it."
 fi
 ```
 
-Run this in the same shell as the checks, so `$head` is the SHA they checked and `route` (the routing check in [One-way doors](#one-way-doors)) and `sentinel_ok` are defined. `route` refuses the merge unless it prints `two-way`, `sentinel_ok` refuses it unless Sentinel still passes on `$head`, and `--match-head-commit` refuses it if a commit landed after the checks.
+Run this in the same shell as the checks, so `$head` is the SHA they checked and `$gate` the checkout they ran from. `route` (the routing check in [One-way doors](#one-way-doors)) refuses the merge unless it prints `two-way`, `sentinel.sh ok` refuses it unless Sentinel still passes on `$head`, and `--match-head-commit` refuses it if a commit landed after the checks.
 
 **Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR. Whether the merge above still goes through depends on the `main` ruleset's bypass list and the merging login. So the orchestrator works in this order, in the same shell, so `$head` is the SHA every step checked:
 
 1. **Check it may merge the PR at all.** Every check in this section passes: both checks under **An agent opened the PR** (**It is ours** and **An agent wrote it**), and all 5 conditions; the routing check in [One-way doors](#one-way-doors) prints `two-way` on `$head`; and it isn't the release-please PR. If any of these fails, it doesn't merge. Adam merges one-way doors and the release-please PR. A PR that isn't an agent PR goes to Adam with a comment saying why. A `no Door line` result goes back to the author, as [One-way doors](#one-way-doors) says.
 2. **Run the merge above.**
-3. **If `gh` refuses it, use `--admin` only when the refusal is the code-owner rule.** `gh` doesn't say which rule blocked a merge, and the ruleset also requires `pr-title`, which the 5 conditions don't check. So `code_owner_block` must succeed first: GitHub still wants a review, and every required check passed on `$head`. If it fails, don't merge; hand the PR to Adam. If it succeeds, run the same merge with `--admin`, keeping `--match-head-commit` and the merge comment:
+3. **If `gh` refuses it, use `--admin` only when the refusal is the code-owner rule.** `gh` doesn't say which rule blocked a merge, and the ruleset also requires `pr-title`, which the 5 conditions don't check. So `"$gate"/scripts/merge-gate.sh code-owner <n> "$head"` must succeed first: GitHub still wants a review, and every required check passed on `$head`. If it fails, don't merge; hand the PR to Adam. If it succeeds, run the same merge with `--admin`, keeping `--match-head-commit` and the merge comment:
 
    ```sh
-   code_owner_block() {
-     [ "$(gh pr view <n> --json reviewDecision --jq .reviewDecision)" = REVIEW_REQUIRED ] || return 1
-     for check in verify pr-title; do
-       [ "$(gh api repos/adamTrz/agentflows/commits/$head/check-runs --jq "[.check_runs[] | select(.name == \"$check\" and .conclusion != \"skipped\") | .conclusion] | unique | join(\",\")")" = success ] || return 1
-     done
-   }
-   if code_owner_block && [ "$(route <n>)" = two-way ] && [ "$(sentinel_ok "$head")" = ok ] && gh pr merge <n> --squash --admin --match-head-commit "$head"; then
+   route=$("$gate"/scripts/merge-gate.sh route <n>)
+   if "$gate"/scripts/merge-gate.sh code-owner <n> "$head" && [ "$route" = two-way ] && [ "$("$gate"/scripts/sentinel.sh ok "$head")" = ok ] && gh pr merge <n> --squash --admin --match-head-commit "$head"; then
      gh pr comment <n> --body "Merged ${head:0:7} with --admin (code-owner rule): reviewed at that SHA (by <reviewer>), threads resolved, CI green on it."
    fi
    ```
@@ -306,37 +218,22 @@ A one-way door is a change that users, their flow files or open runs build on, s
 | `.agentflows/project.json` | `src/home.ts` |
 | The CI workflows | `.github/workflows/` |
 | How Sentinel reviews this repo | `sentinel.config.yaml` |
+| The merge gate's scripts | `scripts/merge-gate.sh`, `scripts/sentinel.sh`, `scripts/agent-review.sh` |
 | Architecture decisions | `docs/adr/` |
 | The npm package name and bin, and CLI flags | none listed: `package.json` and `src/cli.ts` change for other reasons too, so the author names these in Merge Danger |
 
 Sentinel reads `sentinel.config.yaml` only from `main`, so a PR can't change its own review; the door guards the merged file, which sets how Sentinel reviews every later PR. CODEOWNERS alone doesn't guard it, since the orchestrator may merge code-owner PRs with `--admin`. Adam agreed this door on 2026-12-09 ("yes", in chat with the chief of staff, recorded on #285).
 
+The merge gate's scripts are a door for the same reason: the orchestrator runs `main`'s copy on every later PR, so a PR that edits them changes the gate for all of them.
+
 The listed run-folder files write the run folder or define its types. Readers such as `src/server/server.ts`, `agent-runs.ts` and `cleanup.ts` aren't listed: a layout change has to change a writer or a type first. The paths are whole files, so a PR that touches one goes to Adam even when it leaves the format alone; Adam narrows the list if that costs too much. A change elsewhere can still open a door. The author says so in the PR body's Merge Danger section, with `**Door:** one-way` and which door. Keep the Door line to the verdict alone: `**Door:** two-way`, or `**Door:** one-way: <the door>`. Put the reasoning on the lines below it. The check reads only the first word after `**Door:**`.
 
-The routing check reads the diff and the Door line in Merge Danger. Define it once per shell, then call `route <n>`:
-
-```sh
-route() {
-  doors='^(src/model/(flow|validate|run)\.ts|src/runtime/interpreter\.ts|src/runner/(runner|host|agents)\.ts|src/server/runner-folders\.ts|src/home\.ts|\.github/workflows/|docs/adr/|sentinel\.config\.yaml$)'
-  files=$(gh pr diff "$1" --name-only) || files='(diff unreadable)'
-  paths=$(printf '%s\n' "$files" | grep -E "$doors|^\(diff unreadable\)$" | paste -sd, - | sed 's/,/, /g')
-  door=$(gh pr view "$1" --json body --jq .body | awk '/^## /{m = ($0 ~ /^## Merge Danger/)} m' | grep -m1 '\*\*Door:\*\*' | sed -E 's/^\*\*Door:\*\* *//; s/`//g')
-  verdict=$(printf '%s' "$door" | grep -oiE '^(one|two)-way' | tr '[:upper:]' '[:lower:]')
-  if [ -n "$paths" ] || [ "$verdict" = one-way ]; then
-    reason=${paths:-$(printf '%s' "$door" | sed -E 's/^[Oo]ne-way[:,.]? *//')}
-    echo "one-way: $reason"
-  elif [ "$verdict" = two-way ]; then
-    echo "two-way"
-  else
-    echo "no Door line: back to the author"
-  fi
-}
-```
+The routing check, `"$gate"/scripts/merge-gate.sh route <n>`, reads the diff and the Door line in Merge Danger. It prints `two-way`, `one-way: <reason>` or `no Door line: back to the author`. Its door paths are the Paths column above: change both together. Run it once per check, as `route=$("$gate"/scripts/merge-gate.sh route <n>)`, and act on `$route`.
 
 The orchestrator runs it on `agent-reviewed`, before the label swap, after reading `head` as in [Merging](#merging). The merge snippets run it again right before `gh pr merge`, since a later commit can open a door:
 
 - `two-way`: carry on as in [Orchestrator](#orchestrator) and [Merging](#merging).
-- `one-way`: hold the PR for Adam and tell him which door, naming the head the check ran on. Run `route <n>` directly in the same shell first, not inside `$(...)`, so `$reason` is set. This works at both call sites, whichever label it has:
+- `one-way`: hold the PR for Adam and tell him which door, naming the head the check ran on. Take the reason from that same output, without running the check again: `reason=${route#one-way: }`. This works at both call sites, whichever label it has:
 
   ```sh
   gh pr edit <n> --remove-label agent-reviewed --remove-label agent-ready-to-merge --add-label ready-for-human
@@ -346,11 +243,7 @@ The orchestrator runs it on `agent-reviewed`, before the label swap, after readi
   The review and the thread answers still go on as usual; only the merge is Adam's.
 - `no Door line`: the body didn't go through `/pr`. `gh pr edit <n> --remove-label agent-reviewed --remove-label agent-ready-to-merge --add-label agent-changes-requested`, and tell the author to add the Merge Danger section.
 
-A PR is held at a one-way door when its newest `One-way door:` comment names the PR's current head. Any push moves the head, so it ends the hold, even a push of a commit made before the comment. This prints `true` for a held PR:
-
-```sh
-gh pr view <n> --json comments,headRefOid --jq '.headRefOid[0:7] as $h | ([.comments[] | select(.author.login == "adamTrz" and (.body | startswith("One-way door:"))) | .body] | last) as $b | $b != null and ($b | contains($h))'
-```
+A PR is held at a one-way door when its newest `One-way door:` comment names the PR's current head. Any push moves the head, so it ends the hold, even a push of a commit made before the comment. `"$gate"/scripts/merge-gate.sh held <n>` prints `true` for a held PR.
 
 Adam samples about 1 in 10 two-way merges; the rate is his call. After merging a two-way PR whose number ends in 0, the orchestrator labels it `adam-sample` (`gh label create adam-sample --description "Two-way merge sampled for Adam" --force; gh pr edit <n> --add-label adam-sample`) and names it in its next report to Adam. He finds them with `gh pr list --state merged --label adam-sample`.
 
