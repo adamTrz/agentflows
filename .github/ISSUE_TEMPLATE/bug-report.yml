@@ -15,7 +15,7 @@ body:
     attributes:
       label: What kind of problem is it?
       description: "One of: agentflows itself misbehaved, a flow agentflows ships misbehaved, the agent did something wrong."
-      placeholder: agentflows itself misbehaved
+      placeholder: "Type one of the three kinds above, e.g. agentflows itself misbehaved"
     validations:
       required: true
   - type: textarea
