@@ -14,12 +14,12 @@ Nothing is sent until you submit on GitHub. agentflows has no telemetry, and it 
 
 ![The Report a problem pop-up on a run: the warnings, the kind, a box for what happened, and Sent with the report, one checkbox per item: agentflows version, OS, engine, agents, flow id and version, declared skills, with Logs unticked](assets/07-report.png)
 
-- **Kind:** "agentflows itself misbehaved" (the default), "a flow agentflows ships misbehaved", or "the agent did something wrong". The kind goes in as the first line of what happened ("Kind: …"), because GitHub's form leaves its own Kind dropdown empty. Pick the kind again on GitHub; it can't be pre-filled.
+- **Kind:** "agentflows itself misbehaved" (the default), "a flow agentflows ships misbehaved", or "the agent did something wrong". It fills the form's Kind field on GitHub, and goes in as the first line of what happened ("Kind: …") too.
 - **What happened:** your own words, up to 4000 characters. When you leave the box, agentflows scrubs it as it does the rest (a home path becomes `~`), and counts what it took out with the rest of the report. If scrubbing makes it longer than 4000 characters (a name becomes `<project>`), its end is cut and the pop-up says so.
 - **Sent with the report:** one checkbox per item, each shown exactly as it will be sent. Untick anything you don't want to send.
 - **Logs:** unticked to start with, since they may still hold private text. Tick them to see the scrubbed ends of the logs in an editable box, with what scrubbing took out ("3 paths, 1 token removed"). What you leave in the box is what gets sent. Logs can paraphrase or quote your prompts, inputs and files in their own words, which scrubbing can't catch, so read them before you include them.
 - **Warnings**, always shown: check what you send for private information, since you are responsible for what you send. Check for your project or repo name before you submit.
-- **Open on GitHub:** opens the issue form, filled in, in a new tab. Pick the kind in the form's Kind dropdown, add any screenshots or files, tick the form's own "I checked this report for private information" box, and submit.
+- **Open on GitHub:** opens the issue form, filled in, in a new tab. Add any screenshots or files, tick the form's own "I checked this report for private information" box, and submit.
 - **Copy report:** copies the whole report as text at any time, with the logs when you've ticked them.
 
 ### Your own flows

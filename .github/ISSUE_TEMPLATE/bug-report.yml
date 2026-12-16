@@ -9,14 +9,13 @@ body:
     attributes:
       value: |
         Thanks for the report. Check everything below for private information before you submit: paths, repo names, tokens. You are responsible for what you send.
-  - type: dropdown
+  # A text input, not a dropdown: a link can pre-fill an issue form's text fields only (#379).
+  - type: input
     id: kind
     attributes:
       label: What kind of problem is it?
-      options:
-        - agentflows itself misbehaved
-        - a flow agentflows ships misbehaved
-        - the agent did something wrong
+      description: "One of: agentflows itself misbehaved, a flow agentflows ships misbehaved, the agent did something wrong."
+      placeholder: agentflows itself misbehaved
     validations:
       required: true
   - type: textarea

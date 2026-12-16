@@ -2,7 +2,7 @@
 // (POST /api/runs/<id>/report); the pop-up keeps the person's choices (kind, what happened, items ticked, the logs as
 // edited) as a draft and rebuilds the link from it with the same builder the CLI uses (src/report.ts, SPEC.md 7.2).
 import { isActiveRun, type RunDetail } from "../../src/model/run.ts";
-import { addCounts, assembleFields, CHECK_NAMES, CUT_MARK, issueUrl, PICK_KIND_AGAIN, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportPart, type ScrubCounts, type ReportItem, type ReportKind } from "../../src/report.ts";
+import { addCounts, assembleFields, CHECK_NAMES, CUT_MARK, issueUrl, reportText, scrubNote, TEXT_LIMIT, type Report, type ReportPart, type ScrubCounts, type ReportItem, type ReportKind } from "../../src/report.ts";
 
 /**
  * The pop-up's state: what the person picked, typed and ticked. `logs` is the logs box as edited. `whatCut` says serve cut
@@ -61,7 +61,7 @@ export function settleDraft(d: ReportDraft, part: Pick<ReportPart, "text" | "cut
 export const OWN_FLOW_NOTE = "This flow is yours. Report it only if agentflows itself misbehaved (the runner, the app, a crash). Problems in the flow's prompts or your project's setup are yours to fix.";
 export const SEND_WARNING = "Check what you send for private information. You are responsible for what you send.";
 export const NOTHING_SENT = "Nothing is sent until you submit on GitHub.";
-export { CHECK_NAMES, PICK_KIND_AGAIN };
+export { CHECK_NAMES };
 export const LOGS_PRIVATE = "Logs may still hold private text, so they're off unless you tick them.";
 export const LOGS_PARAPHRASE = "Logs can paraphrase or quote your prompts, inputs and files in words of their own, which scrubbing can't catch; read them before you include them.";
 
