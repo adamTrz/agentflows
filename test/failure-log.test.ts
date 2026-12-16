@@ -37,3 +37,37 @@ test("a log read while the step still runs is not kept", async () => {
   await cachedFailureLog(key, false, read);
   assert.equal((await cachedFailureLog(key, false, read)).text, "read 2");
 });
+
+test("a throw while reading an agent's transcript, or a failed fetch of it, resolves to an error note too (#414)", async () => {
+  const s = step({ name: "fix", kind: "agent" });
+  const thrown = await readFailureLog("transcript", detail, s, null, reads({ transcript: async () => ({ lines: null }) as never }));
+  assert.ok(thrown.error, JSON.stringify(thrown));
+  const rejected = await readFailureLog("transcript", detail, s, null, reads({}));
+  assert.ok(rejected.error, JSON.stringify(rejected));
+  const sync = await readFailureLog("transcript", detail, s, null, reads({ transcript: () => { throw new Error("boom"); } }));
+  assert.ok(sync.error, JSON.stringify(sync));
+});
+
+test("a read that rejects or throws resolves to an error note, is not kept, and is read again on the next view (#414)", async () => {
+  const key = `k-${Math.random()}`;
+  let calls = 0;
+  const read = (): Promise<FailureLogText> => {
+    calls++;
+    if (calls === 1) return Promise.reject(new Error("dropped"));
+    if (calls === 2) throw new Error("thrown");
+    return Promise.resolve({ text: "the log", from: null, note: null });
+  };
+  assert.ok((await cachedFailureLog(key, true, read)).error, "a rejected read");
+  assert.ok((await cachedFailureLog(key, true, read)).error, "a thrown read");
+  assert.equal((await cachedFailureLog(key, true, read)).text, "the log");
+  assert.equal((await cachedFailureLog(key, true, read)).text, "the log", "kept once it worked");
+  assert.equal(calls, 3);
+});
+
+test("a failed read while the step still runs is read again too", async () => {
+  const key = `k-${Math.random()}`;
+  let calls = 0;
+  const read = () => Promise.resolve<FailureLogText>(++calls === 1 ? { text: "", from: null, note: null, error: { message: "no" } } : { text: "ok", from: null, note: null });
+  assert.ok((await cachedFailureLog(key, false, read)).error);
+  assert.equal((await cachedFailureLog(key, false, read)).text, "ok");
+});
