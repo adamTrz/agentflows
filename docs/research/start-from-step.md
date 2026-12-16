@@ -1,17 +1,20 @@
 # Start a run from a given step: design
 
-Issue: #387. Adam asked for this design on 2026-12-16. Status: proposal, nothing built. Revised after review 6369459908 on #470.
+Issue: #387. Adam asked for this design on 2026-12-16. Status: decided, nothing built. Revised after review 6369459908 on #470; Adam's decisions are in section 6.
+
+**The first cut** (decision 2): `agentflows start <flow> --from <run>` and a **Run again from here** button. They rerun a stopped run from where it stopped, with the person's edits to the flow. `--at` (an earlier step) and edited outputs come later, if people ask; their design stays below, so the later tickets don't have to redo it.
 
 Sources: this repo at `main` (`7621e09`; `src/` has since changed only in `cli.ts` and `facts-cli.ts`): `src/runtime/interpreter.ts`, `src/runner/host.ts`, `src/runner/runner.ts`, `src/sim/run.ts`, `src/server/cleanup.ts`, `src/runs/start-run.ts`, `src/runs/produced.ts`, `src/runs/run-facts.ts`, SPEC sections 3.3, 5, 6, 7.3, 8 and 9, and `docs/retry-and-cleanup.md` (Retry build).
 
 ## 1. Problem
 
-A user built a large flow with many subflows over two days. To test a late step, they had to rerun every step before it: every agent turn, every command, every Human answer. That costs time and tokens, and a late step gets tried only a few times a day.
+A user built a large flow with many subflows over two days. To test a late step again as part of the flow, they had to rerun every step before it: every agent turn, every command, every Human answer. That costs time and tokens, and a late step gets tried only a few times a day. For example, implement-chain stops in the Two-axis review subflow after a 20-minute Build; the person fixes the review prompt, and the only way to run review again as a flow is a new run with a new plan, a new approval and another build.
 
 What they want: start a run at a chosen step. The steps before it are not run again. Their outputs come from a past run, or are typed in, so `{{nodes.<id>.message}}`, `{{nodes.<id>.exit}}` and the incoming `{{message}}` still resolve at the chosen step and after it.
 
 ### What already exists
 
+- **Continue in…** (SPEC 7.1) moves a finished run into a conversation in T3 Code, Claude or Copilot, where the person can redo the work by hand with an agent. It can't rerun the flow's later steps as a flow, with their checks and approvals; that is the gap this design fills.
 - **Replay by step name.** Both engines journal each step's result under its name, and a replay returns the journaled result instead of running the step again (`journaled` in `src/runner/host.ts`; T3 does the same in its own database). Step names are a pure function of the graph and the journaled results (SPEC 3.3), so a resume walks the same path. The walker keeps no state of its own: `ctx.nodes`, `ctx.threads`, visit counts and condition arrivals are all rebuilt by walking the journal.
 - **Retry build** (`docs/retry-and-cleanup.md`) starts implement-chain at Build by passing `message` (the approved plan) and `worktree` (the folder the failed attempt left) as payload. That is a hand-made version of "start from a step" for one flow: it works because implement-chain branches on whether `message` is empty.
 - **The simulator** answers agent steps from a sim file at no cost, and `sim save` turns a finished run into one. So a run that reaches a late step can already be made without tokens; what's missing is starting there.
@@ -78,7 +81,7 @@ Typed-in outputs are edits over a source run (`--output`, agent steps only). A p
 ### The source
 
 - **Which runs.** An ended runner or sim run (completed, stopped or cancelled) of the same flow id, any version. A running or waiting source is refused: its journal is still moving.
-- **A paused source must be cancelled first.** A run that failed or stopped at a step is usually `paused`, which is open: `openRunFolders` keeps its worktree from the sweep (`src/server/cleanup.ts:114-130`), and the worktree guard below would refuse it. Letting the new run share the tree with a source that can still be resumed is worse: the resume would use the source's old snapshot (SPEC 6), so two different flows would work in one tree. So the start refuses a paused source and says why. `--cancel-source` (the Start dialog's **Cancel it and start**) cancels it first, with the reason "rewound by `<new run>`", and then starts.
+- **A paused source must be cancelled first.** A run that failed or stopped at a step is usually `paused`, which is open: `openRunFolders` keeps its worktree from the sweep (`src/server/cleanup.ts:114-130`), and the worktree guard below would refuse it. Letting the new run share the tree with a source that can still be resumed is worse: the resume would use the source's old snapshot (SPEC 6), so two different flows would work in one tree. So the start cancels a paused source as part of the new start (decision 3), with the reason "run again as `<new run>`", after its other checks pass and before the new run's first step. The CLI prints "Cancelled paused run `<id>`"; the Start dialog says so before the person starts. A running or waiting source is still refused.
 
 ### The cut
 
@@ -105,7 +108,7 @@ What the start can't see: a graph change before X that makes the walk reach a st
 The `worktree` step is journaled, so the copy replays its path, and the new run works in the folder the source left, with its files and commits. That folder is the tree at the cut **only for the default cut**: with an earlier `--at`, the steps the source ran after the cut have already changed it.
 
 - **Default cut:** reuse in place.
-- **Earlier `--at` on a run with a worktree:** refused unless the person accepts the tree as it is: `--tree-as-is`, or a checkbox in the Start dialog. The refusal and the dialog list the source's steps after the cut that ran in that tree (agent and command steps), so the person sees what the tree already holds. The person can also reset the tree themselves with git first; Flows doesn't.
+- **Earlier `--at` on a run with a worktree** (decision 4, later cut): refused unless the person accepts the tree as it is: `--tree-as-is`, or a checkbox in the Start dialog. The refusal and the dialog list the source's steps after the cut that ran in that tree (agent and command steps), so the person sees what the tree already holds. The person can also reset the tree themselves with git first; Flows doesn't.
 - **Guards:** refused when the folder is gone (the sweep removes idle clean ones after 7 days), or when an open run works in it. The open-run check reads both a run's `worktree` step and its `payload.worktree`, since a Retry build run has no `worktree` step (`interpreter.ts:339`).
 
 ### Sessions
@@ -123,7 +126,7 @@ Copied steps are the source's work, not this run's. Each reader says what it doe
 
 ### Approvals after an edit
 
-An `--output` edit moves the cut back: every copied step that started after the edited step ended is dropped and runs again, approvals included. This is stricter than dropping only the copied Human steps after the edit: those other steps (a build, a review) were computed from the old text too, and keeping them would test X against a mix of old and new. The main use of `--output`, editing the step right before X, drops nothing.
+Decision 5 (later cut). An `--output` edit moves the cut back: every copied step that started after the edited step ended is dropped and runs again, approvals included. This is stricter than dropping only the copied Human steps after the edit: those other steps (a build, a review) were computed from the old text too, and keeping them would test X against a mix of old and new. The main use of `--output`, editing the step right before X, drops nothing.
 
 ## 4. Public shapes
 
@@ -132,7 +135,7 @@ These are the one-way doors: once a flow user or an agent builds on them, they s
 ### 4.1 CLI
 
 ```
-agentflows start <flow> --from <run> [--at <step>] [--output <node>=<file|->[:<exit>] ...] [--input <id>=<value> ...] [--tree-as-is] [--cancel-source] [other start flags]
+agentflows start <flow> --from <run> [--at <step>] [--output <node>=<file|->[:<exit>] ...] [--input <id>=<value> ...] [--tree-as-is] [other start flags]
 agentflows sim   <flow> --from <run> [same flags]
 ```
 
@@ -140,7 +143,6 @@ agentflows sim   <flow> --from <run> [same flags]
 - `--at <step>`: the step of the source run to start at (grammar in section 3). Default: after everything the source completed.
 - `--output <node>=<file|->[:<exit>]`: section 4.3.
 - `--tree-as-is`: accept the source's worktree as it is with an earlier `--at`.
-- `--cancel-source`: cancel a paused source first.
 - `--detach` works as today. `--brief` with `--from` is refused.
 
 ### 4.2 Run route
@@ -152,8 +154,7 @@ agentflows sim   <flow> --from <run> [same flags]
   "runId": "run-implement-chain-20261216-101500",
   "step": "impl::review#2",
   "outputs": { "plan": { "message": "…", "exit": "approved" } },
-  "treeAsIs": false,
-  "cancelSource": false
+  "treeAsIs": false
 }
 ```
 
@@ -163,7 +164,7 @@ Everything but `runId` is optional; `inputs` overrides go in the usual `inputs` 
 |---|---|
 | unknown source | No run `<id>` in this data folder. |
 | another flow | Run `<id>` is a run of `<flow>`, not `<this flow>`. |
-| open source | Run `<id>` is still running. / Run `<id>` is paused: cancel it first (`--cancel-source`). |
+| open source | Run `<id>` is still running. |
 | T3 source | Run `<id>` ran on T3; a start from a step needs a Flows runner or simulator run. |
 | T3 engine | T3 keeps its own journal; a start from a step runs on the Flows runner. |
 | unknown step | Run `<id>` has no step `<step>`. |
@@ -199,29 +200,44 @@ So `--output` and `from.outputs` take agent nodes only. `<node>=<file|->` replac
 
 ### 4.5 Start dialog
 
-A **Start from here** action on any completed step of an ended run's canvas (and **Cancel it and start** on a paused one) opens the Start dialog with the source's inputs prefilled. It lists what replays (steps, with their exits and Human answers), what runs, the worktree the run will use with the steps that already changed it, and each step that will start a fresh session instead of continuing a copied one. Each replayed agent step has an **Edit output** field.
+**First cut:** a **Run again from here** button on the page of a stopped, cancelled or paused runner or sim run (next to Run again) opens the Start dialog with `from` set and no step: what replays, what runs (the step the run stopped at, and on), the worktree, the steps that start a fresh session, and, for a paused run, that it will be cancelled.
+
+**Later cut:** a **Start from here** action on any completed step of an ended or paused run's canvas opens the Start dialog with the source's inputs prefilled. It lists what replays (steps, with their exits and Human answers), what runs, the worktree the run will use with the steps that already changed it, and each step that will start a fresh session instead of continuing a copied one. Each replayed agent step has an **Edit output** field.
 
 No flow-file field: the flow format doesn't change.
 
 ## 5. Tickets
 
-1. **Seed a run from a past run's journal** (runner, top-level runs): the cut, `step_seeded` and its fold branch, `RunStep.seeded`, thread and usage stripped, the payload carried, `start.json` `from`, the checks before the start, the source and worktree rules with `--tree-as-is` and `--cancel-source`, `start --from --at`. Opens the run-folder door (`host.ts`, `runner.ts`, `model/run.ts`).
-2. **Simulator**: `sim --from --at`, with the sim backend's agent counter primed from the copy (`src/sim/run.ts`). Blocked by 1.
-3. **Child runs**: the cut across every child journal, `::` in `--at`. Blocked by 1.
-4. **Readers**: `producedIn`, facts, report, usage and `sim save` as section 3 says; `step_ran_before_cut`. Blocked by 1.
-5. **Typed-in outputs**: `--output` and `from.outputs`, agent nodes only, `edited`, the cut moved back. Blocked by 1.
-6. **Run route and run view**: `from` on the route, `from` and `rewinds` in `GET /api/runs/<id>`, `rewinds.json`, the From run badges and the summary line. Blocked by 1.
-7. **Start from here in the UI**: the canvas actions and the dialog's lists and Edit output fields. Blocked by 5 and 6. Before and after screenshots.
-8. **Spike: T3 runs as a source**: read a real `t3 workflow show` with retries and a subflow, and say whether the copy can be translated. Not blocked.
-9. **Docs**: SPEC 6 and 8 as each ticket lands, and a guide section "Test a late step" (sim run, then rewind) in `docs/guide/running.md`.
+**First cut** (decision 2):
 
-## 6. Open questions for Adam
+1. **Run again from where it stopped** (runner and sim, top-level runs, the default cut only): copy the source's completed steps, `step_seeded` and its fold branch, `RunStep.seeded`, thread and usage stripped, the payload carried, `start.json` `from`, the checks before the start, the paused source cancelled as part of the start, the worktree reused with its guards, `start --from` and `sim --from`, and the sim backend's agent counter primed from the copy (`src/sim/run.ts`). Child runs: a subflow step still running when the source stopped is invoked again, and its child replays its own completed steps. Opens the run-folder door (`host.ts`, `runner.ts`, `model/run.ts`).
+2. **Readers**: `producedIn`, facts, report, usage and `sim save` as section 3 says; `step_ran_before_cut`. Blocked by 1.
+3. **Run again from here**: `from` on the run route, `from` and `rewinds` in `GET /api/runs/<id>`, `rewinds.json`, the button and its Start dialog, the From run badges and the summary line. Before and after screenshots. Blocked by 1.
+4. **Docs**: SPEC 6 and 8, and "Test a late step" in `docs/guide/running.md`. Each ticket updates SPEC for its own part; this one is the guide.
 
-1. **Journal replay (A) or seeded outputs (B)?** Recommended: A, on the runner and the simulator. B changes the payload of every compiled flow, which bumps every T3 version, and loses the step's place in parallel branches, loops and subflows. T3 runs as a source only if the spike (ticket 8) shows the copy translates.
-2. **With an earlier `--at` on a run with a worktree, the tree already holds what later steps did. What should the start do?** Recommended: refuse unless the person accepts the tree as it is (`--tree-as-is`, or the dialog's checkbox), and list the later steps that changed it. The other choices: refuse earlier cuts outright for flows with a worktree (safe, but blocks the main use on implement-style flows), or let the person name a ref to make a fresh worktree from (more to build, and they have to know the ref). For the default cut, the tree is the tree at the cut, and it is reused in place, guarded against a gone folder and another open run.
-3. **A paused source: cancel it first, or allow it?** Recommended: refuse, with `--cancel-source` (the dialog's **Cancel it and start**) to cancel and start in one step. Allowing it means two runs that can both go on in one worktree, the paused one on its old flow snapshot.
-4. **A later `continueThreadOf` a copied step: new session, or continue the source run's session?** Recommended: new session, and the Start dialog names each step that starts fresh. Continuing would extend a session that belongs to the other run, and two tries from one source would share it.
-5. **Typed-in outputs: agent nodes only?** Recommended: yes. Only an agent's journaled result is the node's own `{exit, message}`; a Human, command or condition step's message is derived from its incoming message or its output, so "replace its message" has no meaning there. To change what one of them decided, start at it or before it.
-6. **Typed-in outputs with no past run: through a sim run first, or a seed field too (B for that case)?** Recommended: through a sim run first, for now, once the sim backend is primed (ticket 2), and add a seed only if users ask after trying it. It keeps one mechanism.
-7. **Copied Human answers: when do they stand?** Recommended: they stand in an unedited copy, and the dialog lists each one. An `--output` edit drops every copied step after the edited one, approvals included, so nothing downstream is computed from, or approves, the old text. The review suggested dropping only the copied Human steps after an edit; that would keep builds and reviews computed from the old text, so the tested step would see a mix.
-8. **Can the source be a run of an older version of the flow?** Recommended: yes, any ended run of the same flow id. Steps are matched by name; the start refuses a copied step whose node changed kind or lost the exit it took, and names it.
+**Later, if people ask** (decision 2):
+
+5. **Start at an earlier step**: `--at`, the `::` grammar for child steps, the cut across every child journal, `--tree-as-is` and its dialog checkbox (decision 4), and **Start from here** on a step.
+6. **Typed-in outputs**: `--output` and `from.outputs`, agent nodes only, `edited`, every step after an edited one rerun (decision 5). Blocked by 5.
+7. **Spike: T3 runs as a source**: read a real `t3 workflow show` with retries and a subflow, and say whether the copy can be translated.
+
+## 6. Decisions and open questions
+
+### Decided
+
+Each of these was decided by Adam on 2026-12-16, in chat with the chief of staff, answering "agree" or "agree with recommendations" to the zoomed-out overview of this design (recorded on #387: https://github.com/adamTrz/agentflows/issues/387#issuecomment-7770436668).
+
+1. **Journal replay.** Copy the old run's steps, rather than typing earlier outputs into the start (Option A).
+2. **The smallest cut first.** "Rerun from where it stopped, with my edits": `--from` alone, plus a **Run again from here** button. `--at` and edited outputs come later, if people ask.
+3. **A paused source is cancelled as part of the new start.**
+4. **Starting from an earlier step is allowed** when the worktree already holds later changes, once the person has seen the list of later steps and accepted the tree as it is (later cut).
+5. **Editing a step's output reruns every step after it**, approvals included (later cut).
+
+### Still open
+
+Not in the overview Adam answered. The first cut follows these recommendations unless he says otherwise.
+
+1. **A later `continueThreadOf` a copied step: new session, or continue the source run's session?** Recommended: new session, and the Start dialog names each step that starts fresh. Continuing would extend a session that belongs to the other run, and two tries from one source would share it.
+2. **Can the source be a run of an older version of the flow?** Recommended: yes, any ended or paused run of the same flow id. Steps are matched by name; the start refuses a copied step whose node changed kind or lost the exit it took, and names it.
+3. **Typed-in outputs only for agent steps** (later cut)? Recommended: yes. Only an agent's journaled result is the node's own `{exit, message}`; to change what a Human, command or condition step decided, start at it or before it.
+4. **Typed-in outputs with no past run** (later cut): through a sim run first, or a seed field too? Recommended: through a sim run first, and add a seed only if users ask after trying it.
