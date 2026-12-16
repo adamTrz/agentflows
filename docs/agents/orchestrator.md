@@ -52,7 +52,7 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
 
   | Role in the brief | Files the brief names |
   |---|---|
-  | Implement a ticket and open its PR | `docs/agents/tickets.md` and `docs/agents/pr.md` now (`pr.md` holds the commit trailer, stacking and opening the PR); `docs/agents/pr-screenshots.md` for a UI PR; `docs/agents/pr-reviews.md` after |
+  | Implement a ticket and open its PR | `docs/agents/tickets.md` and `docs/agents/pr.md` now (`pr.md` holds the commit trailer, stacking and opening the PR); `docs/agents/pr-screenshots.md` for a UI or user-facing docs PR; `docs/agents/pr-reviews.md` after |
   | Implement only (stacked work, a fix round) | `docs/agents/pr.md` (the commit trailer and stacking); `docs/agents/pr-reviews.md` for a fix round |
   | Research | `docs/agents/pr.md` (the commit trailer, and opening the docs PR) |
   | Local review | `docs/agents/review-rules.md`, `docs/agents/merging.md#local-review` |
