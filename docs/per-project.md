@@ -115,4 +115,4 @@ Lands after #16, because both touch `cli.ts` and the settings code. Steps 1 to 6
 
 ## 8. Related
 
-- The per-user half of the setup wizard in `docs/publishing.md` section 4 (agents, engine, `init` on first `serve`) is #44.
+- The per-user half of the setup wizard (agents, engine, `init` on first `serve`) was #44, closed as not planned. `docs/publishing.md` section 4 describes `init` as built.

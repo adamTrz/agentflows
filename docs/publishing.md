@@ -1,8 +1,8 @@
 # Publishing Flows
 
-Started as a proposal (facts checked 2026-12-01). Sections 0, 2, 3 and 5 are implemented, and `agentflows-studio` is on npm, released through release-please and staged publishing; the per-user half of the wizard (section 4) is #44, and Homebrew (section 6, step 7) is not started.
+Started as a proposal (facts checked 2026-12-01). Sections 0, 2, 3, 4 and 5 are implemented, and `agentflows-studio` is on npm, released through release-please and staged publishing. Section 4 describes `init` as built; the per-user half of the wizard design (#44) was closed as not planned. Homebrew (section 6, step 7) is not started.
 
-Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the command name `agentflows` (npm package `agentflows-studio`, see 5), and one private data folder for everything the app writes (section 0). Still open: the details of the wizard questions.
+Agreed by Adam (2026-12-01): npm first, own Homebrew tap second, the versioning and release setup in section 3, the `init` wizard, the command name `agentflows` (npm package `agentflows-studio`, see 5), and one private data folder for everything the app writes (section 0).
 
 ## 0. Blocker before any channel
 
@@ -46,28 +46,26 @@ The emit keeps the `src/` level because the server imports `web/src/outputs.ts`.
 - **Changelog and automation**: release-please. Conventional commits produce a release PR with `CHANGELOG.md` and the version bump; merging tags and creates the GitHub Release; a `build` job, which runs on that push to `main` once release-please reports a release, runs typecheck, tests, `build:web` and `npm pack` with no OIDC token; a separate `publish` job declares the `npm` environment, so it waits for that environment's required reviewer once Adam has set one (section 6, step 5), then runs `npm stage publish` on that tarball, and Adam approves the staged version. Changesets fits multi-package repos; this is one package.
 - **Provenance**: use npm trusted publishing from GitHub Actions (`id-token: write`, GitHub-hosted runner, public repo); staging needs npm CLI 11.15.0+ ([staged publishing](https://docs.npmjs.com/staged-publishing)), which the current Node 26.x bundles (26.14.0 ships 11.21.3; 26.0.0 shipped 11.12.1, too old), and the publish job checks it. No stored token; provenance is automatic ([trusted publishers](https://docs.npmjs.com/trusted-publishers), [provenance](https://docs.npmjs.com/generating-provenance-statements)).
 
-## 4. Setup wizard: `<name> init`
+## 4. Setup: `agentflows init`
 
-Superseded for the per-project half by `docs/per-project.md`: project settings live in a committable `.agentflows/` folder, not `.flows.json`, and `init` is #33. The per-user half below (agents, engine, `init` on first `serve` without config) is #44.
+`init` sets up the repo you run it in as a project (`src/init.ts`; the design is D-pp-7 in [per-project.md](per-project.md)). It doesn't run by itself: `serve` never starts it. The per-user half of the original wizard design (agents, engine, `init` on the first `serve` without config) was #44, closed as not planned.
 
-Runs on `init`, and on first `serve` without config. Per-project settings now live in `.agentflows/project.json` (tickets and code link, written by `agentflows init`), and the user's in `config.json` in the data folder.
+```sh
+agentflows init [--yes] [--tickets <kind>[=<url>]] [--code <url>] [--agents id,...] [--project <folder>] [--root <folder>]
+```
 
-| Asks | Detects |
-|---|---|
-| Agents to use, default model per agent | `claude-agent-acp`, `claude`, `copilot`, `codex`, `t3` on PATH; T3 workflows folder |
-| Engine: T3 or Flows runner | `AGENTFLOWS_T3_CLI`, T3 present |
-| Project folder | current dir if it is a git repo |
-| Git host and repo link | `git remote get-url origin`; `gh`, `glab`, `az` on PATH |
-| Ticket tracker kind and link | from host (GitHub Issues, Azure Boards) |
-| Verify command | `package.json` scripts (`test`, `typecheck`) |
-| Where flows live | default user root |
+What it does:
 
-Storage, two files:
+1. **Finds the repo**: the git repo at or above the current folder, or `--project <folder>`.
+2. **Detects** the repo link from the `origin` remote when it is an https link, and the ticket tracker from its host: GitHub (github.com, a `*.ghe.com` host, or another host where `gh auth status --hostname <host>` succeeds) or Azure DevOps. It asks only what it can't tell. The tracker kinds are `none`, `github` and `azure`.
+3. **Writes `.agentflows/project.json`**, committable, with the ticket tracker (`tickets`: kind and link) and the repo link (`code`). Run again, it shows the current values, and a blank answer keeps each one.
+4. **Registers the repo** in `knownProjects` in `config.json` in the data folder (`--root`). The data folder is created only once every answer is valid.
+5. **Offers skills**: for each agent that can start here and lacks skills the project's flows declare, it shows the install commands and runs them only on a yes (#45). A no is kept in `config.json` (`skills.declined`) and not asked again. `--agents id,...` limits the offer to those agents.
 
-- **Per user**: `config.json` in the user data folder (section 0): agents, engine, known projects.
-- **Per project**: `.flows.json` at the repo root, committable: tickets, code link, verify command, project flows folder. Replaces the `defaults[folder]` map so teammates share it.
+Flags:
 
-Non-interactive: `init --yes` accepts detected values; flags `--agent`, `--model`, `--project`, `--tickets azure=<url>`, `--verify "<cmd>"`, `--root`; `CI=1` implies `--yes` and never prompts. Use `node:readline` (no new dependency).
+- `--tickets <kind>[=<url>]` and `--code <url>` set the values without asking. A `github` or `azure` tracker needs its link.
+- `--yes` asks nothing and keeps the detected or current values, except what flags change. `CI` set (any value but empty, `0`, `false` or `no`) counts as `--yes`. With `--yes`, or with no terminal, the skill install commands are only printed.
 
 ## 5. Naming
 
@@ -75,7 +73,7 @@ Rename. "T3" is another product's name, and v2 runs with no T3 at all. `agentflo
 
 ## 6. Release plan
 
-1. Done: split root (section 0), compile step, `files`/`bin`, rename. `init` waits for the per-project config plan.
+1. Done: split root (section 0), compile step, `files`/`bin`, rename. `init` shipped with the per-project config (#33, section 4).
 2. Done: public repo, MIT LICENSE, `repository` in `package.json`.
 3. Done (2026-12-03): `agentflows-studio@0.1.0` published by hand from `e4edd6d`, tagged `v0.1.0`. The trusted publisher needs the package to exist first (`npm help trust`).
 4. Done (2026-12-03): trusted publisher added (`npm trust github agentflows-studio --repo adamTrz/agentflows --file release.yml --allow-publish`), and GitHub Actions may create pull requests. Run `npm trust` from an interactive terminal: with its output captured, npm cannot show the 2FA sign-in and fails with EOTP. Since #107 the publisher should allow only `npm stage publish`: don't re-run this command with `--allow-publish` (see step 5).
