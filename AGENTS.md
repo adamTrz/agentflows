@@ -7,7 +7,7 @@ Commands: `package.json` scripts and `node src/cli.ts --help`.
 - **Before live checks**: `node src/cli.ts doctor <fixture folder>` from the shell the check runs in; `npm run serve` runs it too.
 - **Waiting on a run**: `node src/cli.ts wait <run> --root .sandbox/home`. `wait` and `install` read the server's API token from the data folder, so pass the `--root` that serve uses.
 - **Replacing an installed flow**: `install` and `compile --out` guard open T3 runs only when `AGENTFLOWS_T3_CLI` is set (for `install`, in the server's environment).
-- **UI checks**: `preview_snapshot` without `includeImage`; take an image only when layout or styling is the question. A PR that changes how the web app looks takes before and after shots: `docs/agents/pr-screenshots.md`.
+- **UI checks**: `preview_snapshot` without `includeImage`; take an image only when layout or styling is the question. A PR that changes how the web app looks or changes user-facing docs takes before and after shots: `docs/agents/pr-screenshots.md`.
 
 ## When you reach a step, read its file
 
@@ -19,7 +19,7 @@ Read a step's file when you reach that step, not before. The whole pipeline, ste
 - Exploring an area to change it: `CONTEXT.md`, then `ls docs/adr` and open only the ADRs that touch the area
 - Changing behaviour [SPEC.md](SPEC.md) describes: read its section
 - Writing or changing an ADR: `docs/adr/README.md` (what earns one, and how one is approved)
-- Opening a PR: `docs/agents/pr.md`; for a PR that changes how the web app looks, also `docs/agents/pr-screenshots.md`
+- Opening a PR: `docs/agents/pr.md`; for a PR that changes how the web app looks or changes user-facing docs (guide, README, website), also `docs/agents/pr-screenshots.md`
 - After opening a PR, answering its reviews: `docs/agents/pr-reviews.md`; a CI round that was skipped or failed: `docs/agents/ci-review-limits.md`
 - Running a local review: `docs/agents/review-rules.md`, then `docs/agents/merging.md#local-review`
 - Orchestrating (handing out tickets, tracking and merging PRs): `docs/agents/orchestrator.md`
