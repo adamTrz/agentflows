@@ -76,7 +76,7 @@ Caveats:
 ### 2.4 Comparing runs over time and A/B
 
 - **Over time.** Group a flow's runs by flow hash and show the run facts per version: share of good endings, mean fix rounds, Human rejects, tokens and time. This uses the same aggregation as #430. When a flow edit lands, its effect shows up as a new row.
-- **A/B.** Run two flow versions on the same inputs, each in its own worktree. Agents aren't deterministic, so one pair proves little. It takes several runs per side, which costs real tokens and agent slots (3 shared, SPEC 6), and the machine-safety rule allows one test-running run at a time (`docs/agents/workflow.md`). So A/B is something a person starts on purpose, with a run count and a budget (#386), not a default.
+- **A/B.** Run two flow versions on the same inputs, each in its own worktree. Agents aren't deterministic, so one pair proves little. It takes several runs per side, which costs real tokens and agent slots (3 shared, SPEC 6), and the machine-safety rule allows one test-running run at a time (`AGENTS.md`, Machine safety). So A/B is something a person starts on purpose, with a run count and a budget (#386), not a default.
 
 ### 2.5 Replaying a local dataset
 
