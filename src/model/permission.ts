@@ -20,12 +20,16 @@ export type PermissionDetails = {
   command?: string;
   paths?: string[];
   url?: string;
-  /** An MCP tool call's server and tool. */
+  /** A search's pattern or query. */
+  pattern?: string;
+  /** An MCP tool call's server and tool, only when the agent marks the call as one. */
   mcp?: { server: string; tool: string };
   /** The input as formatted JSON, cut at INPUT_LIMIT characters. */
   input?: string;
   /** The formatted input's whole length, when `input` was cut. */
   inputLength?: number;
+  /** The kinds of the options the request offered (allow_once, allow_always, reject_once, reject_always), which decide what an answer does. */
+  offers?: string[];
 };
 
 /** How much of a tool call's formatted input a question keeps. */
@@ -33,27 +37,37 @@ export const INPUT_LIMIT = 20_000;
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
 
-/** A permission request's details from its ACP tool call (`title`, `kind`, `locations`, `rawInput`). */
-export function permissionDetails(toolCall: any): PermissionDetails {
+/** An argv element as a shell would need it written, so the person sees where each argument starts and ends. */
+const shellWord = (w: string) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
+
+/**
+ * A permission request's details from its ACP tool call (`title`, `kind`, `locations`, `rawInput`, `_meta`) and the kinds
+ * of the options it offered.
+ */
+export function permissionDetails(toolCall: any, offers?: string[]): PermissionDetails {
   const raw = toolCall?.rawInput;
   const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const out: PermissionDetails = { title: String(toolCall?.title ?? "a tool call") };
   if (typeof toolCall?.kind === "string") out.toolKind = toolCall.kind;
   const cmd = input.command ?? input.cmd;
-  const command = Array.isArray(cmd) && cmd.every((c) => typeof c === "string") ? cmd.join(" ") : str(cmd);
+  const command = Array.isArray(cmd) && cmd.every((c) => typeof c === "string") ? cmd.map(shellWord).join(" ") : str(cmd);
   if (command) out.command = command;
   const located = Array.isArray(toolCall?.locations) ? toolCall.locations.map((l: any) => str(l?.path)).filter(Boolean) : [];
   const paths = located.length ? located : [input.file_path, input.filePath, input.path, input.notebook_path].map(str).filter(Boolean);
   if (paths.length) out.paths = [...new Set(paths as string[])];
   const url = str(input.url);
   if (url) out.url = url;
+  const pattern = str(input.pattern) ?? str(input.query);
+  if (pattern) out.pattern = pattern;
+  // Any tool's arguments can be called server and tool, so only a call the agent marks as MCP names one.
   const server = str(input.server);
   const tool = str(input.tool);
-  if (server && tool) out.mcp = { server, tool };
+  if (server && tool && toolCall?._meta?.is_mcp_tool_call === true) out.mcp = { server, tool };
   if (raw !== undefined) {
     const text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
     out.input = text.length > INPUT_LIMIT ? text.slice(0, INPUT_LIMIT) : text;
     if (text.length > INPUT_LIMIT) out.inputLength = text.length;
   }
+  if (offers) out.offers = offers;
   return out;
 }

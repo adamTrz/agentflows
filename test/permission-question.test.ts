@@ -31,10 +31,31 @@ test("details come from the tool call's own fields: an argv command, several fil
   assert.equal(permissionView(d).action, "run a command", "a command with no kind still reads as one");
   assert.deepEqual(permissionDetails({ title: "x", kind: "edit", locations: [{ path: "/a" }, { path: "/b" }, { path: "/a" }] }).paths, ["/a", "/b"]);
   assert.deepEqual(permissionView(permissionDetails({ title: "x", kind: "edit", locations: [{ path: "/a" }, { path: "/b" }] })).target, { label: "Files", text: "/a\n/b" });
-  const mcp = permissionView(permissionDetails({ title: "x", kind: "other", rawInput: { server: "github", tool: "create_issue", arguments: {} } }));
+  const mcp = permissionView(permissionDetails({ title: "x", kind: "other", _meta: { is_mcp_tool_call: true }, rawInput: { server: "github", tool: "create_issue", arguments: {} } }));
   assert.deepEqual([mcp.action, mcp.target], ["use a tool", { label: "Tool", text: "create_issue on github" }]);
+  // Arguments that happen to be called server and tool don't name an MCP tool unless the agent marks the call as one.
+  assert.equal(permissionDetails({ title: "x", kind: "other", rawInput: { server: "github", tool: "create_issue" } }).mcp, undefined);
   assert.equal(permissionView(permissionDetails({ title: "x", kind: "made-up" })).action, "use a tool");
   assert.equal(permissionDetails({ title: "x" }).input, undefined);
+});
+
+test("an argv command keeps its argument boundaries; a file tool's sub-command never hides its file; a search names its pattern", () => {
+  assert.equal(permissionDetails({ title: "x", rawInput: { command: ["rm", "-rf", "build dir"] } }).command, "rm -rf 'build dir'");
+  assert.equal(permissionDetails({ title: "x", rawInput: { command: ["bash", "-lc", "a && b"] } }).command, "bash -lc 'a && b'");
+  assert.equal(permissionDetails({ title: "x", rawInput: { command: ["echo", "it's"] } }).command, `echo 'it'\\''s'`);
+  const create = permissionView(permissionDetails({ title: "x", kind: "edit", rawInput: { command: "create", path: "/etc/hosts", file_text: "…" } }));
+  assert.deepEqual(create.target, { label: "File", text: "/etc/hosts" });
+  const grep = permissionView(permissionDetails({ title: "x", kind: "search", rawInput: { pattern: "API_KEY", path: "/home/me" } }));
+  assert.deepEqual([grep.action, grep.target], ["search files", { label: "Search", text: "for API_KEY\nin /home/me" }]);
+});
+
+test("what an answer does follows the options the agent offered", () => {
+  const allows = (offers?: string[]) => permissionView(permissionDetails({ title: "x", kind: "execute", rawInput: { command: "ls" } }, offers)).allows;
+  assert.match(allows(["allow_once", "allow_always", "reject_once"]), /^Approve allows this one call only.*Deny refuses it, and the agent goes on without it\.$/);
+  assert.match(allows(["allow_always", "reject_once"]), /later calls like it/);
+  assert.match(allows(["allow_once"]), /Deny cancels the step's turn/);
+  assert.match(allows(["reject_once"]), /approving cancels the step's turn/);
+  assert.match(allows(), /this one call only/, "a simulated request with no list asks once per call");
 });
 
 test("a long input is cut at the limit and says its whole length; the page cuts it again behind Show all", () => {
@@ -63,7 +84,7 @@ test("a permission question carries the tool call's details beside its text", as
     if (!ask) await new Promise((r) => setTimeout(r, 50));
   }
   assert.ok(ask, "the question opened");
-  assert.deepEqual(ask.request?.data?.permission, { title: "Run tests", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}' });
+  assert.deepEqual(ask.request?.data?.permission, { title: "Run tests", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}', offers: ["allow_once", "reject_once"] });
   assert.equal(ask.request?.data?.message, '{\n  "command": "npm test"\n}', "the text stays for older readers");
   answerQuestion(runsDir, "r", "look/permission-1", "approve");
   await ended;

@@ -1034,7 +1034,7 @@ function PermissionAsk({ details }: { details: PermissionDetails }) {
       {v.target && (
         <div className="permission-target">
           <div className="field-label">{v.target.label}</div>
-          <Clipped text={v.target.text} limit={TARGET_SHOWN} className="permission-target-text" />
+          <Clipped key={v.target.text} text={v.target.text} limit={TARGET_SHOWN} className="permission-target-text" />
         </div>
       )}
       {details.title !== v.target?.text && (
@@ -1046,7 +1046,7 @@ function PermissionAsk({ details }: { details: PermissionDetails }) {
       {details.input !== undefined && (
         <details className="permission-details">
           <summary className="small">Details: the whole input</summary>
-          <Clipped text={details.input} limit={INPUT_SHOWN} className="result" />
+          <Clipped key={details.input} text={details.input} limit={INPUT_SHOWN} className="result" />
           {details.inputLength !== undefined && <p className="muted small">The question kept the first {details.input.length.toLocaleString()} of {details.inputLength.toLocaleString()} characters.</p>}
         </details>
       )}

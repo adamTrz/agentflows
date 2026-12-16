@@ -475,7 +475,7 @@ test("approval-required asks <step>/permission-<n> with the request text and its
       },
     );
     assert.equal(step.status, "completed", String(step.detail));
-    assert.deepEqual(waiting, { status: "waiting", kind: "ask", request: { title: "a asks permission: Run npm test", choices: ["approve", "deny"], data: { message: '{\n  "command": "npm test"\n}', permission: { title: "Run npm test", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}' } } } });
+    assert.deepEqual(waiting, { status: "waiting", kind: "ask", request: { title: "a asks permission: Run npm test", choices: ["approve", "deny"], data: { message: '{\n  "command": "npm test"\n}', permission: { title: "Run npm test", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}', offers: ["allow_once", "allow_always", "reject_once"] } } } });
     assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId }, { outcome: "selected", optionId }]);
     assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, s.status, (s.result as { choice: string }).choice]), [["a/permission-1", "completed", choice], ["a/permission-2", "completed", choice]]);
     assert.equal(detail.run.status, "completed");

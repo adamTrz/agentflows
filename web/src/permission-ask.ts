@@ -29,19 +29,58 @@ export type PermissionView = {
   allows: string;
 };
 
+const files = (paths: string[]) => ({ label: paths.length === 1 ? "File" : "Files", text: paths.join("\n") });
+
+/** The target the tool kind is about, or null when the call names none of it. */
+function targetOf(kind: string, d: PermissionDetails): PermissionView["target"] {
+  switch (kind) {
+    case "execute":
+      return d.command ? { label: "Command", text: d.command } : null;
+    case "fetch":
+      return d.url ? { label: "URL", text: d.url } : null;
+    case "read":
+    case "edit":
+    case "delete":
+    case "move":
+      return d.paths?.length ? files(d.paths) : null;
+    case "search":
+      return d.pattern || d.paths?.length ? { label: "Search", text: [d.pattern ? `for ${d.pattern}` : "", d.paths?.length ? `in ${d.paths.join(", ")}` : ""].filter(Boolean).join("\n") } : null;
+    default:
+      return null;
+  }
+}
+
+/** What each answer does, from the options the request offered; a request with no list (a simulated one) asks once per call. */
+function allowsOf(offers: string[] | undefined): string {
+  const has = (k: string) => !offers || offers.includes(k);
+  const approve = has("allow_once")
+    ? "Approve allows this one call only; the agent asks again for the next one."
+    : has("allow_always")
+      ? "Approve allows this call and the agent's later calls like it: the agent offered no way to allow only this one."
+      : "Approve can't be given here: the agent offered no way to allow it, so approving cancels the step's turn.";
+  const deny = has("reject_once")
+    ? "Deny refuses it, and the agent goes on without it."
+    : has("reject_always")
+      ? "Deny refuses it and the agent's later calls like it, and the agent goes on without them."
+      : "Deny cancels the step's turn: the agent offered no way to refuse only this call.";
+  return `${approve} ${deny}`;
+}
+
 export function permissionView(d: PermissionDetails): PermissionView {
   const kind = d.toolKind && ACTIONS[d.toolKind] ? d.toolKind : d.command ? "execute" : d.url ? "fetch" : "other";
-  const action = ACTIONS[kind];
-  const target = d.command
-    ? { label: "Command", text: d.command }
-    : d.url
-      ? { label: "URL", text: d.url }
-      : d.paths?.length
-        ? { label: d.paths.length === 1 ? "File" : "Files", text: d.paths.join("\n") }
-        : d.mcp
-          ? { label: "Tool", text: `${d.mcp.tool} on ${d.mcp.server}` }
-          : null;
-  return { action, target, allows: "Approve allows this one call only; the agent asks again for the next one. Deny refuses it, and the agent goes on without it." };
+  // The kind's own target first, so a file tool's sub-command never hides its file; then whatever the call names.
+  const target =
+    targetOf(kind, d) ??
+    (d.mcp
+      ? { label: "Tool", text: `${d.mcp.tool} on ${d.mcp.server}` }
+      : d.command
+        ? { label: "Command", text: d.command }
+        : d.url
+          ? { label: "URL", text: d.url }
+          : d.paths?.length
+            ? { label: "Path", text: d.paths.join("\n") }
+            : null);
+  return { action: ACTIONS[kind], target, allows: allowsOf(d.offers) };
 }
 
 /** The first `limit` characters and whether more were left out. */
