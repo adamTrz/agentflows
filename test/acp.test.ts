@@ -15,7 +15,7 @@ import { alive, answerQuestion, makeHost, newWorktree, readRun, runDefinition } 
 import { acpBackend } from "../src/runner/acp.ts";
 import { peer } from "../src/runner/jsonrpc.ts";
 import { SUBMIT_TOOLS } from "../src/runner/submit-mcp.ts";
-import { BY_PERSON, BY_RUNNER } from "../src/model/permission.ts";
+import { BY_FOLDERS, BY_PERSON, BY_RUNNER, BY_STEP_APPROVAL } from "../src/model/permission.ts";
 import { prepareRun, runRunner } from "../src/runner/runner.ts";
 import { simBackend } from "../src/sim/run.ts";
 import { FAKE_MODES, type Scenario, type SessionScript } from "./fixtures/fake-acp/agent.ts";
@@ -480,6 +480,42 @@ test("approval-required asks <step>/permission-<n> with the request text and its
     assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => [s.name, s.status, (s.result as { choice: string }).choice]), [["a/permission-1", "completed", choice], ["a/permission-2", "completed", choice]]);
     assert.equal(detail.run.status, "completed");
   }
+});
+
+test("approval-required: a read inside the step's folder asks nobody, and approve for this step lets the step's later calls of that kind through (#478)", async () => {
+  const permission = [
+    { title: "Read notes.md", kind: "read", rawInput: { file_path: "notes.md" } },
+    { title: "Run npm test", kind: "execute", rawInput: { command: "npm test" } },
+    { title: "Run git push", kind: "execute", rawInput: { command: "git push" } },
+    { title: "Read /etc/hosts", kind: "read", rawInput: { file_path: "/etc/hosts" } },
+    { title: "Edit notes.md", kind: "edit", rawInput: { file_path: "notes.md" } },
+  ];
+  const asked: string[] = [];
+  const { step, log, detail, transcript } = await runOneStep({ name: "for-step", turns: [{ permission, submit: [{ exit: "done", message: "ok" }] }] }, {}, {
+    runtimeMode: "approval-required",
+    during: async (runsDir) => {
+      for (const [n, choice] of [[1, "approve for this step"], [2, "approve"], [3, "deny"]] as const) {
+        const q = await until(() => live(runsDir)?.steps.find((s) => s.name === `a/permission-${n}` && s.status === "running"), `question ${n}`);
+        asked.push(String(q.request?.title));
+        answerQuestion(runsDir, "r", q.name, choice);
+      }
+    },
+  });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(asked, ["a asks permission: Run npm test", "a asks permission: Read /etc/hosts", "a asks permission: Edit notes.md"], "the read inside and the second command asked nobody");
+  assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["a/permission-1", "a/permission-2", "a/permission-3"]);
+  // Approve for this step is the runner's own: the agent is only ever told allow-once.
+  assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission.optionId), ["allow", "allow", "allow", "allow", "reject"]);
+  assert.deepEqual(
+    transcript.filter((l) => l.kind === "permission_answered").map((l) => [l.title, l.allowed, l.by, l.always ?? false]),
+    [
+      ["Read notes.md", true, BY_FOLDERS, false],
+      ["Run npm test", true, BY_PERSON, true],
+      ["Run git push", true, BY_STEP_APPROVAL, false],
+      ["Read /etc/hosts", true, BY_PERSON, false],
+      ["Edit notes.md", false, BY_PERSON, false],
+    ],
+  );
 });
 
 // As codex-acp 2.13.0 asks before an MCP tool in its read-only mode (#273).

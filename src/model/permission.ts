@@ -80,7 +80,8 @@ export function permissionDetails(toolCall: any, offers?: string[]): PermissionD
   const command = Array.isArray(cmd) && cmd.every((c) => typeof c === "string") ? cmd.map(shellWord).join(" ") : str(cmd);
   if (command) out.command = command;
   const located = Array.isArray(toolCall?.locations) ? toolCall.locations.map((l: any) => str(l?.path)).filter(Boolean) : [];
-  const paths = located.length ? located : [input.file_path, input.filePath, input.path, input.notebook_path].map(str).filter(Boolean);
+  // Both the locations and the input's own paths: the runner allows a read by its paths (#478), so none may hide.
+  const paths = [...located, ...[input.file_path, input.filePath, input.path, input.notebook_path].map(str).filter(Boolean)];
   if (paths.length) out.paths = [...new Set(paths as string[])];
   const url = str(input.url);
   if (url) out.url = url;
