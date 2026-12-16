@@ -423,8 +423,8 @@ function page(send: Send) {
       });
     }
   };
-  /** The whole viewport, or one element with some room around it. */
-  const shot = async (name: string, find?: string, pad = 16) => {
+  /** The whole viewport, or one element with some room around it (`below` for the bottom edge, when the next element is close). */
+  const shot = async (name: string, find?: string, pad = 16, below = pad) => {
     let clip = { x: 0, y: 0, ...view, scale: 1 };
     if (find) {
       await waitFor(find);
@@ -435,7 +435,7 @@ function page(send: Send) {
         x,
         y,
         width: Math.min(view.width - x, b.width + 2 * pad),
-        height: Math.min(view.height - y, b.height + 2 * pad),
+        height: Math.min(view.height - y, b.height + pad + below),
         scale: 1,
       };
     }
@@ -627,7 +627,10 @@ try {
   const scorecard = `document.querySelector("section.scorecard")`;
   const scored = `${scorecard}?.querySelector(".scorecard-ending")`;
   await p.go(`#/run/${loopRun}`, scored);
-  await p.shot("11-scorecard-card", scorecard, 8);
+  // The summary card sits right under the scorecard, so the crop keeps almost no room below it.
+  await p.shot("11-scorecard-card", scorecard, 8, 1);
+  // A just-paused run's scorecard can stay on "Reading the run's facts…" until a reload (#498), so this loads the
+  // page up to 3 times. Drop the loop for one load once #498 is fixed.
   for (let i = 1; ; i++) {
     await p.go(`#/run/${failedRun}`, scorecard);
     const read = await p.waitFor(scored).then(() => true, () => false);
@@ -636,7 +639,7 @@ try {
     console.log(`paused run's scorecard, try ${i}: ${JSON.stringify(text)}; run ${JSON.stringify(runJson(failedRun))}`);
     if (i === 3) throw new Error(`no scorecard on the paused run: ${text}`);
   }
-  await p.shot("11-scorecard-failed", scorecard, 8);
+  await p.shot("11-scorecard-failed", scorecard, 8, 1);
   const facts = spawnSync(process.execPath, [resolve("src/cli.ts"), "facts", loopRun, "--root", HOME], { env, cwd: DEMO, encoding: "utf8" });
   if (facts.status !== 0) throw new Error(`agentflows facts: ${facts.stderr}`);
   // Narrow, so it reads in the guide's column and on the landing page's card.
