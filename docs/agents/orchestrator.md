@@ -54,7 +54,7 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
   |---|---|
   | Implement a ticket and open its PR | `docs/agents/tickets.md` and `docs/agents/pr.md` now (`pr.md` holds the commit trailer, stacking and opening the PR); `docs/agents/pr-screenshots.md` for a UI PR; `docs/agents/pr-reviews.md` after |
   | Implement only (stacked work, a fix round) | `docs/agents/pr.md` (the commit trailer and stacking); `docs/agents/pr-reviews.md` for a fix round |
-  | Research | none; `docs/agents/pr.md` when opening the PR |
+  | Research | `docs/agents/pr.md` (the commit trailer, and opening the docs PR) |
   | Local review | `docs/agents/review-rules.md`, `docs/agents/merging.md#local-review` |
   | Merge or rebase | `docs/agents/merging.md`; the Sentinel results bullet in `docs/agents/orchestrator.md` when `sentinel.sh ok` doesn't print `ok` |
   | Orchestrator | `docs/agents/orchestrator.md`, `docs/agents/merging.md`, `docs/agents/tickets.md` |
