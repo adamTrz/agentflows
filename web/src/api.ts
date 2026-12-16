@@ -5,6 +5,7 @@ import type { DeleteCheck } from "./delete-flow.ts";
 import type { Copied, Exported, ImportPreview, Imported } from "./share.ts";
 import type { PullRequest, RunEngine, RunSource, RunSummary, RunView, Ticket, Usage as StepUsage } from "../../src/model/run.ts";
 import type { RunCost } from "../../src/runs/run-usage.ts";
+import type { NeedsYouIn } from "../../src/runs/open-runs.ts";
 import type { UsageHistory, UsageRange, UsageUnit } from "../../src/runs/usage-history.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import type { ServedFacts } from "./scorecard.ts";
@@ -21,8 +22,8 @@ import { isNotFound, type RunProblem } from "./run-page.ts";
 
 /** A run as the run list shows it, with its token and cost total (#381). */
 export type ListedRunSummary = RunSummary & { cost: RunCost | null };
-/** A run as the run page shows it, with its total and heavy steps (#381). */
-export type ShownRun = RunView & { cost?: RunCost | null };
+/** A run as the run page shows it, with its total and heavy steps (#381), and an open question in a child run (#480). */
+export type ShownRun = RunView & { cost?: RunCost | null; needsYouIn?: NeedsYouIn | null };
 
 export type Usage = {
   available: boolean;

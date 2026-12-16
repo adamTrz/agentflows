@@ -51,7 +51,36 @@ export type FullRunView = RunView &
     cost: RunCost | null;
     /** The run's folder in the data folder: every Flows runner run has one, simulated or not; null on T3. */
     runFolder: string | null;
+    /** An open question in one of the run's child runs, at any depth, while the run is open: where to answer it (#480). */
+    needsYouIn: NeedsYouIn | null;
   };
+
+/**
+ * An open question (a Human step or a permission question) in a child run: the run it is in, the question's step and its
+ * title, and `via`, the run's own child (and its Subflow step) the question is under.
+ */
+export type NeedsYouIn = { runId: string; step: string; title: string; via: { runId: string; step: string } };
+
+type Asked = { runId: string; run: { status: string }; steps: { name: string; kind?: string; status: string; request?: { title?: unknown } | null }[]; children?: { runId: string; step: string }[] };
+
+/**
+ * The first open question in `detail`'s child runs, depth first, reading each open child with `read`. A child that can't
+ * be read is skipped, and `seen` stops a loop.
+ */
+export async function questionInChildren(detail: Asked, read: (runId: string) => Promise<Asked>, seen = new Set<string>([detail.runId])): Promise<NeedsYouIn | null> {
+  for (const c of detail.children ?? []) {
+    if (seen.has(c.runId)) continue;
+    seen.add(c.runId);
+    const kid = await read(c.runId).catch(() => null);
+    if (!kid || !isOpenRun(kid.run.status)) continue;
+    const via = { runId: c.runId, step: c.step };
+    const ask = kid.steps.find((s) => s.kind === "ask" && s.status === "running");
+    if (ask) return { runId: c.runId, step: ask.name, title: typeof ask.request?.title === "string" ? ask.request.title : ask.name, via };
+    const deeper = await questionInChildren(kid, read, seen);
+    if (deeper) return { ...deeper, via };
+  }
+  return null;
+}
 
 const conflict = (message: string) => Object.assign(new Error(message), { status: 409 });
 
@@ -150,6 +179,7 @@ export function openRuns(data: { runsDir: string }, t3: T3Settings, o: { library
       ...handoffsOf(runId),
       cost: runCost((await source.costs([{ runId, source: detail.source }], { turns: true })).get(runId) ?? []),
       runFolder: detail.engine === "runner" && existsSync(folder) ? folder : null,
+      needsYouIn: isOpenRun(detail.run.status) ? await questionInChildren({ ...detail, runId }, async (id) => ({ ...(await source.detail(id)), runId: id })) : null,
     };
   };
 

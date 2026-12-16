@@ -1,0 +1,106 @@
+// A question open in a subflow's child run shows on the parent run (#480): the run list's `needsYou`, which `wait` stops
+// on, the run view's `needsYouIn`, and the parent canvas's Subflow node and summary card.
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { Flow, FlowNode } from "../src/model/flow.ts";
+import type { RunDetail, RunView } from "../src/model/run.ts";
+import { answerQuestion, readRun } from "../src/runner/host.ts";
+import { openRuns, questionInChildren, type RunLibrary } from "../src/runs/open-runs.ts";
+import { runnerFolders } from "../src/server/runner-folders.ts";
+import { summarizeRun } from "../src/server/server.ts";
+import { startSim, type SimScript } from "../src/sim/run.ts";
+import { topRunsOf } from "../src/runs/t3-runs.ts";
+import { nodeRuns } from "../web/src/graph.ts";
+import { runSummary } from "../web/src/run-history.ts";
+
+const flowOf = (id: string, start: string[], nodes: FlowNode[], edges: [string, string, string][]): Flow => ({
+  format: "agentflows/v1", id, name: id, version: 1, inputs: [], project: "/tmp", start, nodes, edges: edges.map(([from, exit, to]) => ({ from, exit, to })),
+});
+const inner = flowOf("inner", ["look"], [{ id: "look", kind: "agent", name: "Look", prompt: "Look.", exits: [{ id: "done", name: "Done" }] }, { id: "seen", kind: "end", name: "Seen" }], [["look", "done", "seen"]]);
+const outer = flowOf("outer", ["review"], [{ id: "review", kind: "subflow", name: "Review", flow: "inner" }, { id: "end", kind: "end", name: "End" }], [["review", "seen", "end"]]);
+const library = new Map([outer, inner].map((f) => [f.id, f]));
+const runLibrary = (() => ({ get: (id: string) => library.get(id), sourceOf: () => "built-in", invalid: [] })) as unknown as RunLibrary;
+const script: SimScript = { agents: { look: [{ exit: "done", message: "Looked.", delayMs: 50, permissions: [{ title: "Read change.txt", toolKind: "read", input: { path: "/tmp/change.txt" } }] }] } };
+
+const read = (runsDir: string, runId: string) => readRun(join(runsDir, runId)) as RunDetail;
+async function until<T>(what: string, get: () => T | undefined | false) {
+  for (let i = 0; i < 200; i++) {
+    const v = get();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`never got ${what}`);
+}
+
+test("a permission question in a subflow's child run makes the parent need you, with a link to the question, until it is answered", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "flows-needs-you-"));
+  const runner = startSim("outer", library, {}, script, runsDir, "p", "approval-required");
+  runner.ref();
+  const ended = once(runner, "exit");
+  const childId = await until("the child run", () => readdirSync(runsDir).find((d) => d.startsWith("p.")));
+  await until("the question", () => existsSync(join(runsDir, childId, "run.json")) && read(runsDir, childId).run.status === "waiting");
+  assert.equal(read(runsDir, "p").run.status, "running", "the parent itself is not waiting");
+
+  // The run list: the parent needs you, so `wait` stops on it.
+  const listed = await runnerFolders(runsDir, "sim").list();
+  assert.deepEqual([...listed.childWaiting!], ["p"]);
+  const parent = listed.runs.find((r) => r.run.runId === "p")!.run;
+  const summary = summarizeRun(parent, { source: "sim", flows: library, input: undefined, project: null, pr: null, ticket: null, childEnded: new Set(), childWaiting: listed.childWaiting, now: Date.now() });
+  assert.equal(summary.needsYou, true);
+
+  // The run view links to the question in the child run, under the Subflow step it runs in.
+  const runs = openRuns({ runsDir }, { cli: null }, { library: runLibrary });
+  const view = await runs.view("p");
+  assert.deepEqual(view.needsYouIn, { runId: childId, step: "look/permission-1", title: "look asks permission: Read change.txt", via: { runId: childId, step: "review" } });
+  // The canvas marks the Subflow node waiting, and the summary card says the run needs you there.
+  assert.equal(nodeRuns(outer, view).get("review")?.status, "waiting");
+  assert.deepEqual(runSummary(outer, view), { tone: "wait", kicker: "Needs you", headline: "Review" });
+
+  answerQuestion(runsDir, childId, "look/permission-1", "approve");
+  await ended;
+  assert.equal(read(runsDir, "p").run.status, "completed");
+  assert.equal((await runs.view("p")).needsYouIn, null);
+  assert.deepEqual([...(await runnerFolders(runsDir, "sim").list()).childWaiting!], []);
+});
+
+test("a sim permission on a mode that approves asks nobody", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "flows-needs-you-"));
+  const runner = startSim("outer", library, {}, script, runsDir, "q", "full-access");
+  runner.ref();
+  await once(runner, "exit");
+  assert.equal(read(runsDir, "q").run.status, "completed");
+  const child = readdirSync(runsDir).find((d) => d.startsWith("q."))!;
+  assert.ok(!read(runsDir, child).steps.some((s) => s.kind === "ask"), "no question was opened");
+});
+
+test("the question nearest the top is found through grandchild runs, and a loop or an unreadable child is skipped", async () => {
+  const ask = { name: "pick", kind: "ask", status: "running", request: { title: "Pick one" } };
+  const runs: Record<string, { run: { status: string }; steps: (typeof ask)[]; children: { runId: string; step: string }[] }> = {
+    top: { run: { status: "running" }, steps: [], children: [{ runId: "gone", step: "a" }, { runId: "top.b", step: "b" }] },
+    "top.b": { run: { status: "running" }, steps: [], children: [{ runId: "top", step: "loop" }, { runId: "top.b.c", step: "c" }] },
+    "top.b.c": { run: { status: "waiting" }, steps: [ask], children: [] },
+  };
+  const readKid = async (id: string) => {
+    if (!runs[id]) throw new Error("no run");
+    return { ...runs[id], runId: id };
+  };
+  assert.deepEqual(await questionInChildren({ ...runs.top, runId: "top" }, readKid), { runId: "top.b.c", step: "pick", title: "Pick one", via: { runId: "top.b", step: "b" } });
+  runs["top.b.c"].run.status = "completed";
+  assert.equal(await questionInChildren({ ...runs.top, runId: "top" }, readKid), null, "an ended child's question is not open");
+});
+
+test("T3 child runs at any depth count for their top-level run", () => {
+  const all = [{ runId: "t" }, { runId: "c", parentRunId: "t" }, { runId: "g", parentRunId: "c" }, { runId: "x", parentRunId: "y" }, { runId: "y", parentRunId: "x" }];
+  assert.deepEqual([...topRunsOf(all, [all[2]])], ["t"]);
+  assert.equal(topRunsOf(all, [all[3]]).size, 1, "a parent loop ends the climb");
+});
+
+test("the canvas leaves a Subflow node alone when its child has no open question", () => {
+  const detail = { run: { status: "running" }, steps: [{ name: "review", kind: "subflow", status: "running" }], children: [], needsYouIn: null } as unknown as RunView;
+  assert.equal(nodeRuns(outer, detail).get("review")?.status, "running");
+  assert.equal(runSummary(outer, detail).kicker, "Running");
+});

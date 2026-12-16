@@ -2,6 +2,7 @@
 // Plain logic with no React, so the tests read it without a browser.
 import { attemptOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Flow } from "../../src/model/flow.ts";
 import { isOpenRun, type HandoffEntry, type RunStep, type RunView } from "../../src/model/run.ts";
+import type { NeedsYouIn } from "../../src/runs/open-runs.ts";
 import { APP_NAMES } from "./handoff.ts";
 
 /** A Human step's question that is still open. */
@@ -82,7 +83,7 @@ export type Summary = { tone: "good" | "wait" | "busy" | "bad" | "neutral"; kick
  * was paused, or why it stopped. A paused run is red: the runner pauses a run only when it fails (the runner died, or the
  * host's agent exited), and it waits for someone to resume it.
  */
-export function runSummary(flow: Flow, detail: Pick<RunView, "run" | "steps">): Summary {
+export function runSummary(flow: Flow, detail: Pick<RunView, "run" | "steps"> & { needsYouIn?: NeedsYouIn | null }): Summary {
   const { run } = detail;
   const name = (s: RunStep) => flow.nodes.find((n) => n.id === nodeIdOfStep(s.name))?.name ?? s.name;
   const live = detail.steps.filter((s) => s.status === "running" && !isLaunchStep(s.name));
@@ -91,6 +92,9 @@ export function runSummary(flow: Flow, detail: Pick<RunView, "run" | "steps">): 
   if (run.status === "completed") return { tone: "good", kicker: "Ended", headline: "Completed" };
   const ask = live.find(isOpenAsk);
   if (run.status === "waiting" && ask) return { tone: "wait", kicker: "Needs you", headline: name(ask) };
+  // A child run's question leaves this run running (#480).
+  const via = detail.needsYouIn?.via;
+  if (isOpenRun(run.status) && via) return { tone: "wait", kicker: "Needs you", headline: flow.nodes.find((n) => n.id === nodeIdOfStep(via.step))?.name ?? via.step };
   if (run.status === "running" || run.status === "waiting") return { tone: "busy", kicker: "Running", headline: live.length ? live.map(name).join(", ") : "Starting" };
   if (run.status === "paused") return { tone: "bad", kicker: "Paused", headline: live.length ? live.map(name).join(", ") : "Paused" };
   const kicker = run.status === "cancelled" ? "Cancelled" : "Stopped";

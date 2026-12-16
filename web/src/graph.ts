@@ -2,6 +2,7 @@ import type { Edge as RFEdge, Node as RFNode } from "@xyflow/react";
 import { attemptOf, exitsOf, FAILED_EXIT, isAttemptStep, outcomeOf, isLaunchStep, isPermissionStep, nodeIdOfStep, type Exit, type Flow, type FlowNode, type ModelSelection } from "../../src/model/flow.ts";
 import type { RunStep, RunView } from "../../src/model/run.ts";
 import type { Issue } from "../../src/model/validate.ts";
+import type { NeedsYouIn } from "../../src/runs/open-runs.ts";
 import { lastStep, stepFailure } from "./failure.ts";
 import { blockThreadWord, type ThreadWord } from "./hostText.ts";
 
@@ -111,7 +112,7 @@ export function failedAttemptSteps(steps: RunStep[], retried = retriedSteps(step
   return new Set([...attempts, ...steps.filter((s) => keys.has(key(s.name))).map((s) => s.name)]);
 }
 
-export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, NodeRun> {
+export function nodeRuns(flow: Flow, detail: (RunView & { needsYouIn?: NeedsYouIn | null }) | undefined): Map<string, NodeRun> {
   const runs = new Map<string, NodeRun>();
   if (!detail) return runs;
   const retried = retriedSteps(detail.steps);
@@ -140,6 +141,9 @@ export function nodeRuns(flow: Flow, detail: RunView | undefined): Map<string, N
     if (entry.status !== "completed" || node?.kind !== "command" || !visit || !detail.run) continue;
     if (stepFailure(flow, node, visit, detail.run, visit === last)) entry.status = "failed";
   }
+  // A question open in a child run waits on the Subflow node it runs under (#480).
+  const asking = detail.needsYouIn ? runs.get(nodeIdOfStep(detail.needsYouIn.via.step)) : undefined;
+  if (asking?.status === "running") asking.status = "waiting";
   return runs;
 }
 

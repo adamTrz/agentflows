@@ -37,6 +37,19 @@ export const t3Command =
     });
 
 /** The run ids passed to the `t3` CLI: no leading `-`, so an id can't read as an option, and no path characters. */
+/** The top-level run each of `runs` belongs to, climbing `parentRunId` through `all`; a loop stops the climb. */
+export function topRunsOf(all: { runId: string; parentRunId?: string | null }[], runs: { runId: string; parentRunId?: string | null }[]): Set<string> {
+  const parent = new Map(all.map((r) => [r.runId, r.parentRunId ?? null]));
+  const tops = new Set<string>();
+  for (const r of runs) {
+    let id = r.runId;
+    const seen = new Set([id]);
+    for (let up = parent.get(id); up && !seen.has(up); up = parent.get(id)) seen.add((id = up));
+    tops.add(id);
+  }
+  return tops;
+}
+
 export const isT3RunId = (runId: string) => /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(runId);
 
 // `t3 workflow list --json` gives an array, or `{ runs }`; T3 may call a run's id `id`.
@@ -100,6 +113,7 @@ export function t3Runs(t3: T3Deps): RunAdapter {
         runs: all.filter((r) => String(r.workflow).startsWith("flow-") && !r.parentRunId).map((run) => ({ run, input: inputs.get(run.runId) })),
         // A parent can miss its child's end and wait forever.
         childEnded: new Set(all.filter((c) => c.parentRunId && c.endedAt).map((c) => `${c.parentRunId}/${c.parentStep}`)),
+        childWaiting: topRunsOf(all, all.filter((c) => c.parentRunId && c.status === "waiting")),
       };
     },
     // Normalizes `t3 workflow show --json` into the canvas shape; questions carry their request.

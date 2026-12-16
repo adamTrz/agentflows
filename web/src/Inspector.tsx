@@ -590,6 +590,13 @@ export function RunInspector({ flow, detail, selected, clicks, onOpenRun, onSele
         {open.map((s) => (
           <AskCard key={s.name} runId={detail.run.runId} step={s} />
         ))}
+        {!open.length && running && detail.needsYouIn && (
+          <div className="ask" role="status">
+            <div className="ask-title">A subflow needs an answer</div>
+            <div className="small">{detail.needsYouIn.title}</div>
+            <button onClick={() => onOpenRun(detail.needsYouIn!.runId)}>Open the question</button>
+          </div>
+        )}
         {endingName && <Result title={`${detail.run.title}: ${endingName}`} text={result?.message ?? ""} />}
         {isOpenRun(detail.run.status) && <CancelRun runId={detail.run.runId} subflow={!!detail.run.parentRunId} />}
       </section>

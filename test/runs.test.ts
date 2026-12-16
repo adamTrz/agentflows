@@ -144,6 +144,16 @@ test("a run waiting on a Human step needs you, whatever its outcome label says",
   assert.equal(summarize({ status: "running", detail: "investigate" }).needsYou, false);
 });
 
+test("a run waiting on a permission question, or with an open question in a child run, needs you (#480)", () => {
+  const asking = summarize({ status: "waiting", detail: "question investigate/permission-2" });
+  assert.deepEqual([asking.needsYou, asking.outcome], [true, "Needs you: Investigate asks permission"]);
+  const inChild = summarize({ status: "running", detail: null }, { source: "sim", childWaiting: new Set(["r1"]) });
+  assert.deepEqual([inChild.needsYou, inChild.outcome], [true, "Needs you: in a subflow"]);
+  assert.equal(summarize({ status: "running", detail: "build" }, { childWaiting: new Set(["r1"]) }).outcome, "Needs you: Implement");
+  assert.equal(summarize({ status: "completed", result: { ending: "done" } }, { childWaiting: new Set(["r1"]) }).needsYou, false, "an ended run needs nobody");
+  assert.equal(summarize({ status: "running" }, { childWaiting: new Set(["other"]) }).needsYou, false);
+});
+
 test("an ended run's outcome is its ending's name", () => {
   const s = summarize({ status: "completed", detail: "question answer", result: { ending: "done" }, endedAt: "2026-12-01T11:30:00Z" });
   assert.deepEqual([s.outcome, s.needsYou, s.endedAt], ["Decided", false, "2026-12-01T11:30:00Z"]);
