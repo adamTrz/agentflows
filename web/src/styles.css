@@ -269,6 +269,20 @@ dialog.report h2 { margin: 0; font-size: 15px; }
 .report-body blockquote { margin: 0.5em 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
 .report-body a { color: var(--primary); }
 .report-body.raw { white-space: pre-wrap; font: 12px/1.5 var(--font-mono); margin: 0; }
+/* Inline (the run summary and step results in the side panel): compact type sized to the panel. "Open in window" keeps the full styling above. */
+.result.report-body { padding: 8px 12px; font-size: 13px; line-height: 1.5; }
+.result.report-body :is(h1, h2, h3, h4, h5, h6) { margin: 0.9em 0 0.3em; font-size: 13px; line-height: 1.35; }
+.result.report-body h1 { font-size: 15px; }
+.result.report-body h2 { font-size: 14px; }
+.result.report-body :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
+.result.report-body :is(p, ul, ol, blockquote) { margin: 0.4em 0; }
+.result.report-body :is(ul, ol) { padding-left: 1.4em; }
+.result.report-body code { overflow-wrap: anywhere; }
+.result.report-body pre { padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.result.report-body table { display: block; max-width: 100%; overflow-x: auto; font-size: 12px; }
+/* Whole words in cells: a narrow table scrolls sideways rather than splitting words. */
+.result.report-body :is(th, td) { padding: 3px 6px; vertical-align: top; word-break: normal; overflow-wrap: normal; }
+.result.report-body :is(th, td) code { overflow-wrap: normal; }
 .section-head { display: flex; align-items: baseline; gap: 12px; }
 .section-head h2 { margin-right: auto; }
 .runs th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted-foreground); padding: 6px 8px; border-bottom: 1px solid var(--border); }
