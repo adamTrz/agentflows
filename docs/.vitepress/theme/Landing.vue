@@ -13,6 +13,8 @@ import continueShot from "../../guide/assets/05-continue.png";
 import usageShot from "../../guide/assets/09-usage.png";
 import shareShot from "../../guide/assets/10-share.png";
 import reportShot from "../../guide/assets/07-report.png";
+import scorecardShot from "../../guide/assets/11-scorecard-card.png";
+import factsShot from "../../guide/assets/11-facts.png";
 
 // The hero diagram's blocks, drawn twice: one row on wide screens, stacked at phone width. Each block takes its kind's colour token.
 // `at` is a block's top-left corner (blocks are `w` wide, 50 high), or the condition diamond's centre and half-width
@@ -47,12 +49,15 @@ const steps = [
   { cmd: "agentflows start <flow>", title: "Run it on real agents", text: "Claude Code, Copilot or Codex over ACP, on the built-in Flows runner." },
 ];
 
-// Shipped features only: nothing in flight is advertised here. `pos` moves a tall shot's crop off its top.
+// Shipped features only: nothing in flight is advertised here. `pos` moves a tall shot's crop off its top; `dark` fits a
+// wide terminal shot whole on its own dark background instead of cropping it.
 const feats = [
   { color: "var(--flows-cmd)", title: "Draw a flow, reuse flows inside it", text: "Drag blocks, wire their exits, set prompts and models, and drop in another flow as a Subflow. A flow is one JSON file you review in a PR.", img: subflowShot, alt: "The implement-chain flow in the editor, with its Two-axis review subflow selected", link: "/guide/tour" },
   { color: "var(--flows-human)", title: "Watch it run. Answer only when asked", text: "The run page keeps status, outcome and what the run made in one pane. A long flow tells you the one thing it needs from you, and waits for it.", img: waitingShot, alt: "An implement-chain run waiting at \"Approve commit, push and PR?\", with the question at the top of the right pane", link: "/guide/running#watch-it-live" },
   { color: "var(--flows-agent)", title: "Stop babysitting CI", text: "babysit-ci reads a PR's failing checks, has an agent fix them, and asks \"Push this fix?\" before each push. Three rounds at most, never a force push.", img: babysitShot, alt: "A babysit-ci run waiting at \"Push this fix?\" after the agent proposed a fix", link: "/guide/running#fix-failing-ci-babysit-ci" },
   { color: "var(--flows-cond)", title: "Claude, Copilot or Codex, checked before you start", text: "The Start dialog checks each step's model and the skills the flow relies on, and asks what to run a missing model on.", img: startShot, pos: "left 49%", alt: "The Start dialog noting a missing skill and asking what to run a missing model on", link: "/guide/readiness" },
+  { color: "var(--flows-agent)", title: "See how a run went", text: "When a run ends, its scorecard says how it ended, then lists the loops, failed tries, corrections, rejects, time, tokens and models. Click a fact to jump to its step.", img: scorecardShot, alt: "A run's scorecard: Ended at Gave up, with 3 loops, 3 correction prompts and 81.4k tokens, and the details by step", link: "/guide/running#see-how-a-run-went-the-scorecard" },
+  { color: "var(--flows-cmd)", title: "The same facts from a terminal", text: "agentflows facts <run> prints what happened in a run, step by step. Add --json to hand it to a script or an agent.", img: factsShot, dark: true, alt: "agentflows facts printing a run's ending, time, tokens, loops, correction prompts and models", link: "/guide/running#from-a-terminal-agentflows-facts" },
   { color: "var(--vp-c-brand-1)", title: "Continue in T3, Claude or Copilot", text: "On macOS, when a run ends, carry its work on in a new conversation in the app you use, from a brief you can read and edit first.", img: continueShot, alt: "The Continue in dialog with T3 Code, Claude and GitHub Copilot, and the brief", link: "/guide/continue" },
   { color: "var(--flows-end)", title: "See where your tokens went", text: "Usage history by day, week or month, split by agent and model, down to each flow and run. A cost no agent reported reads unknown: Flows never guesses a price.", img: usageShot, alt: "The Usage page: a 30-day chart of tokens per day split by claude and copilot, with totals of runs, agent time, tokens and cost", link: "/guide/running#what-each-flow-costs-the-usage-page" },
   { color: "var(--flows-human)", title: "Share a flow with your team", text: "Copy a flow you built into the repo, or export it to one file for a teammate to import. The internal skills it relies on can go with it.", img: shareShot, alt: "The Share flow dialog: the flow copied to the project, and an offer to copy the changelog-style skill into the repo's .claude/skills", link: "/guide/your-repo#share-a-flow" },
@@ -144,7 +149,7 @@ const also = [
         <a v-for="f in feats" :key="f.title" class="card" :href="withBase(f.link)" :style="{ '--c': f.color }">
           <h3><i></i>{{ f.title }}</h3>
           <p>{{ f.text }}</p>
-          <img :src="f.img" :alt="f.alt" :style="f.pos && { objectPosition: f.pos }" loading="lazy" />
+          <img :src="f.img" :alt="f.alt" :class="{ dark: f.dark }" :style="f.pos && { objectPosition: f.pos }" loading="lazy" />
         </a>
       </div>
       <p class="also">
@@ -196,6 +201,7 @@ h2 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 8px; font-weight: 700
 .card p { margin: 0 0 16px; color: var(--vp-c-text-2); font-size: 14px; }
 .also { margin: 16px 0 0; color: var(--vp-c-text-2); font-size: 14px; }
 .card img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: left top; border-radius: 8px; border: 1px solid var(--vp-c-divider); }
+.card img.dark { object-fit: contain; object-position: center; background: #1d1b2e; }
 @media (max-width: 720px) {
   .hero { padding: 40px 0 24px; }
   .graph.wide { display: none; }
