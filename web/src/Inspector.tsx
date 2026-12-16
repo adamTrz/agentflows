@@ -1037,9 +1037,11 @@ function PermissionAsk({ details }: { details: PermissionDetails }) {
           <Clipped text={v.target.text} limit={TARGET_SHOWN} className="permission-target-text" />
         </div>
       )}
-      <p className="muted small">
-        Its description: <span className="permission-title">{details.title}</span>
-      </p>
+      {details.title !== v.target?.text && (
+        <p className="muted small">
+          Its description: <span className="permission-title">{details.title}</span>
+        </p>
+      )}
       <p className="small">{v.allows}</p>
       {details.input !== undefined && (
         <details className="permission-details">
