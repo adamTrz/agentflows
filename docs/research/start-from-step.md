@@ -1,6 +1,6 @@
 # Start a run from a given step: design
 
-Issue: #387. Adam asked for this design on 2026-12-16. Status: decided, with open questions in §6 (Still open); nothing built. Revised after review 6369459908 on #470; Adam's decisions are in section 6.
+Issue: #387. Adam asked for this design on 2026-12-16. Status: decided; nothing built. Two questions about the later cut (`--output`) stay open in §6 until that cut is picked up. Revised after review 6369459908 on #470; Adam's decisions are in section 6.
 
 **The first cut** (decision 2): `agentflows start <flow> --from <run>` and a **Run again from here** button. They rerun a stopped run from where it stopped, with the person's edits to the flow. `--at` (an earlier step) and edited outputs come later, if people ask; their design stays below, so the later tickets don't have to redo it.
 
@@ -241,11 +241,14 @@ Agreed by Adam on 2026-12-16: "agree with recommendations" (decisions 3, 4 and 5
 4. **Starting from an earlier step is allowed** when the worktree already holds later changes, once the person has seen the list of later steps and accepted the tree as it is (later cut).
 5. **Editing a step's output reruns every step after it**, approvals included (later cut).
 
-### Still open
+Agreed by Adam on 2026-12-16: "I agree with your design details recommendation as well" (decisions 6 and 7; in chat with the chief of staff, recorded on #387: https://github.com/adamTrz/agentflows/issues/387#issuecomment-7770874489).
 
-Not in the overview Adam answered. The first cut follows these recommendations unless he says otherwise.
+6. **A later `continueThreadOf` a copied step gets a new session**, and the Start dialog names each step this affects. Continuing would extend a session that belongs to the other run, and two tries from one source would share it.
+7. **The source can be a run of an earlier version of the same flow.** Steps are matched by name; the start refuses a copied step whose node changed kind or lost the exit it took, and names it.
 
-1. **A later `continueThreadOf` a copied step: new session, or continue the source run's session?** Recommended: new session, and the Start dialog names each step that starts fresh. Continuing would extend a session that belongs to the other run, and two tries from one source would share it.
-2. **Can the source be a run of an older version of the flow?** Recommended: yes, any ended or paused run of the same flow id. Steps are matched by name; the start refuses a copied step whose node changed kind or lost the exit it took, and names it.
-3. **Typed-in outputs only for agent steps** (later cut)? Recommended: yes. Only an agent's journaled result is the node's own `{exit, message}`; to change what a Human, command or condition step decided, start at it or before it.
-4. **Typed-in outputs with no past run** (later cut): through a sim run first, or a seed field too? Recommended: through a sim run first, and add a seed only if users ask after trying it.
+### Open for the later cut
+
+Only `--output` (ticket 6) needs these; the first cut doesn't.
+
+1. **Typed-in outputs only for agent steps?** Recommended: yes. Only an agent's journaled result is the node's own `{exit, message}`; to change what a Human, command or condition step decided, start at it or before it.
+2. **Typed-in outputs with no past run: through a sim run first, or a seed field too?** Recommended: through a sim run first, and add a seed only if users ask after trying it.
