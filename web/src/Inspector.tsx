@@ -1047,7 +1047,7 @@ function PermissionAsk({ details }: { details: PermissionDetails }) {
         <details className="permission-details">
           <summary className="small">Details: the whole input</summary>
           <Clipped key={details.input} text={details.input} limit={INPUT_SHOWN} className="result" />
-          {details.inputLength !== undefined && <p className="muted small">The question kept the first {details.input.length.toLocaleString()} of {details.inputLength.toLocaleString()} characters.</p>}
+          {details.inputLength !== undefined && <p className="muted small">The question kept the first {details.input.length.toLocaleString()} of {details.inputLength.toLocaleString()} characters; the step's transcript has the whole call.</p>}
         </details>
       )}
     </div>

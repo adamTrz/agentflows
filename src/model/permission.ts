@@ -33,7 +33,9 @@ export type PermissionDetails = {
 };
 
 /** How much of a tool call's formatted input a question keeps. */
-export const INPUT_LIMIT = 20_000;
+// Short, because run.json holds every question and is rewritten on every event; the step's transcript keeps the whole
+// tool call on its permission_requested line.
+export const INPUT_LIMIT = 800;
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
 
