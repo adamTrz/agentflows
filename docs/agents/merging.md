@@ -47,7 +47,7 @@ The gate scripts run from `$gate`, never from the PR's branch or an old checkout
 
 5. **Apex Sentinel passed on the head it merges.** `"$gate"/scripts/sentinel.sh ok "$head"` must print `ok`.
 
-   Anything else holds the merge; [Sentinel results](orchestrator.md) says what to do with each one. This also keeps a merge from cancelling a review that is still running, as on #272. A PR that was open before Sentinel was installed, or whose head Sentinel hasn't reviewed, gets `gh pr comment <n> --body "@$sentinel review"` first (with `sentinel=$("$gate"/scripts/sentinel.sh login)`). Sentinel doesn't review a bot's PR, such as release-please's, on its own; Adam merges that one, so this condition doesn't apply to it. Sentinel ignores untrusted authors and `agent-review.yml` skips fork PRs, so an outsider's PR gets neither reviewer and goes to Adam, as above.
+   Anything else holds the merge; [Sentinel results](orchestrator.md#sentinel-results) says what to do with each one. This also keeps a merge from cancelling a review that is still running, as on #272. A PR that was open before Sentinel was installed, or whose head Sentinel hasn't reviewed, gets `gh pr comment <n> --body "@$sentinel review"` first (with `sentinel=$("$gate"/scripts/sentinel.sh login)`). Sentinel doesn't review a bot's PR, such as release-please's, on its own; Adam merges that one, so this condition doesn't apply to it. Sentinel ignores untrusted authors and `agent-review.yml` skips fork PRs, so an outsider's PR gets neither reviewer and goes to Adam, as above.
 
 Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. So the orchestrator runs the 5 checks itself, then squash merges that exact head and says which SHA was reviewed:
 

@@ -21,7 +21,7 @@ The orchestrator owns every open agent PR until it merges, so none sits idle aft
   - `Agent review couldn't start` (no auth secret): only Adam can fix it; tell him.
   - `Kept \`ready-for-human\``: a skipped request kept an earlier outcome. Read the workflow comment before it for the reason.
   - None of these, and the PR is [held at a one-way door](merging.md#one-way-doors): it waits on Adam to merge. Leave it.
-- **Sentinel results**: when `"$gate"/scripts/sentinel.sh ok "$head"` prints anything but `ok`, set `sentinel=$("$gate"/scripts/sentinel.sh login)` and read the check's state and title with `"$gate"/scripts/sentinel.sh runs "$head"`, with `head` and `gate` set as in [Merging](merging.md):
+- <a id="sentinel-results"></a>**Sentinel results**: when `"$gate"/scripts/sentinel.sh ok "$head"` prints anything but `ok`, set `sentinel=$("$gate"/scripts/sentinel.sh login)` and read the check's state and title with `"$gate"/scripts/sentinel.sh runs "$head"`, with `head` and `gate` set as in [Merging](merging.md):
 
   - Pending (queued or in progress), or Superseded (a newer push is being reviewed): wait.
   - Draft (someone made the PR a draft): mark it ready with `gh pr ready <n>`, or comment `@$sentinel review`.
