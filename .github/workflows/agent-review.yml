@@ -1,5 +1,5 @@
 # Agent review: adding the label `agent-needs-review` to a PR runs one review round.
-# The author-side loop is in docs/agents/workflow.md; setup is scripts/setup-agent-review.sh.
+# The author-side loop is in docs/agents/pr-reviews.md; setup is scripts/setup-agent-review.sh.
 #
 # Labels: agent-needs-review -> agent-reviewing -> agent-changes-requested (blocking findings)
 #                                                 or agent-reviewed (none; summary-only notes don't block)

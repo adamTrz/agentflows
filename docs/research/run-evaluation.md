@@ -60,7 +60,7 @@ These are cheap, repeatable and need no model.
 
 A rating on the run page: good, bad or mixed, with an optional note, and optionally one per step. It's the cheapest strong signal, and it's the ground truth that a judge is checked against. Human-step reasons count as step ratings already.
 
-Store it next to the run, in the data folder. The run-folder files that resume reads are a one-way door (`docs/agents/workflow.md`, One-way doors). A sibling store like `<data>/runs/retries.json`, or a new file that resume never reads, keeps the rating off that door. That's for the ticket to settle.
+Store it next to the run, in the data folder. The run-folder files that resume reads are a one-way door (`docs/agents/merging.md`, One-way doors). A sibling store like `<data>/runs/retries.json`, or a new file that resume never reads, keeps the rating off that door. That's for the ticket to settle.
 
 ### 2.3 An LLM judge through the user's own agent CLI
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Whether the orchestrator may pick up an issue (docs/agents/workflow.md, step 2, Implement).
+# Whether the orchestrator may pick up an issue (docs/agents/tickets.md, step 2, Implement).
 # A maintainer's issue: yes. An outsider's issue: only when the last ready-for-agent label event
 # on its timeline is adamTrz adding it, so a label someone else (or a bot) added, or one Adam
 # later removed, doesn't count.

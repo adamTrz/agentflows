@@ -1,5 +1,5 @@
 // scripts/sentinel.sh, scripts/agent-review.sh and scripts/merge-gate.sh, the review and merge-gate checks from
-// docs/agents/workflow.md, run against a fake `gh` that serves fixed API answers.
+// docs/agents/pr-reviews.md and merging.md, run against a fake `gh` that serves fixed API answers.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -105,7 +105,7 @@ test("route holds a PR that touches any path in the One-way doors table", () => 
     .slice(0, rows.findIndex((line) => !line.startsWith("|")))
     .filter((line) => !(line.split("|")[2] ?? "").trim().startsWith("none"))
     .flatMap((line) => [...(line.split("|")[2] ?? "").replace(/\([^)]*\)/g, "").matchAll(/`([^`]+)`/g)].map((m) => m[1]));
-  assert.ok(paths.length >= 15, `only ${paths.length} paths read from the table`);
+  assert.ok(paths.length >= 16, `only ${paths.length} paths read from the table`);
   // Every script the merge gate runs from its origin/main checkout is itself a door.
   const gateScripts = new Set(
     readdirSync(agentDocs)
