@@ -138,6 +138,12 @@ test("the run list counts a waiting child only while the runs above it still run
   // c: ended, so its children aren't read.
   put("c", "failed", null, [{ name: "review", status: "running" }]);
   put("c.review", "waiting", ["c", "review"], []);
-  const tops = ["a", "b", "c"].map((runId) => ({ run: read(runsDir, runId).run }));
+  // d: a top-level run whose id has a dot is no child of d, though its folder name starts with "d.".
+  put("d", "running", null, [{ name: "x", status: "running" }]);
+  put("d.x", "waiting", null, []);
+  // e: a child folder that can't be read (its log is a folder) is skipped, not an error for the whole list.
+  put("e", "running", null, [{ name: "bad", status: "running" }]);
+  mkdirSync(join(runsDir, "e.bad", "log.jsonl"), { recursive: true });
+  const tops = ["a", "b", "c", "d", "d.x", "e"].map((runId) => ({ run: read(runsDir, runId).run }));
   assert.deepEqual([...childWaitingIn(runsDir, () => true, tops)], ["a"]);
 });
