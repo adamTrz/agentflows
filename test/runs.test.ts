@@ -169,6 +169,8 @@ test("a T3 run is stuck when its agent step has been quiet for 30 minutes or its
   assert.equal(summarize({ ...quiet, updatedAt: "2026-12-01T11:31:00Z" }).stuck, false);
   assert.equal(summarize(quiet, { source: "sim" }).stuck, false);
   assert.equal(summarize({ status: "waiting", detail: "sub/start" }, { childEnded: new Set(["r1/sub/start"]) }).stuck, true);
+  // A permission question left unanswered waits for a person, not on a quiet agent.
+  assert.equal(summarize({ ...quiet, detail: "question investigate/permission-2" }).stuck, false);
 });
 
 test("a run's subject comes from its input, or else from its title without the flow name", () => {

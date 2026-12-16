@@ -9,7 +9,7 @@ export function simRuns(runsDir: string): RunAdapter {
     ...folders,
     list: async () => {
       const listed = await folders.list();
-      return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: ["sim"] })), childWaiting: childWaitingIn(runsDir, folders.has) };
+      return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: ["sim"] })), childWaiting: childWaitingIn(runsDir, folders.has, listed.runs) };
     },
     detail: async (runId) => ({ ...(await folders.detail(runId)), agents: ["sim"] }),
   };

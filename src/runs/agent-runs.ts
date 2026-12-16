@@ -170,7 +170,7 @@ export function agentRuns(runsDir: string): RunAdapter {
     },
     list: async () => {
       const listed = await folders.list();
-      return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })), childWaiting: childWaitingIn(runsDir, folders.has) };
+      return { ...listed, runs: listed.runs.map((r) => ({ ...r, agents: agentsOf(r.run.runId) })), childWaiting: childWaitingIn(runsDir, folders.has, listed.runs) };
     },
     detail: async (runId) => ({ ...(await folders.detail(runId)), agents: agentsOf(runId), ...pickOf(runId) }),
     transcript: async (...args) => transcript(...args),

@@ -159,7 +159,7 @@ export function summarizeRun(
   const stuck =
     ctx.source === "t3" &&
     r.status === "waiting" &&
-    (ctx.childEnded.has(`${runId}/${r.detail}`) || (atNode?.kind === "agent" && ctx.now - Date.parse(r.updatedAt) > STUCK_MS));
+    (ctx.childEnded.has(`${runId}/${r.detail}`) || (atNode?.kind === "agent" && !asking && ctx.now - Date.parse(r.updatedAt) > STUCK_MS));
   const { project, pr, ticket, source } = ctx;
   return { runId, flowId, flowName: flow?.name ?? flowId, subject, project, pr, ticket, status: r.status, outcome, needsYou, stuck, source, startedAt: r.startedAt, endedAt: r.endedAt ?? null };
 }

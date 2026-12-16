@@ -2,7 +2,7 @@
 // on, the run view's `needsYouIn`, and the parent canvas's Subflow node and summary card.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,6 +11,7 @@ import type { RunDetail, RunView } from "../src/model/run.ts";
 import { answerQuestion, readRun } from "../src/runner/host.ts";
 import { openRuns, questionInChildren, type RunLibrary } from "../src/runs/open-runs.ts";
 import { simRuns } from "../src/runs/sim-runs.ts";
+import { childWaitingIn } from "../src/runs/child-waiting.ts";
 import { summarizeRun } from "../src/server/server.ts";
 import { startSim, type SimScript } from "../src/sim/run.ts";
 import { topRunsOf } from "../src/runs/t3-runs.ts";
@@ -36,10 +37,15 @@ async function until<T>(what: string, get: () => T | undefined | false) {
   throw new Error(`never got ${what}`);
 }
 
-test("a permission question in a subflow's child run makes the parent need you, with a link to the question, until it is answered", async () => {
+test("a permission question in a subflow's child run makes the parent need you, with a link to the question, until it is answered", async (t) => {
   const runsDir = mkdtempSync(join(tmpdir(), "flows-needs-you-"));
   const runner = startSim("outer", library, {}, script, runsDir, "p", "approval-required");
   runner.ref();
+  // A failed assertion leaves the runner waiting on the question: stop it so the test run ends.
+  t.after(() => {
+    runner.kill();
+    rmSync(runsDir, { recursive: true, force: true });
+  });
   const ended = once(runner, "exit");
   const childId = await until("the child run", () => readdirSync(runsDir).find((d) => d.startsWith("p.")));
   await until("the question", () => existsSync(join(runsDir, childId, "run.json")) && read(runsDir, childId).run.status === "waiting");
@@ -67,10 +73,14 @@ test("a permission question in a subflow's child run makes the parent need you, 
   assert.deepEqual([...(await simRuns(runsDir).list()).childWaiting!], []);
 });
 
-test("a sim permission on a mode that approves asks nobody", async () => {
+test("a sim permission on a mode that approves asks nobody", async (t) => {
   const runsDir = mkdtempSync(join(tmpdir(), "flows-needs-you-"));
   const runner = startSim("outer", library, {}, script, runsDir, "q", "full-access");
   runner.ref();
+  t.after(() => {
+    runner.kill();
+    rmSync(runsDir, { recursive: true, force: true });
+  });
   await once(runner, "exit");
   assert.equal(read(runsDir, "q").run.status, "completed");
   const child = readdirSync(runsDir).find((d) => d.startsWith("q."))!;
@@ -109,4 +119,25 @@ test("the canvas leaves a Subflow node alone when its child has no open question
   const detail = { run: { status: "running" }, steps: [{ name: "review", kind: "subflow", status: "running" }], children: [], needsYouIn: null } as unknown as RunView;
   assert.equal(nodeRuns(outer, detail).get("review")?.status, "running");
   assert.equal(runSummary(outer, detail).kicker, "Running");
+});
+
+test("the run list counts a waiting child only while the runs above it still run the step that started it", (t) => {
+  const runsDir = mkdtempSync(join(tmpdir(), "flows-needs-you-"));
+  t.after(() => rmSync(runsDir, { recursive: true, force: true }));
+  const put = (runId: string, status: string, parent: [string, string] | null, steps: { name: string; status: string }[]) => {
+    mkdirSync(join(runsDir, runId));
+    writeFileSync(join(runsDir, runId, "run.json"), JSON.stringify({ run: { runId, status, parentRunId: parent?.[0] ?? null, parentStep: parent?.[1] ?? null }, steps }));
+  };
+  // a: its Subflow step runs, and the grandchild under it waits.
+  put("a", "running", null, [{ name: "review", status: "running" }]);
+  put("a.review", "running", ["a", "review"], [{ name: "inner", status: "running" }]);
+  put("a.review.inner", "waiting", ["a.review", "inner"], []);
+  // b: a dead runner left its child waiting, and b went on past the Subflow step.
+  put("b", "running", null, [{ name: "review", status: "failed" }, { name: "fix", status: "running" }]);
+  put("b.review", "waiting", ["b", "review"], []);
+  // c: ended, so its children aren't read.
+  put("c", "failed", null, [{ name: "review", status: "running" }]);
+  put("c.review", "waiting", ["c", "review"], []);
+  const tops = ["a", "b", "c"].map((runId) => ({ run: read(runsDir, runId).run }));
+  assert.deepEqual([...childWaitingIn(runsDir, () => true, tops)], ["a"]);
 });
