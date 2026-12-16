@@ -31,15 +31,15 @@ mkdir -p ~/.copilot/extensions
 ln -s ~/agentflows/extensions/copilot ~/.copilot/extensions/agentflows
 ```
 
-A link keeps the extension current when you `git pull`. A copy (`cp -R` instead of `ln -s`) works too, but you then have to copy it again after each update.
+A link keeps the extension current when you `git pull`. A copy (`cp -R` instead of `ln -s`) works too, but you then have to copy it again after each update, and the copy needs its own `config.json`: the extension reads the one in the folder the app loads. Without it, opening the canvas fails with `serve_failed` and "was not found". The command in step 3 writes it where the app loads it, so it works for a link and a copy alike.
 
 **3. Tell the extension how to start `agentflows serve`.** The app doesn't see your shell's PATH when you open it from the Dock, so a bare `agentflows` usually isn't found there. Write the full command into `config.json` in the extension's folder:
 
 ```sh
-cat > ~/agentflows/extensions/copilot/config.json <<EOF
+cat > ~/.copilot/extensions/agentflows/config.json <<EOF
 { "cli": ["$(command -v node)", "$(npm root -g)/agentflows-studio/dist/src/cli.js"] }
 EOF
-cat ~/agentflows/extensions/copilot/config.json
+cat ~/.copilot/extensions/agentflows/config.json
 ```
 
 Run it in the shell where `agentflows` works, so both paths point at your Node 24 and your global install. The file should show two absolute paths, such as `/Users/you/.nvm/versions/node/v24.11.0/bin/node` and `/Users/you/.nvm/versions/node/v24.11.0/lib/node_modules/agentflows-studio/dist/src/cli.js`. `config.json` is gitignored, so `git pull` leaves it alone.
@@ -123,11 +123,11 @@ When the extension can't start or reach serve, the canvas opens an error page wi
 
 - **No `agentflows` extension in the list.** Check that `~/.copilot/extensions/agentflows` exists and holds `extension.mjs`: `ls ~/.copilot/extensions/agentflows/`. A link to a folder that moved or was deleted shows nothing. Then restart the app.
 - **`serve_failed`, with "was not found".** The app couldn't run the first entry of `cli`, usually because there's no `config.json` and the app has no `agentflows` on its PATH. Do [step 3](#install-the-extension), and make sure both paths are absolute.
-- **`serve_failed`, with "exited with code".** serve started and then stopped. Its output is in `$TMPDIR/agentflows-serve-4747.log` (with your port in the name). The usual cause is serve's doctor failing in the app: an agent's command, such as `claude-agent-acp`, isn't on the app's PATH, or the app's `node` is older than 24 and `cli` doesn't name a `node` file. Fix what the log names, or start `agentflows serve` yourself in a terminal: the extension uses a serve that is already running on its port.
+- **`serve_failed`, with "exited with code".** serve started and then stopped. Its output is in `agentflows-serve-<port>.log` in the OS temp folder (`$TMPDIR` on macOS, usually `/tmp` on Linux); the error message prints the exact path. The usual cause is serve's doctor failing in the app: an agent's command, such as `claude-agent-acp`, isn't on the app's PATH, or the app's `node` is older than 24 and `cli` doesn't name a `node` file. Fix what the log names, or start `agentflows serve` yourself in a terminal: the extension uses a serve that is already running on its port.
 - **`token_refused`.** A serve is running on the port, but with a different data folder from `root`. Set `root` to that serve's data folder (serve prints it at start), or stop that serve and let the extension start its own.
 - **`port_taken` or `port_busy`.** Something else holds the port, or a stuck serve doesn't answer. Stop it, or set another `port` in `config.json`.
 - **`bad_config`.** `config.json` isn't valid JSON, or a field has the wrong type. The message names the field.
-- **You edited `config.json` and nothing changed.** The extension reads it on first use, and again only after a failed start. Ask the agent to reload extensions, or run `/clear`.
+- **You edited `config.json` and nothing changed.** The extension reads it on first use, and again only after a failed start. Restart the Copilot app so it loads the extension again. A serve that is already running on the port keeps going and gets reused, so stop it first if you changed `cli`, `root` or `project`.
 - **A run link from the chat opens a page that refuses you.** The link carries no token, and the page needs one. Open the run from the canvas panel, or in a tab that already has Flows open.
 - **The project flows are from another repo.** One serve per port serves every session, and it starts in the folder of the first session that needed it. Stop that serve, and the next session that opens the canvas starts one in its own repo.
 
