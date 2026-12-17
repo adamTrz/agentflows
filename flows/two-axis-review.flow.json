@@ -129,7 +129,7 @@
         "instanceId": "claudeAgent",
         "model": "claude-opus-5-5"
       },
-      "prompt": "Write the two-axis review report from the checked findings below. Read and search files with your file-reading and search tools, never a shell command (`cat`, `sed`, `head`, `grep`, `find`, `ls`), so the step does not stop to ask for permission. Use the shell only for what those tools cannot do.\n\nRules:\n- Two sections, \"Standards\" then \"Spec\". Keep each axis's findings in its own section, in that axis's own order. Never rerank or merge findings across axes.\n- Only CONFIRMED findings go in the main lists; WRONG and UNVERIFIABLE ones go in a short \"Dropped claims\" list per axis.\n- End with a line per axis: number of confirmed findings.\n- No em-dashes or en-dashes.",
+      "prompt": "Write the two-axis review report from the checked findings below. Rules:\n- Two sections, \"Standards\" then \"Spec\". Keep each axis's findings in its own section, in that axis's own order. Never rerank or merge findings across axes.\n- Only CONFIRMED findings go in the main lists; WRONG and UNVERIFIABLE ones go in a short \"Dropped claims\" list per axis.\n- End with a line per axis: number of confirmed findings.\n- No em-dashes or en-dashes.\n- Read and search files with your file-reading and search tools, never a shell command (`cat`, `sed`, `head`, `grep`, `find`, `ls`), so the step does not stop to ask for permission. Use the shell only for what those tools cannot do.",
       "exits": [
         {
           "id": "done",
