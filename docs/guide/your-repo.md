@@ -14,7 +14,7 @@ agentflows init
 It asks which ticket tracker the project's flows use, and says what each one needs:
 
 - **GitHub Issues** (`github`): `gh` signed in to the repo's host (`gh auth login`).
-- **Azure Boards** (`azure`): `AZURE_DEVOPS_EXT_PAT` set in the shell that starts `serve`, and the link to the Azure DevOps org and project.
+- **Azure Boards** (`azure`): `AZURE_DEVOPS_EXT_PAT` set in the shell that starts `serve`, and the link to the Azure DevOps org and project. Only runs on Azure Boards projects get the token; runs on other projects don't see it.
 - **none**: no tracker, so flows that read or file tickets can't run.
 
 It suggests the tracker the git remote points at. It asks for the links only when it can't tell them from the remote. Then it writes `.agentflows/project.json`, adds the repo to your known projects so the project picker lists it, and names anything the tracker still lacks. `serve` doesn't start on the project until that is fixed. `--yes`, or a set `CI`, asks nothing:

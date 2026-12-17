@@ -154,8 +154,7 @@ const USAGE = `agentflows <command>
                                   the project serve opens has run init and its tracker is set up (azure:
                                   AZURE_DEVOPS_EXT_PAT and the project link; github: gh signed in, read
                                   offline with gh auth token), else a failure naming the fix (a cwd repo
-                                  that isn't a project only warns), no AZURE_DEVOPS_EXT_PAT when the
-                                  project's tracker is GitHub, and a warning
+                                  that isn't a project only warns), and a warning
                                   with the chmod 700 for a data folder, runs root or worktrees root that group
                                   or other users can open, and a warning per agent that can start listing the
                                   skills the flows here declare that it lacks, with the install command; then
