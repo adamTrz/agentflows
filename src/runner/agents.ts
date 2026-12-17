@@ -6,10 +6,11 @@ import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
 import { DEFAULT_RUNTIME_MODE, RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
-import { acpBackend, isModelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
+import { acpBackend, isModelMisfit, modelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
 import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
 import { prepareRun, readStart, runRunner, spawnRunner, type Handoff } from "./runner.ts";
 import { NO_SUBSTITUTIONS, substitutionHint, targetText, type SubstitutionStore, type Substitutions, type Target } from "./substitutions.ts";
+import { EFFORT_IDS } from "../model/effort.ts";
 
 /** One agent as `agents.json` lists it, keyed by its id. */
 export type AgentEntry = {
@@ -120,7 +121,7 @@ function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<s
 const opening = (flowId: string, library: Map<string, Flow>) => agentNodes(flowId, library).filter((a) => !a.node.continueThreadOf || a.node.continueThreadOf === a.node.id);
 const selections = (flowId: string, library: Map<string, Flow>) => opening(flowId, library).map((a) => a.sel);
 
-/** `--agent` and `--model`: every step on one agent, with that model or the agent's default. */
+/** `--agent` and `--model`: every step on one agent, with that model, else the step's own model on that agent, else the agent's default. */
 export type Pick = { agent?: string; model?: string };
 
 export function checkPick(config: AgentConfig, pick: Pick) {
@@ -129,11 +130,15 @@ export function checkPick(config: AgentConfig, pick: Pick) {
 }
 
 /**
- * What a step's selection runs on: with `pick.agent`, that agent with `pick.model` or its default; else the selection's
- * substitution; else the agent its instance id names, by id or alias, keeping its model. Undefined when none applies.
+ * What a step's selection runs on: with `pick.agent`, that agent with `pick.model`, else with the step's own model when
+ * the step already names that agent, else with its default; else the selection's substitution; else the agent its
+ * instance id names, by id or alias, keeping its model. Undefined when none applies.
  */
 export function resolveOne(config: AgentConfig, sel: ModelSelection | undefined, pick: Pick, subs: Substitutions): Resolved | undefined {
-  if (pick.agent) return { agent: pick.agent, ...(pick.model ? { model: pick.model } : {}) };
+  if (pick.agent) {
+    const own = !pick.model && sel && agentOf(config, sel.instanceId) === pick.agent;
+    return { agent: pick.agent, ...(pick.model ? { model: pick.model } : own ? { model: sel.model } : {}) };
+  }
   if (!sel) return undefined;
   const sub = subs[modelKey(sel)];
   if (sub) return { ...sub, by: "substitution" };
@@ -187,11 +192,17 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
       const entry = start.agents[resolved.agent];
       if (!entry) throw new Error(`the run's agent config has no ${resolved.agent}`);
       const sel = o.options.model as ModelSelection | undefined;
+      // With --agent, a step moved off the agent its flow names drops its effort: an effort is chosen for one agent's models (#528).
+      const moved = !!start.agent && !!sel && agentOf(start.agents, sel.instanceId) !== resolved.agent;
+      const effort = (id: string) => moved && EFFORT_IDS.includes(id);
+      const options = (sel?.options ?? []).filter((op) => !effort(op.id));
+      const dropped = (sel?.options ?? []).filter((op) => effort(op.id)).map((op) => ({ id: op.id, value: String(op.value), why: `every step runs on ${resolved.agent}, not on the agent this step's flow names` }));
       const agent: AcpAgent = {
         id: resolved.agent,
         ...entry,
         ...(resolved.model ? { model: resolved.model } : {}),
-        ...(sel?.options?.length ? { options: sel.options } : {}),
+        ...(options.length ? { options } : {}),
+        ...(dropped.length ? { dropped } : {}),
         ...(resolved.by === "substitution" ? { substitution: { from: key, to: targetText(resolved) } } : {}),
       };
       return acpBackend(agent).open(o, signal);
@@ -226,11 +237,11 @@ export async function startAgents(
 
 /**
  * Opens one session per resolved agent and model, sets the model and closes it, so a model the agent does not offer (or
- * an agent that does not start) stops the run before any step spends tokens. Every other agent the run uses gets one
- * session too (no model to set, or a model passed by command flag, like Copilot's), so a signed-out agent stops the run
- * here as well (#117). No prompt is sent.
+ * an agent that does not start) stops the run before any step spends tokens. An agent that takes its model by command
+ * flag (Copilot's --model) gets one session without the flag, and each of its models is checked against the ones its
+ * model option lists (#528); one that lists none takes any value, so its models pass. Every other agent the run uses
+ * gets one session too, so a signed-out agent stops the run here as well (#117). No prompt is sent.
  */
-// shortcut: a model passed through a command flag (Copilot's --model) cannot be checked: Copilot lists no models over ACP (1.0.119) and takes any value; check it once Copilot reports them.
 export async function checkModels(
   agents: AgentConfig,
   models: Record<string, Resolved>,
@@ -265,6 +276,18 @@ export async function checkModels(
   }
   const seen = new Set<string>();
   const opened = new Set<string>();
+  for (const id of new Set(Object.values(models).flatMap((m) => (m.model && agents[m.agent].modelArg ? [m.agent] : [])))) {
+    let offered: string[] | undefined;
+    try {
+      offered = await probe({ id, ...agents[id] }, signal, timeoutMs, (session) => modelOption(session.options ?? [])?.values);
+      opened.add(id);
+    } catch (e) {
+      throw fail(id, (e as Error).message);
+    }
+    if (!offered?.length) continue;
+    for (const model of new Set(Object.values(models).flatMap((m) => (m.agent === id && m.model ? [m.model] : []))))
+      if (!offered.includes(model)) throw fail(id, modelMisfit(id, model, offered), "misfit", model);
+  }
   for (const { agent: id, model } of Object.values(models)) {
     if (!model || agents[id].modelArg || seen.has(`${id}/${model}`)) continue;
     seen.add(`${id}/${model}`);
@@ -360,7 +383,7 @@ export type Detection = {
   /** Why the agent cannot run here: its command is missing, or no session opened. The other fields are unset then. */
   problem?: string;
   info?: { name?: string; title?: string; version?: string };
-  /** The values of the session's model option; unset when it has none, as with Copilot, which takes its model as a command flag. */
+  /** The values of the session's model option; unset when it has none (older Copilot releases list none and take their model as a command flag). */
   models?: string[];
   /** Every config option the session offers (modes, permissions, model) with its values. */
   options?: SessionOption[];
