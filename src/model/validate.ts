@@ -111,6 +111,9 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
   const skills = (node as { skills?: unknown }).skills;
   if (node.kind === "agent") checkSkillList(skills, `${at}.skills`, add);
   else if (skills !== undefined && KINDS.includes(node.kind)) add("invalid_skills", `${at}.skills`, "only agent nodes take skills.");
+  // Only a command step passes its incoming message on (#403).
+  if (node.kind !== "command" && (node as { passMessage?: unknown }).passMessage !== undefined && KINDS.includes(node.kind))
+    add("invalid_pass_message", `${at}.passMessage`, "only command nodes take passMessage.");
   switch (node.kind) {
     case "agent":
       retrying(node);

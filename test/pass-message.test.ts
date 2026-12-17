@@ -80,4 +80,15 @@ test("check takes passMessage as true or false only", () => {
   assert.ok(!codes({ passMessage: true }).includes("invalid_pass_message"));
   assert.ok(!codes({ passMessage: false }).includes("invalid_pass_message"));
   assert.ok(codes({ passMessage: "yes" }).includes("invalid_pass_message"));
+  const onAgent = agentThenCommand();
+  Object.assign(onAgent.nodes[0], { passMessage: true });
+  assert.ok(validateFlow(onAgent).some((i) => i.code === "invalid_pass_message" && i.path.endsWith(".passMessage")), "only command nodes take it");
+});
+
+test("with passMessage, a long incoming message is clipped to the message cap", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const detail = await run(agentThenCommand({ passMessage: true }), { agents: { try: [done("x".repeat(59_990))] } }, runsDir, "long");
+  const message = (detail.run.result as { message: string }).message;
+  assert.ok(message.startsWith(`${own}\n\n---\n`));
+  assert.ok(message.length <= 60_000 + 200, `clipped, got ${message.length}`);
 });
