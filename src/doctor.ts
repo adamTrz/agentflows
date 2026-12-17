@@ -133,10 +133,10 @@ export function checkFolders(folders: WorkFolder[]): Finding[] {
 export type TrackedProject = { root: string; tickets?: string };
 
 /**
- * The project serve opens: its tracker's link when `project.json` names one, and `file` when that file is missing or
- * isn't valid JSON (absent: it was read).
+ * The project serve opens: its tracker's link when `project.json` names one, and `file` when that file is missing,
+ * can't be read (`error` holds the code, such as EACCES) or isn't valid JSON (absent: it was read).
  */
-export type ActiveProject = TrackedProject & { from: "flag" | "cwd" | "picked"; url?: string; file?: "missing" | "invalid" };
+export type ActiveProject = TrackedProject & { from: "flag" | "cwd" | "picked"; url?: string; file?: "missing" | "unreadable" | "invalid"; error?: string };
 
 /**
  * What the tracker env check judges: the project serve opens (`--project`, the cwd's, or the last pick), the git root
@@ -189,8 +189,10 @@ export function checkProject(scope: TrackerScope, env: NodeJS.ProcessEnv, probes
   const named = `${root}, ${SOURCE[active.from]},`;
   const init = `run \`agentflows init\` in ${root}, then start again`;
   if (active.file === "missing") return [{ check: "project", status: "fail", message: `${named} has no .agentflows/project.json, so serve doesn't know its ticket tracker`, fix: init }];
+  if (active.file === "unreadable")
+    return [{ check: "project", status: "fail", message: `${named} has a .agentflows/project.json that can't be read (${active.error})`, fix: `make ${root}/.agentflows/project.json a file you can read, then start again` }];
   if (active.file === "invalid")
-    return [{ check: "project", status: "fail", message: `${named} has a .agentflows/project.json that can't be read as JSON`, fix: `fix the JSON in ${root}/.agentflows/project.json, or move it aside and run \`agentflows init\` in ${root}` }];
+    return [{ check: "project", status: "fail", message: `${named} has a .agentflows/project.json that is not valid JSON`, fix: `fix the JSON in ${root}/.agentflows/project.json, or move it aside and run \`agentflows init\` in ${root}` }];
   if (!active.tickets) return [{ check: "project", status: "fail", message: `${named} names no ticket tracker in .agentflows/project.json`, fix: `run \`agentflows init\` in ${root} to pick one (github, azure or none), then start again` }];
   const tracker = { kind: active.tickets, url: active.url ?? "" } as Tracker;
   const name = TRACKER_NAMES[tracker.kind];

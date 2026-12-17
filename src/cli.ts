@@ -425,6 +425,12 @@ const trackerOf = (root: string) => {
 /** The project serve opens, as checkProject judges it: its tracker, or why `project.json` gave none (missing, or not valid JSON). */
 const activeOf = (root: string, from: "flag" | "cwd" | "picked"): NonNullable<TrackerScope["active"]> => {
   if (!existsSync(projectFile(root))) return { root, from, file: "missing" };
+  // readProject reports a read error as bad JSON, so a file that can't be read at all (mode, a folder) is told apart here.
+  try {
+    readFileSync(projectFile(root));
+  } catch (e) {
+    return { root, from, file: "unreadable", error: (e as NodeJS.ErrnoException).code ?? "read error" };
+  }
   try {
     const tickets = readProject(root)?.tickets;
     return { root, from, ...(tickets && { tickets: tickets.kind, url: tickets.url }) };

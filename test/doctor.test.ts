@@ -221,8 +221,10 @@ test("project: the project serve opens fails with no project.json, a broken one,
   assert.match(checkProject({ active: { root: "/repos/boards", from: "picked", file: "missing" } }, {})[0].message, /the project you picked last, has no/);
   const invalid = checkProject({ active: { root: "/repos/boards", from: "flag", file: "invalid" } }, {})[0];
   assert.equal(invalid.status, "fail");
-  assert.match(invalid.message, /the project --project names, has a \.agentflows\/project\.json that can't be read as JSON/);
+  assert.match(invalid.message, /the project --project names, has a \.agentflows\/project\.json that is not valid JSON/);
   assert.match(invalid.fix!, /^fix the JSON in \/repos\/boards\/\.agentflows\/project\.json, or move it aside and run `agentflows init` in \/repos\/boards$/);
+  const unreadable = checkProject({ active: { root: "/repos/boards", from: "cwd", file: "unreadable", error: "EACCES" } }, {})[0];
+  assert.deepEqual([unreadable.status, unreadable.message, unreadable.fix], ["fail", "/repos/boards, the project here, has a .agentflows/project.json that can't be read (EACCES)", "make /repos/boards/.agentflows/project.json a file you can read, then start again"]);
   const none = checkProject({ active: { root: "/repos/boards", from: "cwd" } }, {})[0];
   assert.equal(none.status, "fail");
   assert.match(none.message, /names no ticket tracker/);
@@ -262,6 +264,12 @@ test("project: GitHub Issues needs gh signed in to the tickets host, read offlin
   assert.equal(asked.at(-1), "github.com", "user info and port are not part of the host gh is asked about");
   const noLink = checkProject({ active: { ...gh(), url: "" } }, {}, { ghSignedIn: () => assert.fail("gh is not asked about a host the link doesn't name") });
   assert.deepEqual(noLink.map((f) => [f.status, f.message, f.fix]), [["fail", "/repos/web tracks tickets in GitHub Issues, but no GitHub repo link for tickets", "run agentflows init --tickets github=<url> in /repos/web"]]);
+  const sshLink = checkProject({ active: { ...gh(), url: "git@ghe.corp:o/web.git" } }, {}, { ghSignedIn: () => assert.fail("no host to ask gh about") });
+  assert.deepEqual(sshLink.map((f) => [f.status, f.message]), [["fail", "/repos/web tracks tickets in GitHub Issues, but the GitHub repo link for tickets (git@ghe.corp:o/web.git) names no host"]]);
+  const httpLink = checkProject({ active: { ...gh(), url: "http://ghe.corp/o/web" } }, {}, { ghSignedIn: (h) => (asked.push(h), true) });
+  assert.equal(httpLink[0].status, "ok");
+  assert.equal(asked.at(-1), "ghe.corp", "an http link is judged against its own host");
+  assert.match(sshLink[0].fix!, /^run agentflows init --tickets github=https:\/\/<host>\/<owner>\/<repo> in \/repos\/web$/);
   const old = checkProject({ active: gh() }, {}, { ghSignedIn: () => "old gh" })[0];
   assert.deepEqual([old.status, old.message], ["fail", "/repos/web tracks tickets in GitHub Issues, but gh is too old to have gh auth token"]);
   assert.match(old.fix!, /^upgrade the GitHub CLI/);
@@ -479,6 +487,20 @@ test("doctor from a repo with an .agentflows/ folder but no project.json fails, 
   assert.match(project.message, new RegExp(`^${cwd}, the project here, has no \\.agentflows/project\\.json`));
   assert.match(project.fix!, new RegExp(`^run \`agentflows init\` in ${cwd}`));
   assert.doesNotMatch(out, /tracker env/);
+});
+
+test("doctor tells a project.json it can't read apart from one that isn't valid JSON (#511)", () => {
+  const locked = repoWith("doctor-locked-", tracker("github"));
+  chmodSync(join(locked, ".agentflows", "project.json"), 0o000);
+  try {
+    assert.equal(row(doctorFrom(locked, {}), "FAIL", "project").message, `${locked}, the project here, has a .agentflows/project.json that can't be read (EACCES)`);
+  } finally {
+    chmodSync(join(locked, ".agentflows", "project.json"), 0o644);
+  }
+  const broken = repoWith("doctor-badjson-", "{ nope");
+  const bad = row(doctorFrom(broken, {}), "FAIL", "project");
+  assert.equal(bad.message, `${broken}, the project here, has a .agentflows/project.json that is not valid JSON`);
+  assert.match(bad.fix!, /^fix the JSON in /);
 });
 
 test("folder modes: a loose folder warns with its chmod 700, a 0700 one passes, a missing one is skipped", () => {

@@ -23,9 +23,10 @@ test("ghSignedIn reads gh auth token: a token is signed in, gh's no-token messag
   assert.equal(ghSignedIn("github.com", { PATH: realpathSync(mkdtempSync(join(tmpdir(), "flows-nogh-"))) }), "no gh");
 });
 
-test("hostOf: the host of an https link, without user info or port; anything else is empty", () => {
+test("hostOf: the host of an http or https link, without user info or port; anything else is empty", () => {
   assert.equal(hostOf("https://someone@GitHub.com:443/o/r"), "github.com");
   assert.equal(hostOf("https://ghe.corp"), "ghe.corp");
-  assert.equal(hostOf("http://github.com/o/r"), "");
+  assert.equal(hostOf("http://ghe.corp/o/r"), "ghe.corp");
+  assert.equal(hostOf("git@ghe.corp:o/r.git"), "");
   assert.equal(hostOf("not a link"), "");
 });

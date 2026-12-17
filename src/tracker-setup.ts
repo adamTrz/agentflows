@@ -38,9 +38,9 @@ export const ghSignedIn = (host: string, env: NodeJS.ProcessEnv = process.env): 
 /** What ghSignedIn found. */
 export type GhSignIn = boolean | "no gh" | "old gh" | "unknown";
 
-/** The lower-cased host of an https link, or "" when it isn't one; user info and port left out. */
+/** The lower-cased host of an http or https link, or "" when it isn't one; user info and port left out. */
 export const hostOf = (url: string) => {
-  if (!/^https:\/\//i.test(url)) return "";
+  if (!/^https?:\/\//i.test(url)) return "";
   try {
     return new URL(url).hostname.toLowerCase();
   } catch {
@@ -63,7 +63,9 @@ export function trackerNeeds(tracker: Tracker, { env = process.env, ghSignedIn: 
     return needs;
   }
   if (!tracker.url) return needs;
-  const host = ticketsHost(tracker);
+  const host = hostOf(tracker.url);
+  // A hand-edited link with no http(s) host, which init wouldn't write: gh isn't asked about some other host.
+  if (!host) return [...needs, { missing: `the GitHub repo link for tickets (${tracker.url}) names no host`, fix: `run agentflows init --tickets github=https://<host>/<owner>/<repo>${root ? ` in ${root}` : ""}` }];
   const signed = signedIn(host);
   if (signed === "no gh") needs.push({ missing: "gh is not installed", fix: `install the GitHub CLI (https://cli.github.com), then gh auth login --hostname ${host}` });
   else if (signed === "old gh") needs.push({ missing: "gh is too old to have gh auth token", fix: `upgrade the GitHub CLI (https://cli.github.com), then gh auth login --hostname ${host} if it isn't signed in` });
@@ -71,6 +73,3 @@ export function trackerNeeds(tracker: Tracker, { env = process.env, ghSignedIn: 
   else if (signed === "unknown") needs.push({ missing: `gh auth token --hostname ${host} failed, so it's unclear whether gh is signed in`, fix: `run gh auth token --hostname ${host} to see why, or gh auth login --hostname ${host}`, unsure: true });
   return needs;
 }
-
-/** The tickets host gh is asked about: the link's host, github.com when the link has none. */
-export const ticketsHost = (tracker: Tracker) => hostOf(tracker.url) || "github.com";
