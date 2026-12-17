@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -26,9 +26,9 @@ import { t3Home } from "./runs/t3-db.ts";
 import { openRuns, type Runs } from "./runs/open-runs.ts";
 import { escapeBrief, execNoShell, handOff, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
-import { activeProject, checkProject, findProject, mainRepo, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
+import { activeProject, checkProject, findProject, mainRepo, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readConfig, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
 import { ensureWebBuild } from "./web-build.ts";
-import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK } from "./doctor.ts";
+import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK, type TrackerScope } from "./doctor.ts";
 import { usageJson } from "./runs/usage-history.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./token.ts";
@@ -381,7 +381,7 @@ const doctorAgents = () => {
 };
 /** `doctor`'s checks, on the worktrees folder flows make plus any fixture `folders`, and the active project's tracker, with the declared skills the install offer reuses. */
 const preflight = async (folders: string[]) => {
-  const active = activeProject(home(), { flag: values.project, cwd: process.cwd() });
+  const projects = trackerScope();
   // Made here so serve's T3 runs find it at 0700 too; the compiled walker leaves a missing root to git and the umask (#134).
   const worktrees = ensureWorktreesRoot();
   const { agents, configured } = doctorAgents();
@@ -392,7 +392,7 @@ const preflight = async (folders: string[]) => {
     agents,
     configuredAgents: configured,
     folders: [{ path: worktrees, kind: "worktrees" as const }, ...folders.map((f) => ({ path: resolve(f), kind: "fixture" as const }))],
-    tickets: active ? readProject(active)?.tickets?.kind : undefined,
+    projects,
     ownerOnlyFolders: [
       { name: "data folder", path: home().dir },
       { name: "runs root", path: home().runsDir },
@@ -406,6 +406,33 @@ const preflight = async (folders: string[]) => {
   }
   return { findings, declared };
 };
+/** Another known project's ticket tracker kind; a `project.json` doctor can't read leaves it unknown, so one broken project doesn't stop serve. */
+const trackerOf = (root: string) => {
+  try {
+    return readProject(root)?.tickets?.kind;
+  } catch {
+    return undefined;
+  }
+};
+/**
+ * What the tracker env check judges: the project serve opens and how it found it, the cwd's git repo when it is no
+ * project yet (no `--project`), and the other projects config.json remembers, each with its tracker kind.
+ */
+function trackerScope(): TrackerScope {
+  const cwd = process.cwd();
+  const folder = activeProject(home(), { flag: values.project, cwd });
+  const root = folder && projectRoot(folder);
+  const from = values.project ? "flag" : findProject(cwd, home()) ? "cwd" : "picked";
+  const repo = values.project ? null : gitRoot(cwd);
+  const uninitialized = repo && from !== "cwd" && !existsSync(projectFolder(repo)) ? repo : null;
+  const config = readConfig(home());
+  const known = [...new Set([...(config.knownProjects ?? []), ...(config.project ? [config.project] : [])].map((p) => projectRoot(p)))];
+  return {
+    active: root ? { root, tickets: readProject(root)?.tickets?.kind, from } : null,
+    uninitialized,
+    others: known.filter((p) => p !== root && existsSync(p)).map((p) => ({ root: p, tickets: trackerOf(p) })),
+  };
+}
 /**
  * The skills the flows here declare (#45; a project folder that can't be read leaves them out), and for the agents that
  * can start (`ready`), their installed skills and install commands. Plugin CLIs run only when some flow declares a skill.

@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkAgents, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report } from "../src/doctor.ts";
+import { checkAgents, checkCwdProject, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report } from "../src/doctor.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
 import { sourceFiles, writeStamp } from "../src/web-build.ts";
 
@@ -129,17 +129,44 @@ test("folders: fails for a fixture or worktrees folder under an AGENTS.md or CLA
   assert.match(worktrees.fix!, /set AGENTFLOWS_WORKTREES/);
 });
 
-test("tracker env: passes with a GitHub tracker and no Azure token; not checked for other trackers", () => {
-  assert.equal(checkTrackerEnv("github", {})?.status, "ok");
-  assert.equal(checkTrackerEnv("azure", { AZURE_DEVOPS_EXT_PAT: "x" }), null);
-  assert.equal(checkTrackerEnv(undefined, { AZURE_DEVOPS_EXT_PAT: "x" }), null);
+const gh = (from: "flag" | "cwd" | "picked" = "cwd") => ({ root: "/repos/web", tickets: "github", from });
+
+test("tracker env: passes with a GitHub tracker and no Azure token, naming the project; not checked for other trackers", () => {
+  const f = checkTrackerEnv({ active: gh() }, {})!;
+  assert.equal(f.status, "ok");
+  assert.match(f.message, /\/repos\/web tracks tickets in GitHub/);
+  assert.equal(checkTrackerEnv({ active: { root: "/repos/boards", tickets: "azure", from: "cwd" } }, { AZURE_DEVOPS_EXT_PAT: "x" }), null);
+  assert.equal(checkTrackerEnv({ active: null }, { AZURE_DEVOPS_EXT_PAT: "x" }), null);
 });
 
-test("tracker env: fails with AZURE_DEVOPS_EXT_PAT set and a GitHub tracker, naming the unset", () => {
-  const f = checkTrackerEnv("github", { AZURE_DEVOPS_EXT_PAT: "secret-token-123" })!;
+test("tracker env: fails with AZURE_DEVOPS_EXT_PAT set and a GitHub tracker when nothing here uses Azure, naming the project and the unset", () => {
+  const f = checkTrackerEnv({ active: gh(), others: [{ root: "/repos/other", tickets: "github" }] }, { AZURE_DEVOPS_EXT_PAT: "secret-token-123" })!;
   assert.equal(f.status, "fail");
+  assert.match(f.message, /but \/repos\/web tracks tickets in GitHub/);
   assert.match(f.fix!, /unset AZURE_DEVOPS_EXT_PAT/);
   assert.doesNotMatch(report([f]), /secret-token-123/);
+});
+
+test("tracker env: only warns when another project serve serves tracks tickets in Azure Boards", () => {
+  const f = checkTrackerEnv({ active: gh("picked"), others: [{ root: "/repos/boards", tickets: "azure" }] }, { AZURE_DEVOPS_EXT_PAT: "x" })!;
+  assert.equal(f.status, "warn");
+  assert.match(f.message, /serve also serves \/repos\/boards, which tracks tickets in Azure Boards/);
+  assert.match(f.fix!, /runs on \/repos\/web get the token too/);
+});
+
+test("project: a cwd repo that is no agentflows project warns, names the picked project judged instead, and suggests init", () => {
+  const scope = { active: gh("picked"), uninitialized: "/repos/boards" };
+  const f = checkCwdProject(scope)!;
+  assert.equal(f.status, "warn");
+  assert.match(f.message, /\/repos\/boards is a git repo but not an agentflows project .*judged \/repos\/web, the project you picked last/);
+  assert.match(f.fix!, /run `agentflows init` in \/repos\/boards/);
+  assert.match(checkCwdProject({ active: null, uninitialized: "/repos/boards" })!.message, /no project to judge/);
+  assert.equal(checkCwdProject({ active: gh("flag"), uninitialized: "/repos/boards" }), null);
+  assert.equal(checkCwdProject({ active: gh("picked") }), null);
+  // The cwd repo's tracker is unknown until init, so the Azure token only warns.
+  const t = checkTrackerEnv(scope, { AZURE_DEVOPS_EXT_PAT: "x" })!;
+  assert.equal(t.status, "warn");
+  assert.match(t.message, /\/repos\/boards may need it once `agentflows init` runs there/);
 });
 
 test("doctor runs every check, and the report prints each failure's fix", () => {
@@ -151,9 +178,9 @@ test("doctor runs every check, and the report prints each failure's fix", () => 
     agents: DEFAULT_AGENTS,
     configuredAgents: ["claude"],
     folders: [{ path: join(temp("doctor-w-"), "worktrees"), kind: "worktrees" }],
-    tickets: "github",
+    projects: { active: gh("picked"), uninitialized: "/repos/boards" },
   });
-  assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"], ["tracker", "ok"]]);
+  assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"], ["project", "warn"], ["tracker", "ok"]]);
   assert.match(report(findings), /^FAIL {2}node: node on PATH is 22\.13\.1 .*\n {6}fix: put Node 24 first on PATH/m);
 });
 
@@ -210,6 +237,27 @@ test("doctor --agents checks only the agents it names, and fails on a missing on
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /^FAIL {2}agent claude: claude-agent-acp is not on PATH$/m);
   assert.doesNotMatch(run.stdout, /agent copilot|agent codex|none of the default agents/);
+});
+
+test("doctor from a git repo that is no agentflows project says so, and the Azure token on the picked GitHub project only warns", () => {
+  const bin = binDir();
+  symlinkSync(process.execPath, join(bin, "node"));
+  const picked = temp("doctor-picked-");
+  spawnSync("git", ["init", "-q", picked]);
+  mkdirSync(join(picked, ".agentflows"));
+  writeFileSync(join(picked, ".agentflows", "project.json"), JSON.stringify({ tickets: { kind: "github", url: "" }, code: { url: "" } }));
+  const cwd = temp("doctor-boards-");
+  spawnSync("git", ["init", "-q", cwd]);
+  const home = temp("doctor-home-");
+  writeFileSync(join(home, "config.json"), JSON.stringify({ project: picked }));
+  const run = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], {
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: home, T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: join(temp("doctor-w-"), "worktrees"), AZURE_DEVOPS_EXT_PAT: "x" },
+    cwd,
+    encoding: "utf8",
+  });
+  assert.match(run.stdout, new RegExp(`^WARN {2}project: ${cwd} is a git repo but not an agentflows project .*judged ${picked}, the project you picked last\\n {6}fix: run \`agentflows init\` in ${cwd}`, "m"));
+  assert.match(run.stdout, new RegExp(`^WARN {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${picked} tracks tickets in GitHub; ${cwd} may need it`, "m"));
+  assert.doesNotMatch(run.stdout, /^FAIL {2}tracker env/m);
 });
 
 test("folder modes: a loose folder warns with its chmod 700, a 0700 one passes, a missing one is skipped", () => {

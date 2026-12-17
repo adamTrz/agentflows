@@ -127,11 +127,50 @@ export function checkFolders(folders: WorkFolder[]): Finding[] {
   });
 }
 
-/** An Azure DevOps token in the environment while the project's tracker is GitHub: a flow's `az` calls would act on Azure with it. */
-export function checkTrackerEnv(tickets: string | undefined, env: NodeJS.ProcessEnv): Finding | null {
-  if (tickets !== "github") return null;
-  if (!env.AZURE_DEVOPS_EXT_PAT) return { check: "tracker env", status: "ok", message: "GitHub tracker, no AZURE_DEVOPS_EXT_PAT set" };
-  return { check: "tracker env", status: "fail", message: "AZURE_DEVOPS_EXT_PAT is set, but this project's ticket tracker is GitHub", fix: "unset AZURE_DEVOPS_EXT_PAT in the shell that starts serve" };
+/** A project doctor reads the ticket tracker of, by its root, with that tracker's kind when `project.json` names one. */
+export type TrackedProject = { root: string; tickets?: string };
+
+/**
+ * What the tracker env check judges: the project serve opens (`--project`, the cwd's, or the last pick), the git root
+ * of the cwd when that repo is no agentflows project yet (no `.agentflows/`), and the other projects serve knows.
+ */
+export type TrackerScope = {
+  active: (TrackedProject & { from: "flag" | "cwd" | "picked" }) | null;
+  uninitialized?: string | null;
+  others?: TrackedProject[];
+};
+
+/**
+ * The cwd's repo is no agentflows project, so serve opens another one (or none), and the checks below judge that one
+ * instead. Says which, and names the `agentflows init` that makes the cwd's repo a project.
+ */
+export function checkCwdProject(scope: TrackerScope): Finding | null {
+  if (!scope.uninitialized || scope.active?.from === "flag" || scope.active?.from === "cwd") return null;
+  const instead = scope.active ? `so doctor judged ${scope.active.root}, the project you picked last` : "so doctor has no project to judge";
+  return {
+    check: "project",
+    status: "warn",
+    message: `${scope.uninitialized} is a git repo but not an agentflows project (no .agentflows/project.json), ${instead}`,
+    fix: `run \`agentflows init\` in ${scope.uninitialized} to make it a project, then start again`,
+  };
+}
+
+/**
+ * An Azure DevOps token in the environment while the active project's tracker is GitHub: a flow's `az` calls would act
+ * on Azure with it. Fails only when nothing here needs the token. Serve serves every project it knows, so a known
+ * project on Azure Boards, or a cwd repo whose tracker is unknown until `init`, makes it a warning.
+ */
+export function checkTrackerEnv(scope: TrackerScope, env: NodeJS.ProcessEnv): Finding | null {
+  const { active } = scope;
+  if (active?.tickets !== "github") return null;
+  const check = "tracker env";
+  if (!env.AZURE_DEVOPS_EXT_PAT) return { check, status: "ok", message: `${active.root} tracks tickets in GitHub; no AZURE_DEVOPS_EXT_PAT set` };
+  const message = `AZURE_DEVOPS_EXT_PAT is set, but ${active.root} tracks tickets in GitHub`;
+  const azure = (scope.others ?? []).filter((p) => p.tickets === "azure" && p.root !== active.root).map((p) => p.root);
+  const unknown = checkCwdProject(scope) ? scope.uninitialized : null;
+  if (!azure.length && !unknown) return { check, status: "fail", message, fix: "unset AZURE_DEVOPS_EXT_PAT in the shell that starts serve" };
+  const why = azure.length ? `serve also serves ${azure.join(", ")}, which ${azure.length > 1 ? "track" : "tracks"} tickets in Azure Boards` : `${unknown} may need it once \`agentflows init\` runs there`;
+  return { check, status: "warn", message: `${message}; ${why}`, fix: `runs on ${active.root} get the token too; unset it in the shell that starts serve if no project here uses Azure Boards` };
 }
 
 /** A folder that holds run journals, transcripts or agent env, which only its owner should be able to open. */
@@ -220,20 +259,23 @@ export type DoctorInput = {
   agents: AgentConfig;
   configuredAgents: string[] | null;
   folders: WorkFolder[];
-  /** The active project's ticket tracker kind, when it has one. */
-  tickets?: string;
+  /** The project serve would open, and the others the tracker env check weighs. */
+  projects?: TrackerScope;
   /** The data folder, runs root and worktrees root, checked for loose modes. */
   ownerOnlyFolders?: OwnerOnlyFolder[];
 };
 
 export function doctor(input: DoctorInput): Finding[] {
-  const tracker = checkTrackerEnv(input.tickets, input.env);
+  const scope = input.projects ?? { active: null };
+  const cwd = checkCwdProject(scope);
+  const tracker = checkTrackerEnv(scope, input.env);
   return [
     checkNode(input.env, input.node, input.nodeVersionOf),
     ...checkAgents(input.agents, input.configuredAgents, input.env),
     checkWebBuild(input.packageDir, input.env),
     ...checkFolders(input.folders),
     ...checkFolderPermissions(input.ownerOnlyFolders ?? []),
+    ...(cwd ? [cwd] : []),
     ...(tracker ? [tracker] : []),
   ];
 }
