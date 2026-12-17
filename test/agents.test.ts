@@ -373,17 +373,21 @@ test("a mapped option is set on the session and journaled, and a step on the age
 
 test("--agent alone falls back to the agent's default for a step whose own model it does not offer, through a session option or a modelArg, and says so; --model still stops (#528)", async () => {
   for (const entry of [{}, { modelArg: "--model" }]) {
-    const s = setup([SUBMIT], {}, entry);
+    const s = setup([SUBMIT], { options: { effort: ["low", "high"] } }, entry);
     try {
       const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
       flow.nodes[0].model.model = "m3";
+      flow.nodes[0].model.options = [{ id: "reasoning_effort", value: "high" }];
       writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
       const out = await cli(["start", "one", "--agent", "fake", "--run-id", "r"], s.data, s.dir);
       assert.equal(out.code, 0, out.out);
       assert.match(out.out, /^fell back: fake does not offer model m3 \(it offers m1, m2\), so the steps on "fakeInstance\/m3" run on its default model$/m);
-      assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, "start.json"), "utf8")).models, { "fakeInstance/m3": { agent: "fake" } });
+      assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, "start.json"), "utf8")).models, { "fakeInstance/m3": { agent: "fake", fallback: "m3" } });
       const ran = readRun(s.runDir)!.steps[0].ran;
-      assert.deepEqual([ran?.requested, ran?.via], [null, "the agent's default"]);
+      assert.deepEqual([ran?.requested, ran?.via, ran?.fallback], [null, "the agent's default", "m3"]);
+      // Its reasoning effort was chosen for m3, so it is dropped with the model, as a moved step's is.
+      assert.deepEqual(ran?.dropped, [{ id: "reasoning_effort", value: "high", why: "fake does not offer model m3, so this step runs on its default model" }]);
+      assert.deepEqual(s.lines().filter((l) => "effort" in l), [], "the effort never reaches the agent");
       assert.deepEqual(s.lines().filter((l) => "args" in l), [], "no --model reaches the agent");
       const picked = await cli(["start", "one", "--agent", "fake", "--model", "m3", "--run-id", "r2"], s.data, s.dir);
       assert.equal(picked.code, 1);

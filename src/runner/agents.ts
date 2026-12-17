@@ -53,7 +53,8 @@ export const DEFAULT_AGENTS: AgentConfig = {
 };
 
 /** What a step's model selection runs on. A missing `model` leaves the agent's own default. `by` marks a substitution. */
-export type Resolved = Target & { by?: "substitution" };
+/** `fallback`: with --agent alone, the step's own model, which that agent does not offer, so it runs on its default (#528). */
+export type Resolved = Target & { by?: "substitution"; fallback?: string };
 
 /** The key of a step's model selection in a run's mapping; a step with none is "default". */
 export const modelKey = (sel: ModelSelection | undefined) => (sel ? `${sel.instanceId}/${sel.model}` : "default");
@@ -201,15 +202,18 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
       // With --agent, a step moved off the agent its flow names drops its effort: an effort is chosen for one agent's models (#528).
       const moved = !!start.agent && !!sel && !names(resolved.agent, entry, sel.instanceId);
       // The flow stores its reasoning effort under EFFORT_ID; any other option, one named like an agent's own `effort` included, maps by meaning as before.
-      const effort = (id: string) => moved && id === EFFORT_ID;
+      // A step that fell back to the agent's default drops it too: it was chosen for the model the agent does not offer.
+      const effort = (id: string) => (moved || !!resolved.fallback) && id === EFFORT_ID;
+      const why = moved ? `every step runs on ${resolved.agent}, not on the agent this step's flow names` : `${resolved.agent} does not offer model ${resolved.fallback}, so this step runs on its default model`;
       const options = (sel?.options ?? []).filter((op) => !effort(op.id));
-      const dropped = (sel?.options ?? []).filter((op) => effort(op.id)).map((op) => ({ id: op.id, value: String(op.value), why: `every step runs on ${resolved.agent}, not on the agent this step's flow names` }));
+      const dropped = (sel?.options ?? []).filter((op) => effort(op.id)).map((op) => ({ id: op.id, value: String(op.value), why }));
       const agent: AcpAgent = {
         id: resolved.agent,
         ...entry,
         ...(resolved.model ? { model: resolved.model } : {}),
         ...(options.length ? { options } : {}),
         ...(dropped.length ? { dropped } : {}),
+        ...(resolved.fallback ? { fallback: resolved.fallback } : {}),
         ...(resolved.by === "substitution" ? { substitution: { from: key, to: targetText(resolved) } } : {}),
       };
       return acpBackend(agent).open(o, signal);
@@ -302,7 +306,7 @@ export async function checkModels(
       if (offered.includes(model)) continue;
       if (!fallback) throw fail(id, modelMisfit(id, model, offered), "misfit", model);
       const keys = Object.keys(models).filter((k) => models[k].agent === id && models[k].model === model);
-      for (const k of keys) models[k] = { agent: id };
+      for (const k of keys) models[k] = { agent: id, fallback: model };
       notes.push(`${id} does not offer model ${model} (it offers ${offered.join(", ")}), so the steps on ${keys.map((k) => `"${k}"`).join(", ")} run on its default model`);
     }
   }

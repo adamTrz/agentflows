@@ -31,14 +31,14 @@ export const firstPicks = (question: Question): Picks => {
 /** Each flow model of a run and what it ran on, marked when a substitution put it there (start.json's `by`, or a step's `ran`). */
 export function modelRows(models: NonNullable<RunView["models"]>, steps: Pick<RunStep, "ran">[]) {
   const ran = new Map(steps.flatMap((s) => (s.ran?.substitution ? [[s.ran.substitution.from, s.ran.substitution.to] as const] : [])));
-  return Object.entries(models).map(([key, r]) => ({ key, agent: r.agent, model: r.model ?? null, substituted: r.by === "substitution" || ran.has(key) }));
+  return Object.entries(models).map(([key, r]) => ({ key, agent: r.agent, model: r.model ?? null, substituted: r.by === "substitution" || ran.has(key), fallback: r.fallback ?? null }));
 }
 
 /** One line on what an agent step ran on, naming a substitution and any dropped option; null before its session opens. */
 export function ranLine(ran: StepRan | undefined): string | null {
   if (!ran) return null;
   const model = ran.reported && ran.reported !== NOT_REPORTED ? ran.reported : (ran.requested ?? "its default model");
-  const sub = ran.substitution ? `, substituted for ${ran.substitution.from}` : "";
+  const sub = `${ran.substitution ? `, substituted for ${ran.substitution.from}` : ""}${ran.fallback ? `, fell back from ${ran.fallback}` : ""}`;
   const dropped = ran.dropped?.length ? `; dropped ${ran.dropped.map((d) => `${d.id}=${d.value} (${d.why})`).join(", ")}` : "";
   return `ran on ${ran.agent} (${model})${sub}${dropped}`;
 }

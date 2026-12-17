@@ -31,4 +31,7 @@ test("the run marks the models a substitution chose, from start.json or a step's
     ranLine({ agent: "claude", requested: "opus", via: "option", reported: NOT_REPORTED, substitution: { from: "acpRegistry_github_copilot/gpt-6.1-terra", to: "claude/opus" }, dropped: [{ id: "effort", value: "high", why: "claude offers no effort option" }] }),
     "ran on claude (opus), substituted for acpRegistry_github_copilot/gpt-6.1-terra; dropped effort=high (claude offers no effort option)",
   );
+  // A step whose own model the picked agent does not offer says which model it fell back from (#528).
+  assert.equal(ranLine({ agent: "claude", requested: null, via: "the agent's default", reported: "sonnet", fallback: "claude-fable-5-2" }), "ran on claude (sonnet), fell back from claude-fable-5-2");
+  assert.deepEqual(modelRows({ "claudeAgent/claude-fable-5-2": { agent: "claude", fallback: "claude-fable-5-2" } }, []).map((r) => r.fallback), ["claude-fable-5-2"]);
 });
