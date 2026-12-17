@@ -617,6 +617,14 @@ test("approval-required: a Copilot-shaped request for another server, another to
     // No input, or input missing a field the result requires.
     { ...COPILOT_SUBMIT, rawInput: {}, announced: { ...announced, rawInput: {} } },
     { ...COPILOT_SUBMIT, rawInput: { exit: "done" }, announced: { ...announced, rawInput: { exit: "done" } } },
+    { ...COPILOT_SUBMIT, rawInput: [SUBMIT_ARGS], announced: { ...announced, rawInput: [SUBMIT_ARGS] } },
+    // `_meta` on the announcement or the request: not Copilot's shape.
+    { ...COPILOT_SUBMIT, announced: { ...announced, _meta: { is_mcp_tool_call: true } } },
+    { ...COPILOT_SUBMIT, callMeta: { is_mcp_tool_call: true } },
+    // An announcement with no kind.
+    { ...COPILOT_SUBMIT, announced: { title: announced.title, rawInput: SUBMIT_ARGS } },
+    // Only a tool_call_update names our tool, for an id no tool_call announced.
+    { ...COPILOT_SUBMIT, announce: "update" as const },
     // No tool_call announced it: the request alone names our tool.
     { title: "agentflows-submit_output", kind: "other", rawInput: SUBMIT_ARGS },
     // Announced as ours; the request's own fields name another tool, kind or input.
