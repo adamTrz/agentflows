@@ -28,7 +28,7 @@ import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
 import { AgentPicker } from "./AgentPicker.tsx";
 import type { AgentModels } from "../../src/server/agent-models.ts";
-import { agentModelText, inputGroups, inputLabel, stepRows, stepsUsing, type AgentPick, type StepRow } from "./run-form.ts";
+import { agentModelText, inputGroups, inputLabel, startAgent, stepRows, stepsUsing, type AgentPick, type StepRow } from "./run-form.ts";
 import { trustHeadline, visible, type TrustAsk } from "../../src/model/trust.ts";
 import { trustRefused } from "./trust-refused.ts";
 import { autoLayout } from "./layout.ts";
@@ -1447,7 +1447,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
                   setTrust(null);
                 }
                 const answers = asking ? { substitutions: substitutionsBody(question, picks) } : {};
-                const { runId } = await api.start(flow.id, { mode, input: shared ? { ...filled, project: shared } : filled, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}), ...answers });
+                const { runId } = await api.start(flow.id, { mode, input: shared ? { ...filled, project: shared } : filled, retryOf, ...startAgent(mode, agentPick), ...answers });
                 onStarted(runId);
               } catch (e) {
                 const asked = (e as { question?: Question }).question;

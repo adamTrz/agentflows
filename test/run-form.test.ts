@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Flow } from "../src/model/flow.ts";
-import { agentModelText, inputGroups, inputLabel, pickerModels, pickSummary, stepRows, stepsUsing } from "../web/src/run-form.ts";
+import { agentModelText, inputGroups, inputLabel, pickerModels, pickSummary, startAgent, stepRows, stepsUsing } from "../web/src/run-form.ts";
 
 const load = (id: string) => JSON.parse(readFileSync(new URL(`../flows/${id}.flow.json`, import.meta.url), "utf8")) as Flow;
 const library = new Map(["investigate-and-decide", "implement-chain", "two-axis-review"].map((id) => [id, load(id)]));
@@ -58,4 +58,12 @@ test("a model reads with its agent", () => {
   assert.equal(agentModelText("claude", "claude-sonnet-5-5"), "claude · Sonnet 5.5");
   assert.equal(agentModelText("claude", undefined), "claude · its default model");
   assert.equal(agentModelText(null, "gpt-6.1-terra"), "GPT-6.1 Terra");
+});
+
+test("the start body carries the agent and model only for a pick on the Flows runner", () => {
+  assert.deepEqual(startAgent("runner", { agent: "copilot", model: "gpt-6.2-sol" }), { agent: "copilot", model: "gpt-6.2-sol" });
+  assert.deepEqual(startAgent("runner", { agent: "claude", model: "" }), { agent: "claude" });
+  assert.deepEqual(startAgent("runner", { agent: "", model: "" }), {});
+  assert.deepEqual(startAgent("t3", { agent: "claude", model: "claude-opus-5-5" }), {});
+  assert.deepEqual(startAgent("sim", { agent: "claude", model: "" }), {});
 });

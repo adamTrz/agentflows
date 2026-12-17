@@ -151,3 +151,8 @@ export function agentModelText(agent: string | null | undefined, model: string |
   const m = model ? modelName(model) : "its default model";
   return agent ? `${agent} · ${m}` : m;
 }
+
+/** The start body's agent fields: the pick on the Flows runner, nothing for "Flow" or another mode. */
+export function startAgent(mode: string, pick: AgentPick): { agent?: string; model?: string } {
+  return mode === "runner" && pick.agent ? { agent: pick.agent, ...(pick.model ? { model: pick.model } : {}) } : {};
+}

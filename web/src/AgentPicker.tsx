@@ -13,15 +13,20 @@ export function AgentPicker({ pick, onPick, agentNames, agents, loading, error, 
   const [query, setQuery] = useState("");
   const [more, setMore] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Closing by a pick or Escape puts focus back on the button; a click elsewhere leaves it where the click put it.
+  const close = () => (setOpen(false), trigger.current?.focus());
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setOpen(false));
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), close());
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", esc, true);
     return () => (document.removeEventListener("mousedown", away), document.removeEventListener("keydown", esc, true));
   }, [open]);
-  const choose = (p: AgentPick) => (onPick(p), setOpen(false));
+  const choose = (p: AgentPick) => (onPick(p), close());
+  const summary = pickSummary(pick, rows);
+  const current = (p: AgentPick) => (pick.agent === p.agent && pick.model === p.model ? ("true" as const) : undefined);
   const detected = agents?.find((a) => a.id === rail);
   const models = rail ? pickerModels(rail, agents, rows, flow, library, query) : [];
   const shown = more || query ? models : models.slice(0, SHOWN);
@@ -29,7 +34,9 @@ export function AgentPicker({ pick, onPick, agentNames, agents, loading, error, 
     <div className="agent-picker" ref={box}>
       <button
         type="button"
+        ref={trigger}
         className="picker-trigger"
+        aria-label={`Agent and model: ${summary}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
@@ -37,42 +44,35 @@ export function AgentPicker({ pick, onPick, agentNames, agents, loading, error, 
           setOpen(!open);
         }}
       >
-        <span>{pickSummary(pick, rows)}</span>
+        <span>{summary}</span>
         <span aria-hidden="true">▾</span>
       </button>
       {open && (
         <div className="picker-pop" role="dialog" aria-label="Pick the agent and model">
-          <ul className="picker-rail" role="tablist" aria-label="Agent">
-            <li>
-              <button type="button" role="tab" aria-selected={rail === ""} className={rail === "" ? "active" : ""} onClick={() => setRail("")}>
-                Flow
+          <div className="picker-rail" role="tablist" aria-label="Agent" aria-orientation="vertical">
+            {["", ...agentNames].map((a) => (
+              <button key={a || "flow"} type="button" role="tab" aria-selected={rail === a} aria-controls="picker-models" className={rail === a ? "active" : ""} onClick={() => (setRail(a), setQuery(""), setMore(false))}>
+                {a || "Flow"}
               </button>
-            </li>
-            {agentNames.map((a) => (
-              <li key={a}>
-                <button type="button" role="tab" aria-selected={rail === a} className={rail === a ? "active" : ""} onClick={() => (setRail(a), setQuery(""), setMore(false))}>
-                  {a}
-                </button>
-              </li>
             ))}
-          </ul>
-          <div className="picker-list">
+          </div>
+          <div className="picker-list" id="picker-models" role="tabpanel" aria-label={rail ? `${rail}'s models` : "As the flow sets them"}>
             {rail === "" ? (
               <>
-                <button type="button" className={`picker-opt ${!pick.agent ? "active" : ""}`} onClick={() => choose({ agent: "", model: "" })}>
+                <button type="button" className={`picker-opt ${!pick.agent ? "active" : ""}`} aria-current={current({ agent: "", model: "" })} onClick={() => choose({ agent: "", model: "" })}>
                   <strong>As the flow sets them</strong>
                   <span className="muted small">Each step runs on the agent and model its flow names.</span>
                 </button>
               </>
             ) : (
               <>
-                <input className="picker-search" placeholder={`Search ${rail}'s models`} value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
-                <button type="button" className={`picker-opt ${pick.agent === rail && !pick.model ? "active" : ""}`} onClick={() => choose({ agent: rail, model: "" })}>
+                <input className="picker-search" aria-label={`Search ${rail}'s models`} placeholder={`Search ${rail}'s models`} value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+                <button type="button" className={`picker-opt ${pick.agent === rail && !pick.model ? "active" : ""}`} aria-current={current({ agent: rail, model: "" })} onClick={() => choose({ agent: rail, model: "" })}>
                   <strong>{rail}'s default</strong>
                   <span className="muted small">No model named: every step runs on the model {rail} picks itself.</span>
                 </button>
                 {shown.map((m) => (
-                  <button type="button" key={m.slug} className={`picker-opt ${pick.agent === rail && pick.model === m.slug ? "active" : ""}`} onClick={() => choose({ agent: rail, model: m.slug })}>
+                  <button type="button" key={m.slug} className={`picker-opt ${pick.agent === rail && pick.model === m.slug ? "active" : ""}`} aria-current={current({ agent: rail, model: m.slug })} onClick={() => choose({ agent: rail, model: m.slug })}>
                     <span>
                       {m.name} {m.name !== m.slug && <code className="muted small">{m.slug}</code>}
                     </span>
