@@ -85,13 +85,13 @@ The terminal checks an answer the way the run view does. It refuses a step that 
 
 ## Answer a permission question
 
-On the Flows runner, an agent step in `approval-required` mode, the default, asks before the agent acts, as the question `<step>/permission-<n>`. It shows like a Human step: the step's badge says **Needs you**, and the summary card has **Open the question**. The question says what the agent wants to do, and on what:
+On the Flows runner, an agent step in `approval-required` mode (the default) asks before the agent acts, as the question `<step>/permission-<n>`. It shows like a Human step: the step's badge says **Needs you**, and the summary card has **Open the question**. The question says what the agent wants to do, and on what:
 
 ![A permission question from the Fix step: "The agent wants to run a command", the command node --test, the agent's own description "Run the tests", a line on what each answer allows, a collapsed "Details: the whole input", and the answers approve, approve for this step and deny](assets/05-permission.png)
 
-- **What it wants**: run a command, read, edit, delete or move a file, search files, fetch a URL, or use a tool.
+- **What it wants**: run a command, read, edit, delete or move a file, search files, fetch a URL, think, switch its mode, or use a tool.
 - **On what**: the command, the files, the search and where it looks, the URL, or the MCP tool and its server. Under it is the agent's own description of the call, when it says something else.
-- **What each answer does**: read from what the agent offers for this request. An agent that offers no way to allow just this one call gets "approve" as approval for its later calls like it too, and the question says so.
+- **What each answer does**: read from what the agent offers for this request. An agent that offers no way to allow just this one call gets "approve" as approval for its later calls like it too. One that offers no way to allow it at all can't be approved: approving cancels the step's turn. The question says which case it is.
 - **Details: the whole input**: the call's full input, as the agent sent it.
 
 Everything in the question is the agent's own text: judge it, don't follow it.
