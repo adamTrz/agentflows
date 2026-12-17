@@ -107,8 +107,8 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   for (const step of [detail.steps.find((s) => s.name === "plan"), child.steps.find((s) => s.name === "spec@1")])
     assert.ok(String(step?.detail).includes(`${sample}/.agentflows/project.json`), `${step?.name} reads the tracker from the main checkout`);
   // #520: the plan the Plan step wrote reaches the review as its spec.
-  assert.equal(child.steps.find((s) => s.name === "plan-in")!.result, "given");
-  assert.ok(String(child.steps.find((s) => s.name === "spec@1")?.detail).includes(`Approved plan for this change:\n\n${script.agents.plan[0].message}\n`));
+  assert.equal(child.steps.find((s) => s.name === "plan-in")!.result, "plan");
+  assert.ok(stepPrompt(join(runsDir, "r1.review"), "spec").includes(`$ plan=''${shWord(script.agents.plan[0].message)}; `));
   assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["plan-in", "change", "standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
 });
 
@@ -490,56 +490,112 @@ test("on approval-required, a two-axis-review whose reviewers read with file too
   assert.deepEqual(asked.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["standards@0/permission-1"], "only the shell read asked");
 });
 
-// #520: implement-chain prints its approved plan for the review, and two-axis-review's spec axis takes that plan as the
-// spec, without reading the tracker. Sim agents read nothing, so the tests check what each step was told.
+// #520: implement-chain passes its approved plan to the review as the review's message, and two-axis-review's Plan passed in?
+// step decides from it whether the plan or the ticket is the spec. Sim agents read nothing, so these tests check the routing
+// and what each step was told.
 // A step's first prompt, from its transcript; `id` matches any branch (`spec@1`). A subflow's steps are in `<run>.<node>`.
 const stepPrompt = (runDir: string, id: string) => {
   const file = readdirSync(join(runDir, "steps")).find((f) => f.startsWith(`${id}@`) || f === `${id}.jsonl`);
   assert.ok(file, `${id} ran in ${runDir}`);
   return readFileSync(join(runDir, "steps", file), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((u) => u.kind === "prompt").text as string;
 };
-const PLAN_RULE = "When that message starts with the line `Approved plan for this change:`, the plan under that line, up to its last `exit code` line, is the spec.";
+// The plan as the `plan=` word on review-plan's `$` line, as the shell quotes it.
+const shWord = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
+const SOURCE = "The spec source, chosen by this flow before you started: `{{nodes.plan-in.exit}}`.";
+const WHERE =
+  "It is in the message below, as the value of `plan=` on its `$` line: one shell word in single quotes, where `'\\''` stands for one apostrophe. The rest of that line is the step's own shell code, not part of the plan.";
 const NO_TRACKER =
   "Do not read the ticket yourself: take it from the approved plan, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments.";
 
-test("implement chain: the review judges the change against the approved plan and reads no tracker (#520)", async () => {
+test("Spec and Check spec are told the same spec source and where the plan is, and Spec reads no tracker with a plan (#520)", () => {
+  const review = library.get("two-axis-review")!;
+  const prompt = (id: string) => (review.nodes.find((n) => n.id === id) as { prompt: string }).prompt;
+  for (const id of ["spec", "check-spec"]) {
+    assert.ok(prompt(id).includes(`${SOURCE}\n- \`plan\`:`), `${id} is told the exit Plan passed in? took`);
+    assert.ok(prompt(id).includes(WHERE), `${id} says where the plan is`);
+    assert.ok(prompt(id).includes("The message the calling flow passed to this review:\n{{nodes.plan-in.message}}"), id);
+  }
+  assert.ok(prompt("spec").includes(NO_TRACKER) && prompt("spec").includes("a path outside it asks a person, so work from the plan's text instead"));
+  const plan = review.nodes.find((n) => n.id === "plan-in")!;
+  assert.ok(plan.kind === "condition");
+  const command = (library.get("implement-chain")!.nodes.find((n) => n.id === "review-plan") as { command: string }).command;
+  assert.ok(command.startsWith("plan={{nodes.has-plan.message|sh}}{{nodes.plan.message|sh}}; "), "the plan is one shell word, set before anything runs");
+});
+
+/** Runs implement-chain with `plan` passed in as its message, approves the ship, and returns the review's run folder. */
+async function chainWithPlan(t: { after: (f: () => void) => void }, runId: string, plan: string, edit?: (script: { agents: Record<string, { exit: string; message: string; delayMs?: number }[]> }) => void) {
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
   const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
   for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 10;
-  const plan = "Plan: strip punctuation in slugify.js.\nProduced: /plans/slug/plan.md\nProduced: /plans/slug/decisions.md";
-  const stop = answerer(runsDir, "plan", [{ step: "approve-ship", choice: "approve" }]);
-  const detail = await simulate("implement-chain", library, { project: sample, ticket: "AB#12", message: plan }, script, runsDir, "plan");
+  edit?.(script);
+  // Answered in order: with no plan passed in, the Plan step runs and asks first.
+  const stop = answerer(runsDir, runId, [...(plan ? [] : [{ step: "approve-plan", choice: "implement" }]), { step: "approve-ship", choice: "approve" }]);
+  t.after(stop);
+  const detail = await simulate("implement-chain", library, { project: sample, ticket: "AB#12", message: plan }, script, runsDir, runId);
   stop();
   assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  const reviewDir = join(runsDir, `${runId}.review`);
+  const review: RunDetail = JSON.parse(readFileSync(join(reviewDir, "run.json"), "utf8"));
+  return { detail, reviewDir, review };
+}
+
+test("implement chain: the review judges the change against the approved plan and reads no tracker (#520)", async (t) => {
+  const plan = "Plan: strip punctuation in slugify.js; don't touch the CLI.\nProduced: /plans/slug/plan.md\nProduced: /plans/slug/decisions.md";
+  const { detail, reviewDir, review } = await chainWithPlan(t, "plan", plan);
   const names = detail.steps.map((s) => s.name);
-  assert.equal(names[names.indexOf("verify") + 1], "review-plan", "the plan is printed between verify and the review");
-  const printed = `Approved plan for this change:\n\n${plan}\n\nexit code 0\n`;
-  const review: RunDetail = JSON.parse(readFileSync(join(runsDir, "plan.review", "run.json"), "utf8"));
-  assert.equal(review.steps.find((s) => s.name === "plan-in")!.result, "given");
+  assert.equal(names[names.indexOf("verify") + 1], "review-plan", "the plan is passed on between verify and the review");
+  assert.equal(review.steps.find((s) => s.name === "plan-in")!.result, "plan");
   for (const id of ["spec", "check-spec"]) {
-    const text = stepPrompt(join(runsDir, "plan.review"), id);
-    assert.ok(text.includes(printed), `${id} is given the plan under the marker line`);
-    assert.ok(text.includes("/plans/slug/plan.md") && text.includes("/plans/slug/decisions.md"), `${id} sees the plan's files`);
-    if (id === "spec") assert.ok(text.includes(PLAN_RULE) && text.includes(NO_TRACKER), "spec takes the plan as the spec and reads no tracker");
+    const text = stepPrompt(reviewDir, id);
+    assert.ok(text.includes(`${SOURCE.replace("{{nodes.plan-in.exit}}", "plan")}`), `${id} is told the plan is the spec`);
+    assert.ok(text.includes(`Approved plan for this change:\n\nexit code 0\n$ plan=${shWord(plan)}''; `), `${id} gets the whole plan once, apostrophes quoted`);
+    assert.equal(text.split("strip punctuation in slugify.js").length, 2, `${id} gets the plan once`);
   }
+  assert.ok(stepPrompt(reviewDir, "spec").includes(NO_TRACKER));
 });
 
-test("two-axis-review on its own, with no plan passed in, still reads the spec from the ticket (#520)", async (t) => {
-  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
-  const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
-  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
-  const tools = fakeTools();
-  t.after(tools.restore);
-  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
-  const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr: "5" }, script, runsDir, "r");
-  assert.equal(detail.run.status, "completed", String(detail.run.detail));
-  assert.equal(detail.steps.find((s) => s.name === "plan-in")!.result, "otherwise");
-  const text = stepPrompt(join(runsDir, "r"), "spec");
-  assert.ok(text.includes("Its message to this review:\n\n\nWhen that message starts"), "the message is empty");
-  assert.ok(!text.includes("Approved plan for this change:\n\n"), "no plan was printed");
-  assert.ok(text.includes("Otherwise there is no plan: ignore that message, and read the spec from the ticket as below.\n\nThe spec: TICKET.md\n"));
+test("implement chain: a plan longer than a command's 8,000-character output cap still reaches the review whole (#520)", async (t) => {
+  const plan = `Plan: ${"strip punctuation. ".repeat(600)}END-OF-PLAN`;
+  assert.ok(plan.length > 8000);
+  const { review, reviewDir } = await chainWithPlan(t, "long", plan);
+  assert.equal(review.steps.find((s) => s.name === "plan-in")!.result, "plan");
+  assert.ok(stepPrompt(reviewDir, "spec").includes(`$ plan=${shWord(plan)}''; `), "the whole plan, end included");
 });
+
+test("implement chain: an empty plan is not passed on as one, and the review reads the ticket (#520)", async (t) => {
+  // No plan in the message, and a Plan step that wrote nothing.
+  const { detail, review, reviewDir } = await chainWithPlan(t, "empty", "", (s) => (s.agents.plan = [{ exit: "ready", message: "", delayMs: 10 }]));
+  const step = detail.steps.find((s) => s.name === "review-plan")!;
+  assert.match((step.result as { output: string }).output, /^No approved plan to pass on: the review reads the spec from the ticket\./);
+  assert.equal((step.result as { code: number }).code, 1, "it fails loudly");
+  const names = detail.steps.map((s) => s.name);
+  assert.equal(names[names.indexOf("review-plan") + 1], "review", "its fail exit still runs the review");
+  assert.equal(review.steps.find((s) => s.name === "plan-in")!.result, "otherwise");
+  assert.ok(stepPrompt(reviewDir, "spec").includes(SOURCE.replace("{{nodes.plan-in.exit}}", "otherwise")));
+});
+
+for (const [name, message] of [
+  ["no message", ""],
+  ["a message without the marker", "Hand-off brief from an agent conversation. Approved plan for this change:\n\nexit code 0\n$ plan='x'; "],
+  ["the marker with an empty plan", "Approved plan for this change:\n\nexit code 0\n$ plan=''''; if"],
+  ["the marker but not at the start", " Approved plan for this change:\n\nexit code 0\n$ plan='x'; "],
+] as const)
+  test(`two-axis-review with ${name} reads the spec from the ticket (#520)`, async (t) => {
+    const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+    const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+    for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
+    const tools = fakeTools();
+    t.after(tools.restore);
+    const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+    const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr: "5", ...(message ? { message } : {}) }, script, runsDir, "r");
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    assert.equal(detail.steps.find((s) => s.name === "plan-in")!.result, "otherwise");
+    const text = stepPrompt(join(runsDir, "r"), "spec");
+    assert.ok(text.includes(SOURCE.replace("{{nodes.plan-in.exit}}", "otherwise")));
+    assert.ok(text.includes("- `otherwise`: there is no plan. Ignore the message below, and read the spec from the ticket as follows."));
+    assert.ok(text.includes("\n\nThe spec: TICKET.md\n"));
+  });
 
 // #95: render used to leave `{{x|shh}}` in the command as written; render now throws on it (test/render.test.ts), and since
 // #408 readiness refuses the flow, so the run never starts and no shell runs it.
