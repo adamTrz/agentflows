@@ -122,7 +122,7 @@ test("implement chain: plan, approval, build, verify, review loop that re-runs o
     new Set(again.steps.map((s) => s.name)),
     new Set(["plan-in", "axes-in", "change", "standards-gate@0", "standards@0", "check-standards@0", "standards-result@0", "spec-gate@1", "spec-skipped@1", "spec-result@1", "merge", "report", "verify-findings", "clean"]),
   );
-  assert.match(String(again.steps.find((s) => s.name === "merge")!.result), /Spec was not re-run: the last round had no blocking Spec finding\./);
+  assert.match(String(again.steps.find((s) => s.name === "merge")!.result), /Spec was not re-run: the last round had no blocking Spec finding, so this round's changes were not checked against Spec\./);
 });
 
 test("implement chain: a plan passed in by the calling flow is built without a second plan or approval", async () => {
