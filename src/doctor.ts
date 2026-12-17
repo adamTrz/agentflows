@@ -139,14 +139,13 @@ export type TrackedProject = { root: string; tickets?: string };
 export type ActiveProject = TrackedProject & { from: "flag" | "cwd" | "picked"; url?: string; file?: "missing" | "unreadable" | "invalid"; error?: string };
 
 /**
- * What the tracker env check judges: the project serve opens (`--project`, the cwd's, or the last pick), the git root
- * of the cwd when that repo has no `.agentflows/project.json` yet, and the other projects serve knows.
+ * What the project and tracker checks judge: the project serve opens (`--project`, the cwd's, or the last pick), and
+ * the git root of the cwd when that repo has no `.agentflows/project.json` yet.
  */
 export type TrackerScope = {
   active: ActiveProject | null;
   uninitialized?: string | null;
-  others?: TrackedProject[];
-  /** config.json, when it is not valid JSON: doctor then knows no last pick and no other projects. */
+  /** config.json, when it is not valid JSON: doctor then knows no last pick. */
   configError?: string;
 };
 
@@ -208,21 +207,16 @@ export function checkProject(scope: TrackerScope, env: NodeJS.ProcessEnv, probes
 }
 
 /**
- * An Azure DevOps token in the environment while the active project's tracker is GitHub: a flow's `az` calls would act
- * on Azure with it. Fails only when nothing here needs the token. Serve serves every project it knows, so a known
- * project on Azure Boards, or a cwd repo whose tracker is unknown until `init`, makes it a warning.
+ * The Azure DevOps token beside a project that tracks tickets in GitHub. Runs get the token only when their project's
+ * tracker is Azure Boards (src/runner/run-env.ts, #511), so a set token is only noted: serve keeps it for the Azure
+ * Boards projects it serves, and runs on this one don't see it.
  */
 export function checkTrackerEnv(scope: TrackerScope, env: NodeJS.ProcessEnv): Finding | null {
   const { active } = scope;
   if (active?.tickets !== "github") return null;
   const check = "tracker env";
   if (!env.AZURE_DEVOPS_EXT_PAT) return { check, status: "ok", message: `${active.root} tracks tickets in GitHub; no AZURE_DEVOPS_EXT_PAT set` };
-  const message = `AZURE_DEVOPS_EXT_PAT is set, but ${active.root} tracks tickets in GitHub`;
-  const azure = (scope.others ?? []).filter((p) => p.tickets === "azure" && p.root !== active.root).map((p) => p.root);
-  const unknown = checkCwdProject(scope) ? scope.uninitialized : null;
-  if (!azure.length && !unknown) return { check, status: "fail", message, fix: "unset AZURE_DEVOPS_EXT_PAT in the shell that starts serve" };
-  const why = azure.length ? `serve also serves ${azure.join(", ")}, which ${azure.length > 1 ? "track" : "tracks"} tickets in Azure Boards` : `${unknown} may need it once \`agentflows init\` runs there`;
-  return { check, status: "warn", message: `${message}; ${why}`, fix: `runs on ${active.root} get the token too; unset it in the shell that starts serve if no project here uses Azure Boards` };
+  return { check, status: "ok", message: `AZURE_DEVOPS_EXT_PAT is set; runs on ${active.root}, which tracks tickets in GitHub, don't get it (only runs on Azure Boards projects do)` };
 }
 
 /** A folder that holds run journals, transcripts or agent env, which only its owner should be able to open. */
@@ -311,7 +305,7 @@ export type DoctorInput = {
   agents: AgentConfig;
   configuredAgents: string[] | null;
   folders: WorkFolder[];
-  /** The project serve would open, and the others the tracker env check weighs. */
+  /** The project serve would open, which the project and tracker checks judge. */
   projects?: TrackerScope;
   /** The data folder, runs root and worktrees root, checked for loose modes. */
   ownerOnlyFolders?: OwnerOnlyFolder[];

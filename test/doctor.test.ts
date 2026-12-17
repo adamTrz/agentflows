@@ -180,19 +180,13 @@ test("tracker env: passes with a GitHub tracker and no Azure token, naming the p
   assert.equal(checkTrackerEnv({ active: null }, { AZURE_DEVOPS_EXT_PAT: "x" }), null);
 });
 
-test("tracker env: fails with AZURE_DEVOPS_EXT_PAT set and a GitHub tracker when nothing here uses Azure, naming the project and the unset", () => {
-  const f = checkTrackerEnv({ active: gh(), others: [{ root: "/repos/other", tickets: "github" }] }, { AZURE_DEVOPS_EXT_PAT: "secret-token-123" })!;
-  assert.equal(f.status, "fail");
-  assert.match(f.message, /but \/repos\/web tracks tickets in GitHub/);
-  assert.match(f.fix!, /unset AZURE_DEVOPS_EXT_PAT/);
-  assert.doesNotMatch(report([f]), /secret-token-123/);
-});
+/** The tracker env row with the token set on a GitHub project: runs there don't get it (#511). */
+const notInherited = (root: string) => `AZURE_DEVOPS_EXT_PAT is set; runs on ${root}, which tracks tickets in GitHub, don't get it (only runs on Azure Boards projects do)`;
 
-test("tracker env: only warns when another project serve serves tracks tickets in Azure Boards", () => {
-  const f = checkTrackerEnv({ active: gh("picked"), others: [{ root: "/repos/boards", tickets: "azure" }] }, { AZURE_DEVOPS_EXT_PAT: "x" })!;
-  assert.equal(f.status, "warn");
-  assert.match(f.message, /serve also serves \/repos\/boards, which tracks tickets in Azure Boards/);
-  assert.match(f.fix!, /runs on \/repos\/web get the token too/);
+test("tracker env: AZURE_DEVOPS_EXT_PAT set on a GitHub project is ok, since its runs don't get it; the value is never shown (#511)", () => {
+  const f = checkTrackerEnv({ active: gh(), uninitialized: "/repos/boards" }, { AZURE_DEVOPS_EXT_PAT: "secret-token-123" })!;
+  assert.deepEqual([f.status, f.message, f.fix], ["ok", notInherited("/repos/web"), undefined]);
+  assert.doesNotMatch(report([f]), /secret-token-123/);
 });
 
 test("project: a cwd repo that is no agentflows project warns, names the picked project judged instead, and suggests init", () => {
@@ -208,9 +202,7 @@ test("project: a cwd repo that is no agentflows project warns, names the picked 
   assert.equal(checkCwdProject({ active: { root: "/repos/boards", from: "picked", file: "missing" }, uninitialized: "/repos/boards" }), null);
   assert.equal(checkCwdProject({ active: { root: "/repos/boards", from: "cwd", file: "missing" }, uninitialized: "/repos/boards" }), null);
   // The cwd repo's tracker is unknown until init, so the Azure token only warns.
-  const t = checkTrackerEnv(scope, { AZURE_DEVOPS_EXT_PAT: "x" })!;
-  assert.equal(t.status, "warn");
-  assert.match(t.message, /\/repos\/boards may need it once `agentflows init` runs there/);
+  assert.equal(checkTrackerEnv(scope, { AZURE_DEVOPS_EXT_PAT: "x" })!.status, "ok");
 });
 
 test("project: the project serve opens fails with no project.json, a broken one, or no tracker, each naming the init that fixes it (#511)", () => {
@@ -400,7 +392,7 @@ test("doctor from a git repo that is no agentflows project says so, and the Azur
   const project = row(run.stdout, "WARN", "project");
   assert.match(project.message, new RegExp(`^${cwd} is a git repo but not an agentflows project .*judged ${picked}, the project you picked last$`));
   assert.equal(project.fix, `run \`agentflows init\` in ${cwd} to make it a project, then start again`);
-  assert.match(row(run.stdout, "WARN", "tracker env").message, new RegExp(`^AZURE_DEVOPS_EXT_PAT is set, but ${picked} tracks tickets in GitHub; ${cwd} may need it`));
+  assert.equal(row(run.stdout, "ok", "tracker env").message, notInherited(picked));
   assertAligned(run.stdout);
   assert.doesNotMatch(run.stdout, /^FAIL {2}tracker env/m);
 });
@@ -432,28 +424,24 @@ const doctorFrom = (cwd: string, config: object, args: string[] = []) => {
   }).stdout;
 };
 
-test("doctor with --project judges that project even from a repo that is no project: no project warning, and the token still fails", () => {
+test("doctor with --project judges that project even from a repo that is no project: no project warning, and the token is named on it", () => {
   const web = repoWith("doctor-web-", tracker("github"));
   const out = doctorFrom(repoWith("doctor-boards-"), {}, ["--project", web]);
   assert.doesNotMatch(out, /^WARN {2}project/m);
-  assert.equal(row(out, "FAIL", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub`);
+  assert.equal(row(out, "ok", "tracker env").message, notInherited(web));
 });
 
-test("doctor outside git judges the picked project without a project warning, and the token fails naming it", () => {
+test("doctor outside git judges the picked project without a project warning, and the token row names it", () => {
   const web = repoWith("doctor-web-", tracker("github"));
   const out = doctorFrom(temp("doctor-nogit-"), { project: web });
   assert.doesNotMatch(out, /^WARN {2}project/m);
-  assert.equal(row(out, "FAIL", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub`);
+  assert.equal(row(out, "ok", "tracker env").message, notInherited(web));
 });
 
-test("doctor: a known project on Azure Boards makes the token only warn, and a malformed project.json on another known project is skipped", () => {
+test("doctor: a malformed project.json on another known project doesn't stop it", () => {
   const web = repoWith("doctor-web-", tracker("github"));
-  const boards = repoWith("doctor-boards-", tracker("azure"));
   const broken = repoWith("doctor-broken-", "{ not json");
-  const out = doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken, boards] });
-  assert.equal(row(out, "WARN", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub; serve also serves ${boards}, which tracks tickets in Azure Boards`);
-  // Only the broken one: the token still fails, rather than doctor stopping on the bad JSON.
-  assert.match(doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken] }), /^FAIL {2}tracker env/m);
+  assert.equal(row(doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken] }), "ok", "tracker env").message, notInherited(web));
 });
 
 test("doctor with a malformed config.json reports it as a failure and still prints the other checks, with or without --project", () => {
@@ -473,7 +461,7 @@ test("doctor with a malformed config.json reports it as a failure and still prin
     assert.match(config.message, new RegExp(`^${join(home, "config.json")} is not valid JSON`));
     assert.match(config.fix!, new RegExp(`^fix the JSON in ${join(home, "config.json")}`));
     row(run.stdout, "ok", "node");
-    assert.equal(row(run.stdout, "FAIL", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub`);
+    assert.equal(row(run.stdout, "ok", "tracker env").message, notInherited(web));
     assertAligned(run.stdout);
     assert.equal(run.stderr, "", "no stack trace");
   }

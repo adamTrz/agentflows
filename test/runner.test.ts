@@ -284,7 +284,8 @@ test("a cancel after the runner died kills the command group it left", async () 
   }
 });
 
-// #128, agreed by Adam on 2026-12-08: agents get an allowlist, command steps keep the server's whole environment.
+// #128, agreed by Adam on 2026-12-08: agents get an allowlist, command steps keep the server's whole environment,
+// except AZURE_DEVOPS_EXT_PAT off an Azure Boards project (#511, the test below).
 test("a command step gets the server's whole environment, names the agent allowlist leaves out included", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
   const out = join(runsDir, "env.txt");
@@ -302,9 +303,42 @@ test("a command step gets the server's whole environment, names the agent allowl
   const env = new Map(readFileSync(out, "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
   assert.equal(env.get(marker), "env-marker-128");
   // The shell sets PWD, OLDPWD, SHLVL and _ itself; every other variable the test process has must arrive unchanged.
-  const shellSets = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
+  const shellSets = new Set(["PWD", "OLDPWD", "SHLVL", "_", "AZURE_DEVOPS_EXT_PAT"]);
   for (const [name, value] of Object.entries(process.env))
     if (value !== undefined && !value.includes("\n") && !shellSets.has(name)) assert.equal(env.get(name), value, `${name} is missing or changed`);
+});
+
+/** A git repo whose project.json names the tracker `kind`. */
+const trackedRepo = (kind: string) => {
+  const dir = mkdtempSync(join(tmpdir(), `t3f-${kind}-`));
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("mkdir", ["-p", join(dir, ".agentflows")]);
+  writeFileSync(join(dir, ".agentflows", "project.json"), JSON.stringify({ tickets: { kind, url: "https://example.test/o/r" }, code: { url: "" } }));
+  return dir;
+};
+
+test("a run gets AZURE_DEVOPS_EXT_PAT only when its project tracks tickets in Azure Boards (#511)", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const before = process.env.AZURE_DEVOPS_EXT_PAT;
+  process.env.AZURE_DEVOPS_EXT_PAT = "pat-marker-511";
+  const seen = async (runId: string, payload: Record<string, string>) => {
+    const out = join(runsDir, `${runId}.txt`);
+    const detail = await simulate("pat", lib(oneCommand("pat", `printf %s "\${AZURE_DEVOPS_EXT_PAT-unset}" > ${JSON.stringify(out)}`)), payload, script({}), runsDir, runId);
+    assert.equal(detail.run.status, "completed", String(detail.run.detail));
+    return readFileSync(out, "utf8");
+  };
+  try {
+    const broken = trackedRepo("github");
+    writeFileSync(join(broken, ".agentflows", "project.json"), "{ not json");
+    assert.equal(await seen("azure", { project: trackedRepo("azure") }), "pat-marker-511");
+    assert.equal(await seen("github", { project: trackedRepo("github") }), "unset");
+    assert.equal(await seen("none", { project: trackedRepo("none") }), "unset");
+    assert.equal(await seen("no-project", {}), "unset", "no project input: dropped");
+    assert.equal(await seen("broken", { project: broken }), "unset", "a project.json that can't be read: dropped");
+  } finally {
+    if (before === undefined) delete process.env.AZURE_DEVOPS_EXT_PAT;
+    else process.env.AZURE_DEVOPS_EXT_PAT = before;
+  }
 });
 
 test("a command step's message is its output, then the exit code line, then the script (#377)", async () => {

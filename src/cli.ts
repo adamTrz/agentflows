@@ -414,14 +414,6 @@ const preflight = async (folders: string[]) => {
   }
   return { findings, declared };
 };
-/** Another known project's ticket tracker kind; a `project.json` doctor can't read leaves it unknown, so one broken project doesn't stop serve. */
-const trackerOf = (root: string) => {
-  try {
-    return readProject(root)?.tickets?.kind;
-  } catch {
-    return undefined;
-  }
-};
 /** The project serve opens, as checkProject judges it: its tracker, or why `project.json` gave none (missing, or not valid JSON). */
 const activeOf = (root: string, from: "flag" | "cwd" | "picked"): NonNullable<TrackerScope["active"]> => {
   if (!existsSync(projectFile(root))) return { root, from, file: "missing" };
@@ -439,16 +431,15 @@ const activeOf = (root: string, from: "flag" | "cwd" | "picked"): NonNullable<Tr
   }
 };
 /**
- * What the tracker env check judges: the project serve opens and how it found it, the cwd's git repo when it has no
- * `.agentflows/project.json` yet (no `--project`), and the other projects config.json remembers, each with its tracker kind.
+ * What the project and tracker checks judge: the project serve opens and how it found it, and the cwd's git repo when
+ * it has no `.agentflows/project.json` yet (no `--project`).
  */
 function trackerScope(): TrackerScope {
   const cwd = process.cwd();
-  // config.json is read for the last pick and the known projects; a malformed one becomes a finding, not a crash.
-  let config: { project?: string; knownProjects?: string[] } = {};
+  // config.json is read for the last pick; a malformed one becomes a finding, not a crash.
   let configError: string | undefined;
   try {
-    config = readConfig(home());
+    readConfig(home());
   } catch (e) {
     if (!(e instanceof SyntaxError)) throw e;
     configError = home().configFile;
@@ -460,11 +451,9 @@ function trackerScope(): TrackerScope {
   const from = values.project ? "flag" : root && here && root === projectRoot(here) ? "cwd" : "picked";
   const repo = values.project ? null : gitRoot(cwd);
   const uninitialized = repo && !existsSync(projectFile(repo)) && !isDataFolder(repo, home()) ? repo : null;
-  const known = [...new Set([...(config.knownProjects ?? []), ...(config.project ? [config.project] : [])].map((p) => projectRoot(p)))];
   return {
     active: root ? activeOf(root, from) : null,
     uninitialized,
-    others: known.filter((p) => p !== root && existsSync(p)).map((p) => ({ root: p, tickets: trackerOf(p) })),
     ...(configError && { configError }),
   };
 }
