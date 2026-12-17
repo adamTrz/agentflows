@@ -253,9 +253,9 @@ const makeBody = (flow, defs) =>
               const own = `${result.output.replace(/\n+$/, "")}\n\nexit code ${result.code}${n > 1 ? ` (attempt ${n} of ${attempts})` : ""}\n$ ${command}`;
               return {
                 exit: result.code === 0 ? "pass" : "fail",
-                // With passMessage (#403) the incoming message follows below a `---` line, as a human answer's reason does,
-                // clipped like an agent's message so a loop through this step can't grow it past the cap.
-                message: node.passMessage ? clip(`${own}\n\n---\n${message}`) : own,
+                // With passMessage (#403) a non-empty incoming message follows below a `---` line, as below a human answer's
+                // reason, clipped like an agent's message so a loop through this step can't grow it past the cap.
+                message: node.passMessage && message ? clip(`${own}\n\n---\n${message}`) : own,
               };
             }
           }

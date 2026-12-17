@@ -85,6 +85,32 @@ test("check takes passMessage as true or false only", () => {
   assert.ok(validateFlow(onAgent).some((i) => i.code === "invalid_pass_message" && i.path.endsWith(".passMessage")), "only command nodes take it");
 });
 
+test("with passMessage, a non-zero exit takes fail and still passes the incoming message on", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const detail = await run(agentThenCommand({ passMessage: true, command: "echo broke; exit 3" }), { agents: { try: [done("The plan.")] } }, runsDir, "fail");
+  assert.deepEqual(detail.run.result, { ending: "no", message: "broke\n\nexit code 3\n$ echo broke; exit 3\n\n---\nThe plan." });
+});
+
+test("with passMessage and a retry, the last attempt's result comes first, then the incoming message once", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const marker = join(runsDir, "tried");
+  const command = `test -f ${marker} || (touch ${marker} && exit 1)`;
+  const detail = await run(agentThenCommand({ passMessage: true, command, retries: 1 }), { agents: { try: [done("The plan.")] } }, runsDir, "retry");
+  assert.deepEqual(detail.run.result, { ending: "ok", message: `\n\nexit code 0 (attempt 2 of 2)\n$ ${command}\n\n---\nThe plan.` });
+});
+
+test("with passMessage and an empty incoming message, there is no dangling --- line", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const detail = await run(agentThenCommand({ passMessage: true }), { agents: { try: [done("")] } }, runsDir, "empty-in");
+  assert.deepEqual(detail.run.result, { ending: "ok", message: own });
+});
+
+test("with passMessage and a command that prints nothing, the exit code line still leads and the message follows", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const detail = await run(agentThenCommand({ passMessage: true, command: "true" }), { agents: { try: [done("The plan.")] } }, runsDir, "empty-out");
+  assert.deepEqual(detail.run.result, { ending: "ok", message: "\n\nexit code 0\n$ true\n\n---\nThe plan." });
+});
+
 test("with passMessage, a long incoming message is clipped to the message cap", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
   const detail = await run(agentThenCommand({ passMessage: true }), { agents: { try: [done("x".repeat(59_990))] } }, runsDir, "long");
