@@ -399,13 +399,14 @@ test("two-axis-review marks a long PR body as cut at 2,000 characters, the way i
 // #517: a shell read is an `execute` request, which asks a person on approval-required; a file-tool read inside the
 // checkout is answered by the runner (src/runner/read-scope.ts).
 const FILE_TOOLS_RULE =
-  "Read and search files with your file-reading and search tools, never a shell command (`cat`, `sed`, `head`, `grep`, `find`, `ls`), so the step does not stop to ask for permission: a shell command always asks a person. Give every search a path inside this checkout, since a search with no path asks too. Use the shell only for what those tools cannot do.";
+  "Read and search files with your file-reading and search tools, never a shell command (`cat`, `sed`, `head`, `grep`, `find`, `ls`): a shell command always asks a person. A read or search asks nobody only when every path it names is inside this checkout, so give every search a path, write no `~` in a path, and expect a path outside the checkout to ask. Use the shell only for what those tools cannot do.";
 
-test("every agent step of two-axis-review, and implement-chain's plan, reads files with file tools, not the shell (#517)", () => {
+test("every two-axis-review step that reads files, and implement-chain's plan, reads them with file tools, not the shell (#517)", () => {
   const review = library.get("two-axis-review")!;
   const agents = review.nodes.filter((n) => n.kind === "agent");
   assert.deepEqual(agents.map((n) => n.id).sort(), ["check-spec", "check-standards", "report", "spec", "standards", "verify-findings"]);
-  for (const n of agents) assert.ok(n.kind === "agent" && n.prompt.includes(FILE_TOOLS_RULE), `two-axis-review/${n.id}`);
+  // report writes from the checked findings in its message and opens no file.
+  for (const n of agents) assert.equal(n.kind === "agent" && n.prompt.includes(FILE_TOOLS_RULE), n.id !== "report", `two-axis-review/${n.id}`);
   const plan = library.get("implement-chain")!.nodes.find((n) => n.id === "plan")!;
   assert.ok(plan.kind === "agent" && plan.prompt.includes(FILE_TOOLS_RULE), "implement-chain/plan");
 });
