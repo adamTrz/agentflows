@@ -211,10 +211,40 @@ dialog.ask-dialog footer { display: flex; flex-direction: column; gap: 6px; padd
 
 .dialog-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); display: grid; place-items: center; z-index: 50; }
 .dialog { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; width: min(720px, calc(100vw - 32px)); max-height: 90vh; overflow: auto; }
+/* The Run dialog (#525): about 80% of the window, inputs on the left and where it runs on the right; one column when narrow. */
+.dialog.wide { width: min(80vw, 1280px, calc(100vw - 32px)); padding: 20px 24px; container-type: inline-size; }
+.run-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px; align-items: start; }
+@container (max-width: 860px) { .run-cols { grid-template-columns: minmax(0, 1fr); } }
+.col-head { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted-foreground); margin: 4px 0 10px; }
+.field-label .input-id { font-weight: 400; font-size: 11px; color: var(--muted-foreground); }
+.field-label .req, .field-label .opt { font-weight: 500; font-size: 10.5px; border-radius: 999px; padding: 0 6px; margin-left: 2px; }
+.field-label .req { color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent); }
+.field-label .opt { color: var(--muted-foreground); border: 1px solid var(--border); }
+.field-hint.above { margin-top: -2px; }
+.passed-on { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 10px; }
+.passed-on > summary { cursor: pointer; font-size: 12px; color: var(--muted-foreground); }
+.passed-on[open] > summary { margin-bottom: 10px; }
+.agent-picker { position: relative; }
+.picker-trigger { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; background: var(--background); padding: 7px 10px; }
+.picker-pop { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; display: grid; grid-template-columns: 120px minmax(0, 1fr); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 10px 30px rgb(0 0 0 / 0.2); max-height: 360px; overflow: hidden; }
+.picker-rail { list-style: none; margin: 0; padding: 6px; border-right: 1px solid var(--border); background: var(--muted); display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.picker-rail button { width: 100%; text-align: left; background: transparent; border-color: transparent; }
+.picker-rail button.active { background: var(--card); border-color: var(--border); font-weight: 600; }
+.picker-list { padding: 8px; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.picker-search { margin-bottom: 4px; }
+.picker-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; background: transparent; border-color: transparent; white-space: nowrap; }
+.picker-opt.active { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.picker-effort { margin: 6px 0 0; border-top: 1px dashed var(--border); padding-top: 6px; }
+.step-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.step-table { width: 100%; border-collapse: collapse; }
+.step-table th { text-align: left; font-weight: 600; color: var(--muted-foreground); background: var(--muted); }
+.step-table th, .step-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.step-table td:first-child { white-space: normal; }
+.step-table tr:last-child td { border-bottom: none; }
 .mode { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .mode input { width: auto; }
-.step-modes { margin: 2px 0; padding-left: 18px; }
-.step-modes code.warn { color: var(--destructive); }
+
+.step-table code.warn { color: var(--destructive); }
 .start-warning { color: var(--warning); }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .report-dialog { display: flex; flex-direction: column; gap: 8px; }

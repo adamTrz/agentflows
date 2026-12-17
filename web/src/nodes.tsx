@@ -3,7 +3,8 @@ import type { ModelSelection, NodeKind } from "../../src/model/flow.ts";
 import { isQueued, QUEUED } from "../../src/model/run.ts";
 import type { FlowNodeData, StartNodeData } from "./graph.ts";
 import { ModelIcon } from "./modelIcons.tsx";
-import { effortOf, modelName } from "./models.ts";
+import { agentOf, effortOf } from "./models.ts";
+import { agentModelText } from "./run-form.ts";
 
 export const KIND_LABEL: Record<NodeKind, string> = {
   agent: "Agent",
@@ -22,7 +23,7 @@ function ModelLine({ model }: { model: ModelSelection }) {
   return (
     <div className="node-model">
       <ModelIcon model={model} />
-      <span>{modelName(model.model)}</span>
+      <span>{agentModelText(agentOf(model.instanceId), model.model)}</span>
       {effort && <span className="node-effort">{effort}</span>}
     </div>
   );

@@ -5,17 +5,11 @@ import type { Issue } from "../../src/model/validate.ts";
 import type { NeedsYouIn } from "../../src/runs/open-runs.ts";
 import { lastStep, stepFailure } from "./failure.ts";
 import { blockThreadWord, type ThreadWord } from "./hostText.ts";
+import { modelOf } from "./models.ts";
 
 export const START_ID = "__start";
 
 export type NodeRun = { status: "running" | "waiting" | "completed" | "failed"; visits: number; steps: RunStep[] };
-// A node that continues a thread runs on the model of the node that opened it.
-const modelOf = (flow: Flow, node: FlowNode, seen = new Set<string>()): Flow["model"] => {
-  if (node.kind !== "agent") return undefined;
-  const source = node.continueThreadOf && flow.nodes.find((n) => n.id === node.continueThreadOf);
-  if (source && source !== node && !seen.has(source.id)) return modelOf(flow, source, seen.add(node.id));
-  return node.model ?? flow.model;
-};
 
 export type FlowNodeData = { node: FlowNode; exits: Exit[]; run?: NodeRun; issueCount: number; takenExits: Set<string>; lines: TextLine[] };
 export type StartNodeData = { inputs: string[] };
