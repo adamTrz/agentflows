@@ -51,7 +51,7 @@ const USAGE = `agentflows <command>
                                   ticket tracker, saying what each needs (github: gh signed in; azure:
                                   AZURE_DEVOPS_EXT_PAT and the org and project link), suggests one from the
                                   git remote, and asks the links only when it cannot tell them (github and
-                                  azure need a tickets link; with none it writes nothing); after writing
+                                  azure need a tickets link; none asks for no link); after writing
                                   it prints what the tracker still lacks. Run again, it shows the current
                                   values and a blank answer keeps each. Then, for each agent that
                                   can start and lacks skills the flows here declare, shows the commands that

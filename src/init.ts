@@ -125,7 +125,11 @@ export async function init({ cwd, dataDir, flags, ask, log, probes, setup }: { c
   const written = readProject(root) as ProjectDefaults;
   log(`wrote ${file}\n${show(written)}\n${root} is a known project in ${home.dir}`);
   const needs = trackerNeeds(written.tickets, setup, root);
-  if (needs.length) log(`${TRACKER_NAMES[kind]} still needs, before serve starts on this project:\n${needs.map((n) => `  ${n.missing}: ${n.fix}`).join("\n")}`);
-  else if (kind !== "none") log(`${TRACKER_NAMES[kind]} is set up.`);
+  // An unsure need (a gh that failed for another reason) only warns in doctor, so it isn't said to stop serve.
+  const [sure, unsure] = [needs.filter((n) => !n.unsure), needs.filter((n) => n.unsure)];
+  const list = (ns: typeof needs) => ns.map((n) => `  ${n.missing}: ${n.fix}`).join("\n");
+  if (sure.length) log(`${TRACKER_NAMES[kind]} still needs, before serve starts on this project:\n${list(sure)}`);
+  if (unsure.length) log(`Could not check everything ${TRACKER_NAMES[kind]} needs:\n${list(unsure)}`);
+  if (!needs.length && kind !== "none") log(`${TRACKER_NAMES[kind]} is set up.`);
   return { root, file, project: written };
 }

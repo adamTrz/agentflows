@@ -153,6 +153,15 @@ test("init answering none writes the none tracker with no link and names nothing
   assert.deepEqual(project(root), { tickets: { kind: "none", url: "" }, code: { url: "https://github.com/o/r" } });
 });
 
+test("init lists a gh check that couldn't run apart from what stops serve (#511)", async () => {
+  const root = fixture("https://github.com/o/r.git");
+  const lines: string[] = [];
+  await init({ cwd: root, dataDir: join(temp("home"), "data"), flags: { tickets: "github" }, ask: async (_q, current) => current, log: (l) => lines.push(l), probes: { has: () => true }, setup: { ghSignedIn: () => "unknown" } });
+  const out = lines.join("\n");
+  assert.match(out, /Could not check everything GitHub Issues needs:\n {2}gh auth token --hostname github\.com failed/);
+  assert.doesNotMatch(out, /before serve starts|is set up/);
+});
+
 test("init with a GitLab remote writes the code link and asks for the tracker", async () => {
   const root = fixture("git@gitlab.com:g/r.git");
   const data = join(temp("home"), "data");

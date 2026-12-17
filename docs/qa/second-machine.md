@@ -133,15 +133,15 @@ Each scenario lists its goal, steps, the expected result, and what to record. "R
 
 #### 0.4 `init` on the playground
 
-- **Goal:** `init` sets up a github.com repo with no questions it could answer itself.
+- **Goal:** `init` sets up a github.com repo, asking only for the ticket tracker (#511).
 - **Steps:**
   ```sh
   cd ~/qa/playground && agentflows init
   cat .agentflows/project.json
   git status --short                          # do not commit it
   ```
-- **Expected:** no questions when `gh` is on PATH, and `project.json` is `{"tickets":{"kind":"github","url":"https://github.com/adamTrz/agentflows-playground"},"code":{"url":"https://github.com/adamTrz/agentflows-playground"}}`. The repo shows on the home page's project picker.
-- **Record:** each question asked, and the file. Afterwards, `rm -rf .agentflows` so later scenarios start clean, or keep it and note that you did.
+- **Expected:** one question, the tracker, with `github` suggested and a line per tracker saying what it needs; Enter keeps `github`, and `init` ends with "GitHub Issues is set up." `project.json` is `{"tickets":{"kind":"github","url":"https://github.com/adamTrz/agentflows-playground"},"code":{"url":"https://github.com/adamTrz/agentflows-playground"}}`. The repo shows on the home page's project picker.
+- **Record:** each question asked, and the file. Afterwards, `rm -rf .agentflows` so later scenarios start clean, or keep it and note that you did. With it removed, a serve restarted before B4 needs `--skip-doctor`, since doctor fails on a picked project with no `project.json`.
 
 ### B. Claude Code through claude-agent-acp
 
@@ -356,7 +356,7 @@ Use the GHE clone, with `GH_HOST` unset: `gh` takes the host from the clone's re
   cat .agentflows/project.json
   agentflows init --yes                        # on a fresh copy: what does it pick by itself?
   ```
-- **Expected:** `gh` is logged in to `<ghe-host>`, so `init` asks nothing: it writes `github` with `https://<ghe-host>/<owner>/<ghe-test-repo>` as the tracker, and `code` from the remote. `--yes` picks the same. If `gh` isn't logged in to the host, `init` says so, names `gh auth login --hostname <ghe-host>`, and asks.
+- **Expected:** `gh` is logged in to `<ghe-host>`, so `init` suggests `github` and asks only for the tracker: it writes `github` with `https://<ghe-host>/<owner>/<ghe-test-repo>` as the tracker, and `code` from the remote. `--yes` picks the same. If `gh` isn't logged in to the host, `init` says so, names `gh auth login --hostname <ghe-host>`, and asks.
 - **Record:** the questions, the file, and whether the editor's Defaults dialog shows the GHE link right.
 
 #### A3. Local diff review on Copilot
