@@ -52,8 +52,10 @@ export const DEFAULT_AGENTS: AgentConfig = {
   },
 };
 
-/** What a step's model selection runs on. A missing `model` leaves the agent's own default. `by` marks a substitution. */
-/** `fallback`: with --agent alone, the step's own model, which that agent does not offer, so it runs on its default (#528). */
+/**
+ * What a step's model selection runs on. A missing `model` leaves the agent's own default. `by` marks a substitution.
+ * `fallback`: with --agent alone, the step's own model, which that agent does not offer, so it runs on its default (#528).
+ */
 export type Resolved = Target & { by?: "substitution"; fallback?: string };
 
 /** The key of a step's model selection in a run's mapping; a step with none is "default". */
@@ -202,9 +204,14 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
       // With --agent, a step moved off the agent its flow names drops its effort: an effort is chosen for one agent's models (#528).
       const moved = !!start.agent && !!sel && !names(resolved.agent, entry, sel.instanceId);
       // The flow stores its reasoning effort under EFFORT_ID; any other option, one named like an agent's own `effort` included, maps by meaning as before.
-      // A step that fell back to the agent's default drops it too: it was chosen for the model the agent does not offer.
-      const effort = (id: string) => (moved || !!resolved.fallback) && id === EFFORT_ID;
-      const why = moved ? `every step runs on ${resolved.agent}, not on the agent this step's flow names` : `${resolved.agent} does not offer model ${resolved.fallback}, so this step runs on its default model`;
+      // So does a step left on its agent with another model, --model's or the default it fell back to: the effort was chosen for its own model.
+      const replaced = !!start.agent && !!sel && !moved && resolved.model !== sel.model;
+      const effort = (id: string) => (moved || replaced) && id === EFFORT_ID;
+      const why = moved
+        ? `every step runs on ${resolved.agent}, not on the agent this step's flow names`
+        : resolved.fallback
+          ? `${resolved.agent} does not offer model ${resolved.fallback}, so this step runs on its default model`
+          : `every step runs on model ${resolved.model ?? "the agent's default"}, not on ${sel?.model}, which this step's flow names`;
       const options = (sel?.options ?? []).filter((op) => !effort(op.id));
       const dropped = (sel?.options ?? []).filter((op) => effort(op.id)).map((op) => ({ id: op.id, value: String(op.value), why }));
       const agent: AcpAgent = {

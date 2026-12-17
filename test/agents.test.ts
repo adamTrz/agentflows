@@ -389,6 +389,15 @@ test("--agent alone falls back to the agent's default for a step whose own model
       assert.deepEqual(ran?.dropped, [{ id: "reasoning_effort", value: "high", why: "fake does not offer model m3, so this step runs on its default model" }]);
       assert.deepEqual(s.lines().filter((l) => "effort" in l), [], "the effort never reaches the agent");
       assert.deepEqual(s.lines().filter((l) => "args" in l), [], "no --model reaches the agent");
+      // --model replacing the step's own model on its own agent drops the effort chosen for that model too.
+      const other = await cli(["start", "one", "--agent", "fake", "--model", "m2", "--run-id", "r3"], s.data, s.dir);
+      assert.equal(other.code, 0, other.out);
+      const ranOther = readRun(join(s.data, "runs", "r3"))!.steps[0].ran;
+      assert.deepEqual([ranOther?.requested, ranOther?.fallback, ranOther?.dropped], [
+        "m2",
+        undefined,
+        [{ id: "reasoning_effort", value: "high", why: "every step runs on model m2, not on m3, which this step's flow names" }],
+      ]);
       const picked = await cli(["start", "one", "--agent", "fake", "--model", "m3", "--run-id", "r2"], s.data, s.dir);
       assert.equal(picked.code, 1);
       assert.match(picked.out, /fake does not offer model m3; it offers m1, m2/);
