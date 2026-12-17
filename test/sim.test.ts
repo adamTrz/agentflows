@@ -418,17 +418,37 @@ test("investigate-and-decide names a bug's repro, or why there is none, before t
     return n.kind === "agent" ? n.prompt : "";
   };
   assert.match(prompt("investigate"), /Name the repro: the exact steps, command or test that shows the bug/);
-  assert.match(prompt("investigate"), /For a bug with no repro you ran, the first open decision is how the fix will be checked\./);
+  assert.match(prompt("investigate"), /For a bug with no repro you ran and saw fail, the first open decision is how the fix will be checked\./);
   assert.match(prompt("investigate"), /the next line starts `Repro:`/);
   assert.match(prompt("write-up"), /For a bug, start `plan\.md` with a `## Reproduction` section/);
   assert.match(prompt("write-up"), /the section's first line is `No repro:` and the reason/);
   assert.match(prompt("write-up"), /The first ordered step runs the repro and records what it shows; the last runs it again/);
-  assert.match(prompt("investigate"), /Tracing the code is not a repro\./);
-  assert.match(prompt("investigate"), /`clear` when nothing is left to decide \(for a bug, only when you ran its repro\)/);
+  assert.match(prompt("investigate"), /Tracing the code is not a repro, and neither is one that ran without showing the bug\./);
+  assert.match(prompt("investigate"), /`clear` when nothing is left to decide \(for a bug, only when you ran its repro and it showed the bug\)/);
   // The build gets write-up's message as the approved plan, so the repro must be in it, and the build reads plan.md too.
-  assert.match(prompt("write-up"), /the message's first paragraph is `Repro:`.*before and after the fix, or `No repro:`.*the part of the plan the build is sure to read/);
-  const build = library.get("implement-chain")!.nodes.find((n) => n.id === "build")!;
-  assert.ok(build.kind === "agent" && build.prompt.includes("For a bug, run the plan's repro (its `Repro:` line or `## Reproduction` section) before you change code and again after, and report both results"), "implement-chain/build");
+  assert.match(prompt("write-up"), /the message's first paragraph is `Repro:`.*before and after the fix, or `No repro:`.*the build gets this message as the plan\./);
+  const chain = (id: string) => {
+    const n = library.get("implement-chain")!.nodes.find((x) => x.id === id)!;
+    return n.kind === "agent" ? n.prompt : "";
+  };
+  // Build runs the "before" repro only on its first run, stops when it doesn't show the bug or still does after, and reports it.
+  assert.match(chain("build"), /find the plan's repro \(its `Repro:` line or `## Reproduction` section\); if the plan has none, say so and go on\./);
+  assert.match(chain("build"), /On your first run, before you change code, run the repro\..*If it runs and does not show the bug, change nothing and exit `blocked`/);
+  assert.match(chain("build"), /Exit `built` only when it no longer shows the bug; if it still does and you can't fix that, exit `blocked`/);
+  assert.match(chain("build"), /End your message with one line: `Repro:`/);
+  // The PR draft carries the build's repro line, and implement-chain's own plan names a repro like write-up does.
+  assert.match(chain("pr-draft"), /Include the build's `Repro:` line below as written\./);
+  assert.ok(chain("pr-draft").includes("{{nodes.build.message}}"), "pr-draft reads the build's last report");
+  assert.match(chain("plan"), /For a bug, start the plan with a `Repro:` paragraph/);
+  // The repro markers are written by investigate, write-up and plan and looked for by build: one list, so a renamed copy fails here.
+  const markers = { line: "`Repro:`", heading: "`## Reproduction`" };
+  for (const [where, text, want] of [
+    ["investigate-and-decide/investigate", prompt("investigate"), [markers.line]],
+    ["investigate-and-decide/write-up", prompt("write-up"), [markers.line, markers.heading]],
+    ["implement-chain/plan", chain("plan"), [markers.line]],
+    ["implement-chain/build", chain("build"), [markers.line, markers.heading]],
+  ] as const)
+    for (const m of want) assert.ok(text.includes(m), `${where} names ${m}`);
 });
 
 test("on approval-required, a two-axis-review whose reviewers read with file tools asks nobody; a shell read asks (#517)", async (t) => {
