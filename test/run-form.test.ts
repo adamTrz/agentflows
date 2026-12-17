@@ -20,6 +20,16 @@ test("the inputs only a subflow reads are passed on, named by that subflow", () 
   assert.deepEqual(groups.passedOn.inputs.map((i) => i.id), ["verify", "base", "pr"]);
   assert.deepEqual(groups.passedOn.subflows, ["Implement chain"]);
   assert.ok(stepsUsing(flow.id, library, "verify").some((s) => s.startsWith("Implement chain: ")));
+  // A worktree flow reads base itself, to branch its worktree, so base stays among its own inputs.
+  const chain = library.get("implement-chain")!;
+  assert.ok(inputGroups(chain, library).own.some((i) => i.id === "base"));
+  assert.deepEqual(stepsUsing(flow.id, library, "project").slice(0, 1), ["the run's project folder"]);
+});
+
+test("an input id matches whole, not as the start of a longer one", () => {
+  const f = { ...flow, id: "t", inputs: [{ id: "base" }, { id: "base-ref" }], project: "", nodes: [{ id: "a", kind: "command", name: "A", command: "echo {{input.base-ref|sh}}", exits: [] }] } as unknown as Flow;
+  assert.deepEqual(stepsUsing("t", new Map([["t", f]]), "base"), []);
+  assert.deepEqual(stepsUsing("t", new Map([["t", f]]), "base-ref"), ["A"]);
 });
 
 test("each agent step shows the agent and model it runs on: the flow's, or the picked agent's default", () => {

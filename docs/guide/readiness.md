@@ -93,7 +93,7 @@ Pick an agent and, optionally, a model. Then **Save and start**. The answer is s
 
 The key is the flow's `<instanceId>/<model>`, and the value is `<agent>` or `<agent>/<model>`. You can also edit the file by hand. Each step records any substitution it used, any option it dropped, and the model that ran.
 
-To skip substitutions for a single run, put every step on one agent: pick claude in the Start dialog's **Agent and model** picker, or pass `--agent claude [--model sonnet]` to `agentflows start`.
+To skip substitutions for a single run, put every step on one agent: pick "Every step on claude" in the Start dialog, or pass `--agent claude [--model sonnet]` to `agentflows start`.
 
 ## Modes
 

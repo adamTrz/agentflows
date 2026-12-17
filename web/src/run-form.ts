@@ -15,7 +15,11 @@ export function inputLabel(id: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const uses = (text: string, id: string) => new RegExp(`\\{\\{\\s*input\\.${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text);
+// Template paths may hold "-" and ".", so an id ends where no path character follows (`{{input.base}}`, not `{{input.base-ref}}`).
+const uses = (text: string, id: string) => new RegExp(`\\{\\{\\s*input\\.${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_.-])`).test(text);
+
+/** What a flow reads itself outside its steps: its project, and the base a worktree run branches from. */
+const flowText = (flow: Flow) => `${flow.project ?? ""} ${flow.worktree ? "{{input.base}}" : ""}`;
 
 /** The names of the steps whose fields read `{{input.<id>}}`, in `flowId` and the subflows it runs, prefixed by their subflow's name. */
 export function stepsUsing(flowId: string, library: Map<string, Flow>, id: string): string[] {
@@ -25,6 +29,7 @@ export function stepsUsing(flowId: string, library: Map<string, Flow>, id: strin
     const flow = library.get(fid);
     if (!flow || seen.has(fid)) return;
     seen.add(fid);
+    if (uses(flowText(flow), id)) out.push(`${prefix}${flow.worktree ? "the run's project and worktree" : "the run's project folder"}`);
     for (const node of flow.nodes) {
       if (node.kind === "subflow") visit(node.flow, `${flow.id === flowId ? "" : prefix}${node.name || library.get(node.flow)?.name || node.flow}: `);
       else if (uses(JSON.stringify(node), id)) out.push(`${prefix}${node.name || node.id}`);
@@ -44,7 +49,7 @@ export type InputGroups = {
 /** Splits the flow's inputs into those it reads itself and those only its subflows read, which the dialog folds away. */
 export function inputGroups(flow: Flow, library: Map<string, Flow>): InputGroups {
   const lib = new Map(library).set(flow.id, flow);
-  const ownText = JSON.stringify([flow.project ?? "", ...flow.nodes.filter((n) => n.kind !== "subflow")]);
+  const ownText = JSON.stringify([flowText(flow), ...flow.nodes.filter((n) => n.kind !== "subflow")]);
   const subflows = flow.nodes.flatMap((n) => (n.kind === "subflow" ? [n] : []));
   const own: FlowInput[] = [];
   const passed: FlowInput[] = [];
@@ -106,7 +111,8 @@ export function stepRows(flow: Flow, library: Map<string, Flow>, pick: AgentPick
 export function flowModels(rows: StepRow[]): { text: string; steps: number }[] {
   const counts = new Map<string, number>();
   for (const r of rows) {
-    const text = r.agent ? `${r.agent} · ${r.model ?? "its default"}` : "no model";
+    if (!r.agent) continue;
+    const text = `${r.agent} · ${r.model ?? "its default"}`;
     counts.set(text, (counts.get(text) ?? 0) + 1);
   }
   return [...counts].map(([text, steps]) => ({ text, steps })).sort((a, b) => b.steps - a.steps);
@@ -117,7 +123,7 @@ export function pickSummary(pick: AgentPick, rows: StepRow[]): string {
   if (pick.agent) return `Every step on ${pick.agent} · ${pick.model ? modelName(pick.model) : `${pick.agent}'s default model`}`;
   const models = flowModels(rows);
   const agents = new Set(rows.map((r) => r.agent).filter(Boolean));
-  if (!models.length) return "As the flow sets them";
+  if (!models.length) return "As the flow sets them · no step names a model";
   return `As the flow sets them · ${models.length} model${models.length === 1 ? "" : "s"} on ${agents.size} agent${agents.size === 1 ? "" : "s"}`;
 }
 

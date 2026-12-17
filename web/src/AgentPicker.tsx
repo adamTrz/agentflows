@@ -7,7 +7,7 @@ import { pickerModels, pickSummary, type AgentPick, type StepRow } from "./run-f
 
 const SHOWN = 6;
 
-export function AgentPicker({ pick, onPick, agentNames, agents, loading, onOpen, rows, flow, library }: { pick: AgentPick; onPick: (p: AgentPick) => void; agentNames: string[]; agents: AgentModels[] | null; loading: boolean; onOpen: () => void; rows: StepRow[]; flow: Flow; library: Map<string, Flow> }) {
+export function AgentPicker({ pick, onPick, agentNames, agents, loading, error, onOpen, rows, flow, library }: { pick: AgentPick; onPick: (p: AgentPick) => void; agentNames: string[]; agents: AgentModels[] | null; loading: boolean; error: string | null; onOpen: () => void; rows: StepRow[]; flow: Flow; library: Map<string, Flow> }) {
   const [open, setOpen] = useState(false);
   const [rail, setRail] = useState(pick.agent);
   const [query, setQuery] = useState("");
@@ -85,6 +85,7 @@ export function AgentPicker({ pick, onPick, agentNames, agents, loading, onOpen,
                   </button>
                 )}
                 {loading && <span className="muted small">Asking {rail} for its models…</span>}
+                {!loading && error && <span className="muted small">Couldn't ask the agents for their models ({error}), so only the flow's models are listed.</span>}
                 {!loading && detected?.problem && <span className="muted small">{rail} can't run here ({detected.problem}), so only the flow's models for it are listed.</span>}
                 {!loading && detected && !detected.problem && !detected.models && <span className="muted small">{rail} doesn't list its models, so only the flow's models for it are listed.</span>}
                 {!loading && query && !models.length && <span className="muted small">No model matches; pick {rail}'s default, or clear the search.</span>}

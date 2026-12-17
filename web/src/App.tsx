@@ -1334,10 +1334,12 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   // The agents' models, asked for when the picker first opens: detection opens a session per agent.
   const [agentModels, setAgentModels] = useState<AgentModels[] | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const loadModels = () => {
     if (agentModels || modelsLoading) return;
     setModelsLoading(true);
-    api.agentModels().then((r) => setAgentModels(r.agents), () => {}).finally(() => setModelsLoading(false));
+    setModelsError(null);
+    api.agentModels().then((r) => setAgentModels(r.agents), (e) => setModelsError(shown(e).message)).finally(() => setModelsLoading(false));
   };
   const groups = useMemo(() => inputGroups(flow, library), [flow, library]);
   const rows = useMemo(() => stepRows(flow, library, mode === "runner" ? agentPick : { agent: "", model: "" }, agentModels, settings?.runtimeMode ?? null), [flow, library, mode, agentPick, agentModels, settings?.runtimeMode]);
@@ -1358,7 +1360,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
       {mode === "runner" && (
         <div className="field">
           <span className="field-label">Agent and model</span>
-          <AgentPicker pick={agentPick} onPick={setAgentPick} agentNames={settings?.agents ?? []} agents={agentModels} loading={modelsLoading} onOpen={loadModels} rows={flowRows} flow={flow} library={library} />
+          <AgentPicker pick={agentPick} onPick={setAgentPick} agentNames={settings?.agents ?? []} agents={agentModels} loading={modelsLoading} error={modelsError} onOpen={loadModels} rows={flowRows} flow={flow} library={library} />
           {rerunOf && pick.agent && agent === pick.agent && model === pick.model && <span className="field-hint">As the earlier run.</span>}
         </div>
       )}
@@ -1395,7 +1397,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
               <details className="passed-on">
                 <summary>
                   Passed on to {groups.passedOn.subflows.join(", ")} · {groups.passedOn.inputs.length} input{groups.passedOn.inputs.length === 1 ? "" : "s"}
-                  {groups.passedOn.inputs.every((i) => !input[i.id]) ? ", all on their defaults" : ""}
+                  {groups.passedOn.inputs.every((i) => !input[i.id] && i.default) ? ", all on their defaults" : ""}
                 </summary>
                 {groups.passedOn.inputs.map((i) => (
                   <InputField key={i.id} input={i} value={input[i.id] ?? ""} onChange={(v) => setInput({ ...input, [i.id]: v })} flowId={flow.id} library={library} flow={flow} />
@@ -1521,7 +1523,8 @@ const WHY = { flow: "the flow", picked: "your pick" } as const;
 /** Each agent step of this start (#127, #525): the agent, model and effort it runs on, and its runtime mode, so a step that approves its own requests is never a surprise. */
 function StepTable({ rows, settings }: { rows: StepRow[]; settings: Settings | null }) {
   if (settings?.runtimeModeError) return <div className="error small">{settings.runtimeModeError}</div>;
-  if (!rows.length) return null;
+  // Until settings say the default mode, a step's mode isn't known, and a guess could hide one that approves its own requests.
+  if (!settings?.runtimeMode || !rows.length) return null;
   const from = { node: "set on the step", default: settings?.runtimeModeSet ? "default from config.json" : "built-in default", continued: "continues an earlier step's thread" };
   return (
     <div className="field">
@@ -1554,7 +1557,7 @@ function StepTable({ rows, settings }: { rows: StepRow[]; settings: Settings | n
           </tbody>
         </table>
       </div>
-      {settings?.runtimeMode && <span className="field-hint">{RUNTIME_MODE_HINT} Hover a mode to see where it comes from.</span>}
+      <span className="field-hint">{RUNTIME_MODE_HINT} Hover a mode to see where it comes from.</span>
     </div>
   );
 }
