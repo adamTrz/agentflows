@@ -7,6 +7,7 @@ import runVideo from "../../guide/assets/rec-05-run.mp4";
 import runPoster from "../../guide/assets/05-run-done.png";
 import subflowShot from "../../guide/assets/02-subflow.png";
 import waitingShot from "../../guide/assets/05-run-waiting.png";
+import permissionShot from "../../guide/assets/05-permission.png";
 import babysitShot from "../../guide/assets/08-babysit-push.png";
 import startShot from "../../guide/assets/04-substitution.png";
 import continueShot from "../../guide/assets/05-continue.png";
@@ -50,10 +51,11 @@ const steps = [
 ];
 
 // Shipped features only: nothing in flight is advertised here. `pos` moves a tall shot's crop off its top; `dark` fits a
-// wide terminal shot whole on its own dark background instead of cropping it.
+// wide terminal shot whole on its own dark background instead of cropping it; `whole` fits a wide dialog shot whole on a light one.
 const feats = [
   { color: "var(--flows-cmd)", title: "Draw a flow, reuse flows inside it", text: "Drag blocks, wire their exits, set prompts and models, and drop in another flow as a Subflow. A flow is one JSON file you review in a PR.", img: subflowShot, alt: "The implement-chain flow in the editor, with its Two-axis review subflow selected", link: "/guide/tour" },
   { color: "var(--flows-human)", title: "Watch it run. Answer only when asked", text: "The run page keeps status, outcome and what the run made in one pane. A long flow tells you the one thing it needs from you, and waits for it.", img: waitingShot, alt: "An implement-chain run waiting at \"Approve commit, push and PR?\", with the question at the top of the right pane", link: "/guide/running#watch-it-live" },
+  { color: "var(--flows-human)", title: "Agents ask before they act", text: "By default an agent step asks before it runs a command, edits a file or reads outside its own folders. The question says what the agent wants, on what, and what each answer allows. Approve once, or for the rest of the step.", img: permissionShot, whole: true, alt: "A permission question: the agent wants to run a command, node --test, with approve, approve for this step and deny", link: "/guide/running#answer-a-permission-question" },
   { color: "var(--flows-agent)", title: "Stop babysitting CI", text: "babysit-ci reads a PR's failing checks, has an agent fix them, and asks \"Push this fix?\" before each push. Three rounds at most, never a force push.", img: babysitShot, alt: "A babysit-ci run waiting at \"Push this fix?\" after the agent proposed a fix", link: "/guide/running#fix-failing-ci-babysit-ci" },
   { color: "var(--flows-cond)", title: "Claude, Copilot or Codex, checked before you start", text: "The Start dialog checks each step's model and the skills the flow relies on, and asks what to run a missing model on.", img: startShot, pos: "left 49%", alt: "The Start dialog noting a missing skill and asking what to run a missing model on", link: "/guide/readiness" },
   { color: "var(--flows-agent)", title: "See how a run went", text: "When a run ends, its scorecard says how it ended, then lists the loops, failed tries, corrections, rejects, time, tokens and models. Click a fact to jump to its step.", img: scorecardShot, alt: "A run's scorecard: Ended at Gave up, with 3 loops, 3 correction prompts and 81.4k tokens, and the details by step", link: "/guide/running#see-how-a-run-went-the-scorecard" },
@@ -149,7 +151,7 @@ const also = [
         <a v-for="f in feats" :key="f.title" class="card" :href="withBase(f.link)" :style="{ '--c': f.color }">
           <h3><i></i>{{ f.title }}</h3>
           <p>{{ f.text }}</p>
-          <img :src="f.img" :alt="f.alt" :class="{ dark: f.dark }" :style="f.pos && { objectPosition: f.pos }" loading="lazy" />
+          <img :src="f.img" :alt="f.alt" :class="{ dark: f.dark, whole: f.whole }" :style="f.pos && { objectPosition: f.pos }" loading="lazy" />
         </a>
       </div>
       <p class="also">
@@ -202,6 +204,7 @@ h2 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 8px; font-weight: 700
 .also { margin: 16px 0 0; color: var(--vp-c-text-2); font-size: 14px; }
 .card img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: left top; border-radius: 8px; border: 1px solid var(--vp-c-divider); }
 .card img.dark { object-fit: contain; object-position: center; background: #1d1b2e; }
+.card img.whole { object-fit: contain; object-position: center; background: var(--vp-c-bg-soft); }
 @media (max-width: 720px) {
   .hero { padding: 40px 0 24px; }
   .graph.wide { display: none; }

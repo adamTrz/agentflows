@@ -604,6 +604,37 @@ try {
   await p.click(p.byText("button", "Transcript (Flows)"));
   await sleep(800);
   await p.shot("05-transcript");
+  // A simulated fix-and-test run whose Fix step asks to run the tests, in the default approval-required mode: the
+  // permission question as the run page shows it. The sim script is the project's, so the run trusts it first.
+  mkdirSync(join(DEMO, ".agentflows", "sims"), { recursive: true });
+  writeFileSync(
+    join(DEMO, ".agentflows", "sims", `${NEW_FLOW}.sim.json`),
+    JSON.stringify(
+      {
+        agents: { fix: [{ exit: "fixed", message: "Trimmed the dashes at each end and added a test.", permissions: [{ title: "Run the tests", toolKind: "execute", input: { command: "node --test" } }] }] },
+        commands: { test: [{ code: 0, output: "# pass 3\n# fail 0" }] },
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  const asking = cli(["sim", NEW_FLOW, "--trust", "--input", `project=${DEMO}`, "--input", "bug=slugify leaves a dash at each end"]);
+  sims.push(asking);
+  let askingRun: string | undefined;
+  for (let i = 0; i < 120 && !askingRun; i++) {
+    await sleep(250);
+    askingRun = readdirSync(join(HOME, "runs")).find((d) => d.startsWith(`sim-${NEW_FLOW}-`) && !d.includes("."));
+  }
+  if (!askingRun) throw new Error(`${NEW_FLOW}: no simulated run started`);
+  await until(askingRun, (r) => r.status === "waiting" && /^question fix\/permission-1/.test(r.detail ?? ""), "waited at fix/permission-1");
+  await p.go(`#/run/${askingRun}`, node("fix"));
+  await p.fit(1);
+  await p.click(p.byText("button", "Open the question"));
+  // The question opens in its dialog: what the agent wants, the command, what each answer allows, and the three answers.
+  await p.waitFor(`document.querySelector("dialog.ask-dialog .permission-ask")`, "the permission question");
+  await p.shot("05-permission", `document.querySelector("dialog.ask-dialog")`, 0);
+  await exited(cli(["answer", askingRun, "fix/permission-1", "approve"]));
+  await until(askingRun, (r) => r.status === "completed", "completed");
 
   // Scene 11: the scorecard and `agentflows facts`. On the PR branch the dashes test fails whatever the fake agent says,
   // so fix-and-test loops three times and gives up; a second run pauses when the agent errors.
@@ -626,19 +657,22 @@ try {
   if (runJson(failedRun)?.status !== "paused") throw new Error(`the failing run: ${JSON.stringify(runJson(failedRun))}`);
   const scorecard = `document.querySelector("section.scorecard")`;
   const scored = `${scorecard}?.querySelector(".scorecard-ending")`;
-  await p.go(`#/run/${loopRun}`, scored);
+  // A just-ended run's scorecard can stay on "Reading the run's facts…" until a reload (#498), so this loads the page
+  // up to 3 times. Drop the loop for one load once #498 is fixed.
+  const openScorecard = async (runId: string) => {
+    for (let i = 1; ; i++) {
+      await p.go(`#/run/${runId}`, scorecard);
+      const read = await p.waitFor(scored).then(() => true, () => false);
+      if (read) return;
+      const text = await p.evaluate(`${scorecard}.innerText`);
+      console.log(`${runId}'s scorecard, try ${i}: ${JSON.stringify(text)}; run ${JSON.stringify(runJson(runId))}`);
+      if (i === 3) throw new Error(`no scorecard on ${runId}: ${text}`);
+    }
+  };
+  await openScorecard(loopRun);
   // The summary card sits right under the scorecard, so the crop keeps almost no room below it.
   await p.shot("11-scorecard-card", scorecard, 8, 1);
-  // A just-paused run's scorecard can stay on "Reading the run's facts…" until a reload (#498), so this loads the
-  // page up to 3 times. Drop the loop for one load once #498 is fixed.
-  for (let i = 1; ; i++) {
-    await p.go(`#/run/${failedRun}`, scorecard);
-    const read = await p.waitFor(scored).then(() => true, () => false);
-    if (read) break;
-    const text = await p.evaluate(`${scorecard}.innerText`);
-    console.log(`paused run's scorecard, try ${i}: ${JSON.stringify(text)}; run ${JSON.stringify(runJson(failedRun))}`);
-    if (i === 3) throw new Error(`no scorecard on the paused run: ${text}`);
-  }
+  await openScorecard(failedRun);
   await p.shot("11-scorecard-failed", scorecard, 8, 1);
   const facts = spawnSync(process.execPath, [resolve("src/cli.ts"), "facts", loopRun, "--root", HOME], { env, cwd: DEMO, encoding: "utf8" });
   if (facts.status !== 0) throw new Error(`agentflows facts: ${facts.stderr}`);
