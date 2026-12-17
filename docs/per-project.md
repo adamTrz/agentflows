@@ -9,7 +9,7 @@ A developer installs agentflows once, then uses it in any repo:
 ```sh
 npm i -g agentflows-studio     # or npx agentflows-studio
 cd ~/code/my-app
-agentflows init                # writes the project file, asks only what it cannot detect
+agentflows init                # asks for the ticket tracker, writes the project file, says what the tracker still needs
 agentflows serve               # opens with my-app selected
 ```
 

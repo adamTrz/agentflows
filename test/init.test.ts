@@ -82,7 +82,7 @@ test("detect: a `*.ghe.com` remote is GitHub on that host, certain when gh is in
 /** A folder holding a fake `gh` whose `auth status` (or `auth <sub>`) fails, as when gh is not logged in to the host. */
 function loggedOutGh(sub = "status") {
   const bin = temp("bin");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$1 $2" = "auth ${sub}" ] && exit 1\nexit 0\n`);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$1 $2" = "auth ${sub}" ] && echo "no oauth token found for $4" >&2 && exit 1\nexit 0\n`);
   chmodSync(join(bin, "gh"), 0o755);
   return bin;
 }

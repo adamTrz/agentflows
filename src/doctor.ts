@@ -190,15 +190,17 @@ export function checkProject(scope: TrackerScope, env: NodeJS.ProcessEnv, probes
   const init = `run \`agentflows init\` in ${root}, then start again`;
   if (active.file === "missing") return [{ check: "project", status: "fail", message: `${named} has no .agentflows/project.json, so serve doesn't know its ticket tracker`, fix: init }];
   if (active.file === "invalid")
-    return [{ check: "project", status: "fail", message: `${named} has a .agentflows/project.json that is not valid JSON`, fix: `fix the JSON in ${root}/.agentflows/project.json, or move it aside and run \`agentflows init\` in ${root}` }];
+    return [{ check: "project", status: "fail", message: `${named} has a .agentflows/project.json that can't be read as JSON`, fix: `fix the JSON in ${root}/.agentflows/project.json, or move it aside and run \`agentflows init\` in ${root}` }];
   if (!active.tickets) return [{ check: "project", status: "fail", message: `${named} names no ticket tracker in .agentflows/project.json`, fix: `run \`agentflows init\` in ${root} to pick one (github, azure or none), then start again` }];
   const tracker = { kind: active.tickets, url: active.url ?? "" } as Tracker;
   const name = TRACKER_NAMES[tracker.kind];
   if (tracker.kind === "none") return [{ check: "tracker", status: "ok", message: `${root} has no ticket tracker (none); flows that read or file tickets can't run there` }];
-  const needs = trackerNeeds(tracker, { env, ...probes });
-  if (needs.length) return needs.map((n): Finding => ({ check: "tracker", status: "fail", message: `${root} tracks tickets in ${name}, but ${n.missing}`, fix: n.fix }));
+  const setupEnv = probes.env ?? env;
+  // A probe that couldn't tell (an old gh, a timeout) only warns: serve may still be fine.
+  const needs = trackerNeeds(tracker, { ...probes, env: setupEnv });
+  if (needs.length) return needs.map((n): Finding => ({ check: "tracker", status: n.unsure ? "warn" : "fail", message: `${root} tracks tickets in ${name}, but ${n.missing}`, fix: n.fix }));
   const findings: Finding[] = [{ check: "tracker", status: "ok", message: `${root} tracks tickets in ${name}; ${tracker.kind === "azure" ? "AZURE_DEVOPS_EXT_PAT is set" : "gh is signed in"}` }];
-  if (tracker.kind === "azure" && !(probes.has ?? ((cmd: string) => !!which(cmd, env.PATH)))("az"))
+  if (tracker.kind === "azure" && !(probes.has ?? ((cmd: string) => !!which(cmd, setupEnv.PATH)))("az"))
     findings.push({ check: "tracker az", status: "warn", message: "az is not on PATH; flow steps that call az boards will fail", fix: "install the Azure CLI and its azure-devops extension (az extension add --name azure-devops)" });
   return findings;
 }

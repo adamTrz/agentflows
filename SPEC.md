@@ -227,7 +227,7 @@ The GitHub Copilot app shows serve's page as a canvas through the extension in `
 | `--brief <file\|-> [--origin <app>[:<sessionId>]]`, `--detach` (on `start` and `sim`) | starts the run with a hand-off brief from an agent conversation; `--detach` prints the run id and page link and exits while the run goes on (section 7.3) |
 | `--trust` (on `sim`, `start`, `install`, `compile --out`) | trusts the project's flow and sim files it lists, instead of asking (section 11) |
 | `run <run>` | runs or resumes one run (the server starts this) |
-| `doctor [folder ...] [--agents id,...] [--yes]` | checks the machine (Node, agents, folders, declared skills) and offers to install missing skills |
+| `doctor [folder ...] [--agents id,...] [--yes]` | checks the machine (Node, agents, folders, declared skills) and the project serve opens (it ran `init`, and its ticket tracker has what it needs), and offers to install missing skills |
 | `serve [--skip-doctor]` | editor and run canvas; runs `doctor` first |
 | `report [run] [--what <text>] [--kind agentflows\|flow\|agent] [--logs] [--copy]` | prints a scrubbed problem report for adamTrz/agentflows and a pre-filled GitHub issue link, and opens it when a browser is available; you submit it on GitHub (section 7.2) |
 | `wait <run>` | blocks until the run ends, pauses or needs you |

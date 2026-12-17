@@ -221,7 +221,7 @@ test("project: the project serve opens fails with no project.json, a broken one,
   assert.match(checkProject({ active: { root: "/repos/boards", from: "picked", file: "missing" } }, {})[0].message, /the project you picked last, has no/);
   const invalid = checkProject({ active: { root: "/repos/boards", from: "flag", file: "invalid" } }, {})[0];
   assert.equal(invalid.status, "fail");
-  assert.match(invalid.message, /the project --project names, has a \.agentflows\/project\.json that is not valid JSON/);
+  assert.match(invalid.message, /the project --project names, has a \.agentflows\/project\.json that can't be read as JSON/);
   assert.match(invalid.fix!, /^fix the JSON in \/repos\/boards\/\.agentflows\/project\.json, or move it aside and run `agentflows init` in \/repos\/boards$/);
   const none = checkProject({ active: { root: "/repos/boards", from: "cwd" } }, {})[0];
   assert.equal(none.status, "fail");
@@ -254,6 +254,12 @@ test("project: GitHub Issues needs gh signed in to the tickets host, read offlin
   assert.equal(noGh.message, "/repos/web tracks tickets in GitHub Issues, but gh is not installed");
   assert.match(noGh.fix!, /install the GitHub CLI .*gh auth login --hostname github\.com/);
   assert.deepEqual(checkProject({ active: gh() }, {}, { ghSignedIn: () => true }).map((f) => [f.check, f.status]), [["tracker", "ok"]]);
+  const unsure = checkProject({ active: gh() }, {}, { ghSignedIn: () => "unknown" });
+  assert.deepEqual(unsure.map((f) => [f.check, f.status]), [["tracker", "warn"]], "a gh that fails for another reason only warns");
+  assert.match(unsure[0].message, /gh auth token --hostname github\.com failed/);
+  const withUser = checkProject({ active: { ...gh(), url: "https://someone@github.com:443/o/web" } }, {}, { ghSignedIn: (h) => (asked.push(h), true) });
+  assert.equal(withUser[0].status, "ok");
+  assert.equal(asked.at(-1), "github.com", "user info and port are not part of the host gh is asked about");
   const none = checkProject({ active: { root: "/repos/docs", tickets: "none", url: "", from: "cwd" } }, {}, { ghSignedIn: () => assert.fail("not asked") });
   assert.deepEqual(none.map((f) => [f.check, f.status]), [["tracker", "ok"]]);
 });
@@ -402,6 +408,8 @@ const tracker = (kind: string) => JSON.stringify({ tickets: { kind, url: "" }, c
 const doctorFrom = (cwd: string, config: object, args: string[] = []) => {
   const bin = binDir();
   symlinkSync(process.execPath, join(bin, "node"));
+  // A gh that is signed in, so the tracker row doesn't depend on this machine's gh.
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const home = temp("doctor-home-");
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
   return spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude", ...args], {
