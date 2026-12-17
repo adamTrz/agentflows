@@ -131,6 +131,8 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       break;
     case "command":
       if (!isStr(node.command)) add("invalid_command", `${at}.command`, "command is text.");
+      if (node.passMessage !== undefined && typeof node.passMessage !== "boolean")
+        add("invalid_pass_message", `${at}.passMessage`, "passMessage is true or false.");
       duration(node.timeout, "timeout");
       retrying(node);
       break;
