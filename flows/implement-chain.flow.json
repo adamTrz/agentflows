@@ -284,6 +284,17 @@
         "x": 1872,
         "y": 353
       }
+    },
+    {
+      "id": "review-plan",
+      "kind": "command",
+      "name": "Plan for the review",
+      "notes": "Prints the approved plan, so the review gets it as its message and judges the change against it, not the ticket.",
+      "command": "printf 'Approved plan for this change:\\n\\n%s\\n' {{nodes.has-plan.message|sh}}{{nodes.plan.message|sh}}",
+      "position": {
+        "x": 1047,
+        "y": 20
+      }
     }
   ],
   "edges": [
@@ -329,6 +340,11 @@
     },
     {
       "from": "verify",
+      "exit": "pass",
+      "to": "review-plan"
+    },
+    {
+      "from": "review-plan",
       "exit": "pass",
       "to": "review"
     },

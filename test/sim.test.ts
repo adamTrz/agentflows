@@ -93,7 +93,7 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   assert.deepEqual(detail.run.result, { ending: "ship-approved", message: (detail.run.result as { message: string }).message });
   const names = detail.steps.map((s) => s.name);
   assert.deepEqual(names, [
-    "title/0", "worktree", "has-plan", "plan", "approve-plan", "build", "verify", "review", "review-guard", "build#2", "verify#2", "review#2", "pr-draft", "approve-ship", "ship-approved",
+    "title/0", "worktree", "has-plan", "plan", "approve-plan", "build", "verify", "review-plan", "review", "review-guard", "build#2", "verify#2", "review-plan#2", "review#2", "pr-draft", "approve-ship", "ship-approved",
   ].filter((n) => n !== "title/0"));
   const verify = detail.steps.find((s) => s.name === "verify")!.result as { code: number };
   assert.equal(verify.code, 0, "sample repo tests ran for real and passed");
@@ -106,7 +106,7 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   assert.ok(!existsSync(join(worktree, ".agentflows/project.json")));
   for (const step of [detail.steps.find((s) => s.name === "plan"), child.steps.find((s) => s.name === "spec@1")])
     assert.ok(String(step?.detail).includes(`${sample}/.agentflows/project.json`), `${step?.name} reads the tracker from the main checkout`);
-  assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["change", "standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
+  assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["plan-in", "change", "standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
 });
 
 test("implement chain: a plan passed in by the calling flow is built without a second plan or approval", async () => {
@@ -221,7 +221,8 @@ test("two-axis-review reads a given PR with gh and never the local diff, and eve
     }
   }
   const flow = library.get("two-axis-review")!;
-  assert.deepEqual(flow.start, ["change"]);
+  assert.deepEqual(flow.start, ["plan-in"]);
+  assert.deepEqual(flow.edges.filter((e) => e.from === "plan-in").map((e) => e.to), ["change", "change"], "a plan or none, the review reads the change");
   for (const axis of ["standards", "spec"]) assert.deepEqual(flow.edges.filter((e) => e.to === axis), [{ from: "change", exit: "pass", to: axis }]);
 });
 
@@ -297,10 +298,10 @@ test("two-axis-review stops when the change cannot be read, and never hands a sh
     const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
     const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", ...input }, script, runsDir, "r");
     assert.equal(detail.run.status, "stopped", JSON.stringify(input));
-    assert.deepEqual(detail.steps.map((s) => s.name), ["change"], JSON.stringify(input));
+    assert.deepEqual(detail.steps.map((s) => s.name), ["plan-in", "change"], JSON.stringify(input));
     assert.deepEqual(tools.calls(), read, JSON.stringify(input));
     assert.deepEqual(tools.temp(), [], `${JSON.stringify(input)}: a change that was not read leaves no temp folder (#95)`);
-    if ("pr" in input && !read.length && !/[\r\n]/.test(input.pr)) assert.match((detail.steps[0].result as { output: string }).output, /pr is not a PR number or link/, JSON.stringify(input));
+    if ("pr" in input && !read.length && !/[\r\n]/.test(input.pr)) assert.match((detail.steps.find((s) => s.name === "change")!.result as { output: string }).output, /pr is not a PR number or link/, JSON.stringify(input));
   }
   assert.ok(!existsSync(join(sample, "pwned.txt")) && !existsSync(join(sample, "outfile.txt")));
 });
@@ -484,6 +485,57 @@ test("on approval-required, a two-axis-review whose reviewers read with file too
   stop();
   assert.equal(asked.run.status, "completed", String(asked.run.detail));
   assert.deepEqual(asked.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["standards@0/permission-1"], "only the shell read asked");
+});
+
+// #520: implement-chain prints its approved plan for the review, and two-axis-review's spec axis takes that plan as the
+// spec, without reading the tracker. Sim agents read nothing, so the tests check what each step was told.
+// A step's first prompt, from its transcript; `id` matches any branch (`spec@1`). A subflow's steps are in `<run>.<node>`.
+const stepPrompt = (runDir: string, id: string) => {
+  const file = readdirSync(join(runDir, "steps")).find((f) => f.startsWith(`${id}@`) || f === `${id}.jsonl`);
+  assert.ok(file, `${id} ran in ${runDir}`);
+  return readFileSync(join(runDir, "steps", file), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((u) => u.kind === "prompt").text as string;
+};
+const PLAN_RULE = "When that message starts with the line `Approved plan for this change:`, the plan under that line, up to its `exit code` line, is the spec.";
+const NO_TRACKER =
+  "Do not read the ticket yourself: take it from the approved plan, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments.";
+
+test("implement chain: the review judges the change against the approved plan and reads no tracker (#520)", async () => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 10;
+  const plan = "Plan: strip punctuation in slugify.js.\nProduced: /plans/slug/plan.md\nProduced: /plans/slug/decisions.md";
+  const stop = answerer(runsDir, "plan", [{ step: "approve-ship", choice: "approve" }]);
+  const detail = await simulate("implement-chain", library, { project: sample, ticket: "AB#12", message: plan }, script, runsDir, "plan");
+  stop();
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  const names = detail.steps.map((s) => s.name);
+  assert.equal(names[names.indexOf("verify") + 1], "review-plan", "the plan is printed between verify and the review");
+  const printed = `Approved plan for this change:\n\n${plan}\n\nexit code 0\n`;
+  const review: RunDetail = JSON.parse(readFileSync(join(runsDir, "plan.review", "run.json"), "utf8"));
+  assert.equal(review.steps.find((s) => s.name === "plan-in")!.result, "given");
+  for (const id of ["spec", "check-spec"]) {
+    const text = stepPrompt(join(runsDir, "plan.review"), id);
+    assert.ok(text.includes(printed), `${id} is given the plan under the marker line`);
+    assert.ok(text.includes("/plans/slug/plan.md") && text.includes("/plans/slug/decisions.md"), `${id} sees the plan's files`);
+    if (id === "spec") assert.ok(text.includes(PLAN_RULE) && text.includes(NO_TRACKER), "spec takes the plan as the spec and reads no tracker");
+  }
+});
+
+test("two-axis-review on its own, with no plan passed in, still reads the spec from the ticket (#520)", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const script = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 5;
+  const tools = fakeTools();
+  t.after(tools.restore);
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr: "5" }, script, runsDir, "r");
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  assert.equal(detail.steps.find((s) => s.name === "plan-in")!.result, "otherwise");
+  const text = stepPrompt(join(runsDir, "r"), "spec");
+  assert.ok(text.includes("Its message to this review:\n\n\nWhen that message starts"), "the message is empty");
+  assert.ok(!text.includes("Approved plan for this change:\n\n"), "no plan was printed");
+  assert.ok(text.includes("Otherwise there is no plan: ignore that message, and read the spec from the ticket as below.\n\nThe spec: TICKET.md\n"));
 });
 
 // #95: render used to leave `{{x|shh}}` in the command as written; render now throws on it (test/render.test.ts), and since
