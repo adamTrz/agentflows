@@ -391,6 +391,14 @@ test("--agent moving a step off the agent its flow names runs it on that agent's
       options: [{ id: "verbosity", value: "full" }],
       dropped: [{ id: "reasoning_effort", value: "high", why: "every step runs on other, not on the agent this step's flow names" }],
     });
+    // Only the flow's reasoning effort is dropped: an option the flow names by an agent's own spelling, effort, is no reasoning effort it set, so it maps as before.
+    flow.nodes[0].model.options = [{ id: "effort", value: "low" }];
+    writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+    const own = await cli(["start", "one", "--agent", "other", "--run-id", "r2"], s.data, s.dir);
+    assert.equal(own.code, 0, own.out);
+    assert.deepEqual(s.lines().filter((l) => "effort" in l), [{ effort: "low" }]);
+    const ran = readRun(join(s.data, "runs", "r2"))!.steps[0].ran;
+    assert.deepEqual([ran?.options, ran?.dropped], [[{ id: "effort", value: "low" }], undefined]);
     await noneLeft(s.pids());
   } finally {
     rmSync(s.dir, { recursive: true, force: true });

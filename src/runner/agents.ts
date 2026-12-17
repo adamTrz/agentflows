@@ -4,7 +4,7 @@ import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
-import { EFFORT_IDS } from "../model/effort.ts";
+import { EFFORT_ID } from "../model/effort.ts";
 import { DEFAULT_RUNTIME_MODE, RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
 import { acpBackend, isModelMisfit, modelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
@@ -200,7 +200,8 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
       const sel = o.options.model as ModelSelection | undefined;
       // With --agent, a step moved off the agent its flow names drops its effort: an effort is chosen for one agent's models (#528).
       const moved = !!start.agent && !!sel && !names(resolved.agent, entry, sel.instanceId);
-      const effort = (id: string) => moved && EFFORT_IDS.includes(id);
+      // The flow stores its reasoning effort under EFFORT_ID; any other option, one named like an agent's own `effort` included, maps by meaning as before.
+      const effort = (id: string) => moved && id === EFFORT_ID;
       const options = (sel?.options ?? []).filter((op) => !effort(op.id));
       const dropped = (sel?.options ?? []).filter((op) => effort(op.id)).map((op) => ({ id: op.id, value: String(op.value), why: `every step runs on ${resolved.agent}, not on the agent this step's flow names` }));
       const agent: AcpAgent = {
