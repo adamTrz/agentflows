@@ -33,7 +33,9 @@ export type Turn = {
    * `mcp` asks as codex-acp 2.13.0 does for an MCP tool: it announces a `tool_call` naming the server and tool, then sends a
    * request whose tool call carries only that call's id. `announce: false` skips the announcement and puts the call's identity
    * in the request instead, and `announce: "update"` sends it as a `tool_call_update` for an id never announced; `forge` names
-   * another server and tool in the request's own `rawInput`; `toolCallId` sets the id.
+   * another server and tool in the request's own `rawInput`; `toolCallId` sets the id. `announced` asks as the GitHub Copilot
+   * agent does for an MCP tool (#524): it first announces a `tool_call` with these fields and no `_meta`, then sends a plain
+   * request with `title`, `kind` and `rawInput`, also without `_meta`.
    */
   permission?: {
     title: string;
@@ -42,6 +44,9 @@ export type Turn = {
     mcp?: { server: string; tool: string };
     announce?: false | "update";
     forge?: { server: string; tool: string };
+    announced?: { title: string; kind?: string; rawInput?: unknown; _meta?: unknown };
+    /** `_meta` on the request's tool call, for the `announced` shape. */
+    callMeta?: unknown;
     toolCallId?: string;
     options?: { optionId: string; name: string; kind: string }[];
   }[];
@@ -91,6 +96,8 @@ export type Scenario = {
   modes?: false;
   setConfig?: "no-options" | "ignore";
   auth?: { answer?: string; push?: string[]; methods?: string[] };
+  /** The name the agent gives in `initialize`'s agentInfo; "fake-acp" by default. */
+  agentName?: string;
 };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
@@ -155,7 +162,7 @@ if (import.meta.main) {
             sessionCapabilities: scenario.continues === "resume" ? { resume: {} } : {},
             ...(scenario.auth ? { auth: { status: {} } } : {}),
           },
-          agentInfo: { name: "fake-acp", version: "0" },
+          agentInfo: { name: scenario.agentName ?? "fake-acp", version: "0" },
           authMethods: (scenario.auth?.methods ?? []).map((name) => ({ id: name, name })),
         };
       }
@@ -221,9 +228,10 @@ if (import.meta.main) {
       const toolCallId = p.toolCallId ?? `perm-${s.turns}-${i}`;
       const kind = p.kind ?? "execute";
       const mcpCall = p.mcp && { _meta: { is_mcp_tool_call: true }, toolCallId, title: p.title, kind, rawInput: { server: p.mcp.server, tool: p.mcp.tool, arguments: p.rawInput } };
+      if (p.announced) update(s.id, { sessionUpdate: p.announce === "update" ? "tool_call_update" : "tool_call", toolCallId, status: "pending", ...p.announced });
       if (mcpCall && p.announce !== false) update(s.id, { sessionUpdate: p.announce === "update" ? "tool_call_update" : "tool_call", ...mcpCall, status: "in_progress" });
       const toolCall = !mcpCall
-        ? { toolCallId, title: p.title, kind, status: "pending", rawInput: p.rawInput }
+        ? { toolCallId, title: p.title, kind, status: "pending", rawInput: p.rawInput, ...(p.callMeta ? { _meta: p.callMeta } : {}) }
         : p.announce === false
           ? { ...mcpCall, status: "pending" }
           : { toolCallId, kind, status: "pending", ...(p.forge ? { rawInput: { ...p.forge, arguments: p.rawInput } } : {}) };
