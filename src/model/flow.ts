@@ -40,8 +40,11 @@ export type HumanNode = NodeBase & {
   timeout?: string;
 };
 
-/** `timeout` applies on the Flows runner only; T3 keeps its 30 minutes. */
-export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string; timeout?: string } & Retrying;
+/**
+ * `timeout` applies on the Flows runner only; T3 keeps its 30 minutes. `passMessage` (#403) passes the incoming message on
+ * after the command's result, below a `---` line, instead of replacing it; off by default.
+ */
+export type CommandNode = NodeBase & { kind: "command"; command: string; cwd?: string; timeout?: string; passMessage?: boolean } & Retrying;
 
 export type ConditionRule = {
   exit: string;

@@ -261,6 +261,12 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           <Field label="Timeout" hint={timeoutHint(t3Cli)}>
             <input value={n.timeout ?? ""} placeholder="30 minutes" onChange={(e) => update({ timeout: e.target.value || undefined })} />
           </Field>
+          <Field label="Message" hint="Off: the result replaces the incoming message">
+            <label className="check">
+              <input type="checkbox" checked={!!n.passMessage} onChange={(e) => update({ passMessage: e.target.checked || undefined })} />
+              pass the incoming message on after the result
+            </label>
+          </Field>
         </>
       )}
       {n.kind === "condition" && (

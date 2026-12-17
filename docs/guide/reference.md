@@ -197,7 +197,7 @@ A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The 
 | --- | --- | --- | --- |
 | `agent` | `prompt`, `exits[]`, `model?`, `interactionMode?` (`default` or `plan`; `plan` applies on T3 only), `runtimeMode?`, `workspace?` (`root`, or `worktree` with `baseRef` and `startFromOrigin?`), `continueThreadOf?`, `timeout?`, `retries?`, `retryDelay?`, `skills?` | its `exits`, plus `failed` when wired | Runs one agent turn, which must finish with `{exit, message}` |
 | `human` | `title`, `choices[]` (each `{id, name, description?, requireReason?}`), `timeout?` | its `choices`, plus `timeout` when the step sets `timeout` (unwired, a timeout stops the run) | Asks a person; the run waits |
-| `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
+| `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?`, `passMessage?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | Picks an exit by visit count or by a regex on the message |
 | `join` | none | `output` | Waits for every source, then passes their messages on together |
 | `subflow` | `flow` (another flow's id) | the child flow's end node ids | Runs another flow as a child run |
@@ -223,7 +223,7 @@ In `prompt`, `title`, `command`, `cwd` and `project`:
 
 In `command` and `cwd`, every template must carry `|sh` or `|raw`; a bare one is a readiness error, so a flow says on purpose when it runs a value as shell code.
 
-A command step on the Flows runner gets `AGENTFLOWS_RUN_FILES`, the run's own files folder (`runs/<run>/files`, which may not exist yet). An agent step in `approval-required` mode reads files there without asking, so a command that leaves a file for a later agent step puts it there. On T3 it isn't set. A command step's message is its output, then a blank line, an `exit code <n>` line and `$ <command>`. It replaces the incoming message, so an agent after a command step doesn't see what the agent before it passed on. To hand that on, quote it in the later prompt with `{{nodes.<id>.message}}`, where `<id>` is the earlier agent step.
+A command step on the Flows runner gets `AGENTFLOWS_RUN_FILES`, the run's own files folder (`runs/<run>/files`, which may not exist yet). An agent step in `approval-required` mode reads files there without asking, so a command that leaves a file for a later agent step puts it there. On T3 it isn't set. A command step's message is its output, then a blank line, an `exit code <n>` line and `$ <command>`. By default it replaces the incoming message, so an agent after a command step doesn't see what the agent before it passed on. To hand that on, set `passMessage: true` on the command step (in the inspector, tick "pass the incoming message on after the result"): its message is then its own, a `---` line, and the incoming message (nothing is added when that is empty), as a Human step's reason is. Or quote it in the later prompt with `{{nodes.<id>.message}}`, where `<id>` is the earlier agent step. `passMessage` runs the same on the Flows runner, the simulator and T3. A condition after such a step also sees the passed-on message, so a rule matching `exit code 0` can match an earlier command's line; route on the step's own `pass` and `fail` exits where you can.
 
 ## T3 Code (optional)
 

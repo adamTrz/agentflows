@@ -248,11 +248,14 @@ const makeBody = (flow, defs) =>
                 Effect.promise(() => runShell(command, cwd)),
               );
               if (result.code !== 0 && n < attempts) continue;
+              // The result first, so dialogs and later steps see it before the script (#377). The exit code line keeps its
+              // own line, even with no output, so rules matching `\nexit code <n>\n` still match.
+              const own = `${result.output.replace(/\n+$/, "")}\n\nexit code ${result.code}${n > 1 ? ` (attempt ${n} of ${attempts})` : ""}\n$ ${command}`;
               return {
                 exit: result.code === 0 ? "pass" : "fail",
-                // The result first, so dialogs and later steps see it before the script (#377). The exit code line keeps its
-                // own line, even with no output, so rules matching `\nexit code <n>\n` still match.
-                message: `${result.output.replace(/\n+$/, "")}\n\nexit code ${result.code}${n > 1 ? ` (attempt ${n} of ${attempts})` : ""}\n$ ${command}`,
+                // With passMessage (#403) a non-empty incoming message follows below a `---` line, as below a human answer's
+                // reason, clipped like an agent's message so a loop through this step can't grow it past the cap.
+                message: node.passMessage && message ? clip(`${own}\n\n---\n${message}`) : own,
               };
             }
           }
