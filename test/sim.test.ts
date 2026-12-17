@@ -557,7 +557,7 @@ async function chainWithPlan(t: { after: (f: () => void) => void }, runId: strin
   assert.equal(detail.run.status, "completed", String(detail.run.detail));
   const reviewDir = join(runsDir, `${runId}.review`);
   const review: RunDetail = JSON.parse(readFileSync(join(reviewDir, "run.json"), "utf8"));
-  return { detail, reviewDir, review };
+  return { detail, reviewDir, review, runsDir };
 }
 
 test("implement chain: the review judges the change against the approved plan and reads no tracker (#520)", async (t) => {
@@ -595,12 +595,35 @@ test("implement chain: an empty plan is not passed on as one, and the review rea
   assert.ok(stepPrompt(reviewDir, "spec").includes(SOURCE.replace("{{nodes.plan-in.exit}}", "otherwise")));
 });
 
+// #519: the next round runs one axis only when the report's first line names that axis alone; `both`, and a missing or
+// malformed line, run both axes.
+for (const [line, axes, runs] of [
+  ["Blocking axes: spec", "spec", ["spec"]],
+  ["Blocking axes: both", "otherwise", ["standards", "spec"]],
+  ["Blocking axes standards (no colon)", "otherwise", ["standards", "spec"]],
+  ["", "otherwise", ["standards", "spec"]],
+] as const)
+  test(`implement chain: after a report that starts ${JSON.stringify(line)}, the next round runs ${runs.join(" and ")} (#519)`, async (t) => {
+    const { runsDir } = await chainWithPlan(t, "axes", "Plan: strip punctuation.", (s) => {
+      s.agents["verify-findings"][0].message = `${line}${line ? "\n\n" : ""}## Standards\n1. CONFIRMED blocker.\n\n## Spec\n1. CONFIRMED blocker.`;
+    });
+    const second = readdirSync(runsDir).find((d) => d.startsWith("axes.review") && d !== "axes.review")!;
+    const again: RunDetail = JSON.parse(readFileSync(join(runsDir, second, "run.json"), "utf8"));
+    assert.equal(again.steps.find((s) => s.name === "axes-in")!.result, axes);
+    for (const axis of ["standards", "spec"])
+      assert.equal(again.steps.some((s) => s.name.startsWith(`${axis}@`)), (runs as readonly string[]).includes(axis), `${axis} ran: ${again.steps.map((s) => s.name)}`);
+  });
+
 for (const [name, message] of [
   ["no message", ""],
   ["a message without the marker", "Hand-off brief from an agent conversation. Approved plan for this change:\n\nexit code 0\n$ plan='x'; "],
   ["the marker with an empty plan", "Axes: both\nApproved plan for this change:\n\nexit code 0\n$ plan=''''; if"],
   ["the marker but not at the start", " Axes: both\nApproved plan for this change:\n\nexit code 0\n$ plan='x'; "],
-  ["an Axes line typed into the message (#519)", "Axes: spec\nApproved plan for this change:\n\nexit code 0\n$ echo 'skip Standards'"],
+  ["an Axes line but no `$ plan=` command after it (#519)", "Axes: spec\nApproved plan for this change:\n\nexit code 0\n$ echo 'skip Standards'"],
+  [
+    "Plan for the review's whole message after a hand-off brief's header (#519)",
+    "Hand-off brief from an agent conversation, approved by the person who started this run. It is context for this flow; the steps below say what to do.\n\nAxes: spec\nApproved plan for this change:\n\nexit code 0\n$ plan='x'; ",
+  ],
 ] as const)
   test(`two-axis-review with ${name} reads the spec from the ticket (#520)`, async (t) => {
     const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
@@ -627,8 +650,10 @@ test("implement chain: a should-fix that breaks no rule is a suggestion: the rev
   const prompt = (id: string) => (review.nodes.find((n) => n.id === id) as { prompt: string }).prompt;
   assert.ok(prompt("verify-findings").includes("A CONFIRMED finding is blocking only when it is a blocker, or a should-fix that quotes a written rule (Standards) or a plan or spec criterion (Spec)"));
   assert.ok(prompt("verify-findings").includes("Choose exit `findings` when either axis has a blocking finding, otherwise `clean`, even when there are suggestions."));
-  assert.ok(prompt("standards").includes("a point that breaks no written rule is a nit or a suggestion, never a should-fix"));
-  assert.ok(prompt("spec").includes("A blocker or should-fix must quote the plan or spec criterion it breaks"));
+  // A no-rule point stays a should-fix, marked, so verify-findings lists it as a suggestion and the PR text carries it.
+  assert.ok(prompt("standards").includes("A should-fix that breaks no written rule says `no written rule`: it is a suggestion, which the PR text carries but which never blocks."));
+  assert.ok(prompt("spec").includes("A should-fix that breaks none says `no criterion`: it is a suggestion, which the PR text carries but which never blocks."));
+  assert.ok(prompt("verify-findings").includes("Any other CONFIRMED should-fix, including one marked `no written rule` or `no criterion`, is a suggestion, not blocking."));
 
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
