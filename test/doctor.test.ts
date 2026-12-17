@@ -442,6 +442,13 @@ test("report: aligns the message column, puts each fix under its message, shorte
   assert.doesNotMatch(out, /\x1b\[/);
 });
 
+test("report: a check name past the cap pushes only its own message along", () => {
+  const long = "worktrees root /somewhere/far/away/worktrees";
+  const out = report([{ check: "node", status: "ok", message: "fine" }, { check: long, status: "ok", message: "only you can open it" }]).split("\n");
+  assert.equal(out[0], "ok    node  fine");
+  assert.equal(out[1], `ok    ${long}  only you can open it`);
+});
+
 test("report: colours ok green, WARN yellow and FAIL red only when asked", () => {
   const out = report(sample, { color: true, summary: true });
   assert.match(out, /^\x1b\[32mok {2}\x1b\[0m {2}node/m);

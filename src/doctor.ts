@@ -334,7 +334,8 @@ export function summary(findings: Finding[], color?: boolean) {
  */
 export function report(findings: Finding[], { color, home, summary: withSummary }: ReportOptions = {}) {
   const short = (text: string) => tildify(text, home);
-  const width = Math.min(CHECK_WIDTH, Math.max(0, ...findings.map((f) => short(f.check).length)));
+  // The longest check that fits the cap sets the column; a longer one pushes only its own message along.
+  const width = Math.max(0, ...findings.map((f) => short(f.check).length).filter((n) => n <= CHECK_WIDTH));
   const indent = " ".repeat(6 + width + 2);
   const lines = findings.map((f) => {
     const { label, code } = STATUS[f.status];
