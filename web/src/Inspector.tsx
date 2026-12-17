@@ -3,7 +3,8 @@ import { markdown } from "./markdown.ts";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { conversationOf } from "../../src/model/brief.ts";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
-import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
+import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode, type SubflowNode } from "../../src/model/flow.ts";
+import { inputMapRows, withMapped } from "./subflow-inputs.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isActiveRun, isOpenRun, isQueued, NOT_REPORTED, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken, type ShownRun } from "./api.ts";
@@ -311,6 +312,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
           </select>
         </Field>
       )}
+      {n.kind === "subflow" && (n.flow || n.inputs) && <SubflowInputs node={n} child={library.get(n.flow)} flow={flow} update={update} />}
       {n.kind === "end" && (
         <Field label="Description">
           <input value={n.description ?? ""} onChange={(e) => update({ description: e.target.value || undefined })} />
@@ -318,6 +320,33 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       )}
       <IssueList issues={issues.filter((i) => i.path.startsWith(`nodes[${flow.nodes.indexOf(n)}]`))} />
     </div>
+  );
+}
+
+/** A subflow node's inputs map (#410): a template per child input, rendered in this flow; a blank one passes by name. */
+function SubflowInputs({ node, child, flow, update }: { node: SubflowNode; child: Flow | undefined; flow: Flow; update: (patch: Partial<SubflowNode>) => void }) {
+  const rows = inputMapRows(node, child, flow);
+  if (rows.length === 0) return null;
+  const set = (id: string, value: string | undefined) => update({ inputs: withMapped(node.inputs, id, value) });
+  return (
+    <Field label="Inputs" hint="A template per input, such as {{input.issue}}; blank passes this flow's input of the same id">
+      <div className="exits-editor">
+        {rows.map((row) => (
+          <div className="exit-row" key={row.id}>
+            <code className={`input-map-id${row.unknown ? " unknown" : ""}`} title={row.unknown ? `${child?.name ?? node.flow} has no input "${row.id}"` : undefined}>
+              {row.id}
+              {row.required && "*"}
+            </code>
+            <input className="mono" value={row.value} placeholder={row.placeholder} aria-label={`Input ${row.id}`} onChange={(e) => set(row.id, e.target.value)} />
+            {row.unknown && (
+              <button className="ghost" aria-label={`Remove input ${row.id}`} onClick={() => set(row.id, undefined)}>
+                ×
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </Field>
   );
 }
 

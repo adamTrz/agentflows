@@ -61,7 +61,15 @@ export type ConditionNode = NodeBase & {
 
 export type JoinNode = NodeBase & { kind: "join" };
 
-export type SubflowNode = NodeBase & { kind: "subflow"; flow: string };
+export type SubflowNode = NodeBase & {
+  kind: "subflow";
+  flow: string;
+  /**
+   * Child input id -> a template rendered in the parent's context when the node runs (#410), such as
+   * `{ ticket: "{{input.issue}}" }`. Inputs it leaves out still pass by id; a mapped one wins over a parent input of that id.
+   */
+  inputs?: Record<string, string>;
+};
 
 export type EndNode = NodeBase & { kind: "end"; description?: string };
 

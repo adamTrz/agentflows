@@ -1,8 +1,11 @@
-import { exitsOf, isRuntimeMode, joinSources, RUNTIME_MODES, type Flow, type FlowNode } from "./flow.ts";
+import { exitsOf, isRuntimeMode, joinSources, RUNTIME_MODES, type Flow, type FlowNode, type SubflowNode } from "./flow.ts";
 
 export type Issue = { code: string; path: string; message: string };
 
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
+const INPUT_ID = /^[a-zA-Z][a-zA-Z0-9_]*$/;
+/** Keys every subflow call sets itself (src/runtime/interpreter.ts, `case "subflow"`), so an `inputs` map can't (#410). */
+const WALKER_KEYS = new Set(["message", "worktree"]);
 const KINDS = ["agent", "human", "command", "condition", "join", "subflow", "end"];
 /** A skill name as the agents write it (lowercase letters, digits and dashes), optionally with its plugin: `pr`, `mattpocock-skills:pr`. */
 const SKILL = /^(?:[a-z0-9][a-z0-9-]{0,63}:)?[a-z0-9][a-z0-9-]{0,63}$/;
@@ -49,7 +52,7 @@ export function validateFlow(doc: unknown): Issue[] {
 
   const inputIds = new Set<string>();
   flow.inputs.forEach((input, i) => {
-    if (!isObj(input) || !isStr(input.id) || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(input.id)) {
+    if (!isObj(input) || !isStr(input.id) || !INPUT_ID.test(input.id)) {
       add("invalid_input", `inputs[${i}].id`, "an input id is letters, digits and underscores.");
     } else if (inputIds.has(input.id)) add("duplicate_input", `inputs[${i}].id`, `input "${input.id}" is listed twice.`);
     else inputIds.add(input.id);
@@ -159,6 +162,16 @@ function checkNodeFields(node: FlowNode, at: string, add: (c: string, p: string,
       break;
     case "subflow":
       if (!isStr(node.flow) || !ID.test(node.flow)) add("invalid_subflow", `${at}.flow`, "flow is the id of another flow.");
+      if (node.inputs === undefined) break;
+      if (!isObj(node.inputs) || Object.entries(node.inputs).some(([id, value]) => !INPUT_ID.test(id) || !isStr(value)))
+        add("invalid_subflow_inputs", `${at}.inputs`, 'inputs maps a subflow input id (letters, digits and underscores) to text, such as { "ticket": "{{input.issue}}" }.');
+      else
+        for (const id of Object.keys(node.inputs).filter((k) => WALKER_KEYS.has(k)))
+          add(
+            "invalid_subflow_inputs",
+            `${at}.inputs.${id}`,
+            `"${isStr(node.name) ? node.name : node.id}" maps "${id}", which every subflow call sets itself: message is the incoming message, and worktree is the run's worktree. Remove it from inputs.`,
+          );
       break;
   }
 }
@@ -177,12 +190,12 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
   const out = (id: string) => flow.edges.filter((e) => e.from === id);
 
   // render stops the run on a filter other than |sh and |raw (#408), so a typo such as {{x|shh}} blocks the start here.
-  const filters = (text: unknown, path: string, who?: string) => {
+  const filters = (text: unknown, path: string, who?: string, field = path.split(".").at(-1)) => {
     for (const { whole, filter } of unknownFilters(text))
       add(
         "unknown_filter",
         path,
-        `${who ? `${who} has ${whole} in its ${path.split(".").at(-1)}` : `The flow's project has ${whole}`}: "|${filter}" is not a template filter, so a run that reaches it stops there. The filters are |sh and |raw.`,
+        `${who ? `${who} has ${whole} in its ${field}` : `The flow's project has ${whole}`}: "|${filter}" is not a template filter, so a run that reaches it stops there. The filters are |sh and |raw.`,
       );
   };
   filters(flow.project, "project");
@@ -204,6 +217,7 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
       filters(node.command, `${at}.command`, who);
       filters(node.cwd, `${at}.cwd`, who);
     }
+    if (node.kind === "subflow") for (const [id, value] of mappedInputs(node)) filters(value, `${at}.inputs.${id}`, who, `"${id}" input`);
     for (const edge of out(node.id)) {
       if (!exits.some((x) => x.id === edge.exit))
         add("unknown_exit", `edges[${flow.edges.indexOf(edge)}].exit`, `"${node.name}" has no exit "${edge.exit}".`);
@@ -258,14 +272,22 @@ export function checkReadiness(flow: Flow, library: Map<string, Flow> = new Map(
           add("subflow_cycle", `${at}.flow`, `"${node.flow}" would call this flow again.`);
         else if (!child.nodes.some((n) => n.kind === "end")) add("subflow_ending_required", `${at}.flow`, `"${node.flow}" has no end node.`);
         else
-          for (const { via, input } of unsuppliedInputs(flow, child, lib))
+          for (const { via, input } of unsuppliedInputs(flow, node, child, lib))
             add(
               "subflow_input_missing",
               `${at}.flow`,
               via.length === 1
-                ? `"${node.name}" calls "${via[0]}", which needs the input "${input}"; add an input "${input}" to this flow to pass it on.`
+                ? `"${node.name}" calls "${via[0]}", which needs the input "${input}"; add an input "${input}" to this flow, or map "${input}" in the node's inputs, to pass it on.`
                 : // via.at(-1) needs the input and via.at(-2) calls it directly: the gap is between those two.
-                  `"${node.name}" calls "${via.join('", which calls "')}", which needs the input "${input}" that "${via.at(-2)}" doesn't declare.`,
+                  `"${node.name}" calls "${via.join('", which calls "')}", which needs the input "${input}" that "${via.at(-2)}" doesn't declare or map.`,
+            );
+        // A mapped value for an input the child doesn't declare would be dropped (#410), most likely a typo or a removed input.
+        if (child)
+          for (const [id] of mappedInputs(node).filter(([id]) => !child.inputs.some((i) => i.id === id)))
+            add(
+              "subflow_input_unknown",
+              `${at}.inputs.${id}`,
+              `"${node.name}" maps "${id}", but "${child.id}" has no input "${id}"; ${child.inputs.length ? `its inputs are ${child.inputs.map((i) => `"${i.id}"`).join(", ")}` : "it has no inputs"}.`,
             );
         break;
       }
@@ -295,12 +317,12 @@ export function flowWarnings(flow: Flow): Issue[] {
   if (validateFlow(flow).length) return [];
   const issues: Issue[] = [];
   const add = (code: string, path: string, message: string) => issues.push({ code, path, message });
-  const templates = (text: unknown, path: string, who?: string) => {
+  const templates = (text: unknown, path: string, who?: string, field = path.split(".").at(-1)) => {
     for (const shape of unrenderedTemplates(text))
       add(
         "unrendered_template",
         path,
-        `${who ? `${who} has ${shape} in its ${path.split(".").at(-1)}` : `The flow's project has ${shape}`}, which Flows leaves as written: a template is {{message}}, {{input.<id>}}, {{nodes.<id>.message}} or {{nodes.<id>.exit}}, optionally with |sh or |raw.`,
+        `${who ? `${who} has ${shape} in its ${field}` : `The flow's project has ${shape}`}, which Flows leaves as written: a template is {{message}}, {{input.<id>}}, {{nodes.<id>.message}} or {{nodes.<id>.exit}}, optionally with |sh or |raw.`,
       );
   };
   templates(flow.project, "project");
@@ -319,13 +341,14 @@ export function flowWarnings(flow: Flow): Issue[] {
         templates(node.cwd, `${at}.cwd`, who);
         break;
       case "subflow":
+        for (const [id, value] of mappedInputs(node)) templates(value, `${at}.inputs.${id}`, who, `"${id}" input`);
         for (const key of Object.keys(node).filter((k) => !SUBFLOW_KEYS.has(k)))
           add(
             "subflow_unknown_key",
             `${at}.${key}`,
-            /^inputs?$/.test(key)
-              ? `${who} has an "${key}" key, which Flows ignores: a subflow gets the parent's inputs by name, plus message. To pass a value, declare an input with the same id on both flows.`
-              : `${who} has a "${key}" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow.`,
+            key === "input"
+              ? `${who} has an "input" key, which Flows ignores: to pass a value under another name, map it in "inputs", from the subflow's input id to a template such as "{{input.issue}}".`
+              : `${who} has a "${key}" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow and inputs.`,
           );
         break;
     }
@@ -334,7 +357,7 @@ export function flowWarnings(flow: Flow): Issue[] {
 }
 
 /** The keys a subflow node is read with (SubflowNode in flow.ts); the interpreter reads none of the others. */
-const SUBFLOW_KEYS = new Set(["id", "kind", "name", "position", "notes", "flow"]);
+const SUBFLOW_KEYS = new Set(["id", "kind", "name", "position", "notes", "flow", "inputs"]);
 
 /**
  * The template shape render in src/runtime/interpreter.ts fills in, as a pattern body: path in group 1, filter in group 2.
@@ -394,12 +417,16 @@ function reachesFlow(flow: Flow, target: string, lib: Map<string, Flow>, seen: S
 
 type InputGap = { via: string[]; input: string };
 
+/** A subflow node's `inputs` map as [child input id, template] pairs (#410); none when it is missing or malformed. */
+const mappedInputs = (node: SubflowNode): [string, string][] =>
+  isObj(node.inputs) ? Object.entries(node.inputs).filter((e): e is [string, string] => isStr(e[1])) : [];
 /**
- * The inputs a subflow call from `caller` supplies: the caller's declared inputs, plus `message`, which the interpreter
- * passes into every subflow call (src/runtime/interpreter.ts:276, `case "subflow"`). `worktree` is left out: it is passed
- * only when the run has one, so a required `worktree` still needs declaring.
+ * The inputs the subflow call `call` in `caller` supplies: the caller's declared inputs, the ids the node maps (#410),
+ * plus `message`, which the interpreter passes into every subflow call (src/runtime/interpreter.ts, `case "subflow"`).
+ * `worktree` is left out: it is passed only when the run has one, so a required `worktree` still needs declaring.
  */
-const suppliedTo = (caller: Flow) => new Set(["message", ...caller.inputs.map((i) => i.id)]);
+const suppliedTo = (caller: Flow, call: SubflowNode) =>
+  new Set(["message", ...caller.inputs.map((i) => i.id), ...mappedInputs(call).map(([id]) => id)]);
 /**
  * The ids of `callee`'s required inputs that a call supplying `supplied` leaves out. A required input with a default
  * (an empty default is none, as in withDefaults) needs nothing: the call fills the default in (#282).
@@ -410,14 +437,14 @@ const chain = (gap: InputGap) => gap.via.join("\0");
 
 /**
  * The required inputs a call from `caller` to `callee` leaves out, here or in any subflow `callee` calls in turn, with the
- * chain of flows from `callee` down to the one that needs it (#283). A subflow gets its direct caller's declared inputs and
- * `message` (see `suppliedTo`), so each call is checked against its own caller only. An input that every flow on the way
- * declares reaches the bottom; a gap is reported against the flow just above the one that needs it (`via.at(-2)`, or the
+ * chain of flows from `callee` down to the one that needs it (#283). A subflow gets its direct caller's declared inputs, the
+ * ids its node maps, and `message` (see `suppliedTo`), so each call is checked against its own caller only. An input that
+ * every flow on the way declares or maps reaches the bottom; a gap is reported against the flow just above the one that needs it (`via.at(-2)`, or the
  * top-level flow when `via` has one entry). A required input with a default needs nothing from the caller: the call fills
  * the default in when the caller has no value for it (#282). `missingRequired` holds the rule for both this and `gapsBelow`.
  */
-function unsuppliedInputs(caller: Flow, callee: Flow, lib: Map<string, Flow>): InputGap[] {
-  const direct = missingRequired(callee, suppliedTo(caller)).map((id) => ({ via: [callee.id], input: id }));
+function unsuppliedInputs(caller: Flow, call: SubflowNode, callee: Flow, lib: Map<string, Flow>): InputGap[] {
+  const direct = missingRequired(callee, suppliedTo(caller, call)).map((id) => ({ via: [callee.id], input: id }));
   const below = gapsBelow(callee, lib, new Map(), new Set()).map((g) => ({ via: [callee.id, ...g.via], input: g.input }));
   return [...direct, ...below];
 }
@@ -438,7 +465,6 @@ function gapsBelow(flow: Flow, lib: Map<string, Flow>, memo: Map<string, InputGa
   if (hit) return hit;
   if (open.has(flow.id)) return [];
   open.add(flow.id);
-  const supplied = suppliedTo(flow);
   const best = new Map<string, InputGap>();
   const keep = (gap: InputGap) => {
     const key = [gap.via.at(-2) ?? flow.id, gap.via.at(-1), gap.input].join("\0");
@@ -447,8 +473,8 @@ function gapsBelow(flow: Flow, lib: Map<string, Flow>, memo: Map<string, InputGa
   };
   for (const n of flow.nodes) {
     const child = n.kind === "subflow" ? lib.get(n.flow) : undefined;
-    if (!child) continue;
-    for (const id of missingRequired(child, supplied)) keep({ via: [child.id], input: id });
+    if (!child || n.kind !== "subflow") continue;
+    for (const id of missingRequired(child, suppliedTo(flow, n))) keep({ via: [child.id], input: id });
     for (const g of gapsBelow(child, lib, memo, open)) keep({ via: [child.id, ...g.via], input: g.input });
   }
   open.delete(flow.id);

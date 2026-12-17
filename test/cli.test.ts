@@ -181,7 +181,7 @@ test("check prints the flow warnings for templates that never render and subflow
     id: "solo-parent",
     nodes: [
       { id: "think", kind: "agent", name: "Think", prompt: "Read {{nodes['plan'].message}}.", exits: [{ id: "done", name: "Done" }] },
-      { id: "call", kind: "subflow", name: "Call", flow: "solo-child", inputs: { project: "{{input.project}}" } },
+      { id: "call", kind: "subflow", name: "Call", flow: "solo-child", input: { project: "{{input.project}}" } },
       { id: "end", kind: "end", name: "Thought" },
     ],
     edges: [
@@ -195,7 +195,7 @@ test("check prints the flow warnings for templates that never render and subflow
   assert.equal(code, 0, out);
   assert.match(out, /^ready     solo-parent v1 \(project\)$/m);
   assert.match(out, /^  warning unrendered_template at nodes\[0\]\.prompt: "Think" has \{\{nodes\['plan'\]\.message\}\} in its prompt/m);
-  assert.match(out, /^  warning subflow_unknown_key at nodes\[1\]\.inputs: "Call" has an "inputs" key, which Flows ignores/m);
+  assert.match(out, /^  warning subflow_unknown_key at nodes\[1\]\.input: "Call" has an "input" key, which Flows ignores/m);
 });
 
 test("check skips T3's model lists when T3 isn't set up, and checks them once T3 has a cache (#190)", async () => {

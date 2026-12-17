@@ -230,7 +230,7 @@ test("starting a flow that doesn't pass a subflow's required input is refused as
   const { call } = await serve(t, [memoryRuns("sim", []).adapter], { flowFiles: { "child.flow.json": JSON.stringify(child), "parent.flow.json": JSON.stringify(parent) } });
   const start = await call<{ error: string; issues: { code: string; message: string }[] }>("POST", "/api/flows/parent/runs", { mode: "sim", input: {} });
   assert.equal(start.status, 409);
-  assert.deepEqual(start.data.issues.map((i) => [i.code, i.message]), [["subflow_input_missing", '"S" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.']]);
+  assert.deepEqual(start.data.issues.map((i) => [i.code, i.message]), [["subflow_input_missing", '"S" calls "child", which needs the input "need"; add an input "need" to this flow, or map "need" in the node\'s inputs, to pass it on.']]);
 });
 
 // A flow whose one required input has a default, for the #282 route tests.
