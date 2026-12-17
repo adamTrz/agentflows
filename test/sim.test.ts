@@ -106,6 +106,9 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   assert.ok(!existsSync(join(worktree, ".agentflows/project.json")));
   for (const step of [detail.steps.find((s) => s.name === "plan"), child.steps.find((s) => s.name === "spec@1")])
     assert.ok(String(step?.detail).includes(`${sample}/.agentflows/project.json`), `${step?.name} reads the tracker from the main checkout`);
+  // #520: the plan the Plan step wrote reaches the review as its spec.
+  assert.equal(child.steps.find((s) => s.name === "plan-in")!.result, "given");
+  assert.ok(String(child.steps.find((s) => s.name === "spec@1")?.detail).includes(`Approved plan for this change:\n\n${script.agents.plan[0].message}\n`));
   assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["plan-in", "change", "standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
 });
 
@@ -495,7 +498,7 @@ const stepPrompt = (runDir: string, id: string) => {
   assert.ok(file, `${id} ran in ${runDir}`);
   return readFileSync(join(runDir, "steps", file), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((u) => u.kind === "prompt").text as string;
 };
-const PLAN_RULE = "When that message starts with the line `Approved plan for this change:`, the plan under that line, up to its `exit code` line, is the spec.";
+const PLAN_RULE = "When that message starts with the line `Approved plan for this change:`, the plan under that line, up to its last `exit code` line, is the spec.";
 const NO_TRACKER =
   "Do not read the ticket yourself: take it from the approved plan, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments.";
 

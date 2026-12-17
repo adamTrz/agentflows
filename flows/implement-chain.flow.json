@@ -289,7 +289,7 @@
       "id": "review-plan",
       "kind": "command",
       "name": "Plan for the review",
-      "notes": "Prints the approved plan, so the review gets it as its message and judges the change against it, not the ticket.",
+      "notes": "Prints the approved plan, so the review gets it as its message and judges the change against it, not the ticket. Its output ends with the step's last `exit code` line, which is where the review reads the plan up to.",
       "command": "printf 'Approved plan for this change:\\n\\n%s\\n' {{nodes.has-plan.message|sh}}{{nodes.plan.message|sh}}",
       "position": {
         "x": 1047,
