@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkAgents, checkCwdProject, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report } from "../src/doctor.ts";
+import { checkAgents, checkCwdProject, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report, summary, tildify, useColor, type Finding } from "../src/doctor.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
 import { sourceFiles, writeStamp } from "../src/web-build.ts";
 
@@ -187,7 +187,7 @@ test("doctor runs every check, and the report prints each failure's fix", () => 
     projects: { active: gh("picked"), uninitialized: "/repos/boards" },
   });
   assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"], ["project", "warn"], ["tracker", "ok"]]);
-  assert.match(report(findings), /^FAIL {2}node: node on PATH is 22\.13\.1 .*\n {6}fix: put Node 24 first on PATH/m);
+  assert.match(report(findings), /^FAIL {2}node {2,}node on PATH is 22\.13\.1 .*\n {8,}fix: put Node 24 first on PATH/m);
 });
 
 /** `agentflows serve` with the given args and env; resolves once it exits or prints that it listens (then it is killed). */
@@ -217,7 +217,7 @@ test("serve runs the doctor first and stops on a failure, unless --skip-doctor",
   const env = { AGENTFLOWS_WORKTREES: join(parent, "worktrees") };
   const stopped = await serve([], env);
   assert.equal(stopped.code, 1);
-  assert.match(stopped.out, /FAIL {2}worktrees .*would load .*AGENTS\.md\n {6}fix: set AGENTFLOWS_WORKTREES/);
+  assert.match(stopped.out, /FAIL {2}worktrees .*would load .*AGENTS\.md\n {8,}fix: set AGENTFLOWS_WORKTREES/);
   assert.match(stopped.out, /serve did not start; fix the FAIL lines above, or start it with --skip-doctor/);
   assert.doesNotMatch(stopped.out, /agentflows on http/);
   const skipped = await serve(["--skip-doctor"], env);
@@ -241,7 +241,7 @@ test("doctor --agents checks only the agents it names, and fails on a missing on
     encoding: "utf8",
   });
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /^FAIL {2}agent claude: claude-agent-acp is not on PATH$/m);
+  assert.match(run.stdout, /^FAIL {2}agent claude {2,}claude-agent-acp is not on PATH$/m);
   assert.doesNotMatch(run.stdout, /agent copilot|agent codex|none of the default agents/);
 });
 
@@ -261,8 +261,8 @@ test("doctor from a git repo that is no agentflows project says so, and the Azur
     cwd,
     encoding: "utf8",
   });
-  assert.match(run.stdout, new RegExp(`^WARN {2}project: ${cwd} is a git repo but not an agentflows project .*judged ${picked}, the project you picked last\\n {6}fix: run \`agentflows init\` in ${cwd}`, "m"));
-  assert.match(run.stdout, new RegExp(`^WARN {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${picked} tracks tickets in GitHub; ${cwd} may need it`, "m"));
+  assert.match(run.stdout, new RegExp(`^WARN {2}project {2,}${cwd} is a git repo but not an agentflows project .*judged ${picked}, the project you picked last\\n {8,}fix: run \`agentflows init\` in ${cwd}`, "m"));
+  assert.match(run.stdout, new RegExp(`^WARN {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${picked} tracks tickets in GitHub; ${cwd} may need it`, "m"));
   assert.doesNotMatch(run.stdout, /^FAIL {2}tracker env/m);
 });
 
@@ -295,14 +295,14 @@ test("doctor with --project judges that project even from a repo that is no proj
   const web = repoWith("doctor-web-", tracker("github"));
   const out = doctorFrom(repoWith("doctor-boards-"), {}, ["--project", web]);
   assert.doesNotMatch(out, /^WARN {2}project/m);
-  assert.match(out, new RegExp(`^FAIL {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+  assert.match(out, new RegExp(`^FAIL {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
 });
 
 test("doctor outside git judges the picked project without a project warning, and the token fails naming it", () => {
   const web = repoWith("doctor-web-", tracker("github"));
   const out = doctorFrom(temp("doctor-nogit-"), { project: web });
   assert.doesNotMatch(out, /^WARN {2}project/m);
-  assert.match(out, new RegExp(`^FAIL {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+  assert.match(out, new RegExp(`^FAIL {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
 });
 
 test("doctor: a known project on Azure Boards makes the token only warn, and a malformed project.json on another known project is skipped", () => {
@@ -310,7 +310,7 @@ test("doctor: a known project on Azure Boards makes the token only warn, and a m
   const boards = repoWith("doctor-boards-", tracker("azure"));
   const broken = repoWith("doctor-broken-", "{ not json");
   const out = doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken, boards] });
-  assert.match(out, new RegExp(`^WARN {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub; serve also serves ${boards}, which tracks tickets in Azure Boards$`, "m"));
+  assert.match(out, new RegExp(`^WARN {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub; serve also serves ${boards}, which tracks tickets in Azure Boards$`, "m"));
   // Only the broken one: the token still fails, rather than doctor stopping on the bad JSON.
   assert.match(doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken] }), /^FAIL {2}tracker env/m);
 });
@@ -339,7 +339,7 @@ test("doctor from a repo with an .agentflows/ folder but no project.json says so
   const cwd = repoWith("doctor-flowsonly-");
   mkdirSync(join(cwd, ".agentflows", "flows"), { recursive: true });
   const out = doctorFrom(cwd, {});
-  assert.match(out, new RegExp(`^WARN {2}project: ${cwd} has an \\.agentflows/ folder but no project\\.json.*\\n {6}fix: run \`agentflows init\` in ${cwd}`, "m"));
+  assert.match(out, new RegExp(`^WARN {2}project {2,}${cwd} has an \\.agentflows/ folder but no project\\.json.*\\n {8,}fix: run \`agentflows init\` in ${cwd}`, "m"));
   assert.doesNotMatch(out, /tracker env/);
 });
 
@@ -402,7 +402,7 @@ test("folder modes: a loose folder is a warning, so doctor does not fail on it",
   });
   assert.equal(findings.at(-1)!.status, "warn");
   assert.equal(failed(findings), false);
-  assert.match(report(findings), new RegExp(`^WARN {2}worktrees root ${dir}: mode 0777 .*\\n {6}fix: chmod 700 ${dir}$`, "m"));
+  assert.match(report(findings), new RegExp(`^WARN {2}worktrees root ${dir} {2,}mode 0777 .*\\n {8,}fix: chmod 700 ${dir}$`, "m"));
 });
 
 test("doctor prints the chmod for a loose data folder and worktrees root", () => {
@@ -414,7 +414,75 @@ test("doctor prints the chmod for a loose data folder and worktrees root", () =>
   chmodSync(worktrees, 0o775);
   const env = { PATH: bin, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: data, T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: worktrees };
   const run = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], { env, cwd: temp("doctor-cwd-"), encoding: "utf8" });
-  assert.match(run.stdout, new RegExp(`^WARN {2}data folder ${data}: mode 0755 .*\\n {6}fix: chmod 700 ${data}$`, "m"));
-  assert.match(run.stdout, new RegExp(`^WARN {2}worktrees root ${worktrees}: mode 0775 .*\\n {6}fix: chmod 700 ${worktrees}$`, "m"));
-  assert.match(run.stdout, new RegExp(`^ok {4}runs root ${data}/runs: only you can open it$`, "m"));
+  assert.match(run.stdout, new RegExp(`^WARN {2}data folder ${data} {2,}mode 0755 .*\\n {8,}fix: chmod 700 ${data}$`, "m"));
+  assert.match(run.stdout, new RegExp(`^WARN {2}worktrees root ${worktrees} {2,}mode 0775 .*\\n {8,}fix: chmod 700 ${worktrees}$`, "m"));
+  assert.match(run.stdout, new RegExp(`^ok {4}runs root ${data}/runs {2,}only you can open it$`, "m"));
+});
+
+const sample: Finding[] = [
+  { check: "node", status: "ok", message: "Node 26.3.0" },
+  { check: "data folder /home/ana/.agentflows", status: "warn", message: "mode 0755 lets group or other users in", fix: "chmod 700 /home/ana/.agentflows" },
+  { check: "tracker env", status: "fail", message: "AZURE_DEVOPS_EXT_PAT is set, but /home/ana/web tracks tickets in GitHub", fix: "unset AZURE_DEVOPS_EXT_PAT" },
+];
+
+test("report: aligns the message column, puts each fix under its message, shortens home to ~, and ends with the count line", () => {
+  const out = report(sample, { home: "/home/ana", summary: true });
+  assert.equal(
+    out,
+    [
+      "ok    node                       Node 26.3.0",
+      "WARN  data folder ~/.agentflows  mode 0755 lets group or other users in",
+      "                                 fix: chmod 700 ~/.agentflows",
+      "FAIL  tracker env                AZURE_DEVOPS_EXT_PAT is set, but ~/web tracks tickets in GitHub",
+      "                                 fix: unset AZURE_DEVOPS_EXT_PAT",
+      "",
+      "1 ok · 1 warning · 1 failure",
+    ].join("\n"),
+  );
+  assert.doesNotMatch(out, /\x1b\[/);
+});
+
+test("report: colours ok green, WARN yellow and FAIL red only when asked", () => {
+  const out = report(sample, { color: true, summary: true });
+  assert.match(out, /^\x1b\[32mok {2}\x1b\[0m {2}node/m);
+  assert.match(out, /^\x1b\[33;1mWARN\x1b\[0m {2}data folder/m);
+  assert.match(out, /^\x1b\[31;1mFAIL\x1b\[0m {2}tracker env/m);
+  assert.match(out, /\x1b\[31;1m1 failure\x1b\[0m$/);
+});
+
+test("summary: leaves out warnings and failures when there are none, and plurals the rest", () => {
+  assert.equal(summary([sample[0], sample[0]]), "2 ok");
+  assert.equal(summary([sample[1], sample[1], sample[2], sample[2]]), "0 ok · 2 warnings · 2 failures");
+});
+
+test("tildify: shortens home only where it starts a path, and leaves quoted paths whole so a fix still pastes", () => {
+  assert.equal(tildify("chmod 700 /home/ana/a", "/home/ana"), "chmod 700 ~/a");
+  assert.equal(tildify("/home/ana", "/home/ana"), "~");
+  assert.equal(tildify("(at /home/ana/bin/node)", "/home/ana"), "(at ~/bin/node)");
+  assert.equal(tildify("chmod 700 '/home/ana/a b'", "/home/ana"), "chmod 700 '/home/ana/a b'");
+  assert.equal(tildify("/home/anabel/x", "/home/ana"), "/home/anabel/x");
+  assert.equal(tildify("/home/ana/x", undefined), "/home/ana/x");
+});
+
+test("useColor: NO_COLOR wins, FORCE_COLOR forces it unless 0 or false, else only on a TTY", () => {
+  assert.equal(useColor({ isTTY: true }, {}), true);
+  assert.equal(useColor({ isTTY: false }, {}), false);
+  assert.equal(useColor({}, {}), false);
+  assert.equal(useColor({ isTTY: true }, { NO_COLOR: "1" }), false);
+  assert.equal(useColor({ isTTY: true }, { NO_COLOR: "1", FORCE_COLOR: "1" }), false);
+  assert.equal(useColor({ isTTY: false }, { FORCE_COLOR: "1" }), true);
+  assert.equal(useColor({ isTTY: false }, { FORCE_COLOR: "" }), true);
+  assert.equal(useColor({ isTTY: true }, { FORCE_COLOR: "0" }), false);
+  assert.equal(useColor({ isTTY: true }, { TERM: "dumb" }), false);
+});
+
+test("doctor piped prints no colour codes and ends with the count line; FORCE_COLOR colours it", () => {
+  const bin = binDir("claude-agent-acp");
+  symlinkSync(process.execPath, join(bin, "node"));
+  const env = { PATH: bin, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: temp("doctor-home-"), T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: temp("doctor-w-") };
+  const plain = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], { env, cwd: temp("doctor-cwd-"), encoding: "utf8" });
+  assert.doesNotMatch(plain.stdout, /\x1b\[/);
+  assert.match(plain.stdout, /^\d+ ok( · \d+ warnings?)?( · \d+ failures?)?$/m);
+  const forced = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], { env: { ...env, FORCE_COLOR: "1" }, cwd: temp("doctor-cwd-"), encoding: "utf8" });
+  assert.match(forced.stdout, /^\x1b\[32mok/m);
 });
