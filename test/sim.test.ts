@@ -433,7 +433,13 @@ test("investigate-and-decide names a bug's repro, or why there is none, before t
   };
   // Build runs the "before" repro only on its first run, stops when it doesn't show the bug or still does after, and reports it.
   assert.match(chain("build"), /find the plan's repro \(its `Repro:` line or `## Reproduction` section\); if the plan has none, say so and go on\./);
-  assert.match(chain("build"), /On your first run, before you change code, run the repro\..*If it runs and does not show the bug, change nothing and exit `blocked`/);
+  assert.match(chain("build"), /On your first run, before you change code, run the repro; skip this when the worktree already holds a change for this ticket \(a retry\)\./);
+  assert.match(chain("build"), /If the repro is a test the plan says to write, write it first\./);
+  // Only a repro that was run and seen to fail (investigate's) stops build; implement-chain's plan never runs one.
+  assert.match(chain("build"), /when the plan says the repro was run and showed the bug, change nothing and exit `blocked`.*otherwise report that and go on\./);
+  assert.match(chain("plan"), /and that you have not run it/);
+  assert.match(prompt("write-up"), /existing test that shows the bug now \(a test still to be written is a step, not the repro\)/);
+  assert.match(prompt("write-up"), /whether investigate ran it and saw the bug/);
   assert.match(chain("build"), /Exit `built` only when it no longer shows the bug; if it still does and you can't fix that, exit `blocked`/);
   assert.match(chain("build"), /End your message with one line: `Repro:`/);
   // The PR draft carries the build's repro line, and implement-chain's own plan names a repro like write-up does.
