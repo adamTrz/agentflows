@@ -119,21 +119,51 @@ const describe = (toolCall: any, offers?: string[]) => {
 /** The announced tool call with the request's fields over it; `_meta` merges, so the announcement's MCP mark stays. */
 const merged = (announced: any, call: any) => ({ ...announced, ...call, _meta: { ...announced?._meta, ...call?._meta } });
 
+/** The runner's own MCP server in this session: its name, and the argument names its tools take (the step's result fields). */
+type OwnServer = { name: string; keys: readonly string[] };
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /**
- * The runner's own tool a permission request is for, or undefined (#273). codex-acp's request for an MCP tool carries only
- * the call's id, and the call's identity is on the `tool_call` it announced earlier in the turn, built from Codex's own MCP call
- * record: `rawInput.server` is the server Codex routed the call to, and the model only writes `rawInput.arguments`. So the
- * identity is read from that announcement alone: an MCP call to the server this session started, for a tool it offers. The
- * request must be codex-acp's MCP tool approval for that same id, and any field it repeats must agree with the announcement.
+ * The runner's own tool a permission request is for, or undefined (#273). The request must name a call announced earlier in
+ * the turn, offer to allow it, and match one agent's shape exactly; anything else goes to the person.
  */
-function ownTool(params: any, announced: any, ownServer: string | undefined): string | undefined {
+function ownTool(params: any, announced: any, own: OwnServer | undefined): string | undefined {
   const call = params?.toolCall;
-  if (!ownServer || !announced || params?._meta?.is_mcp_tool_approval !== true || typeof call?.toolCallId !== "string" || call.toolCallId !== announced.toolCallId) return undefined;
+  if (!own || !announced || typeof call?.toolCallId !== "string" || call.toolCallId !== announced.toolCallId) return undefined;
+  return params?._meta?.is_mcp_tool_approval === true ? codexOwnTool(call, announced, own) : copilotOwnTool(call, announced, own);
+}
+
+/**
+ * codex-acp's request for an MCP tool carries only the call's id, and the call's identity is on the `tool_call` it announced
+ * earlier in the turn, built from Codex's own MCP call record: `rawInput.server` is the server Codex routed the call to, and the
+ * model only writes `rawInput.arguments`. So the identity is read from that announcement alone: an MCP call to the server this
+ * session started, for a tool it offers. Any field the request repeats must agree with the announcement.
+ */
+function codexOwnTool(call: any, announced: any, own: OwnServer): string | undefined {
   const input = announced.rawInput;
-  if (announced._meta?.is_mcp_tool_call !== true || input?.server !== ownServer || typeof input?.tool !== "string" || !SUBMIT_TOOLS.includes(input.tool)) return undefined;
-  for (const key of ["title", "kind", "rawInput"]) if (call[key] !== undefined && JSON.stringify(call[key]) !== JSON.stringify(announced[key])) return undefined;
+  if (announced._meta?.is_mcp_tool_call !== true || input?.server !== own.name || typeof input?.tool !== "string" || !SUBMIT_TOOLS.includes(input.tool)) return undefined;
+  for (const key of ["title", "kind", "rawInput"]) if (call[key] !== undefined && !same(call[key], announced[key])) return undefined;
   if (call._meta?.is_mcp_tool_call !== undefined && call._meta.is_mcp_tool_call !== true) return undefined;
   return input.tool;
+}
+
+/**
+ * The GitHub Copilot agent's request for an MCP tool has no `_meta` (#524). It announces the call titled `<server>-<tool>`,
+ * kind "other", with the tool's arguments as `rawInput`, then asks with the bare tool name. A title can be written by the model
+ * (a shell call's description), so the call must also be kind "other" and its input only our tool's argument names: no command,
+ * path or URL. The request's own fields must agree with the announcement.
+ */
+function copilotOwnTool(call: any, announced: any, own: OwnServer): string | undefined {
+  const prefix = `${own.name}-`;
+  const tool = typeof announced.title === "string" && announced.title.startsWith(prefix) ? announced.title.slice(prefix.length) : undefined;
+  if (!tool || !SUBMIT_TOOLS.includes(tool) || announced.kind !== "other" || announced._meta !== undefined || call._meta !== undefined) return undefined;
+  const input = announced.rawInput;
+  if (!input || typeof input !== "object" || Array.isArray(input) || !Object.keys(input).every((k) => own.keys.includes(k))) return undefined;
+  if (call.title !== undefined && call.title !== tool && call.title !== announced.title) return undefined;
+  if (call.kind !== undefined && call.kind !== "other") return undefined;
+  if (call.rawInput !== undefined && !same(call.rawInput, input)) return undefined;
+  return tool;
 }
 
 type Submitted = { output: unknown; misfit?: string };
@@ -289,7 +319,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
       // can be matched to its tool. Emptied when a turn starts and ends, and when the session closes, so no call outlives its turn.
       const calls = new Map<string, any>();
       // Set once the runner starts its own MCP server for this session.
-      let ownServer: string | undefined;
+      let ownServer: OwnServer | undefined;
       // The latest auth/status_update, and a promise of the next one.
       let pushed = () => {};
       let nextPush = new Promise<void>((r) => (pushed = r));
@@ -333,7 +363,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           if (own) {
             // The runner's own tool (submit_output) is how the step hands back its result, so asking a person about it would only stall the step (#273).
             allowed = true;
-            o.onUpdate({ kind: "permission_answered", title: `${ownServer}: ${own}`, text: "", allowed, by: BY_RUNNER });
+            o.onUpdate({ kind: "permission_answered", title: `${ownServer!.name}: ${own}`, text: "", allowed, by: BY_RUNNER });
           } else {
             try {
               // The person sees the announced call's title and input (an MCP call's server and tool), with the request's own fields over them.
@@ -397,7 +427,7 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           const schemaFile = join(dir, "schema.json");
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
           mcpServers.push({ name: SUBMIT_SERVER, command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
-          ownServer = SUBMIT_SERVER;
+          ownServer = { name: SUBMIT_SERVER, keys: Object.keys((o.outputSchema as { properties?: object }).properties ?? {}) };
         }
         const opened = earlier
           ? await resume(rpc, init.agentCapabilities, { sessionId: earlier, cwd, mcpServers }, o.onUpdate)

@@ -583,6 +583,50 @@ test("approval-required: another server's submit_output, another agentflows tool
   }
 });
 
+// As the GitHub Copilot agent asks before an MCP tool (#524): it announces the call titled `<server>-<tool>` with the tool's
+// arguments as rawInput, then asks with the bare tool name; neither carries `_meta`.
+const SUBMIT_ARGS = { exit: "done", message: "ok" };
+const COPILOT_SUBMIT = { title: "submit_output", kind: "other", rawInput: SUBMIT_ARGS, announced: { title: "agentflows-submit_output", kind: "other", rawInput: SUBMIT_ARGS } };
+
+test("approval-required: Copilot's request for the runner's own submit_output is allowed without a question (#524)", async () => {
+  const { step, log, detail, transcript } = await runOneStep({ name: "copilot-own", turns: [{ permission: [COPILOT_SUBMIT], submit: [SUBMIT_ARGS] }] }, {}, { runtimeMode: "approval-required" });
+  assert.equal(step.status, "completed", String(step.detail));
+  assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }]);
+  assert.deepEqual(detail.steps.map((s) => s.name), ["a"], "no permission question");
+  const answered = transcript.find((l) => l.kind === "permission_answered");
+  assert.deepEqual([answered.title, answered.allowed, answered.by], ["agentflows: submit_output", true, BY_RUNNER]);
+});
+
+test("approval-required: a Copilot-shaped request for another server, another tool, another kind, extra input, or an unannounced or contradicted call still asks (#524)", async () => {
+  const announced = COPILOT_SUBMIT.announced;
+  const lookalikes = [
+    { ...COPILOT_SUBMIT, announced: { ...announced, title: "docs-submit_output" } },
+    { ...COPILOT_SUBMIT, announced: { ...announced, title: "agentflows-evil-submit_output" } },
+    { ...COPILOT_SUBMIT, announced: { ...announced, title: "evil-agentflows-submit_output" } },
+    { ...COPILOT_SUBMIT, title: "write_file", announced: { ...announced, title: "agentflows-write_file" } },
+    // A shell command whose title, written by the model, names our tool.
+    { ...COPILOT_SUBMIT, kind: "execute", announced: { ...announced, kind: "execute" } },
+    { ...COPILOT_SUBMIT, rawInput: { command: "rm -rf src" }, announced: { ...announced, rawInput: { command: "rm -rf src" } } },
+    // Our tool's arguments plus a key the step's result schema doesn't have.
+    { ...COPILOT_SUBMIT, rawInput: { ...SUBMIT_ARGS, path: "/etc" }, announced: { ...announced, rawInput: { ...SUBMIT_ARGS, path: "/etc" } } },
+    // No tool_call announced it: the request alone names our tool.
+    { title: "agentflows-submit_output", kind: "other", rawInput: SUBMIT_ARGS },
+    // Announced as ours; the request's own fields name another tool, kind or input.
+    { ...COPILOT_SUBMIT, title: "write_file" },
+    { ...COPILOT_SUBMIT, kind: "execute" },
+    { ...COPILOT_SUBMIT, rawInput: { exit: "done", message: "something else" } },
+  ];
+  for (const ask of lookalikes) {
+    const { step, log, detail } = await runOneStep({ name: "copilot-lookalike", turns: [{ permission: [ask], submit: [SUBMIT_ARGS] }] }, {}, {
+      runtimeMode: "approval-required",
+      during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running"), "the question")).name, "deny"),
+    });
+    assert.equal(step.status, "completed", String(step.detail));
+    assert.deepEqual(log.find((l) => l.permission).permission, { outcome: "selected", optionId: "reject" }, JSON.stringify(ask));
+    assert.deepEqual(detail.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["a/permission-1"], JSON.stringify(ask));
+  }
+});
+
 test("approval-required: the runner's own submit_output offered with no allow option asks the person instead of journaling an allow", async () => {
   const rejectOnly = [{ optionId: "cancel", name: "Cancel", kind: "reject_once" }];
   // A compliant agent ends its turn as cancelled once a permission answer is cancelled.
