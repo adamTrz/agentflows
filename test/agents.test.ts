@@ -409,6 +409,23 @@ test("--agent alone falls back to the agent's default for a step whose own model
   }
 });
 
+test("with no --agent, a model a modelArg agent does not list, a substitution's included, falls back to its default with the note and the field, so the run still starts (#528)", async () => {
+  const s = setup([SUBMIT], {}, { modelArg: "--model" });
+  try {
+    writeFileSync(substitutionsFile(s.data), JSON.stringify({ "fakeInstance/m2": "fake/m9" }));
+    const out = await cli(["start", "one", "--run-id", "r"], s.data, s.dir);
+    assert.equal(out.code, 0, out.out);
+    assert.match(out.out, /^fell back: fake does not offer model m9 \(it offers m1, m2\), so the steps on "fakeInstance\/m2" run on its default model$/m);
+    assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, "start.json"), "utf8")).models, { "fakeInstance/m2": { agent: "fake", by: "substitution", fallback: "m9" } });
+    const ran = readRun(s.runDir)!.steps[0].ran;
+    assert.deepEqual([ran?.requested, ran?.fallback], [null, "m9"]);
+    assert.deepEqual(s.lines().filter((l) => "args" in l), [], "no --model reaches the agent");
+    await noneLeft(s.pids());
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
 test("--agent moving a step off the agent its flow names runs it on that agent's default and drops its effort, journaled with the reason (#528)", async () => {
   const s = setup([SUBMIT], { options: { effort: ["low", "high"], verbosity: ["terse", "full"] } });
   try {
@@ -794,6 +811,11 @@ test("detection records the models and options an agent offers, and runner readi
       warnings: [{ code: "model_fallback", path: "nodes[0]", message: 'fake does not offer model "m3" (it offers m1, m2), so the step runs on fake\'s default model.' }],
     });
     assert.deepEqual(checkFull(flow("m2"), config, detected, undefined, { agent: "fake" }).errors, []);
+    // A command-flag model that the agent does not list falls back too, a substitution's included; only --model's stops.
+    const viaFlag = { fake: { ...config.fake, modelArg: "--model" } };
+    assert.deepEqual(checkFull(flow("m3"), viaFlag, detected).warnings.map((i) => i.code), ["model_fallback"]);
+    assert.deepEqual(checkFull(flow("m3"), viaFlag, detected, undefined, {}, [], subs({ "fakeInstance/m3": "fake/m9" })).warnings.map((i) => i.code), ["substituted", "model_fallback"]);
+    assert.deepEqual(checkFull(flow("m3"), viaFlag, detected, undefined, { agent: "fake", model: "m9" }).errors.map((i) => i.code), ["unknown_model"]);
     assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake", model: "m9" }).errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0]"]]);
     assert.throws(() => checkFull(flow("m2"), config, detected, undefined, { model: "m2" }), /--model needs --agent/);
     // A subflow's steps count, as start resolves them. A step that continues another step's session runs on that step's
