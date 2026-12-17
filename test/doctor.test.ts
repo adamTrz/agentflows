@@ -163,6 +163,9 @@ test("project: a cwd repo that is no agentflows project warns, names the picked 
   assert.match(checkCwdProject({ active: null, uninitialized: "/repos/boards" })!.message, /no project to judge/);
   assert.equal(checkCwdProject({ active: gh("flag"), uninitialized: "/repos/boards" }), null);
   assert.equal(checkCwdProject({ active: gh("picked") }), null);
+  const folderOnly = checkCwdProject({ active: { root: "/repos/boards", from: "cwd" }, uninitialized: "/repos/boards" })!;
+  assert.match(folderOnly.message, /\/repos\/boards has an \.agentflows\/ folder but no project\.json, so doctor doesn't know its ticket tracker/);
+  assert.match(folderOnly.fix!, /run `agentflows init` in \/repos\/boards/);
   // The cwd repo's tracker is unknown until init, so the Azure token only warns.
   const t = checkTrackerEnv(scope, { AZURE_DEVOPS_EXT_PAT: "x" })!;
   assert.equal(t.status, "warn");
@@ -258,6 +261,63 @@ test("doctor from a git repo that is no agentflows project says so, and the Azur
   assert.match(run.stdout, new RegExp(`^WARN {2}project: ${cwd} is a git repo but not an agentflows project .*judged ${picked}, the project you picked last\\n {6}fix: run \`agentflows init\` in ${cwd}`, "m"));
   assert.match(run.stdout, new RegExp(`^WARN {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${picked} tracks tickets in GitHub; ${cwd} may need it`, "m"));
   assert.doesNotMatch(run.stdout, /^FAIL {2}tracker env/m);
+});
+
+/** A git repo whose `.agentflows/project.json` holds `json` (as written); none when `json` is undefined. */
+const repoWith = (prefix: string, json?: string) => {
+  const dir = temp(prefix);
+  spawnSync("git", ["init", "-q", dir]);
+  if (json !== undefined) {
+    mkdirSync(join(dir, ".agentflows"));
+    writeFileSync(join(dir, ".agentflows", "project.json"), json);
+  }
+  return dir;
+};
+const tracker = (kind: string) => JSON.stringify({ tickets: { kind, url: "" }, code: { url: "" } });
+
+/** `agentflows doctor --agents claude` from `cwd`, with `config` as config.json and AZURE_DEVOPS_EXT_PAT set. */
+const doctorFrom = (cwd: string, config: object, args: string[] = []) => {
+  const bin = binDir();
+  symlinkSync(process.execPath, join(bin, "node"));
+  const home = temp("doctor-home-");
+  writeFileSync(join(home, "config.json"), JSON.stringify(config));
+  return spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude", ...args], {
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: home, T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: join(temp("doctor-w-"), "worktrees"), AZURE_DEVOPS_EXT_PAT: "x" },
+    cwd,
+    encoding: "utf8",
+  }).stdout;
+};
+
+test("doctor with --project judges that project even from a repo that is no project: no project warning, and the token still fails", () => {
+  const web = repoWith("doctor-web-", tracker("github"));
+  const out = doctorFrom(repoWith("doctor-boards-"), {}, ["--project", web]);
+  assert.doesNotMatch(out, /^WARN {2}project/m);
+  assert.match(out, new RegExp(`^FAIL {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+});
+
+test("doctor outside git judges the picked project without a project warning, and the token fails naming it", () => {
+  const web = repoWith("doctor-web-", tracker("github"));
+  const out = doctorFrom(temp("doctor-nogit-"), { project: web });
+  assert.doesNotMatch(out, /^WARN {2}project/m);
+  assert.match(out, new RegExp(`^FAIL {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+});
+
+test("doctor: a known project on Azure Boards makes the token only warn, and a malformed project.json on another known project is skipped", () => {
+  const web = repoWith("doctor-web-", tracker("github"));
+  const boards = repoWith("doctor-boards-", tracker("azure"));
+  const broken = repoWith("doctor-broken-", "{ not json");
+  const out = doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken, boards] });
+  assert.match(out, new RegExp(`^WARN {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub; serve also serves ${boards}, which tracks tickets in Azure Boards$`, "m"));
+  // Only the broken one: the token still fails, rather than doctor stopping on the bad JSON.
+  assert.match(doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken] }), /^FAIL {2}tracker env/m);
+});
+
+test("doctor from a repo with an .agentflows/ folder but no project.json says so and suggests init", () => {
+  const cwd = repoWith("doctor-flowsonly-");
+  mkdirSync(join(cwd, ".agentflows", "flows"), { recursive: true });
+  const out = doctorFrom(cwd, {});
+  assert.match(out, new RegExp(`^WARN {2}project: ${cwd} has an \\.agentflows/ folder but no project\\.json.*\\n {6}fix: run \`agentflows init\` in ${cwd}`, "m"));
+  assert.doesNotMatch(out, /tracker env/);
 });
 
 test("folder modes: a loose folder warns with its chmod 700, a 0700 one passes, a missing one is skipped", () => {

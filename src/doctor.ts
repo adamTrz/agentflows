@@ -132,7 +132,7 @@ export type TrackedProject = { root: string; tickets?: string };
 
 /**
  * What the tracker env check judges: the project serve opens (`--project`, the cwd's, or the last pick), the git root
- * of the cwd when that repo is no agentflows project yet (no `.agentflows/`), and the other projects serve knows.
+ * of the cwd when that repo has no `.agentflows/project.json` yet, and the other projects serve knows.
  */
 export type TrackerScope = {
   active: (TrackedProject & { from: "flag" | "cwd" | "picked" }) | null;
@@ -141,18 +141,18 @@ export type TrackerScope = {
 };
 
 /**
- * The cwd's repo is no agentflows project, so serve opens another one (or none), and the checks below judge that one
- * instead. Says which, and names the `agentflows init` that makes the cwd's repo a project.
+ * The cwd's repo has no `.agentflows/project.json`. With no `.agentflows/` at all serve opens another project (or none)
+ * and the checks below judge that one instead; with the folder but no file, serve opens it without knowing its ticket
+ * tracker. Says which, and names the `agentflows init` that writes the file. `--project` names the project outright.
  */
 export function checkCwdProject(scope: TrackerScope): Finding | null {
-  if (!scope.uninitialized || scope.active?.from === "flag" || scope.active?.from === "cwd") return null;
+  const repo = scope.uninitialized;
+  if (!repo || scope.active?.from === "flag") return null;
+  const fix = `run \`agentflows init\` in ${repo} to make it a project, then start again`;
+  if (scope.active?.from === "cwd")
+    return { check: "project", status: "warn", message: `${repo} has an .agentflows/ folder but no project.json, so doctor doesn't know its ticket tracker`, fix };
   const instead = scope.active ? `so doctor judged ${scope.active.root}, the project you picked last` : "so doctor has no project to judge";
-  return {
-    check: "project",
-    status: "warn",
-    message: `${scope.uninitialized} is a git repo but not an agentflows project (no .agentflows/project.json), ${instead}`,
-    fix: `run \`agentflows init\` in ${scope.uninitialized} to make it a project, then start again`,
-  };
+  return { check: "project", status: "warn", message: `${repo} is a git repo but not an agentflows project (no .agentflows/project.json), ${instead}`, fix };
 }
 
 /**

@@ -26,7 +26,7 @@ import { t3Home } from "./runs/t3-db.ts";
 import { openRuns, type Runs } from "./runs/open-runs.ts";
 import { escapeBrief, execNoShell, handOff, HANDOFF_TARGETS, isHandoffTarget, isRecordableRunId, launchDetached, realProbes, t3CliOf } from "./handoff.ts";
 import { init, lineAsker } from "./init.ts";
-import { activeProject, checkProject, findProject, mainRepo, flowLayers, gitRoot, openHome, originOf, packageDir, projectFolder, projectRoot, readConfig, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
+import { activeProject, checkProject, findProject, isDataFolder, mainRepo, flowLayers, gitRoot, openHome, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
 import { ensureWebBuild } from "./web-build.ts";
 import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK, type TrackerScope } from "./doctor.ts";
 import { usageJson } from "./runs/usage-history.ts";
@@ -415,8 +415,8 @@ const trackerOf = (root: string) => {
   }
 };
 /**
- * What the tracker env check judges: the project serve opens and how it found it, the cwd's git repo when it is no
- * project yet (no `--project`), and the other projects config.json remembers, each with its tracker kind.
+ * What the tracker env check judges: the project serve opens and how it found it, the cwd's git repo when it has no
+ * `.agentflows/project.json` yet (no `--project`), and the other projects config.json remembers, each with its tracker kind.
  */
 function trackerScope(): TrackerScope {
   const cwd = process.cwd();
@@ -424,7 +424,7 @@ function trackerScope(): TrackerScope {
   const root = folder && projectRoot(folder);
   const from = values.project ? "flag" : findProject(cwd, home()) ? "cwd" : "picked";
   const repo = values.project ? null : gitRoot(cwd);
-  const uninitialized = repo && from !== "cwd" && !existsSync(projectFolder(repo)) ? repo : null;
+  const uninitialized = repo && !existsSync(projectFile(repo)) && !isDataFolder(repo, home()) ? repo : null;
   const config = readConfig(home());
   const known = [...new Set([...(config.knownProjects ?? []), ...(config.project ? [config.project] : [])].map((p) => projectRoot(p)))];
   return {
