@@ -967,18 +967,20 @@ sc_0_3() {
 
 sc_0_4() {
   if [[ $1 == info ]]; then
-    say "Goal: init sets up a github.com repo without asking what it can tell itself."
-    say "Expect: tickets is github with the playground link, code the same link, no questions."; return
+    say "Goal: init sets up a github.com repo, asking only for the ticket tracker (#511)."
+    say "Expect: one question, the tracker, with github suggested and what each tracker needs; Enter keeps"
+    say "github. tickets is github with the playground link, code the same link, then \"GitHub Issues is set up.\""; return
   fi
   ensure_serve
   runi "$PG_DIR" af init
   local pj="$PG_DIR/.agentflows/project.json"
   if [[ -f "$pj" ]]; then cat "$pj" | sed 's/^/    /'; evid "project.json: $(tr -d ' \n' < "$pj")"; else evid "no project.json"; fi
   runc git-status "$PG_DIR" git status --short
-  say "Expected: no questions, and project.json is {\"tickets\":{\"kind\":\"github\",\"url\":\"$PLAYGROUND_URL\"},\"code\":{\"url\":\"$PLAYGROUND_URL\"}}"
-  say "Judge: did it ask anything? Does the repo show in the home page's project picker?"
+  say "Expected: only the tracker question, and project.json is {\"tickets\":{\"kind\":\"github\",\"url\":\"$PLAYGROUND_URL\"},\"code\":{\"url\":\"$PLAYGROUND_URL\"}}"
+  say "Judge: did it ask only for the tracker, saying what each needs? Does the repo show in the home page's project picker?"
   judge "$(grep -q '"github"' "$pj" 2>/dev/null && grep -q "$PLAYGROUND" "$pj" && echo pass || echo fail)"
-  if confirm "Remove .agentflows so later scenarios start clean (B4 sets it up again)?"; then rm -rf "$PG_DIR/.agentflows"; else evid "kept .agentflows"; fi
+  # serve's doctor fails on a picked project with no project.json (#511): a serve restarted before B4 runs init again needs --skip-doctor.
+  if confirm "Remove .agentflows so later scenarios start clean (B4 sets it up again; until then serve needs --skip-doctor if it restarts)?"; then rm -rf "$PG_DIR/.agentflows"; else evid "kept .agentflows"; fi
 }
 
 review_info() {
@@ -1455,7 +1457,7 @@ sc_A1() {
 sc_A2() {
   if [[ $1 == info ]]; then
     say "Goal: init infers GitHub Issues for a GHE remote (#209)."
-    say "Expect: gh is logged in to $(get GHE_HOST), so init asks nothing and writes github with"
+    say "Expect: gh is logged in to $(get GHE_HOST), so init suggests github, asks only for the tracker, and writes github with"
     say "${BOLD}https://$(get GHE_HOST)/$(get GHE_REPO)${RESET} and code from the remote; --yes picks the same."; return
   fi
   ensure_serve

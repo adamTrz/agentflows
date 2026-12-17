@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkAgents, checkCwdProject, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report, servePreflight, summary, tildify, useColor, type Finding } from "../src/doctor.ts";
+import { checkAgents, checkCwdProject, checkFolderPermissions, checkProject, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report, servePreflight, summary, tildify, useColor, type Finding } from "../src/doctor.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
 import { sourceFiles, writeStamp } from "../src/web-build.ts";
 
@@ -170,7 +170,7 @@ test("folders: fails for a fixture or worktrees folder under an AGENTS.md or CLA
   assert.match(worktrees.fix!, /set AGENTFLOWS_WORKTREES/);
 });
 
-const gh = (from: "flag" | "cwd" | "picked" = "cwd") => ({ root: "/repos/web", tickets: "github", from });
+const gh = (from: "flag" | "cwd" | "picked" = "cwd") => ({ root: "/repos/web", tickets: "github", url: "https://github.com/o/web", from });
 
 test("tracker env: passes with a GitHub tracker and no Azure token, naming the project; not checked for other trackers", () => {
   const f = checkTrackerEnv({ active: gh() }, {})!;
@@ -204,16 +204,77 @@ test("project: a cwd repo that is no agentflows project warns, names the picked 
   assert.match(checkCwdProject({ active: null, uninitialized: "/repos/boards" })!.message, /no project to judge/);
   assert.equal(checkCwdProject({ active: gh("flag"), uninitialized: "/repos/boards" }), null);
   assert.equal(checkCwdProject({ active: gh("picked") }), null);
-  const pickedHere = checkCwdProject({ active: { root: "/repos/boards", from: "picked" }, uninitialized: "/repos/boards" })!;
-  assert.equal(pickedHere.message, "/repos/boards, the project you picked last, has no .agentflows/project.json, so doctor doesn't know its ticket tracker");
-  assert.doesNotMatch(pickedHere.message, /judged/);
-  const folderOnly = checkCwdProject({ active: { root: "/repos/boards", from: "cwd" }, uninitialized: "/repos/boards" })!;
-  assert.match(folderOnly.message, /\/repos\/boards has an \.agentflows\/ folder but no project\.json, so doctor doesn't know its ticket tracker/);
-  assert.match(folderOnly.fix!, /run `agentflows init` in \/repos\/boards/);
+  // When the cwd's repo is the project serve opens, checkProject fails on the missing file instead.
+  assert.equal(checkCwdProject({ active: { root: "/repos/boards", from: "picked", file: "missing" }, uninitialized: "/repos/boards" }), null);
+  assert.equal(checkCwdProject({ active: { root: "/repos/boards", from: "cwd", file: "missing" }, uninitialized: "/repos/boards" }), null);
   // The cwd repo's tracker is unknown until init, so the Azure token only warns.
   const t = checkTrackerEnv(scope, { AZURE_DEVOPS_EXT_PAT: "x" })!;
   assert.equal(t.status, "warn");
   assert.match(t.message, /\/repos\/boards may need it once `agentflows init` runs there/);
+});
+
+test("project: the project serve opens fails with no project.json, a broken one, or no tracker, each naming the init that fixes it (#511)", () => {
+  const missing = checkProject({ active: { root: "/repos/boards", from: "cwd", file: "missing" } }, {});
+  assert.deepEqual(missing.map((f) => [f.check, f.status]), [["project", "fail"]]);
+  assert.equal(missing[0].message, "/repos/boards, the project here, has no .agentflows/project.json, so serve doesn't know its ticket tracker");
+  assert.equal(missing[0].fix, "run `agentflows init` in /repos/boards, then start again");
+  assert.match(checkProject({ active: { root: "/repos/boards", from: "picked", file: "missing" } }, {})[0].message, /the project you picked last, has no/);
+  const invalid = checkProject({ active: { root: "/repos/boards", from: "flag", file: "invalid" } }, {})[0];
+  assert.equal(invalid.status, "fail");
+  assert.match(invalid.message, /the project --project names, has a \.agentflows\/project\.json that is not valid JSON/);
+  assert.match(invalid.fix!, /^fix the JSON in \/repos\/boards\/\.agentflows\/project\.json, or move it aside and run `agentflows init` in \/repos\/boards$/);
+  const unreadable = checkProject({ active: { root: "/repos/boards", from: "cwd", file: "unreadable", error: "EACCES" } }, {})[0];
+  assert.deepEqual([unreadable.status, unreadable.message, unreadable.fix], ["fail", "/repos/boards, the project here, has a .agentflows/project.json that can't be read (EACCES)", "make /repos/boards/.agentflows/project.json a file you can read, then start again"]);
+  const none = checkProject({ active: { root: "/repos/boards", from: "cwd" } }, {})[0];
+  assert.equal(none.status, "fail");
+  assert.match(none.message, /names no ticket tracker/);
+  assert.match(none.fix!, /to pick one \(github, azure or none\)/);
+  assert.deepEqual(checkProject({ active: null }, {}), []);
+});
+
+test("project: Azure Boards needs the token and the project link; az missing only warns; the token's value is never shown (#511)", () => {
+  const boards = (url = "https://dev.azure.com/org/proj") => ({ active: { root: "/repos/boards", tickets: "azure", url, from: "cwd" as const } });
+  const noToken = checkProject(boards(), {}, { has: () => true });
+  assert.deepEqual(noToken.map((f) => [f.check, f.status]), [["tracker", "fail"]]);
+  assert.equal(noToken[0].message, "/repos/boards tracks tickets in Azure Boards, but AZURE_DEVOPS_EXT_PAT is not set");
+  assert.match(noToken[0].fix!, /^export AZURE_DEVOPS_EXT_PAT=<.*> in the shell that starts serve$/);
+  const noLink = checkProject(boards(""), { AZURE_DEVOPS_EXT_PAT: "secret-pat-9" }, { has: () => true });
+  assert.deepEqual(noLink.map((f) => [f.message, f.fix]), [["/repos/boards tracks tickets in Azure Boards, but no Azure DevOps project link for tickets", "run agentflows init --tickets azure=<url> in /repos/boards"]]);
+  const ready = checkProject(boards(), { AZURE_DEVOPS_EXT_PAT: "secret-pat-9" }, { has: () => true });
+  assert.deepEqual(ready.map((f) => [f.check, f.status]), [["tracker", "ok"]]);
+  const noAz = checkProject(boards(), { AZURE_DEVOPS_EXT_PAT: "secret-pat-9" }, { has: () => false });
+  assert.deepEqual(noAz.map((f) => [f.check, f.status]), [["tracker", "ok"], ["tracker az", "warn"]]);
+  assert.doesNotMatch(report([...noLink, ...ready, ...noAz]), /secret-pat-9/);
+});
+
+test("project: GitHub Issues needs gh signed in to the tickets host, read offline; the none tracker needs nothing (#511)", () => {
+  const asked: string[] = [];
+  const signedOut = checkProject({ active: { root: "/repos/web", tickets: "github", url: "https://ghe.example.com/o/web", from: "cwd" } }, {}, { ghSignedIn: (h) => (asked.push(h), false) });
+  assert.deepEqual(asked, ["ghe.example.com"]);
+  assert.deepEqual(signedOut.map((f) => [f.status, f.message, f.fix]), [["fail", "/repos/web tracks tickets in GitHub Issues, but gh is not signed in to ghe.example.com", "gh auth login --hostname ghe.example.com"]]);
+  const noGh = checkProject({ active: gh() }, {}, { ghSignedIn: () => "no gh" })[0];
+  assert.equal(noGh.message, "/repos/web tracks tickets in GitHub Issues, but gh is not installed");
+  assert.match(noGh.fix!, /install the GitHub CLI .*gh auth login --hostname github\.com/);
+  assert.deepEqual(checkProject({ active: gh() }, {}, { ghSignedIn: () => true }).map((f) => [f.check, f.status]), [["tracker", "ok"]]);
+  const unsure = checkProject({ active: gh() }, {}, { ghSignedIn: () => "unknown" });
+  assert.deepEqual(unsure.map((f) => [f.check, f.status]), [["tracker", "warn"]], "a gh that fails for another reason only warns");
+  assert.match(unsure[0].message, /gh auth token --hostname github\.com failed/);
+  const withUser = checkProject({ active: { ...gh(), url: "https://someone@github.com:443/o/web" } }, {}, { ghSignedIn: (h) => (asked.push(h), true) });
+  assert.equal(withUser[0].status, "ok");
+  assert.equal(asked.at(-1), "github.com", "user info and port are not part of the host gh is asked about");
+  const noLink = checkProject({ active: { ...gh(), url: "" } }, {}, { ghSignedIn: () => assert.fail("gh is not asked about a host the link doesn't name") });
+  assert.deepEqual(noLink.map((f) => [f.status, f.message, f.fix]), [["fail", "/repos/web tracks tickets in GitHub Issues, but no GitHub repo link for tickets", "run agentflows init --tickets github=<url> in /repos/web"]]);
+  const sshLink = checkProject({ active: { ...gh(), url: "git@ghe.corp:o/web.git" } }, {}, { ghSignedIn: () => assert.fail("no host to ask gh about") });
+  assert.deepEqual(sshLink.map((f) => [f.status, f.message]), [["fail", "/repos/web tracks tickets in GitHub Issues, but the GitHub repo link for tickets (git@ghe.corp:o/web.git) names no host"]]);
+  const httpLink = checkProject({ active: { ...gh(), url: "http://ghe.corp/o/web" } }, {}, { ghSignedIn: (h) => (asked.push(h), true) });
+  assert.equal(httpLink[0].status, "ok");
+  assert.equal(asked.at(-1), "ghe.corp", "an http link is judged against its own host");
+  assert.match(sshLink[0].fix!, /^run agentflows init --tickets github=https:\/\/<host>\/<owner>\/<repo> in \/repos\/web$/);
+  const old = checkProject({ active: gh() }, {}, { ghSignedIn: () => "old gh" })[0];
+  assert.deepEqual([old.status, old.message], ["fail", "/repos/web tracks tickets in GitHub Issues, but gh is too old to have gh auth token"]);
+  assert.match(old.fix!, /^upgrade the GitHub CLI/);
+  const none = checkProject({ active: { root: "/repos/docs", tickets: "none", url: "", from: "cwd" } }, {}, { ghSignedIn: () => assert.fail("not asked") });
+  assert.deepEqual(none.map((f) => [f.check, f.status]), [["tracker", "ok"]]);
 });
 
 test("doctor runs every check, and the report prints each failure's fix", () => {
@@ -226,8 +287,10 @@ test("doctor runs every check, and the report prints each failure's fix", () => 
     configuredAgents: ["claude"],
     folders: [{ path: join(temp("doctor-w-"), "worktrees"), kind: "worktrees" }],
     projects: { active: gh("picked"), uninitialized: "/repos/boards" },
+    setup: { ghSignedIn: () => true },
   });
-  assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"], ["project", "warn"], ["tracker", "ok"]]);
+  assert.deepEqual(findings.map((f) => [f.check, f.status]).slice(4), [["project", "warn"], ["tracker", "ok"], ["tracker env", "ok"]]);
+  assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]).slice(0, 4), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"]]);
   const node = row(report(findings), "FAIL", "node");
   assert.match(node.message, /^node on PATH is 22\.13\.1 /);
   assert.match(node.fix!, /^put Node 24 first on PATH/);
@@ -235,11 +298,11 @@ test("doctor runs every check, and the report prints each failure's fix", () => 
 });
 
 /** `agentflows serve` with the given args and env; resolves once it exits or prints that it listens (then it is killed). */
-const serve = (args: string[], env: Record<string, string>) =>
+const serve = (args: string[], env: Record<string, string>, cwd = temp("doctor-cwd-")) =>
   new Promise<{ code: number | null; out: string }>((done) => {
     const child = spawn(process.execPath, [join(repo, "src", "cli.ts"), "serve", "--port", "0", ...args], {
       env: { ...process.env, AGENTFLOWS_HOME: temp("doctor-home-"), T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_NO_WEB_BUILD: "1", ...env },
-      cwd: temp("doctor-cwd-"),
+      cwd,
     });
     let out = "";
     const timer = setTimeout(() => child.kill(), 20_000);
@@ -271,6 +334,18 @@ test("serve runs the doctor first and stops on a failure, unless --skip-doctor",
   const skipped = await serve(["--skip-doctor"], env);
   assert.match(skipped.out, /agentflows on http/);
   assert.doesNotMatch(skipped.out, /FAIL/);
+});
+
+test("serve stops on a project whose Azure Boards setup lacks the token, naming the export; with the token set the tracker row passes (#511)", async () => {
+  const boards = repoWith("doctor-boards-", JSON.stringify({ tickets: { kind: "azure", url: "https://dev.azure.com/org/proj" }, code: { url: "" } }));
+  const env = { AGENTFLOWS_WORKTREES: join(temp("doctor-wt-"), "worktrees"), AZURE_DEVOPS_EXT_PAT: "" };
+  const stopped = await serve([], env, boards);
+  assert.equal(stopped.code, 1, stopped.out);
+  assert.equal(row(stopped.out, "FAIL", "tracker").message, `${boards} tracks tickets in Azure Boards, but AZURE_DEVOPS_EXT_PAT is not set`);
+  assert.doesNotMatch(stopped.out, /agentflows on http/);
+  const started = await serve([], { ...env, AZURE_DEVOPS_EXT_PAT: "secret-pat-9" }, boards);
+  assert.doesNotMatch(started.out, /^FAIL {2}tracker/m);
+  assert.doesNotMatch(started.out, /secret-pat-9/);
 });
 
 test("servePreflight: a failure stops serve and prints every row, the sentence, then the count line; warnings alone print without ok rows or a count", () => {
@@ -346,6 +421,8 @@ const tracker = (kind: string) => JSON.stringify({ tickets: { kind, url: "" }, c
 const doctorFrom = (cwd: string, config: object, args: string[] = []) => {
   const bin = binDir();
   symlinkSync(process.execPath, join(bin, "node"));
+  // A gh that is signed in, so the tracker row doesn't depend on this machine's gh.
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const home = temp("doctor-home-");
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
   return spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude", ...args], {
@@ -402,14 +479,28 @@ test("doctor with a malformed config.json reports it as a failure and still prin
   }
 });
 
-test("doctor from a repo with an .agentflows/ folder but no project.json says so and suggests init", () => {
+test("doctor from a repo with an .agentflows/ folder but no project.json fails, says so and suggests init (#511)", () => {
   const cwd = repoWith("doctor-flowsonly-");
   mkdirSync(join(cwd, ".agentflows", "flows"), { recursive: true });
   const out = doctorFrom(cwd, {});
-  const project = row(out, "WARN", "project");
-  assert.match(project.message, new RegExp(`^${cwd} has an \\.agentflows/ folder but no project\\.json`));
+  const project = row(out, "FAIL", "project");
+  assert.match(project.message, new RegExp(`^${cwd}, the project here, has no \\.agentflows/project\\.json`));
   assert.match(project.fix!, new RegExp(`^run \`agentflows init\` in ${cwd}`));
   assert.doesNotMatch(out, /tracker env/);
+});
+
+test("doctor tells a project.json it can't read apart from one that isn't valid JSON (#511)", () => {
+  const locked = repoWith("doctor-locked-", tracker("github"));
+  chmodSync(join(locked, ".agentflows", "project.json"), 0o000);
+  try {
+    assert.equal(row(doctorFrom(locked, {}), "FAIL", "project").message, `${locked}, the project here, has a .agentflows/project.json that can't be read (EACCES)`);
+  } finally {
+    chmodSync(join(locked, ".agentflows", "project.json"), 0o644);
+  }
+  const broken = repoWith("doctor-badjson-", "{ nope");
+  const bad = row(doctorFrom(broken, {}), "FAIL", "project");
+  assert.equal(bad.message, `${broken}, the project here, has a .agentflows/project.json that is not valid JSON`);
+  assert.match(bad.fix!, /^fix the JSON in /);
 });
 
 test("folder modes: a loose folder warns with its chmod 700, a 0700 one passes, a missing one is skipped", () => {

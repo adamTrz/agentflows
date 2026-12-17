@@ -494,7 +494,8 @@ try {
   await exited(cli(["answer", waiting.id, "approve-plan", "implement"]));
   await until(waiting.id, (r) => r.status === "waiting" && /^question approve-ship/.test(r.detail ?? ""), "waited at approve-ship");
 
-  server = spawn(process.execPath, [resolve("src/cli.ts"), "serve", "--port", String(PORT), "--root", HOME], {
+  // --skip-doctor: the demo repo is a picked project that never ran init, which doctor fails on (#511); the shots don't need it.
+  server = spawn(process.execPath, [resolve("src/cli.ts"), "serve", "--port", String(PORT), "--root", HOME, "--skip-doctor"], {
     stdio: ["ignore", "ignore", "inherit"],
     cwd: DEMO,
     env: { ...env, AGENTFLOWS_NO_WEB_BUILD: "1" },

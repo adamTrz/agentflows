@@ -11,7 +11,13 @@ cd my-app
 agentflows init
 ```
 
-It writes `.agentflows/project.json` from the git remote and from `gh` or `az` on your PATH, and asks only what it can't tell. It also adds the repo to your known projects, so the project picker lists it. `--yes`, or a set `CI`, asks nothing:
+It asks which ticket tracker the project's flows use, and says what each one needs:
+
+- **GitHub Issues** (`github`): `gh` signed in to the repo's host (`gh auth login`).
+- **Azure Boards** (`azure`): `AZURE_DEVOPS_EXT_PAT` set in the shell that starts `serve`, and the link to the Azure DevOps org and project.
+- **none**: no tracker, so flows that read or file tickets can't run.
+
+It suggests the tracker the git remote points at. It asks for the links only when it can't tell them from the remote. Then it writes `.agentflows/project.json`, adds the repo to your known projects so the project picker lists it, and names anything the tracker still lacks. `serve` doesn't start on the project until that is fixed. `--yes`, or a set `CI`, asks nothing:
 
 ```text
 $ agentflows init --yes
@@ -19,6 +25,7 @@ wrote /private/tmp/flows-demo/my-app/.agentflows/project.json
   tickets: github https://github.com/adamTrz/agentflows-playground
   code:    https://github.com/adamTrz/agentflows-playground
 /private/tmp/flows-demo/my-app is a known project in /tmp/flows-demo/data
+GitHub Issues is set up.
 ```
 
 Then, for each agent that can start, it lists the skills the flows declare that the agent lacks, shows the commands that install them, and runs them only on a `y`. With `--yes` it prints them and installs nothing. See [Skills a flow relies on](readiness.md#skills-a-flow-relies-on).

@@ -7,6 +7,8 @@ import { commandProblem, type AgentConfig, type AgentEntry } from "./runner/agen
 import { foundNowhere, knownSource, missingSkills, repoFolderOf, shellWord, type SkillsHere } from "./skills.ts";
 import { staleReason, webBuildState } from "./web-build.ts";
 import { which } from "./which.ts";
+import type { Tracker } from "./run-about.ts";
+import { TRACKER_NAMES, trackerNeeds, type SetupProbes } from "./tracker-setup.ts";
 
 export type Status = "ok" | "warn" | "fail";
 export type Finding = { check: string; status: Status; message: string; fix?: string };
@@ -131,11 +133,17 @@ export function checkFolders(folders: WorkFolder[]): Finding[] {
 export type TrackedProject = { root: string; tickets?: string };
 
 /**
+ * The project serve opens: its tracker's link when `project.json` names one, and `file` when that file is missing,
+ * can't be read (`error` holds the code, such as EACCES) or isn't valid JSON (absent: it was read).
+ */
+export type ActiveProject = TrackedProject & { from: "flag" | "cwd" | "picked"; url?: string; file?: "missing" | "unreadable" | "invalid"; error?: string };
+
+/**
  * What the tracker env check judges: the project serve opens (`--project`, the cwd's, or the last pick), the git root
  * of the cwd when that repo has no `.agentflows/project.json` yet, and the other projects serve knows.
  */
 export type TrackerScope = {
-  active: (TrackedProject & { from: "flag" | "cwd" | "picked" }) | null;
+  active: ActiveProject | null;
   uninitialized?: string | null;
   others?: TrackedProject[];
   /** config.json, when it is not valid JSON: doctor then knows no last pick and no other projects. */
@@ -154,19 +162,49 @@ export function checkConfig(scope: TrackerScope): Finding | null {
 }
 
 /**
- * The cwd's repo has no `.agentflows/project.json`. With no `.agentflows/` at all serve opens another project (or none)
- * and the checks below judge that one instead; with the folder but no file, serve opens it without knowing its ticket
- * tracker. Says which, and names the `agentflows init` that writes the file. `--project` names the project outright.
+ * The cwd's repo has no `.agentflows/project.json` and isn't the project serve opens: serve opens another project (or
+ * none), which the checks below judge instead. Only warns, since serve can open any picked project (#508); names the
+ * `agentflows init` that writes the file. `--project` names the project outright. When the cwd's repo is the project
+ * serve opens, checkProject fails on the missing file instead.
  */
 export function checkCwdProject(scope: TrackerScope): Finding | null {
   const repo = scope.uninitialized;
-  if (!repo || scope.active?.from === "flag") return null;
-  const fix = `run \`agentflows init\` in ${repo} to make it a project, then start again`;
-  const warn = (message: string): Finding => ({ check: "project", status: "warn", message, fix });
-  if (scope.active?.from === "cwd") return warn(`${repo} has an .agentflows/ folder but no project.json, so doctor doesn't know its ticket tracker`);
-  if (scope.active?.root === repo) return warn(`${repo}, the project you picked last, has no .agentflows/project.json, so doctor doesn't know its ticket tracker`);
+  if (!repo || scope.active?.from === "flag" || scope.active?.root === repo) return null;
   const instead = scope.active ? `so doctor judged ${scope.active.root}, the project you picked last` : "so doctor has no project to judge";
-  return warn(`${repo} is a git repo but not an agentflows project (no .agentflows/project.json), ${instead}`);
+  return { check: "project", status: "warn", message: `${repo} is a git repo but not an agentflows project (no .agentflows/project.json), ${instead}`, fix: `run \`agentflows init\` in ${repo} to make it a project, then start again` };
+}
+
+/** How each source of the active project is named in a finding. */
+const SOURCE: Record<ActiveProject["from"], string> = { flag: "the project --project names", cwd: "the project here", picked: "the project you picked last" };
+
+/**
+ * The project serve opens must have run `agentflows init` and have its ticket tracker set up (#511). A missing or
+ * unreadable `project.json`, one that names no tracker, or a tracker that lacks what it needs (trackerNeeds) fails,
+ * each naming the fix. A complete setup is one ok row; Azure Boards with no `az` on PATH also warns.
+ */
+export function checkProject(scope: TrackerScope, env: NodeJS.ProcessEnv, probes: SetupProbes = {}): Finding[] {
+  const active = scope.active;
+  if (!active) return [];
+  const { root } = active;
+  const named = `${root}, ${SOURCE[active.from]},`;
+  const init = `run \`agentflows init\` in ${root}, then start again`;
+  if (active.file === "missing") return [{ check: "project", status: "fail", message: `${named} has no .agentflows/project.json, so serve doesn't know its ticket tracker`, fix: init }];
+  if (active.file === "unreadable")
+    return [{ check: "project", status: "fail", message: `${named} has a .agentflows/project.json that can't be read (${active.error})`, fix: `make ${root}/.agentflows/project.json a file you can read, then start again` }];
+  if (active.file === "invalid")
+    return [{ check: "project", status: "fail", message: `${named} has a .agentflows/project.json that is not valid JSON`, fix: `fix the JSON in ${root}/.agentflows/project.json, or move it aside and run \`agentflows init\` in ${root}` }];
+  if (!active.tickets) return [{ check: "project", status: "fail", message: `${named} names no ticket tracker in .agentflows/project.json`, fix: `run \`agentflows init\` in ${root} to pick one (github, azure or none), then start again` }];
+  const tracker = { kind: active.tickets, url: active.url ?? "" } as Tracker;
+  const name = TRACKER_NAMES[tracker.kind];
+  if (tracker.kind === "none") return [{ check: "tracker", status: "ok", message: `${root} has no ticket tracker (none); flows that read or file tickets can't run there` }];
+  const setupEnv = probes.env ?? env;
+  // A probe that couldn't tell (an old gh, a timeout) only warns: serve may still be fine.
+  const needs = trackerNeeds(tracker, { ...probes, env: setupEnv }, root);
+  if (needs.length) return needs.map((n): Finding => ({ check: "tracker", status: n.unsure ? "warn" : "fail", message: `${root} tracks tickets in ${name}, but ${n.missing}`, fix: n.fix }));
+  const findings: Finding[] = [{ check: "tracker", status: "ok", message: `${root} tracks tickets in ${name}; ${tracker.kind === "azure" ? "AZURE_DEVOPS_EXT_PAT is set" : "gh is signed in"}` }];
+  if (tracker.kind === "azure" && !(probes.has ?? ((cmd: string) => !!which(cmd, setupEnv.PATH)))("az"))
+    findings.push({ check: "tracker az", status: "warn", message: "az is not on PATH; flow steps that call az boards will fail", fix: "install the Azure CLI and its azure-devops extension (az extension add --name azure-devops)" });
+  return findings;
 }
 
 /**
@@ -277,12 +315,15 @@ export type DoctorInput = {
   projects?: TrackerScope;
   /** The data folder, runs root and worktrees root, checked for loose modes. */
   ownerOnlyFolders?: OwnerOnlyFolder[];
+  /** How the active project's tracker setup is checked; tests pass stubs. */
+  setup?: SetupProbes;
 };
 
 export function doctor(input: DoctorInput): Finding[] {
   const scope = input.projects ?? { active: null };
   const config = checkConfig(scope);
   const cwd = checkCwdProject(scope);
+  const project = checkProject(scope, input.env, input.setup);
   const tracker = checkTrackerEnv(scope, input.env);
   return [
     checkNode(input.env, input.node, input.nodeVersionOf),
@@ -292,6 +333,7 @@ export function doctor(input: DoctorInput): Finding[] {
     ...checkFolderPermissions(input.ownerOnlyFolders ?? []),
     ...(config ? [config] : []),
     ...(cwd ? [cwd] : []),
+    ...project,
     ...(tracker ? [tracker] : []),
   ];
 }

@@ -79,10 +79,10 @@ test("detect: a `*.ghe.com` remote is GitHub on that host, certain when gh is in
   }
 });
 
-/** A folder holding a fake `gh` whose `auth status` fails, as when gh is not logged in to the host. */
-function loggedOutGh() {
+/** A folder holding a fake `gh` whose `auth status` (or `auth <sub>`) fails, as when gh is not logged in to the host. */
+function loggedOutGh(sub = "status") {
   const bin = temp("bin");
-  writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ "$1 $2" = "auth status" ] && exit 1\nexit 0\n');
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$1 $2" = "auth ${sub}" ] && echo "no oauth token found for $4" >&2 && exit 1\nexit 0\n`);
   chmodSync(join(bin, "gh"), 0o755);
   return bin;
 }
@@ -112,6 +112,54 @@ test("init --yes in a repo with a GitHub remote and gh installed writes the GitH
   assert.doesNotMatch(out, /\[/);
   assert.doesNotMatch(readFileSync(join(root, ".agentflows", "project.json"), "utf8"), /secret/);
   assert.deepEqual(readConfig(openHome(data)).knownProjects, [root]);
+});
+
+test("init asks for the tracker outright, saying what each needs, even when the remote makes it certain (#511)", async () => {
+  const root = fixture("https://github.com/o/r.git");
+  const data = join(temp("home"), "data");
+  const { code, out } = await cli([], root, data, { stdin: "\n", env: { PATH: `${fakeGh()}${delimiter}${process.env.PATH}` } });
+  assert.equal(code, 0, out);
+  assert.match(out, /Which ticket tracker do this project's flows use\?\n {2}none {4}no ticket tracker; .*\n {2}azure {3}Azure Boards: needs AZURE_DEVOPS_EXT_PAT in the shell that starts serve, and the Azure DevOps org and project link\n {2}github {2}GitHub Issues: needs gh signed in to the repo's host \(gh auth login\)\n/);
+  assert.match(out, /Ticket tracker \(none, azure, github\) \[github\]: /);
+  assert.doesNotMatch(out, /link for tickets/, "a certain tracker's link is not asked");
+  assert.match(out, /GitHub Issues is set up\.\n/);
+  assert.deepEqual(project(root), { tickets: { kind: "github", url: "https://github.com/o/r" }, code: { url: "https://github.com/o/r" } });
+});
+
+test("init writes the tracker it lacks something for, then names what is still needed; --yes and --tickets skip the question (#511)", async () => {
+  const root = fixture("https://github.com/o/r.git");
+  const data = join(temp("home"), "data");
+  const azure = await cli([], root, data, { stdin: "azure\nhttps://dev.azure.com/org/proj\n", env: { PATH: `${fakeGh()}${delimiter}${process.env.PATH}`, AZURE_DEVOPS_EXT_PAT: "" } });
+  assert.equal(azure.code, 0, azure.out);
+  assert.match(azure.out, /Azure Boards still needs, before serve starts on this project:\n {2}AZURE_DEVOPS_EXT_PAT is not set: export AZURE_DEVOPS_EXT_PAT=<.*> in the shell that starts serve/);
+  assert.equal(project(root).tickets.kind, "azure");
+
+  const other = fixture("https://github.com/o/r.git");
+  const signedOut = await cli(["--tickets", "github"], other, data, { stdin: "\n", env: { PATH: `${loggedOutGh("token")}${delimiter}${process.env.PATH}`, GH_TOKEN: "" } });
+  assert.equal(signedOut.code, 0, signedOut.out);
+  assert.doesNotMatch(signedOut.out, /Which ticket tracker/);
+  assert.match(signedOut.out, /GitHub Issues still needs, before serve starts on this project:\n {2}gh is not signed in to github\.com: gh auth login --hostname github\.com/);
+
+  const yes = await cli(["--yes"], fixture("https://github.com/o/r.git"), data, { env: { PATH: `${fakeGh()}${delimiter}${process.env.PATH}` } });
+  assert.doesNotMatch(yes.out, /Which ticket tracker|\]: /);
+});
+
+test("init answering none writes the none tracker with no link and names nothing still needed (#511)", async () => {
+  const root = fixture("https://github.com/o/r.git");
+  const data = join(temp("home"), "data");
+  const { code, out } = await cli([], root, data, { stdin: "none\n\n", env: { PATH: `${fakeGh()}${delimiter}${process.env.PATH}` } });
+  assert.equal(code, 0, out);
+  assert.doesNotMatch(out, /link for tickets|still needs|is set up/);
+  assert.deepEqual(project(root), { tickets: { kind: "none", url: "" }, code: { url: "https://github.com/o/r" } });
+});
+
+test("init lists a gh check that couldn't run apart from what stops serve (#511)", async () => {
+  const root = fixture("https://github.com/o/r.git");
+  const lines: string[] = [];
+  await init({ cwd: root, dataDir: join(temp("home"), "data"), flags: { tickets: "github" }, ask: async (_q, current) => current, log: (l) => lines.push(l), probes: { has: () => true }, setup: { ghSignedIn: () => "unknown" } });
+  const out = lines.join("\n");
+  assert.match(out, /Could not check everything GitHub Issues needs:\n {2}gh auth token --hostname github\.com failed/);
+  assert.doesNotMatch(out, /before serve starts|is set up/);
 });
 
 test("init with a GitLab remote writes the code link and asks for the tracker", async () => {
