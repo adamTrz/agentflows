@@ -396,6 +396,49 @@ test("two-axis-review marks a long PR body as cut at 2,000 characters, the way i
   assert.deepEqual(tools.temp(), [], "the change fit, so no temp folder is left");
 });
 
+// #517: a shell read is an `execute` request, which asks a person on approval-required; a file-tool read inside the
+// checkout is answered by the runner (src/runner/read-scope.ts).
+const FILE_TOOLS_RULE =
+  "Read and search files with your file-reading and search tools, never a shell command (`cat`, `sed`, `head`, `grep`, `find`, `ls`), so the step does not stop to ask for permission. Use the shell only for what those tools cannot do.";
+
+test("every agent step of two-axis-review, and implement-chain's plan, reads files with file tools, not the shell (#517)", () => {
+  const review = library.get("two-axis-review")!;
+  const agents = review.nodes.filter((n) => n.kind === "agent");
+  assert.deepEqual(agents.map((n) => n.id).sort(), ["check-spec", "check-standards", "report", "spec", "standards", "verify-findings"]);
+  for (const n of agents) assert.ok(n.kind === "agent" && n.prompt.includes(FILE_TOOLS_RULE), `two-axis-review/${n.id}`);
+  const plan = library.get("implement-chain")!.nodes.find((n) => n.id === "plan")!;
+  assert.ok(plan.kind === "agent" && plan.prompt.includes(FILE_TOOLS_RULE), "implement-chain/plan");
+});
+
+test("on approval-required, a two-axis-review whose reviewers read with file tools asks nobody; a shell read asks (#517)", async (t) => {
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const tools = fakeTools();
+  t.after(tools.restore);
+  const fileReads = [
+    { title: "Read AGENTS.md", toolKind: "read", input: { file_path: "AGENTS.md" } },
+    { title: "Read slugify.js", toolKind: "read", input: { file_path: "slugify.js", offset: 1, limit: 60 } },
+    { title: "Search slugify", toolKind: "search", input: { pattern: "slugify", path: "." } },
+  ];
+  const script = (first: object[]) => {
+    const s = JSON.parse(readFileSync(join(root, "sims/two-axis-review.sim.json"), "utf8"));
+    for (const list of Object.values(s.agents) as { delayMs?: number; permissions?: object[] }[][]) for (const a of list) Object.assign(a, { delayMs: 5, permissions: fileReads });
+    s.agents.standards[0].permissions = first;
+    return s;
+  };
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const quiet = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr: "5" }, script(fileReads), runsDir, "files", "approval-required");
+  assert.equal(quiet.run.status, "completed", String(quiet.run.detail));
+  assert.deepEqual(quiet.steps.filter((s) => s.kind === "ask").map((s) => s.name), [], "no step stopped to ask");
+
+  // The retro's read: one chained shell command over files inside the checkout.
+  const shell = [{ title: "cat AGENTS.md; sed -n 1,60p slugify.js; grep -n slugify slugify.js", toolKind: "execute", input: { command: "cat AGENTS.md; sed -n 1,60p slugify.js; grep -n slugify slugify.js" } }];
+  const stop = answerer(runsDir, "shell", [{ step: "standards@0/permission-1", choice: "approve" }]);
+  const asked = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr: "5" }, script(shell), runsDir, "shell", "approval-required");
+  stop();
+  assert.equal(asked.run.status, "completed", String(asked.run.detail));
+  assert.deepEqual(asked.steps.filter((s) => s.kind === "ask").map((s) => s.name), ["standards@0/permission-1"], "only the shell read asked");
+});
+
 // #95: render used to leave `{{x|shh}}` in the command as written; render now throws on it (test/render.test.ts), and since
 // #408 readiness refuses the flow, so the run never starts and no shell runs it.
 test("a command with an unknown template filter is refused before the run starts, and runs nothing", async () => {
