@@ -392,9 +392,12 @@ test("doctor with a malformed config.json reports it as a failure and still prin
       encoding: "utf8",
     });
     assert.equal(run.status, 1, run.stdout + run.stderr);
-    assert.match(run.stdout, new RegExp(`^FAIL {2}config: ${join(home, "config.json")} is not valid JSON.*\\n {6}fix: fix the JSON in ${join(home, "config.json")}`, "m"));
-    assert.match(run.stdout, /^ok {4}node: /m);
-    assert.match(run.stdout, new RegExp(`^FAIL {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+    const config = row(run.stdout, "FAIL", "config");
+    assert.match(config.message, new RegExp(`^${join(home, "config.json")} is not valid JSON`));
+    assert.match(config.fix!, new RegExp(`^fix the JSON in ${join(home, "config.json")}`));
+    row(run.stdout, "ok", "node");
+    assert.equal(row(run.stdout, "FAIL", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub`);
+    assertAligned(run.stdout);
     assert.equal(run.stderr, "", "no stack trace");
   }
 });
