@@ -601,6 +601,8 @@ for (const [line, axes, runs] of [
   ["Blocking axes: spec", "spec", ["spec"]],
   ["Blocking axes: both", "otherwise", ["standards", "spec"]],
   ["Blocking axes standards (no colon)", "otherwise", ["standards", "spec"]],
+  ["**Blocking axes: standards**", "otherwise", ["standards", "spec"]],
+  ["Here is the report.\nBlocking axes: standards", "otherwise", ["standards", "spec"]],
   ["", "otherwise", ["standards", "spec"]],
 ] as const)
   test(`implement chain: after a report that starts ${JSON.stringify(line)}, the next round runs ${runs.join(" and ")} (#519)`, async (t) => {

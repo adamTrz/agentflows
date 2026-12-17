@@ -178,12 +178,12 @@
         {
           "exit": "standards",
           "name": "Only Standards blocking",
-          "matches": "^Blocking axes: standards\\n"
+          "matches": "^Blocking axes: standards(?:\\n|$)"
         },
         {
           "exit": "spec",
           "name": "Only Spec blocking",
-          "matches": "^Blocking axes: spec\\n"
+          "matches": "^Blocking axes: spec(?:\\n|$)"
         }
       ],
       "position": {
