@@ -371,6 +371,31 @@ test("a mapped option is set on the session and journaled, and a step on the age
   }
 });
 
+test("--agent alone falls back to the agent's default for a step whose own model it does not offer, through a session option or a modelArg, and says so; --model still stops (#528)", async () => {
+  for (const entry of [{}, { modelArg: "--model" }]) {
+    const s = setup([SUBMIT], {}, entry);
+    try {
+      const flow = JSON.parse(readFileSync(join(s.data, "flows", "one.flow.json"), "utf8"));
+      flow.nodes[0].model.model = "m3";
+      writeFileSync(join(s.data, "flows", "one.flow.json"), JSON.stringify(flow));
+      const out = await cli(["start", "one", "--agent", "fake", "--run-id", "r"], s.data, s.dir);
+      assert.equal(out.code, 0, out.out);
+      assert.match(out.out, /^fell back: fake does not offer model m3 \(it offers m1, m2\), so the steps on "fakeInstance\/m3" run on its default model$/m);
+      assert.deepEqual(JSON.parse(readFileSync(join(s.runDir, "start.json"), "utf8")).models, { "fakeInstance/m3": { agent: "fake" } });
+      const ran = readRun(s.runDir)!.steps[0].ran;
+      assert.deepEqual([ran?.requested, ran?.via], [null, "the agent's default"]);
+      assert.deepEqual(s.lines().filter((l) => "args" in l), [], "no --model reaches the agent");
+      const picked = await cli(["start", "one", "--agent", "fake", "--model", "m3", "--run-id", "r2"], s.data, s.dir);
+      assert.equal(picked.code, 1);
+      assert.match(picked.out, /fake does not offer model m3; it offers m1, m2/);
+      assert.ok(!existsSync(join(s.data, "runs", "r2")), "no run folder");
+      await noneLeft(s.pids());
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("--agent moving a step off the agent its flow names runs it on that agent's default and drops its effort, journaled with the reason (#528)", async () => {
   const s = setup([SUBMIT], { options: { effort: ["low", "high"], verbosity: ["terse", "full"] } });
   try {
@@ -750,8 +775,11 @@ test("detection records the models and options an agent offers, and runner readi
     ]);
     // --agent and --model resolve as start does: every step on that agent, with that model.
     assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake", model: "m2" }).errors, []);
-    // --agent alone keeps the step's own model on that agent (#528), so one the agent does not offer is an error that names the way out.
-    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake" }).errors.map((i) => i.message), ['fake does not offer model "m3". It offers: m1, m2. Start with --agent fake --model m1 to run every step on it.']);
+    // --agent alone keeps the step's own model on that agent (#528); one the agent does not offer falls back to its default, as start does.
+    assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake" }), {
+      errors: [],
+      warnings: [{ code: "model_fallback", path: "nodes[0]", message: 'fake does not offer model "m3" (it offers m1, m2), so the step runs on fake\'s default model.' }],
+    });
     assert.deepEqual(checkFull(flow("m2"), config, detected, undefined, { agent: "fake" }).errors, []);
     assert.deepEqual(checkFull(flow("m3"), config, detected, undefined, { agent: "fake", model: "m9" }).errors.map((i) => [i.code, i.path]), [["unknown_model", "nodes[0]"]]);
     assert.throws(() => checkFull(flow("m2"), config, detected, undefined, { model: "m2" }), /--model needs --agent/);

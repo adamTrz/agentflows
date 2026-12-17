@@ -782,6 +782,7 @@ try {
         const limit = values.agents?.split(",").map((s) => s.trim()).filter(Boolean);
         started = await startHere(lib, { flowId: rest[0], engine: "runner", ...(values["run-id"] ? { runId: values["run-id"] } : {}), agents: { pick, limit }, signal: checking.signal });
         const { runId, child, substitutionsFile } = started;
+        for (const note of started.notes ?? []) (values.detach ? console.error : console.log)(`fell back: ${note}`);
         for (const [key, m] of Object.entries(readStart(runsDir, runId).models ?? {})) if (m.by === "substitution") (values.detach ? console.error : console.log)(`substituted: ${key} -> ${targetText(m)} (${substitutionsFile})`);
         // The runner is detached and unref'd, so this process can exit while the run goes on.
         if (values.detach) {

@@ -237,9 +237,10 @@ export async function startAgents(
   const models = resolveModels(flowId, library, config, pick, subs);
   const used = new Set(Object.values(models).map((m) => m.agent));
   const agents = Object.fromEntries(Object.entries(config).filter(([id]) => used.has(id)));
-  await checkModels(agents, models, signal, CHECK_TIMEOUT_MS, pick.agent ? undefined : { ...subs, config });
+  // With --agent alone, each model left is a step's own model on that agent: one it does not offer falls back to its default.
+  const notes = await checkModels(agents, models, signal, CHECK_TIMEOUT_MS, pick.agent ? undefined : { ...subs, config }, !!pick.agent && !pick.model);
   prepareRun(runsDir, runId, () => compileFlow(flowId, library, "runner"), workflowName(flowId), payload, runtimeMode, { ...(pick.agent ? { agent: pick.agent } : {}), agents, models }, handoff);
-  return spawnRunner(runsDir, runId);
+  return { child: spawnRunner(runsDir, runId), notes };
 }
 
 /**
@@ -248,6 +249,9 @@ export async function startAgents(
  * flag (Copilot's --model) gets one session without the flag, and each of its models is checked against the ones its
  * model option lists (#528); one that lists none takes any value, so its models pass. Every other agent the run uses
  * gets one session too, so a signed-out agent stops the run here as well (#117). No prompt is sent.
+ * With `fallback`, every agent's models are checked against its list that way, and a model it does not list is
+ * dropped from `models` (changed in place) instead of stopping the run, so its steps run on the agent's default; the
+ * returned notes say which.
  */
 export async function checkModels(
   agents: AgentConfig,
@@ -256,7 +260,9 @@ export async function checkModels(
   timeoutMs = CHECK_TIMEOUT_MS,
   /** Where a step that failed the check could be mapped, and the whole agent config to pick an example from; none for --agent. */
   subs?: SubstitutionStore & { config: AgentConfig },
-) {
+  fallback = false,
+): Promise<string[]> {
+  const notes: string[] = [];
   /** `kind` is set when a substitution can solve it: the agent's command is missing, or it does not offer the model. */
   const fail = (id: string, why: string, kind?: "missing" | "misfit", model?: string) => {
     const keys = (by: boolean) => Object.keys(models).filter((k) => k !== "default" && models[k].agent === id && !!models[k].by === by && (model === undefined || models[k].model === model));
@@ -283,7 +289,7 @@ export async function checkModels(
   }
   const seen = new Set<string>();
   const opened = new Set<string>();
-  for (const id of new Set(Object.values(models).flatMap((m) => (m.model && agents[m.agent].modelArg ? [m.agent] : [])))) {
+  for (const id of new Set(Object.values(models).flatMap((m) => (m.model && (agents[m.agent].modelArg || fallback) ? [m.agent] : [])))) {
     let offered: string[] | undefined;
     try {
       offered = await probe({ id, ...agents[id] }, signal, timeoutMs, (session) => modelOption(session.options ?? [])?.values);
@@ -292,8 +298,13 @@ export async function checkModels(
       throw fail(id, (e as Error).message);
     }
     if (!offered?.length) continue;
-    for (const model of new Set(Object.values(models).flatMap((m) => (m.agent === id && m.model ? [m.model] : []))))
-      if (!offered.includes(model)) throw fail(id, modelMisfit(id, model, offered), "misfit", model);
+    for (const model of new Set(Object.values(models).flatMap((m) => (m.agent === id && m.model ? [m.model] : [])))) {
+      if (offered.includes(model)) continue;
+      if (!fallback) throw fail(id, modelMisfit(id, model, offered), "misfit", model);
+      const keys = Object.keys(models).filter((k) => models[k].agent === id && models[k].model === model);
+      for (const k of keys) models[k] = { agent: id };
+      notes.push(`${id} does not offer model ${model} (it offers ${offered.join(", ")}), so the steps on ${keys.map((k) => `"${k}"`).join(", ")} run on its default model`);
+    }
   }
   for (const { agent: id, model } of Object.values(models)) {
     if (!model || agents[id].modelArg || seen.has(`${id}/${model}`)) continue;
@@ -314,6 +325,7 @@ export async function checkModels(
       throw fail(id, (e as Error).message);
     }
   }
+  return notes;
 }
 
 /** The claude-agent-acp version the runner is tested with, and how to install it; users install it themselves (SPEC 6). */
@@ -511,7 +523,9 @@ export function checkRunner(
     }
     if (model !== undefined && found.models && !found.models.includes(model)) {
       const other = found.models.find((v) => v !== "default") ?? found.models[0];
-      if (mapped || pick.agent)
+      if (pick.agent && !pick.model)
+        push(warnings, { code: "model_fallback", path, message: `${id} does not offer model "${model}" (it offers ${found.models.join(", ") || "none"}), so the step runs on ${id}'s default model.` });
+      else if (mapped || pick.agent)
         push(errors, { code: "unknown_model", path, message: `${id} does not offer model "${model}". It offers: ${found.models.join(", ") || "none"}.${mapped ? ` Fix "${key}" in ${subs.file}.` : other ? ` Start with --agent ${id} --model ${other} to run every step on it.` : ""}` });
       else problem("unknown_model", `${id} does not offer model "${model}" (it offers ${found.models.join(", ") || "none"})`, other && `${id}/${other}`);
     } else if (model !== undefined && !found.models && config[id].modelArg)
