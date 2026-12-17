@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { conversationOf } from "../../src/model/brief.ts";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
 import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode, type SubflowNode } from "../../src/model/flow.ts";
-import { inputMapRows, withMapped } from "./subflow-inputs.ts";
+import { inputMapRows, inputsFor, withMapped } from "./subflow-inputs.ts";
 import type { Issue } from "../../src/model/validate.ts";
 import { isActiveRun, isOpenRun, isQueued, NOT_REPORTED, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken, type ShownRun } from "./api.ts";
@@ -300,7 +300,7 @@ export function EditInspector({ flow, library, selected, issues, onChange, onRen
       )}
       {n.kind === "subflow" && (
         <Field label="Flow" hint="Its end nodes become this node's exits">
-          <select value={n.flow} onChange={(e) => update({ flow: e.target.value })}>
+          <select value={n.flow} onChange={(e) => update({ flow: e.target.value, inputs: inputsFor(n.inputs, library.get(e.target.value)) })}>
             <option value="">Choose a flow</option>
             {[...library.values()]
               .filter((f) => f.id !== flow.id)
@@ -337,7 +337,7 @@ function SubflowInputs({ node, child, flow, update }: { node: SubflowNode; child
               {row.id}
               {row.required && "*"}
             </code>
-            <input className="mono" value={row.value} placeholder={row.placeholder} aria-label={`Input ${row.id}`} onChange={(e) => set(row.id, e.target.value)} />
+            <input className="mono" value={row.value} placeholder={row.placeholder} aria-label={`Input ${row.id}`} readOnly={row.unknown} onChange={(e) => set(row.id, e.target.value)} />
             {row.unknown && (
               <button className="ghost" aria-label={`Remove input ${row.id}`} onClick={() => set(row.id, undefined)}>
                 ×

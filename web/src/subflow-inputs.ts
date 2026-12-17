@@ -8,7 +8,7 @@ export type InputMapRow = {
   required: boolean;
   /** What the child gets when the field is blank. */
   placeholder: string;
-  /** A mapped key the child doesn't declare: readiness refuses it, so the row offers a remove button. */
+  /** A mapped key the loaded child doesn't declare: readiness refuses it, so the row is read only, with a remove button. */
   unknown: boolean;
 };
 
@@ -17,7 +17,8 @@ export function inputMapRows(node: SubflowNode, child: Flow | undefined, parent:
   const declared = child?.inputs ?? [];
   const rows: InputMapRow[] = declared.map((input) => ({
     id: input.id,
-    value: mapped[input.id] ?? "",
+    // Own keys only: an input id such as `toString` must not read Object.prototype's.
+    value: Object.hasOwn(mapped, input.id) ? mapped[input.id] : "",
     required: !!input.required,
     placeholder: parent.inputs.some((i) => i.id === input.id)
       ? `{{input.${input.id}}} by name`
@@ -28,9 +29,16 @@ export function inputMapRows(node: SubflowNode, child: Flow | undefined, parent:
           : "empty",
     unknown: false,
   }));
+  // With no child loaded, readiness reports subflow_missing instead, so the keys are shown as they are, not as unknown.
   for (const [id, value] of Object.entries(mapped))
-    if (!declared.some((i) => i.id === id)) rows.push({ id, value, required: false, placeholder: "", unknown: true });
+    if (!declared.some((i) => i.id === id)) rows.push({ id, value, required: false, placeholder: "", unknown: !!child });
   return rows;
+}
+
+/** The node's `inputs` kept for a newly picked child: only the keys it declares, so a switch leaves no unknown rows. */
+export function inputsFor(inputs: SubflowNode["inputs"], child: Flow | undefined): SubflowNode["inputs"] {
+  const kept = Object.entries(inputs ?? {}).filter(([id]) => child?.inputs.some((i) => i.id === id));
+  return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
 /** The node's `inputs` with `id` set to `value`; a blank value drops the key, and an empty map drops `inputs`. */
