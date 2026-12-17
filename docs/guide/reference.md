@@ -57,7 +57,7 @@ Global flags:
 - `--root <folder>`: the data folder. `install`, `wait` and `usage` talk to the running server with the API token it wrote there (`server.token`), so give them the `--root` serve uses.
 - `--project <folder>`: the repo to use. Without it, commands use the repo you run them in, when it has a committed `.agentflows/`. `usage` is the exception: without `--project` it counts every project's runs.
 - `--trust` (on `sim`, `start`, `install` and `compile --out`): trust the project's flow and sim files without being asked ([Use Flows in your repo](your-repo.md)). With no terminal, or with `CI` set, these commands stop at an untrusted project unless you pass it.
-- `--agents id,...`: use only these agents. `--agent id [--model m]`: run every step on one agent. With `--model`, every step runs on that model. Without it, a step whose model already names that agent keeps its model, and every other step runs on the agent's default model. Either way, a step whose model names another agent drops its effort setting.
+- `--agents id,...`: use only these agents. `--agent id [--model m]`: run every step on one agent. With `--model`, every step runs on that model. Without it, a step whose model already names that agent keeps its model, and every other step runs on the agent's default model. Either way, a step whose model names another agent drops its effort setting. Before the run, a Copilot `--model` is checked against the models Copilot lists. A Copilot that lists none takes any value.
 
 ### The facts JSON
 

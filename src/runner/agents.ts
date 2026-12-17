@@ -4,13 +4,13 @@ import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { compileFlow, workflowName } from "../compiler/compile.ts";
+import { EFFORT_IDS } from "../model/effort.ts";
 import { DEFAULT_RUNTIME_MODE, RUNTIME_MODES, type AgentNode, type Flow, type ModelSelection } from "../model/flow.ts";
 import { validateFlow, type Issue } from "../model/validate.ts";
 import { acpBackend, isModelMisfit, modelMisfit, modelOption, type AcpAgent, type ModeSetting } from "./acp.ts";
 import type { AgentBackend, AgentSession, RuntimeMode, SessionOption } from "./agent.ts";
 import { prepareRun, readStart, runRunner, spawnRunner, type Handoff } from "./runner.ts";
 import { NO_SUBSTITUTIONS, substitutionHint, targetText, type SubstitutionStore, type Substitutions, type Target } from "./substitutions.ts";
-import { EFFORT_IDS } from "../model/effort.ts";
 
 /** One agent as `agents.json` lists it, keyed by its id. */
 export type AgentEntry = {
@@ -110,6 +110,12 @@ export function limitAgents(config: AgentConfig, ids: string[] | undefined): Age
 export const agentOf = (config: AgentConfig, instanceId: string) =>
   Object.hasOwn(config, instanceId) ? instanceId : Object.keys(config).find((id) => config[id].aliases?.includes(instanceId));
 
+/**
+ * Whether a step's instance id names the agent `id` itself, by its id or one of its own aliases. `--agent` reads this
+ * from the picked agent's entry alone, at start and in the backend, so both agree on which steps stay on their agent.
+ */
+const names = (id: string, entry: AgentEntry | undefined, instanceId: string) => instanceId === id || !!entry?.aliases?.includes(instanceId);
+
 /** Every agent node in a flow and the subflows it runs, with the model selection it runs with. */
 function agentNodes(flowId: string, library: Map<string, Flow>, seen = new Set<string>()): { flowId: string; node: AgentNode; sel: ModelSelection | undefined }[] {
   const flow = library.get(flowId);
@@ -136,7 +142,7 @@ export function checkPick(config: AgentConfig, pick: Pick) {
  */
 export function resolveOne(config: AgentConfig, sel: ModelSelection | undefined, pick: Pick, subs: Substitutions): Resolved | undefined {
   if (pick.agent) {
-    const own = !pick.model && sel && agentOf(config, sel.instanceId) === pick.agent;
+    const own = !pick.model && sel && names(pick.agent, config[pick.agent], sel.instanceId);
     return { agent: pick.agent, ...(pick.model ? { model: pick.model } : own ? { model: sel.model } : {}) };
   }
   if (!sel) return undefined;
@@ -193,7 +199,7 @@ export function agentsBackend(start: AgentsStart): AgentBackend {
       if (!entry) throw new Error(`the run's agent config has no ${resolved.agent}`);
       const sel = o.options.model as ModelSelection | undefined;
       // With --agent, a step moved off the agent its flow names drops its effort: an effort is chosen for one agent's models (#528).
-      const moved = !!start.agent && !!sel && agentOf(start.agents, sel.instanceId) !== resolved.agent;
+      const moved = !!start.agent && !!sel && !names(resolved.agent, entry, sel.instanceId);
       const effort = (id: string) => moved && EFFORT_IDS.includes(id);
       const options = (sel?.options ?? []).filter((op) => !effort(op.id));
       const dropped = (sel?.options ?? []).filter((op) => effort(op.id)).map((op) => ({ id: op.id, value: String(op.value), why: `every step runs on ${resolved.agent}, not on the agent this step's flow names` }));

@@ -138,6 +138,9 @@ test("each step's model resolves through ids and aliases, --agent puts every ste
   assert.throws(() => resolveModels("one", lib, limitAgents(DEFAULT_AGENTS, ["claude"]), { agent: "copilot" }), /--agent copilot is not in the agent config \(claude\)/);
   // --agent alone keeps the model of a step that already names that agent, and puts every other step on its default (#528).
   assert.deepEqual(resolveModels("one", lib, DEFAULT_AGENTS, { agent: "copilot" }), { "claudeAgent/opus": { agent: "copilot" }, "acpRegistry_github_copilot/gpt": { agent: "copilot", model: "gpt" } });
+  // "Names that agent" reads the picked agent's own id and aliases, as the backend does, even when an alias is another agent's id.
+  const aliasing = { ...DEFAULT_AGENTS, foo: { command: ["foo"], aliases: ["claudeAgent"] } };
+  assert.deepEqual(resolveModels("one", lib, aliasing, { agent: "foo" }), { "claudeAgent/opus": { agent: "foo", model: "opus" }, "acpRegistry_github_copilot/gpt": { agent: "foo" } });
   assert.deepEqual(resolveModels("one", flow(undefined), DEFAULT_AGENTS, { agent: "copilot" }), { default: { agent: "copilot" }, "acpRegistry_github_copilot/gpt": { agent: "copilot", model: "gpt" } });
   // A node continuing another opens a session on the flow's model only when it runs first, so that model resolves where an agent answers to it, and never stops the start.
   const continuing = (sel: Flow["model"]) =>
@@ -648,6 +651,29 @@ test("the check before the run gives up on an agent that does not open a session
   );
   assert.ok(silent.pid() > 0, "the agent started");
   await noneLeft([silent.pid()]);
+});
+
+test("the check before the run stops on an agent with a modelArg whose model listing times out or fails, and lets any model through when it lists none (#528)", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-agents-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const silent = silentAgent(dir);
+  await assert.rejects(
+    checkModels({ mute: { command: silent.command, modelArg: "--model" } }, { "x/m": { agent: "mute", model: "m" } }, undefined, 1500),
+    /checking mute before the run: mute did not open a session within 1\.5 seconds; the run was not started/,
+  );
+  await noneLeft([silent.pid()]);
+  await assert.rejects(checkModels({ dead: { command: [process.execPath, "-e", "process.exit(3)"], modelArg: "--model" } }, { "x/m": { agent: "dead", model: "m" } }, undefined, 5000), (e: Error) => {
+    assert.match(e.message, /^checking dead before the run: .+; the run was not started$/s);
+    assert.doesNotMatch(e.message, /does not offer model/);
+    return true;
+  });
+  const s = setup([SUBMIT], { models: undefined }, { modelArg: "--model" });
+  t.after(() => rmSync(s.dir, { recursive: true, force: true }));
+  const out = await cli(["start", "one", "--agent", "fake", "--model", "anything", "--run-id", "r"], s.data, s.dir);
+  assert.equal(out.code, 0, out.out);
+  assert.deepEqual(s.lines().filter((l) => "args" in l), [{ args: ["--model", "anything"] }], "one session without the flag for the check, then the step with it");
+  assert.equal(readRun(s.runDir)!.run.status, "completed");
+  await noneLeft(s.pids());
 });
 
 test("Ctrl-C during the check before the run closes the agent and starts no run", async () => {
