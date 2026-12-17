@@ -423,7 +423,12 @@ test("investigate-and-decide names a bug's repro, or why there is none, before t
   assert.match(prompt("write-up"), /For a bug, start `plan\.md` with a `## Reproduction` section/);
   assert.match(prompt("write-up"), /the section's first line is `No repro:` and the reason/);
   assert.match(prompt("write-up"), /The first ordered step runs the repro and records what it shows; the last runs it again/);
-  assert.match(prompt("write-up"), /the summary's first line is `Repro:`.*or `No repro:`.*so it shows at the review/);
+  assert.match(prompt("investigate"), /Tracing the code is not a repro\./);
+  assert.match(prompt("investigate"), /`clear` when nothing is left to decide \(for a bug, only when you ran its repro\)/);
+  // The build gets write-up's message as the approved plan, so the repro must be in it, and the build reads plan.md too.
+  assert.match(prompt("write-up"), /the message's first paragraph is `Repro:`.*before and after the fix, or `No repro:`.*the part of the plan the build is sure to read/);
+  const build = library.get("implement-chain")!.nodes.find((n) => n.id === "build")!;
+  assert.ok(build.kind === "agent" && build.prompt.includes("For a bug, run the plan's repro (its `Repro:` line or `## Reproduction` section) before you change code and again after, and report both results"), "implement-chain/build");
 });
 
 test("on approval-required, a two-axis-review whose reviewers read with file tools asks nobody; a shell read asks (#517)", async (t) => {

@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "implement-chain",
   "name": "Implement chain",
-  "version": 7,
+  "version": 8,
   "description": "Agreed ticket or plan in, reviewed code and draft PR text out. Asks before building and before any commit.",
   "inputs": [
     {
@@ -111,7 +111,7 @@
       "name": "Build",
       "runtimeMode": "full-access",
       "continueThreadOf": "build",
-      "prompt": "Implement the approved plan for ticket {{input.ticket}}.\n\nApproved plan:\n{{nodes.has-plan.message}}{{nodes.plan.message}}\n\nDo not read the ticket yourself: take it from the approved plan above, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments.\n\nRules: change only what the ticket needs; add or update tests; this run already made a fresh worktree for you, so work only in it and never make another; install dependencies first if it has none; run `{{input.verify}}` before you finish. Never run git commit, git push, or open a PR. If the incoming message holds failing output or review findings, fix exactly those.",
+      "prompt": "Implement the approved plan for ticket {{input.ticket}}.\n\nApproved plan:\n{{nodes.has-plan.message}}{{nodes.plan.message}}\n\nIf the plan lists `Produced:` files, read its `plan.md` first. For a bug, run the plan's repro (its `Repro:` line or `## Reproduction` section) before you change code and again after, and report both results; if it can't run here, say so and why.\n\nDo not read the ticket yourself: take it from the approved plan above, and run no `gh issue view`, `gh api` or `az boards` call that reads the issue, the work item or their comments.\n\nRules: change only what the ticket needs; add or update tests; this run already made a fresh worktree for you, so work only in it and never make another; install dependencies first if it has none; run `{{input.verify}}` before you finish. Never run git commit, git push, or open a PR. If the incoming message holds failing output or review findings, fix exactly those.",
       "exits": [
         {
           "id": "built",
