@@ -172,10 +172,8 @@ test("folders: fails for a fixture or worktrees folder under an AGENTS.md or CLA
 
 const gh = (from: "flag" | "cwd" | "picked" = "cwd") => ({ root: "/repos/web", tickets: "github", url: "https://github.com/o/web", from });
 
-test("tracker env: passes with a GitHub tracker and no Azure token, naming the project; not checked for other trackers", () => {
-  const f = checkTrackerEnv({ active: gh() }, {})!;
-  assert.equal(f.status, "ok");
-  assert.match(f.message, /\/repos\/web tracks tickets in GitHub/);
+test("tracker env: no row without the Azure token, or off a GitHub project (#511)", () => {
+  assert.equal(checkTrackerEnv({ active: gh() }, {}), null);
   assert.equal(checkTrackerEnv({ active: { root: "/repos/boards", tickets: "azure", from: "cwd" } }, { AZURE_DEVOPS_EXT_PAT: "x" }), null);
   assert.equal(checkTrackerEnv({ active: null }, { AZURE_DEVOPS_EXT_PAT: "x" }), null);
 });
@@ -281,7 +279,7 @@ test("doctor runs every check, and the report prints each failure's fix", () => 
     projects: { active: gh("picked"), uninitialized: "/repos/boards" },
     setup: { ghSignedIn: () => true },
   });
-  assert.deepEqual(findings.map((f) => [f.check, f.status]).slice(4), [["project", "warn"], ["tracker", "ok"], ["tracker env", "ok"]]);
+  assert.deepEqual(findings.map((f) => [f.check, f.status]).slice(4), [["project", "warn"], ["tracker", "ok"]]);
   assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]).slice(0, 4), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"]]);
   const node = row(report(findings), "FAIL", "node");
   assert.match(node.message, /^node on PATH is 22\.13\.1 /);

@@ -213,10 +213,9 @@ export function checkProject(scope: TrackerScope, env: NodeJS.ProcessEnv, probes
  */
 export function checkTrackerEnv(scope: TrackerScope, env: NodeJS.ProcessEnv): Finding | null {
   const { active } = scope;
-  if (active?.tickets !== "github") return null;
-  const check = "tracker env";
-  if (!env.AZURE_DEVOPS_EXT_PAT) return { check, status: "ok", message: `${active.root} tracks tickets in GitHub; no AZURE_DEVOPS_EXT_PAT set` };
-  return { check, status: "ok", message: `AZURE_DEVOPS_EXT_PAT is set; runs on ${active.root}, which tracks tickets in GitHub, don't get it (only runs on Azure Boards projects do)` };
+  // With no token there is nothing to say beyond checkProject's tracker row.
+  if (active?.tickets !== "github" || !env.AZURE_DEVOPS_EXT_PAT) return null;
+  return { check: "tracker env", status: "ok", message: `AZURE_DEVOPS_EXT_PAT is set; runs on ${active.root}, which tracks tickets in GitHub, don't get it (only runs on Azure Boards projects do)` };
 }
 
 /** A folder that holds run journals, transcripts or agent env, which only its owner should be able to open. */
