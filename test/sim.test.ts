@@ -411,6 +411,21 @@ test("every two-axis-review step that reads files, and implement-chain's plan, r
   assert.ok(plan.kind === "agent" && plan.prompt.includes(FILE_TOOLS_RULE), "implement-chain/plan");
 });
 
+test("investigate-and-decide names a bug's repro, or why there is none, before the plan reaches implement (#526)", () => {
+  const flow = library.get("investigate-and-decide")!;
+  const prompt = (id: string) => {
+    const n = flow.nodes.find((x) => x.id === id)!;
+    return n.kind === "agent" ? n.prompt : "";
+  };
+  assert.match(prompt("investigate"), /Name the repro: the exact steps, command or test that shows the bug/);
+  assert.match(prompt("investigate"), /For a bug with no repro you ran, the first open decision is how the fix will be checked\./);
+  assert.match(prompt("investigate"), /the next line starts `Repro:`/);
+  assert.match(prompt("write-up"), /For a bug, start `plan\.md` with a `## Reproduction` section/);
+  assert.match(prompt("write-up"), /the section's first line is `No repro:` and the reason/);
+  assert.match(prompt("write-up"), /The first ordered step runs the repro and records what it shows; the last runs it again/);
+  assert.match(prompt("write-up"), /the summary's first line is `Repro:`.*or `No repro:`.*so it shows at the review/);
+});
+
 test("on approval-required, a two-axis-review whose reviewers read with file tools asks nobody; a shell read asks (#517)", async (t) => {
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
   const tools = fakeTools();
