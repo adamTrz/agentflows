@@ -62,5 +62,12 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "overrides": {
+    "@docsearch/react": {
+      "react": "$react",
+      "react-dom": "$react-dom",
+      "@types/react": "$@types/react"
+    }
   }
 }
