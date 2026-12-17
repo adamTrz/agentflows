@@ -145,6 +145,16 @@ test("sim still passes unmapped inputs by id alongside the map", async () => {
   assert.equal(printed(done.out), "[T-1] [correctness] [n]", done.out);
 });
 
+// The editor's placeholder for a blank field says what the child gets (web/src/subflow-inputs.ts): an unmapped optional input
+// takes its default. A mapped one that renders empty is a value, as an empty --input is, so only a required input's default fills it.
+test("sim gives an unmapped optional input its default, and keeps one mapped to an empty value empty", async () => {
+  const inputs = [{ id: "ticket", required: true }, { id: "focus", default: "dflt" }, { id: "note", default: "dflt" }];
+  const flow = parent({ ticket: "t", note: "{{input.blank}}" }, [{ id: "blank" }]);
+  const done = await cli(["sim", "parent"], home(child(inputs), flow));
+  assert.equal(done.code, 0, done.out);
+  assert.equal(printed(done.out), "[t] [dflt] []", done.out);
+});
+
 test("sim renders nodes.<id>.message and message from the parent's run", async () => {
   const flow: Flow = {
     ...parent({ ticket: "{{nodes.prep.exit}}", note: "{{message}}" }, []),

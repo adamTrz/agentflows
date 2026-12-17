@@ -329,7 +329,7 @@ function SubflowInputs({ node, child, flow, update }: { node: SubflowNode; child
   if (rows.length === 0) return null;
   const set = (id: string, value: string | undefined) => update({ inputs: withMapped(node.inputs, id, value) });
   return (
-    <Field label="Inputs" hint="A template per input, such as {{input.issue}}; blank passes this flow's input of the same id">
+    <Field label="Inputs" hint="A template per input, such as {{input.issue}}. Blank passes this flow's input of the same id, else the default; a value that renders empty gets the default only when the input is required">
       <div className="exits-editor">
         {rows.map((row) => (
           <div className="exit-row" key={row.id}>

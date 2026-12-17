@@ -6,7 +6,11 @@ export type InputMapRow = {
   /** The mapped template, or "" when the input isn't mapped. */
   value: string;
   required: boolean;
-  /** What the child gets when the field is blank. */
+  /**
+   * What the child gets when the field is blank, so the key is unmapped: this flow's input of that id, else the child's
+   * default (the walker reads an absent optional input as its default). A mapped value that renders empty is another case:
+   * only a required input's default fills it, as an empty --input (#282).
+   */
   placeholder: string;
   /** A mapped key the loaded child doesn't declare: readiness refuses it, so the row is read only, with a remove button. */
   unknown: boolean;
