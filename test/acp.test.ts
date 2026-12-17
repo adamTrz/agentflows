@@ -88,9 +88,9 @@ const live = (runsDir: string) => readRun(join(runsDir, "r"));
 async function runOneStep(
   session: SessionScript,
   options: Record<string, unknown> = {},
-  more: { runtimeMode?: RuntimeMode; during?: (runsDir: string, agent: ReturnType<typeof fakeAgent>) => Promise<void>; noAgent?: boolean } = {},
+  more: { runtimeMode?: RuntimeMode; during?: (runsDir: string, agent: ReturnType<typeof fakeAgent>) => Promise<void>; noAgent?: boolean; scenario?: Partial<Scenario> } = {},
 ) {
-  const agent = fakeAgent([session]);
+  const agent = fakeAgent([session], more.scenario);
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-acp-runs-"));
   const host = makeHost([]);
   const def = {
@@ -588,16 +588,21 @@ test("approval-required: another server's submit_output, another agentflows tool
 const SUBMIT_ARGS = { exit: "done", message: "ok" };
 const COPILOT_SUBMIT = { title: "submit_output", kind: "other", rawInput: SUBMIT_ARGS, announced: { title: "agentflows-submit_output", kind: "other", rawInput: SUBMIT_ARGS } };
 
+const COPILOT = { agentName: "Copilot" };
+
 test("approval-required: Copilot's request for the runner's own submit_output is allowed without a question (#524)", async () => {
-  const { step, log, detail, transcript } = await runOneStep({ name: "copilot-own", turns: [{ permission: [COPILOT_SUBMIT], submit: [SUBMIT_ARGS] }] }, {}, { runtimeMode: "approval-required" });
-  assert.equal(step.status, "completed", String(step.detail));
-  assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }]);
-  assert.deepEqual(detail.steps.map((s) => s.name), ["a"], "no permission question");
-  const answered = transcript.find((l) => l.kind === "permission_answered");
-  assert.deepEqual([answered.title, answered.allowed, answered.by], ["agentflows: submit_output", true, BY_RUNNER]);
+  // The request names the bare tool, as Copilot sends it, or repeats the announced title.
+  for (const ask of [COPILOT_SUBMIT, { ...COPILOT_SUBMIT, title: COPILOT_SUBMIT.announced.title }]) {
+    const { step, log, detail, transcript } = await runOneStep({ name: "copilot-own", turns: [{ permission: [ask], submit: [SUBMIT_ARGS] }] }, {}, { runtimeMode: "approval-required", scenario: COPILOT });
+    assert.equal(step.status, "completed", String(step.detail));
+    assert.deepEqual(log.filter((l) => l.permission).map((l) => l.permission), [{ outcome: "selected", optionId: "allow" }], ask.title);
+    assert.deepEqual(detail.steps.map((s) => s.name), ["a"], "no permission question");
+    const answered = transcript.find((l) => l.kind === "permission_answered");
+    assert.deepEqual([answered.title, answered.allowed, answered.by], ["agentflows: submit_output", true, BY_RUNNER]);
+  }
 });
 
-test("approval-required: a Copilot-shaped request for another server, another tool, another kind, extra input, or an unannounced or contradicted call still asks (#524)", async () => {
+test("approval-required: a Copilot-shaped request for another server, another tool, another kind, extra or missing input, an unannounced or contradicted call, or from another agent still asks (#524)", async () => {
   const announced = COPILOT_SUBMIT.announced;
   const lookalikes = [
     { ...COPILOT_SUBMIT, announced: { ...announced, title: "docs-submit_output" } },
@@ -609,6 +614,9 @@ test("approval-required: a Copilot-shaped request for another server, another to
     { ...COPILOT_SUBMIT, rawInput: { command: "rm -rf src" }, announced: { ...announced, rawInput: { command: "rm -rf src" } } },
     // Our tool's arguments plus a key the step's result schema doesn't have.
     { ...COPILOT_SUBMIT, rawInput: { ...SUBMIT_ARGS, path: "/etc" }, announced: { ...announced, rawInput: { ...SUBMIT_ARGS, path: "/etc" } } },
+    // No input, or input missing a field the result requires.
+    { ...COPILOT_SUBMIT, rawInput: {}, announced: { ...announced, rawInput: {} } },
+    { ...COPILOT_SUBMIT, rawInput: { exit: "done" }, announced: { ...announced, rawInput: { exit: "done" } } },
     // No tool_call announced it: the request alone names our tool.
     { title: "agentflows-submit_output", kind: "other", rawInput: SUBMIT_ARGS },
     // Announced as ours; the request's own fields name another tool, kind or input.
@@ -616,9 +624,12 @@ test("approval-required: a Copilot-shaped request for another server, another to
     { ...COPILOT_SUBMIT, kind: "execute" },
     { ...COPILOT_SUBMIT, rawInput: { exit: "done", message: "something else" } },
   ];
-  for (const ask of lookalikes) {
+  // The exact Copilot shape from an agent that did not say it is Copilot.
+  const cases = [...lookalikes.map((ask) => ({ ask, scenario: COPILOT })), { ask: COPILOT_SUBMIT, scenario: {} }];
+  for (const { ask, scenario } of cases) {
     const { step, log, detail } = await runOneStep({ name: "copilot-lookalike", turns: [{ permission: [ask], submit: [SUBMIT_ARGS] }] }, {}, {
       runtimeMode: "approval-required",
+      scenario,
       during: async (runsDir) => answerQuestion(runsDir, "r", (await until(() => live(runsDir)?.steps.find((s) => s.name === "a/permission-1" && s.status === "running"), "the question")).name, "deny"),
     });
     assert.equal(step.status, "completed", String(step.detail));

@@ -94,6 +94,8 @@ export type Scenario = {
   modes?: false;
   setConfig?: "no-options" | "ignore";
   auth?: { answer?: string; push?: string[]; methods?: string[] };
+  /** The name the agent gives in `initialize`'s agentInfo; "fake-acp" by default. */
+  agentName?: string;
 };
 
 type Session = { id: string; cwd: string; tools: Map<string, Peer>; script?: SessionScript; turns: number; cancelled?: () => void; cancelSeen?: boolean; prompts: string[] };
@@ -158,7 +160,7 @@ if (import.meta.main) {
             sessionCapabilities: scenario.continues === "resume" ? { resume: {} } : {},
             ...(scenario.auth ? { auth: { status: {} } } : {}),
           },
-          agentInfo: { name: "fake-acp", version: "0" },
+          agentInfo: { name: scenario.agentName ?? "fake-acp", version: "0" },
           authMethods: (scenario.auth?.methods ?? []).map((name) => ({ id: name, name })),
         };
       }

@@ -119,8 +119,11 @@ const describe = (toolCall: any, offers?: string[]) => {
 /** The announced tool call with the request's fields over it; `_meta` merges, so the announcement's MCP mark stays. */
 const merged = (announced: any, call: any) => ({ ...announced, ...call, _meta: { ...announced?._meta, ...call?._meta } });
 
-/** The runner's own MCP server in this session: its name, and the argument names its tools take (the step's result fields). */
-type OwnServer = { name: string; keys: readonly string[] };
+/**
+ * The runner's own MCP server in this session: its name, the argument names its tools take and the ones they require (the step's
+ * result fields), and whether the agent said at `initialize` that it is GitHub Copilot.
+ */
+type OwnServer = { name: string; keys: readonly string[]; required: readonly string[]; copilot: boolean };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -131,7 +134,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 function ownTool(params: any, announced: any, own: OwnServer | undefined): string | undefined {
   const call = params?.toolCall;
   if (!own || !announced || typeof call?.toolCallId !== "string" || call.toolCallId !== announced.toolCallId) return undefined;
-  return params?._meta?.is_mcp_tool_approval === true ? codexOwnTool(call, announced, own) : copilotOwnTool(call, announced, own);
+  if (params?._meta?.is_mcp_tool_approval === true) return codexOwnTool(call, announced, own);
+  return own.copilot ? copilotOwnTool(call, announced, own) : undefined;
 }
 
 /**
@@ -151,15 +155,18 @@ function codexOwnTool(call: any, announced: any, own: OwnServer): string | undef
 /**
  * The GitHub Copilot agent's request for an MCP tool has no `_meta` (#524). It announces the call titled `<server>-<tool>`,
  * kind "other", with the tool's arguments as `rawInput`, then asks with the bare tool name. A title can be written by the model
- * (a shell call's description), so the call must also be kind "other" and its input only our tool's argument names: no command,
- * path or URL. The request's own fields must agree with the announcement.
+ * (a shell call's description), so the call must also be kind "other", and its input must hold every field the step's result
+ * requires and no other key than its fields. The request's own fields must agree with the announcement. Only for an agent that
+ * said it is Copilot, so another agent's request without `_meta` never takes this path.
  */
 function copilotOwnTool(call: any, announced: any, own: OwnServer): string | undefined {
   const prefix = `${own.name}-`;
   const tool = typeof announced.title === "string" && announced.title.startsWith(prefix) ? announced.title.slice(prefix.length) : undefined;
   if (!tool || !SUBMIT_TOOLS.includes(tool) || announced.kind !== "other" || announced._meta !== undefined || call._meta !== undefined) return undefined;
   const input = announced.rawInput;
-  if (!input || typeof input !== "object" || Array.isArray(input) || !Object.keys(input).every((k) => own.keys.includes(k))) return undefined;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const keys = Object.keys(input);
+  if (keys.length === 0 || !keys.every((k) => own.keys.includes(k)) || !own.required.every((k) => keys.includes(k))) return undefined;
   if (call.title !== undefined && call.title !== tool && call.title !== announced.title) return undefined;
   if (call.kind !== undefined && call.kind !== "other") return undefined;
   if (call.rawInput !== undefined && !same(call.rawInput, input)) return undefined;
@@ -427,7 +434,8 @@ export function acpBackend(agent: AcpAgent): AgentBackend {
           const schemaFile = join(dir, "schema.json");
           writeFileSync(schemaFile, JSON.stringify(o.outputSchema));
           mcpServers.push({ name: SUBMIT_SERVER, command: process.execPath, args: [SUBMIT_MCP, schemaFile, results], env: [] });
-          ownServer = { name: SUBMIT_SERVER, keys: Object.keys((o.outputSchema as { properties?: object }).properties ?? {}) };
+          const schema = o.outputSchema as { properties?: object; required?: string[] };
+          ownServer = { name: SUBMIT_SERVER, keys: Object.keys(schema.properties ?? {}), required: schema.required ?? [], copilot: init.agentInfo?.name === "Copilot" };
         }
         const opened = earlier
           ? await resume(rpc, init.agentCapabilities, { sessionId: earlier, cwd, mcpServers }, o.onUpdate)
