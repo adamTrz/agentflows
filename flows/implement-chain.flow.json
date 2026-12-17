@@ -2,7 +2,7 @@
   "format": "agentflows/v1",
   "id": "implement-chain",
   "name": "Implement chain",
-  "version": 8,
+  "version": 9,
   "description": "Agreed ticket or plan in, reviewed code and draft PR text out. Asks before building and before any commit.",
   "inputs": [
     {
@@ -284,6 +284,17 @@
         "x": 1872,
         "y": 353
       }
+    },
+    {
+      "id": "review-plan",
+      "kind": "command",
+      "name": "Plan for the review",
+      "notes": "Passes the approved plan to the review as its message. The plan rides once, whole, as the `plan=` value on the message's `$` line; the output is only the short marker line, so the cap on a command's output never cuts it. An empty plan fails, and the review reads the ticket.",
+      "command": "plan={{nodes.has-plan.message|sh}}{{nodes.plan.message|sh}}; if [ -n \"$plan\" ]; then echo 'Approved plan for this change:'; else echo 'No approved plan to pass on: the review reads the spec from the ticket.'; exit 1; fi",
+      "position": {
+        "x": 1047,
+        "y": 20
+      }
     }
   ],
   "edges": [
@@ -330,6 +341,16 @@
     {
       "from": "verify",
       "exit": "pass",
+      "to": "review-plan"
+    },
+    {
+      "from": "review-plan",
+      "exit": "pass",
+      "to": "review"
+    },
+    {
+      "from": "review-plan",
+      "exit": "fail",
       "to": "review"
     },
     {
