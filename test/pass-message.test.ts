@@ -113,8 +113,9 @@ test("with passMessage and a command that prints nothing, the exit code line sti
 
 test("with passMessage, a long incoming message is clipped to the message cap", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
-  const detail = await run(agentThenCommand({ passMessage: true }), { agents: { try: [done("x".repeat(59_990))] } }, runsDir, "long");
+  const detail = await run(agentThenCommand({ passMessage: true }), { agents: { try: [done("x".repeat(70_000))] } }, runsDir, "long");
   const message = (detail.run.result as { message: string }).message;
   assert.ok(message.startsWith(`${own}\n\n---\n`));
-  assert.ok(message.length <= 60_000 + 200, `clipped, got ${message.length}`);
+  assert.ok(message.endsWith("\n[cut]"), "cut at the cap");
+  assert.equal(message.length, 60_000 + "\n[cut]".length);
 });
