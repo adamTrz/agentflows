@@ -341,6 +341,37 @@ test("a run gets AZURE_DEVOPS_EXT_PAT only when its project tracks tickets in Az
   }
 });
 
+test("a resumed runner scopes the token again: a GitHub project's run doesn't get it after a restart either (#511)", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
+  const before = process.env.AZURE_DEVOPS_EXT_PAT;
+  process.env.AZURE_DEVOPS_EXT_PAT = "pat-marker-511";
+  const print = (file: string) => `printf %s "\${AZURE_DEVOPS_EXT_PAT-unset}" > ${JSON.stringify(join(runsDir, file))}`;
+  const flow = flowOf("pat-resume", ["first"], [
+    command("first", print("first.txt")),
+    { id: "ask", kind: "human", name: "Go on?", title: "Go on?", choices: [{ id: "go", name: "Go" }, { id: "stop", name: "Stop" }] },
+    command("second", print("second.txt")),
+    { id: "done", kind: "end", name: "Done" },
+  ], [["first", "pass", "ask"], ["first", "fail", "done"], ["ask", "go", "second"], ["ask", "stop", "done"], ["second", "pass", "done"], ["second", "fail", "done"]]);
+  try {
+    const payload = { project: trackedRepo("github") };
+    const first = start("pat-resume", lib(flow), payload, script({}), runsDir, "resume-pat");
+    await until(runsDir, "resume-pat", waiting);
+    await kill(runsDir, "resume-pat");
+    await first;
+    const second = start("pat-resume", lib(flow), payload, script({}), runsDir, "resume-pat");
+    await until(runsDir, "resume-pat", waiting);
+    answerQuestion(runsDir, "resume-pat", "ask", "go");
+    await second;
+    assert.equal(read(runsDir, "resume-pat").run.status, "completed");
+    assert.equal(events(runsDir, "resume-pat").filter((e) => e.event === "run_resumed").length, 1, "the second runner resumed the run");
+    assert.equal(readFileSync(join(runsDir, "first.txt"), "utf8"), "unset");
+    assert.equal(readFileSync(join(runsDir, "second.txt"), "utf8"), "unset", "the resumed runner dropped it too");
+  } finally {
+    if (before === undefined) delete process.env.AZURE_DEVOPS_EXT_PAT;
+    else process.env.AZURE_DEVOPS_EXT_PAT = before;
+  }
+});
+
 test("a command step's message is its output, then the exit code line, then the script (#377)", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "t3f-runner-"));
   const printed = await simulate("printed", lib(oneCommand("printed", "echo done; echo more")), {}, script({}), runsDir, "printed");

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { agentEnv } from "../src/runner/agent-env.ts";
 import { keepsAzureToken, scopeRunEnv } from "../src/runner/run-env.ts";
 
 /** A git repo whose project.json holds `json`, written as is. */
@@ -36,4 +37,17 @@ test("scopeRunEnv: removes the token off an Azure Boards project and says so; le
   const azure = { AZURE_DEVOPS_EXT_PAT: "pat" };
   assert.equal(scopeRunEnv({ project: tracked("azure") }, azure), false);
   assert.deepEqual(azure, { AZURE_DEVOPS_EXT_PAT: "pat" });
+});
+
+test("agents: an agent on an Azure Boards project gets the token only when agents.json names it; agents.json passes it even off one (#511)", () => {
+  // Azure Boards project: the runner keeps the token, but the agent allowlist still leaves it out.
+  const azure = { AZURE_DEVOPS_EXT_PAT: "pat", PATH: "/bin", HOME: "/home/x" };
+  scopeRunEnv({ project: tracked("azure") }, azure);
+  assert.equal(agentEnv(undefined, azure).AZURE_DEVOPS_EXT_PAT, undefined);
+  assert.equal(agentEnv({ AZURE_DEVOPS_EXT_PAT: "from-agents-json" }, azure).AZURE_DEVOPS_EXT_PAT, "from-agents-json");
+  // GitHub project: the runner drops the token, and an explicit agents.json env still wins.
+  const github = { AZURE_DEVOPS_EXT_PAT: "pat", PATH: "/bin", HOME: "/home/x" };
+  scopeRunEnv({ project: tracked("github") }, github);
+  assert.equal(github.AZURE_DEVOPS_EXT_PAT, undefined);
+  assert.equal(agentEnv({ AZURE_DEVOPS_EXT_PAT: "from-agents-json" }, github).AZURE_DEVOPS_EXT_PAT, "from-agents-json");
 });

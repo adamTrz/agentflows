@@ -435,10 +435,10 @@ const activeOf = (root: string, from: "flag" | "cwd" | "picked"): NonNullable<Tr
  */
 function trackerScope(): TrackerScope {
   const cwd = process.cwd();
-  // config.json is read for the last pick; a malformed one becomes a finding, not a crash.
+  // config.json is read only to see that it parses (activeProject reads the last pick itself); a malformed one becomes a finding, not a crash.
   let configError: string | undefined;
   try {
-    readConfig(home());
+    void readConfig(home());
   } catch (e) {
     if (!(e instanceof SyntaxError)) throw e;
     configError = home().configFile;
