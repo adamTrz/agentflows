@@ -5,7 +5,7 @@ import { conversationOf } from "../../src/model/brief.ts";
 import { EFFORT_ID, effortOption } from "../../src/model/effort.ts";
 import { RUNTIME_MODES, type AgentNode, type Exit, type Flow, type FlowNode } from "../../src/model/flow.ts";
 import type { Issue } from "../../src/model/validate.ts";
-import { isActiveRun, isOpenRun, isQueued, type RunStep, type RunView } from "../../src/model/run.ts";
+import { isActiveRun, isOpenRun, isQueued, NOT_REPORTED, type RunStep, type RunView } from "../../src/model/run.ts";
 import { api, withToken, type ShownRun } from "./api.ts";
 import { clip, INPUT_SHOWN, permissionView, TARGET_SHOWN } from "./permission-ask.ts";
 import type { PermissionDetails } from "../../src/model/permission.ts";
@@ -13,6 +13,7 @@ import { ErrorNote } from "./ErrorNote.tsx";
 import { shown, type ShownError } from "./request-error.ts";
 import { costLabel, resumeCommand, transcriptEntries } from "./transcript.ts";
 import { modelRows, ranLine } from "./substitution.ts";
+import { agentModelText } from "./run-form.ts";
 import type { Transcript } from "../../src/runs/run-source.ts";
 import { failedAttemptSteps, retriedSteps, shownExitOfStep } from "./graph.ts";
 import { caughtErrorOf, childRunOf, cleanError, isOwnStep, lastLines, lastStep, stepFailure, TAIL_LINES, type Failure } from "./failure.ts";
@@ -886,10 +887,12 @@ function HeavyMark({ heavy }: { heavy: HeavyStep | undefined }) {
 }
 
 function StepUsage({ step }: { step: RunStep }) {
-  if (!step.usage) return <div className="muted small">No usage reported yet.</div>;
+  // "copilot · Sonnet 5.5": the model with the agent that ran it, so a Copilot step on a Claude model doesn't read as Claude.
+  const ran = step.ran ? `${agentModelText(step.ran.agent, step.ran.reported && step.ran.reported !== NOT_REPORTED ? step.ran.reported : step.ran.requested)} · ` : "";
+  if (!step.usage) return <div className="muted small">{ran}No usage reported yet.</div>;
   return (
     <div className="muted small">
-      tokens {tokens(step.usage.inputTokens)} in / {tokens(step.usage.outputTokens)} out · cost {costLabel(step.usage.cost)}
+      {ran}tokens {tokens(step.usage.inputTokens)} in / {tokens(step.usage.outputTokens)} out · cost {costLabel(step.usage.cost)}
     </div>
   );
 }

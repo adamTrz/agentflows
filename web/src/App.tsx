@@ -10,7 +10,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { agentStepModes, type Flow, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
+import { type Flow, type FlowInput, type FlowNode, type FlowSource, type NodeKind } from "../../src/model/flow.ts";
 import { checkReadiness, type Issue } from "../../src/model/validate.ts";
 import { hostLabel } from "../../src/model/host.ts";
 import { overrideParts, type WarningPart } from "../../src/model/override.ts";
@@ -26,6 +26,9 @@ import { heavyText, runCostLabel, runCostTitle, tokens } from "./run-cost.ts";
 import { defaultMode, rerunPick } from "./engine.ts";
 import { SkillNotes, SubstitutionQuestion } from "./RunnerAsk.tsx";
 import { firstPicks, substitutionsBody, type Picks, type Question } from "./substitution.ts";
+import { AgentPicker } from "./AgentPicker.tsx";
+import type { AgentModels } from "../../src/server/agent-models.ts";
+import { agentModelText, inputGroups, inputLabel, stepRows, stepsUsing, type AgentPick, type StepRow } from "./run-form.ts";
 import { trustHeadline, visible, type TrustAsk } from "../../src/model/trust.ts";
 import { trustRefused } from "./trust-refused.ts";
 import { autoLayout } from "./layout.ts";
@@ -695,7 +698,8 @@ function totals(runs: Usage["runs"]) {
     counted: sum((a) => a.counted),
     turns: sum((a) => a.turns),
     peak,
-    models: [...new Set(agents.map((a) => a.model).filter(Boolean))].join(", "),
+    // "copilot · Sonnet 5.5": each model with the agent that ran it.
+    models: [...new Set(agents.flatMap((a) => (a.model ? [agentModelText(a.agent, a.model)] : [])))].join(", "),
     // By the history's rules: per currency, and runs with no price counted, never estimated.
     cost: totalsOf(runs),
     agentNames: [...new Set(agents.flatMap((a) => (a.agent ? [a.agent] : [])))],
@@ -1317,14 +1321,27 @@ function Editor({ initial, source, overridesBuiltIn, overrides, library, ids, se
 }
 
 function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, retryOf, onClose, onStarted, dirty, save }: { flow: Flow; source: FlowSource | undefined; library: Map<string, Flow>; settings: Settings | null; prefill?: Record<string, string>; rerunOf?: RunView; note?: string; retryOf?: string; onClose: () => void; onStarted: (id: string) => void; dirty: boolean; save: () => Promise<void> }) {
-  const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, i.default ?? ""])), ...prefill }));
+  // A default shows as the field's placeholder; a field left blank takes it at start.
+  const [input, setInput] = useState<Record<string, string>>(() => ({ ...Object.fromEntries(flow.inputs.map((i) => [i.id, ""])), ...prefill }));
+  const filled = { ...input, ...Object.fromEntries(flow.inputs.map((i) => [i.id, input[i.id] || i.default || ""])) };
   const shared = sharedProject(flow, settings?.project ?? null, prefill);
   const fromProject = startNote(source, settings?.project ?? null);
   const [pick] = useState(() => (rerunOf ? rerunPick(settings, rerunOf) : { mode: defaultMode(settings), agent: "", model: "" }));
   const [mode, setMode] = useState<RunSource>(pick.mode);
   const modes = startModes(settings);
-  const [agent, setAgent] = useState(pick.agent);
-  const model = agent && agent === pick.agent ? pick.model : "";
+  const [agentPick, setAgentPick] = useState<AgentPick>({ agent: pick.agent, model: pick.agent ? pick.model : "" });
+  const { agent, model } = agentPick;
+  // The agents' models, asked for when the picker first opens: detection opens a session per agent.
+  const [agentModels, setAgentModels] = useState<AgentModels[] | null>(null);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const loadModels = () => {
+    if (agentModels || modelsLoading) return;
+    setModelsLoading(true);
+    api.agentModels().then((r) => setAgentModels(r.agents), () => {}).finally(() => setModelsLoading(false));
+  };
+  const groups = useMemo(() => inputGroups(flow, library), [flow, library]);
+  const rows = useMemo(() => stepRows(flow, library, mode === "runner" ? agentPick : { agent: "", model: "" }, agentModels, settings?.runtimeMode ?? null), [flow, library, mode, agentPick, agentModels, settings?.runtimeMode]);
+  const flowRows = useMemo(() => stepRows(flow, library, { agent: "", model: "" }, agentModels, settings?.runtimeMode ?? null), [flow, library, agentModels, settings?.runtimeMode]);
   const [error, setError] = useState<ShownError | null>(null);
   const [starting, setStarting] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -1339,20 +1356,13 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   const runnerFields = (
     <>
       {mode === "runner" && (
-        <label className="field">
-          <span className="field-label">Agent</span>
-          <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-            <option value="">Each step on the agent its model names</option>
-            {settings?.agents.map((a) => (
-              <option key={a} value={a}>
-                Every step on {a}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="field">
+          <span className="field-label">Agent and model</span>
+          <AgentPicker pick={agentPick} onPick={setAgentPick} agentNames={settings?.agents ?? []} agents={agentModels} loading={modelsLoading} onOpen={loadModels} rows={flowRows} flow={flow} library={library} />
+          {rerunOf && pick.agent && agent === pick.agent && model === pick.model && <span className="field-hint">As the earlier run.</span>}
+        </div>
       )}
-      {mode === "runner" && model && <span className="field-hint">On model {model}, as the earlier run.</span>}
-      {mode === "runner" && <SkillNotes flowId={flow.id} mode="runner" agent={agent} project={shared ?? input.project ?? null} refresh={tries} />}
+      {mode === "runner" && <SkillNotes flowId={flow.id} mode="runner" agent={agent} project={shared ?? filled.project ?? null} refresh={tries} />}
       {asking && <SubstitutionQuestion question={question} picks={picks} onPicks={setPicks} />}
       {unanswered && <span className="field-hint">Pick an agent for at least one model to start.</span>}
       {settings?.agentsError && <div className="error small">The agent config does not load: {settings.agentsError}</div>}
@@ -1360,7 +1370,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
   );
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
+      <div className="dialog wide" role="dialog" aria-label="Start a run" onClick={(e) => e.stopPropagation()}>
         <h2>
           Run “{flow.name}” <SourceBadge source={source} project={settings?.project ?? null} />
         </h2>
@@ -1370,21 +1380,31 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
           </p>
         )}
         {note && <p className="small">{note}</p>}
-        {shared && (
-          <p className="small">
-            Project <code>{shared}</code> <span className="muted">(change it at the top of the page)</span>
-          </p>
-        )}
-        {flow.inputs.filter((i) => !(shared && i.id === "project")).map((i) => (
-          <label className="field" key={i.id}>
-            <span className="field-label">
-              {i.id}
-              {i.required ? " *" : ""}
-            </span>
-            <input className="mono" value={input[i.id]} onChange={(e) => setInput({ ...input, [i.id]: e.target.value })} />
-            {i.description && <span className="field-hint">{i.description}</span>}
-          </label>
-        ))}
+        <div className="run-cols">
+          <div className="run-col">
+            <h3 className="col-head">Inputs</h3>
+            {shared && (
+              <p className="small">
+                Project <code>{shared}</code> <span className="muted">(change it at the top of the page)</span>
+              </p>
+            )}
+            {groups.own.filter((i) => !(shared && i.id === "project")).map((i) => (
+              <InputField key={i.id} input={i} value={input[i.id] ?? ""} onChange={(v) => setInput({ ...input, [i.id]: v })} flowId={flow.id} library={library} flow={flow} />
+            ))}
+            {groups.passedOn.inputs.length > 0 && (
+              <details className="passed-on">
+                <summary>
+                  Passed on to {groups.passedOn.subflows.join(", ")} · {groups.passedOn.inputs.length} input{groups.passedOn.inputs.length === 1 ? "" : "s"}
+                  {groups.passedOn.inputs.every((i) => !input[i.id]) ? ", all on their defaults" : ""}
+                </summary>
+                {groups.passedOn.inputs.map((i) => (
+                  <InputField key={i.id} input={i} value={input[i.id] ?? ""} onChange={(v) => setInput({ ...input, [i.id]: v })} flowId={flow.id} library={library} flow={flow} />
+                ))}
+              </details>
+            )}
+          </div>
+          <div className="run-col">
+            <h3 className="col-head">Where it runs</h3>
         <div className="mode">
           {modes.map((m) => (
             <Fragment key={m.mode}>
@@ -1392,11 +1412,13 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
                 <input type="radio" checked={mode === m.mode} disabled={m.disabled} onChange={() => setMode(m.mode)} /> {m.label}
               </label>
               {m.mode === "runner" && runnerFields}
-              {m.mode === "t3" && mode === "t3" && <SkillNotes flowId={flow.id} mode="t3" agent="" project={shared ?? input.project ?? null} refresh={tries} />}
+              {m.mode === "t3" && mode === "t3" && <SkillNotes flowId={flow.id} mode="t3" agent="" project={shared ?? filled.project ?? null} refresh={tries} />}
             </Fragment>
           ))}
         </div>
-        {mode !== "sim" && <StepModes flow={flow} library={library} settings={settings} />}
+        {mode !== "sim" && <StepTable rows={rows} settings={settings} />}
+          </div>
+        </div>
         {trust && <TrustQuestion ask={trust} />}
         {error && <ErrorNote error={error} />}
         <div className="dialog-buttons">
@@ -1423,7 +1445,7 @@ function RunDialog({ flow, source, library, settings, prefill, rerunOf, note, re
                   setTrust(null);
                 }
                 const answers = asking ? { substitutions: substitutionsBody(question, picks) } : {};
-                const { runId } = await api.start(flow.id, { mode, input: shared ? { ...input, project: shared } : input, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}), ...answers });
+                const { runId } = await api.start(flow.id, { mode, input: shared ? { ...filled, project: shared } : filled, retryOf, ...(mode === "runner" && agent ? { agent, ...(model ? { model } : {}) } : {}), ...answers });
                 onStarted(runId);
               } catch (e) {
                 const asked = (e as { question?: Question }).question;
@@ -1479,24 +1501,60 @@ function TrustQuestion({ ask }: { ask: TrustAsk }) {
   );
 }
 
-/** Each agent step's runtime mode for this start (#127), so a step that approves its own requests is never a surprise. */
-function StepModes({ flow, library, settings }: { flow: Flow; library: Map<string, Flow>; settings: Settings | null }) {
+/** One input of the Run dialog: a readable label with its id, whether it's required, what it's for, and its default as the placeholder. */
+function InputField({ input: i, value, onChange, flow, flowId, library }: { input: FlowInput; value: string; onChange: (v: string) => void; flow: Flow; flowId: string; library: Map<string, Flow> }) {
+  const users = i.description ? [] : stepsUsing(flowId, new Map(library).set(flow.id, flow), i.id);
+  const hint = i.description ?? (users.length ? `No description. Used in: ${users.join(", ")}.` : "No description, and no step reads it.");
+  return (
+    <label className="field">
+      <span className="field-label">
+        {inputLabel(i.id)} <code className="input-id">{i.id}</code> <span className={i.required ? "req" : "opt"}>{i.required ? "required" : "optional"}</span>
+      </span>
+      <span className={`field-hint above ${i.description ? "" : "muted"}`}>{hint}</span>
+      <input className="mono" value={value} placeholder={i.default ? `${i.default}  (default)` : ""} aria-required={i.required || undefined} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
+}
+
+const WHY = { flow: "the flow", picked: "your pick" } as const;
+
+/** Each agent step of this start (#127, #525): the agent, model and effort it runs on, and its runtime mode, so a step that approves its own requests is never a surprise. */
+function StepTable({ rows, settings }: { rows: StepRow[]; settings: Settings | null }) {
   if (settings?.runtimeModeError) return <div className="error small">{settings.runtimeModeError}</div>;
-  if (!settings?.runtimeMode) return null;
-  const steps = agentStepModes(flow.id, new Map(library).set(flow.id, flow), settings.runtimeMode);
-  if (!steps.length) return null;
-  const from = { node: "set on the step", default: settings.runtimeModeSet ? "default from config.json" : "built-in default", continued: "continues an earlier step's thread" };
+  if (!rows.length) return null;
+  const from = { node: "set on the step", default: settings?.runtimeModeSet ? "default from config.json" : "built-in default", continued: "continues an earlier step's thread" };
   return (
     <div className="field">
-      <span className="field-label">Agent steps run in</span>
-      <ul className="step-modes small">
-        {steps.map((s) => (
-          <li key={`${s.flowId}/${s.nodeId}`}>
-            {s.flowId === flow.id ? s.name : `${library.get(s.flowId)?.name ?? s.flowId}: ${s.name}`} <code className={s.mode === "approval-required" ? "" : "warn"}>{s.mode}</code> <span className="muted">({from[s.from]})</span>
-          </li>
-        ))}
-      </ul>
-      <span className="field-hint">{RUNTIME_MODE_HINT}</span>
+      <span className="field-label">Agent steps</span>
+      <div className="step-table-wrap">
+        <table className="step-table small">
+          <thead>
+            <tr>
+              <th>Step</th>
+              <th>Agent</th>
+              <th>Model</th>
+              <th>Effort</th>
+              <th>Set by</th>
+              <th>Mode</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.flowId}/${r.nodeId}`} className={r.mode === "approval-required" ? "" : "warn-row"}>
+                <td>{r.label}</td>
+                <td>{r.agent ?? <span className="muted">none</span>}</td>
+                <td>{r.model ?? <span className="muted">{r.agent ? `${r.agent}'s default` : "–"}</span>}</td>
+                <td>{r.effort ?? <span className="muted">–</span>}</td>
+                <td className="muted">{WHY[r.why]}</td>
+                <td title={from[r.from]}>
+                  <code className={r.mode === "approval-required" ? "" : "warn"}>{r.mode}</code>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {settings?.runtimeMode && <span className="field-hint">{RUNTIME_MODE_HINT} Hover a mode to see where it comes from.</span>}
     </div>
   );
 }
