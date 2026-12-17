@@ -1543,7 +1543,7 @@ function StepTable({ rows, settings }: { rows: StepRow[]; settings: Settings | n
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={`${r.flowId}/${r.nodeId}`} className={r.mode === "approval-required" ? "" : "warn-row"}>
+              <tr key={`${r.flowId}/${r.nodeId}`}>
                 <td>{r.label}</td>
                 <td>{r.agent ?? <span className="muted">none</span>}</td>
                 <td>{r.model ?? <span className="muted">{r.agent ? `${r.agent}'s default` : "–"}</span>}</td>

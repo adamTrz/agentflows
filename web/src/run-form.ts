@@ -72,7 +72,7 @@ export type StepRow = StepMode & {
   /** The step's name, prefixed by its subflow's name when it is in one. */
   label: string;
   agent: string | null;
-  /** The model's display name, or null for the agent's default. */
+  /** The model's display name; null means the agent's default when `agent` is set, and no model at all when it is null. */
   model: string | null;
   effort: string | null;
   /** Why it runs there: the flow's model, or the dialog's pick. */
