@@ -440,7 +440,7 @@ test("investigate-and-decide names a bug's repro, or why there is none, before t
   assert.match(chain("plan"), /and that you have not run it/);
   assert.match(prompt("write-up"), /existing test that shows the bug now \(a test still to be written is a step, not the repro\)/);
   assert.match(prompt("write-up"), /whether investigate ran it and saw the bug/);
-  assert.match(chain("build"), /Exit `built` only when it no longer shows the bug; if it still does and you can't fix that, exit `blocked`/);
+  assert.match(chain("build"), /With a repro that runs here, exit `built` only when it no longer shows the bug; with none \(`No repro:`, none in the plan, or it can't run here\), its result doesn't hold up `built`\. If it still shows the bug and you can't fix that, exit `blocked`/);
   assert.match(chain("build"), /End your message with one line: `Repro:`/);
   // The PR draft carries the build's repro line, and implement-chain's own plan names a repro like write-up does.
   assert.match(chain("pr-draft"), /Include the build's `Repro:` line below as written\./);

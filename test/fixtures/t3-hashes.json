@@ -1,12 +1,12 @@
 {
   "babysit-ci": "e35f2c6f3e8ba0e0",
   "ci-gate": "b1160b4cf50f8f2f",
-  "implement-chain": "4de108b73ee1f375",
-  "investigate-and-decide": "067b14244d71d337",
+  "implement-chain": "f79066b01012e1b4",
+  "investigate-and-decide": "3e6e5b9bd271124c",
   "live-smoke": "0a236e1c2c14c2e1",
   "morning-digest": "f5d110046201d441",
   "pr-review": "98973c484700ab63",
-  "ticket-to-fix": "7351c9bd026db693",
+  "ticket-to-fix": "967be89f53db58aa",
   "two-axis-review": "a89285ddd134d62e",
   "verify-ticket": "1527b5781aed0001"
 }
