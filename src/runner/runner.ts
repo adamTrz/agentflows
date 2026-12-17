@@ -9,6 +9,7 @@ import { isActiveRun, type Origin, type RunDetail } from "../model/run.ts";
 import type { AgentBackend, RuntimeMode } from "./agent.ts";
 import type { AgentsStart } from "./agents.ts";
 import { alive, loadWorkflowFile, openJournal, readRun, runDefinition } from "./host.ts";
+import { scopeRunEnv } from "./run-env.ts";
 
 const CLI = new URL(`../cli${extname(import.meta.url)}`, import.meta.url).pathname;
 
@@ -93,6 +94,8 @@ export async function runRunner(runsDir: string, runId: string, backend: AgentBa
   const release = takeLock(dir);
   try {
     const start = readStart(runsDir, runId);
+    // Before the workflow loads, so its command steps and agents never see AZURE_DEVOPS_EXT_PAT off an Azure Boards project (#511).
+    scopeRunEnv(start.payload);
     const file = join(dir, "workflow.ts");
     const source = readFileSync(file, "utf8");
     if (hashOf(source.slice(source.indexOf("\n") + 1)) !== start.hash) throw new Error(`workflow.ts does not match its hash ${start.hash}`);
