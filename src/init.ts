@@ -5,6 +5,7 @@ import { which } from "./which.ts";
 import { gitRoot, isDataFolder, openHome, originOf, projectFile, readProject, rememberProject, writeProject } from "./home.ts";
 import type { ProjectDefaults, Tracker } from "./run-about.ts";
 import { hostKind, isGitHubHost } from "./model/host.ts";
+import { TRACKER_NAMES, TRACKER_NEEDS, trackerNeeds, type SetupProbes } from "./tracker-setup.ts";
 
 const KINDS = ["none", "azure", "github"] as const;
 const CLI = { github: "gh", azure: "az" } as const;
@@ -83,7 +84,7 @@ const httpsLink = (url: string, what: string) => (!url || /^https:\/\/[^\s/]+/.t
 const show = (p: Partial<ProjectDefaults>) => `  tickets: ${p.tickets ? `${p.tickets.kind}${p.tickets.url ? ` ${p.tickets.url}` : ""}` : "(none)"}\n  code:    ${p.code?.url || "(none)"}`;
 
 /** Writes the project file for the repo at or above `cwd` and registers the repo in the data folder `dataDir`, which is created only once every answer is valid. Flags win; with `yes`, nothing is asked. */
-export async function init({ cwd, dataDir, flags, ask, log, probes }: { cwd: string; dataDir: string; flags: InitFlags; ask: Ask; log: (line: string) => void; probes?: Probes }) {
+export async function init({ cwd, dataDir, flags, ask, log, probes, setup }: { cwd: string; dataDir: string; flags: InitFlags; ask: Ask; log: (line: string) => void; probes?: Probes; setup?: SetupProbes }) {
   const root = gitRoot(cwd) ?? fail(`${cwd} is not in a git repo. Run agentflows init inside the repo to set up.`);
   if (isDataFolder(root, { dir: dataDir })) fail(`${root} holds the agentflows data folder (${dataDir}), so it cannot be a project.`);
   const current = readProject(root);
@@ -102,7 +103,9 @@ export async function init({ cwd, dataDir, flags, ask, log, probes }: { cwd: str
         : `Cannot tell the ticket tracker from ${found.code || "this repo (no https origin remote)"}`;
     log(`${why}${flags.yes ? `; using ${suggested}.` : "."}`);
   }
-  const kind = given?.kind ?? (asked ? kindOf(await prompt(`Ticket tracker (${KINDS.join(", ")})`, suggested)) : found.tracker!.kind);
+  // The tracker is always asked outright (#511), after what each one needs; only a flag or --yes skips the question.
+  if (!given && !flags.yes) log(`Which ticket tracker do this project's flows use?\n${KINDS.map((k) => `  ${k.padEnd(6)}  ${k === "none" ? "no ticket tracker; flows that read or file tickets can't run" : `${TRACKER_NAMES[k]}: needs ${TRACKER_NEEDS[k]}`}`).join("\n")}`);
+  const kind = given?.kind ?? kindOf(await prompt(`Ticket tracker (${KINDS.join(", ")})`, suggested));
 
   let url = "";
   if (kind !== "none") {
@@ -121,5 +124,8 @@ export async function init({ cwd, dataDir, flags, ask, log, probes }: { cwd: str
   rememberProject(home, root);
   const written = readProject(root) as ProjectDefaults;
   log(`wrote ${file}\n${show(written)}\n${root} is a known project in ${home.dir}`);
+  const needs = trackerNeeds(written.tickets, setup);
+  if (needs.length) log(`${TRACKER_NAMES[kind]} still needs, before serve starts on this project:\n${needs.map((n) => `  ${n.missing}: ${n.fix}`).join("\n")}`);
+  else if (kind !== "none") log(`${TRACKER_NAMES[kind]} is set up.`);
   return { root, file, project: written };
 }

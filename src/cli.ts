@@ -47,9 +47,12 @@ const USAGE = `agentflows <command>
 
   init [--yes] [--tickets <kind>[=<url>]] [--code <url>] [--agents id,...]   set up the repo you run it in as a project: writes
                                   .agentflows/project.json (ticket tracker kind none, azure or github, and
-                                  repo link) from the git remote and gh or az on PATH, asking only what it
-                                  cannot tell, and adds the repo to the known projects. Run again, it shows
-                                  the current values and a blank answer keeps each. Then, for each agent that
+                                  repo link) and adds the repo to the known projects. It always asks for the
+                                  ticket tracker, saying what each needs (github: gh signed in; azure:
+                                  AZURE_DEVOPS_EXT_PAT and the org and project link), suggests one from the
+                                  git remote, and asks the links only when it cannot tell them; after writing
+                                  it prints what the tracker still lacks. Run again, it shows the current
+                                  values and a blank answer keeps each. Then, for each agent that
                                   can start and lacks skills the flows here declare, shows the commands that
                                   install them and runs them only on a y; a no is kept in config.json
                                   (skills.declined) and not asked again. --yes, or CI set, asks nothing; then,
@@ -147,7 +150,11 @@ const USAGE = `agentflows <command>
                                   PATH), each agent's command on PATH (a missing one fails when agents.json or
                                   --agents names it, else warns), web/dist against web/src in a checkout, no
                                   AGENTS.md or CLAUDE.md above the worktrees folder or a given fixture folder,
-                                  no AZURE_DEVOPS_EXT_PAT when the project's tracker is GitHub, and a warning
+                                  the project serve opens has run init and its tracker is set up (azure:
+                                  AZURE_DEVOPS_EXT_PAT and the project link; github: gh signed in, read
+                                  offline with gh auth token), else a failure naming the fix (a cwd repo
+                                  that isn't a project only warns), no AZURE_DEVOPS_EXT_PAT when the
+                                  project's tracker is GitHub, and a warning
                                   with the chmod 700 for a data folder, runs root or worktrees root that group
                                   or other users can open, and a warning per agent that can start listing the
                                   skills the flows here declare that it lacks, with the install command; then
@@ -414,6 +421,16 @@ const trackerOf = (root: string) => {
     return undefined;
   }
 };
+/** The project serve opens, as checkProject judges it: its tracker, or why `project.json` gave none (missing, or not valid JSON). */
+const activeOf = (root: string, from: "flag" | "cwd" | "picked"): NonNullable<TrackerScope["active"]> => {
+  if (!existsSync(projectFile(root))) return { root, from, file: "missing" };
+  try {
+    const tickets = readProject(root)?.tickets;
+    return { root, from, ...(tickets && { tickets: tickets.kind, url: tickets.url }) };
+  } catch {
+    return { root, from, file: "invalid" };
+  }
+};
 /**
  * What the tracker env check judges: the project serve opens and how it found it, the cwd's git repo when it has no
  * `.agentflows/project.json` yet (no `--project`), and the other projects config.json remembers, each with its tracker kind.
@@ -438,7 +455,7 @@ function trackerScope(): TrackerScope {
   const uninitialized = repo && !existsSync(projectFile(repo)) && !isDataFolder(repo, home()) ? repo : null;
   const known = [...new Set([...(config.knownProjects ?? []), ...(config.project ? [config.project] : [])].map((p) => projectRoot(p)))];
   return {
-    active: root ? { root, tickets: readProject(root)?.tickets?.kind, from } : null,
+    active: root ? activeOf(root, from) : null,
     uninitialized,
     others: known.filter((p) => p !== root && existsSync(p)).map((p) => ({ root: p, tickets: trackerOf(p) })),
     ...(configError && { configError }),
