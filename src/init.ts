@@ -124,7 +124,7 @@ export async function init({ cwd, dataDir, flags, ask, log, probes, setup }: { c
   rememberProject(home, root);
   const written = readProject(root) as ProjectDefaults;
   log(`wrote ${file}\n${show(written)}\n${root} is a known project in ${home.dir}`);
-  const needs = trackerNeeds(written.tickets, setup);
+  const needs = trackerNeeds(written.tickets, setup, root);
   if (needs.length) log(`${TRACKER_NAMES[kind]} still needs, before serve starts on this project:\n${needs.map((n) => `  ${n.missing}: ${n.fix}`).join("\n")}`);
   else if (kind !== "none") log(`${TRACKER_NAMES[kind]} is set up.`);
   return { root, file, project: written };

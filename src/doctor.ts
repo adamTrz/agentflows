@@ -197,7 +197,7 @@ export function checkProject(scope: TrackerScope, env: NodeJS.ProcessEnv, probes
   if (tracker.kind === "none") return [{ check: "tracker", status: "ok", message: `${root} has no ticket tracker (none); flows that read or file tickets can't run there` }];
   const setupEnv = probes.env ?? env;
   // A probe that couldn't tell (an old gh, a timeout) only warns: serve may still be fine.
-  const needs = trackerNeeds(tracker, { ...probes, env: setupEnv });
+  const needs = trackerNeeds(tracker, { ...probes, env: setupEnv }, root);
   if (needs.length) return needs.map((n): Finding => ({ check: "tracker", status: n.unsure ? "warn" : "fail", message: `${root} tracks tickets in ${name}, but ${n.missing}`, fix: n.fix }));
   const findings: Finding[] = [{ check: "tracker", status: "ok", message: `${root} tracks tickets in ${name}; ${tracker.kind === "azure" ? "AZURE_DEVOPS_EXT_PAT is set" : "gh is signed in"}` }];
   if (tracker.kind === "azure" && !(probes.has ?? ((cmd: string) => !!which(cmd, setupEnv.PATH)))("az"))

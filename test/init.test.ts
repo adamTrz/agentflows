@@ -144,6 +144,15 @@ test("init writes the tracker it lacks something for, then names what is still n
   assert.doesNotMatch(yes.out, /Which ticket tracker|\]: /);
 });
 
+test("init answering none writes the none tracker with no link and names nothing still needed (#511)", async () => {
+  const root = fixture("https://github.com/o/r.git");
+  const data = join(temp("home"), "data");
+  const { code, out } = await cli([], root, data, { stdin: "none\n\n", env: { PATH: `${fakeGh()}${delimiter}${process.env.PATH}` } });
+  assert.equal(code, 0, out);
+  assert.doesNotMatch(out, /link for tickets|still needs|is set up/);
+  assert.deepEqual(project(root), { tickets: { kind: "none", url: "" }, code: { url: "https://github.com/o/r" } });
+});
+
 test("init with a GitLab remote writes the code link and asks for the tracker", async () => {
   const root = fixture("git@gitlab.com:g/r.git");
   const data = join(temp("home"), "data");

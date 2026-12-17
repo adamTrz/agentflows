@@ -21,7 +21,7 @@ export const TRACKER_NEEDS: Record<Exclude<Tracker["kind"], "none">, string> = {
 /**
  * Whether gh holds a sign-in for `host`: `gh auth token` reads gh's own store (or GH_TOKEN) without a network call, so
  * doctor stays quick and offline. It shows that a sign-in exists, not that it is still valid. "no gh" when gh is not on
- * PATH; "unknown" when gh failed for another reason than a missing token (a gh too old for `auth token`, a timeout).
+ * PATH; "old gh" when gh has no `auth token`; "unknown" when gh failed for another reason (a timeout, a keychain error).
  */
 export const ghSignedIn = (host: string, env: NodeJS.ProcessEnv = process.env): GhSignIn => {
   if (!which("gh", env.PATH)) return "no gh";
@@ -29,12 +29,14 @@ export const ghSignedIn = (host: string, env: NodeJS.ProcessEnv = process.env): 
     execFileSync("gh", ["auth", "token", "--hostname", host], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 10_000, env });
     return true;
   } catch (e) {
-    return /no oauth token found/i.test(String((e as { stderr?: unknown }).stderr ?? "")) ? false : "unknown";
+    const stderr = String((e as { stderr?: unknown }).stderr ?? "");
+    if (/no oauth token found/i.test(stderr)) return false;
+    return /unknown command "token"/i.test(stderr) ? "old gh" : "unknown";
   }
 };
 
 /** What ghSignedIn found. */
-export type GhSignIn = boolean | "no gh" | "unknown";
+export type GhSignIn = boolean | "no gh" | "old gh" | "unknown";
 
 /** The lower-cased host of an https link, or "" when it isn't one; user info and port left out. */
 export const hostOf = (url: string) => {
@@ -46,20 +48,27 @@ export const hostOf = (url: string) => {
   }
 };
 
-/** What `tracker` still needs here, in the order to fix it; empty when its setup is complete. A gh sign-in that can't be read is an `unsure` need. */
-export function trackerNeeds(tracker: Tracker, { env = process.env, ghSignedIn: signedIn = (host) => ghSignedIn(host, env) }: SetupProbes = {}): Need[] {
+/**
+ * What `tracker` still needs here, in the order to fix it; empty when its setup is complete. `root` names the project in
+ * a fix that runs init. A GitHub tracker with no link isn't asked about gh: the host is unknown until the link is set.
+ * A gh sign-in that can't be read is an `unsure` need.
+ */
+export function trackerNeeds(tracker: Tracker, { env = process.env, ghSignedIn: signedIn = (host) => ghSignedIn(host, env) }: SetupProbes = {}, root?: string): Need[] {
   if (tracker.kind === "none") return [];
   const needs: Need[] = [];
-  if (!tracker.url) needs.push({ missing: `no ${tracker.kind === "azure" ? "Azure DevOps project" : "GitHub repo"} link for tickets`, fix: `agentflows init --tickets ${tracker.kind}=<url>` });
+  if (!tracker.url)
+    needs.push({ missing: `no ${tracker.kind === "azure" ? "Azure DevOps project" : "GitHub repo"} link for tickets`, fix: `run agentflows init --tickets ${tracker.kind}=<url>${root ? ` in ${root}` : ""}` });
   if (tracker.kind === "azure") {
     if (!env.AZURE_DEVOPS_EXT_PAT) needs.push({ missing: "AZURE_DEVOPS_EXT_PAT is not set", fix: "export AZURE_DEVOPS_EXT_PAT=<a personal access token with Work Items read & write> in the shell that starts serve" });
     return needs;
   }
+  if (!tracker.url) return needs;
   const host = ticketsHost(tracker);
   const signed = signedIn(host);
   if (signed === "no gh") needs.push({ missing: "gh is not installed", fix: `install the GitHub CLI (https://cli.github.com), then gh auth login --hostname ${host}` });
+  else if (signed === "old gh") needs.push({ missing: "gh is too old to have gh auth token", fix: `upgrade the GitHub CLI (https://cli.github.com), then gh auth login --hostname ${host} if it isn't signed in` });
   else if (signed === false) needs.push({ missing: `gh is not signed in to ${host}`, fix: `gh auth login --hostname ${host}` });
-  else if (signed === "unknown") needs.push({ missing: `gh auth token --hostname ${host} failed, so it's unclear whether gh is signed in`, fix: `run gh auth token --hostname ${host} to see why (an old gh lacks it: upgrade gh), or gh auth login --hostname ${host}`, unsure: true });
+  else if (signed === "unknown") needs.push({ missing: `gh auth token --hostname ${host} failed, so it's unclear whether gh is signed in`, fix: `run gh auth token --hostname ${host} to see why, or gh auth login --hostname ${host}`, unsure: true });
   return needs;
 }
 

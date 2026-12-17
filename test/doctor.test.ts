@@ -237,7 +237,7 @@ test("project: Azure Boards needs the token and the project link; az missing onl
   assert.equal(noToken[0].message, "/repos/boards tracks tickets in Azure Boards, but AZURE_DEVOPS_EXT_PAT is not set");
   assert.match(noToken[0].fix!, /^export AZURE_DEVOPS_EXT_PAT=<.*> in the shell that starts serve$/);
   const noLink = checkProject(boards(""), { AZURE_DEVOPS_EXT_PAT: "secret-pat-9" }, { has: () => true });
-  assert.deepEqual(noLink.map((f) => [f.message, f.fix]), [["/repos/boards tracks tickets in Azure Boards, but no Azure DevOps project link for tickets", "agentflows init --tickets azure=<url>"]]);
+  assert.deepEqual(noLink.map((f) => [f.message, f.fix]), [["/repos/boards tracks tickets in Azure Boards, but no Azure DevOps project link for tickets", "run agentflows init --tickets azure=<url> in /repos/boards"]]);
   const ready = checkProject(boards(), { AZURE_DEVOPS_EXT_PAT: "secret-pat-9" }, { has: () => true });
   assert.deepEqual(ready.map((f) => [f.check, f.status]), [["tracker", "ok"]]);
   const noAz = checkProject(boards(), { AZURE_DEVOPS_EXT_PAT: "secret-pat-9" }, { has: () => false });
@@ -260,6 +260,11 @@ test("project: GitHub Issues needs gh signed in to the tickets host, read offlin
   const withUser = checkProject({ active: { ...gh(), url: "https://someone@github.com:443/o/web" } }, {}, { ghSignedIn: (h) => (asked.push(h), true) });
   assert.equal(withUser[0].status, "ok");
   assert.equal(asked.at(-1), "github.com", "user info and port are not part of the host gh is asked about");
+  const noLink = checkProject({ active: { ...gh(), url: "" } }, {}, { ghSignedIn: () => assert.fail("gh is not asked about a host the link doesn't name") });
+  assert.deepEqual(noLink.map((f) => [f.status, f.message, f.fix]), [["fail", "/repos/web tracks tickets in GitHub Issues, but no GitHub repo link for tickets", "run agentflows init --tickets github=<url> in /repos/web"]]);
+  const old = checkProject({ active: gh() }, {}, { ghSignedIn: () => "old gh" })[0];
+  assert.deepEqual([old.status, old.message], ["fail", "/repos/web tracks tickets in GitHub Issues, but gh is too old to have gh auth token"]);
+  assert.match(old.fix!, /^upgrade the GitHub CLI/);
   const none = checkProject({ active: { root: "/repos/docs", tickets: "none", url: "", from: "cwd" } }, {}, { ghSignedIn: () => assert.fail("not asked") });
   assert.deepEqual(none.map((f) => [f.check, f.status]), [["tracker", "ok"]]);
 });
