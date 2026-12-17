@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkAgents, checkCwdProject, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report, summary, tildify, useColor, type Finding } from "../src/doctor.ts";
+import { checkAgents, checkCwdProject, checkFolderPermissions, checkFolders, checkNode, checkTrackerEnv, checkWebBuild, configuredAgentIds, doctor, failed, octalMode, report, servePreflight, summary, tildify, useColor, type Finding } from "../src/doctor.ts";
 import { DEFAULT_AGENTS } from "../src/runner/agents.ts";
 import { sourceFiles, writeStamp } from "../src/web-build.ts";
 
@@ -20,6 +20,47 @@ const binDir = (...names: string[]) => {
     chmodSync(join(dir, name), 0o755);
   }
   return dir;
+};
+
+/** A report row as printed: its status, check and message, the column the message starts at, and its fix and that column. */
+type Row = { status: string; check: string; message: string; messageCol: number; fix?: string; fixCol?: number };
+
+/** The rows of a report (colour codes dropped), read back from the column layout: a check with its own line has its message on the next. */
+const rows = (out: string): Row[] => {
+  const lines = out.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+  const found: Row[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(ok {2}|WARN|FAIL) {2}(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    const gap = / {2,}/.exec(m[2]);
+    let row: Row;
+    if (gap) row = { status: m[1].trim(), check: m[2].slice(0, gap.index), message: m[2].slice(gap.index + gap[0].length), messageCol: 6 + gap.index + gap[0].length };
+    else {
+      i++;
+      row = { status: m[1].trim(), check: m[2], message: lines[i].trimStart(), messageCol: lines[i].length - lines[i].trimStart().length };
+    }
+    const fix = /^( +)fix: (.*)$/.exec(lines[i + 1] ?? "");
+    if (fix) {
+      row.fix = fix[2];
+      row.fixCol = fix[1].length;
+      i++;
+    }
+    found.push(row);
+  }
+  return found;
+};
+
+/** The one row with this status and check; fails the test, showing the output, when there is none. */
+const row = (out: string, status: string, check: string) => {
+  const r = rows(out).find((x) => x.status === status && x.check === check);
+  assert.ok(r, `no ${status} ${check} row in:\n${out}`);
+  return r;
+};
+
+/** Every message starts in one column, and every fix starts in that column too. */
+const assertAligned = (out: string) => {
+  const cols = new Set(rows(out).flatMap((r) => [r.messageCol, ...(r.fixCol === undefined ? [] : [r.fixCol])]));
+  assert.equal(cols.size, 1, `messages and fixes start in columns ${[...cols].join(", ")}:\n${out}`);
 };
 
 test("node: passes on Node 24 or 26 running and first on PATH", () => {
@@ -187,7 +228,10 @@ test("doctor runs every check, and the report prints each failure's fix", () => 
     projects: { active: gh("picked"), uninitialized: "/repos/boards" },
   });
   assert.deepEqual(findings.map((f) => [f.check.split(" ")[0], f.status]), [["node", "fail"], ["agent", "fail"], ["web", "ok"], ["worktrees", "ok"], ["project", "warn"], ["tracker", "ok"]]);
-  assert.match(report(findings), /^FAIL {2}node {2,}node on PATH is 22\.13\.1 .*\n {8,}fix: put Node 24 first on PATH/m);
+  const node = row(report(findings), "FAIL", "node");
+  assert.match(node.message, /^node on PATH is 22\.13\.1 /);
+  assert.match(node.fix!, /^put Node 24 first on PATH/);
+  assertAligned(report(findings));
 });
 
 /** `agentflows serve` with the given args and env; resolves once it exits or prints that it listens (then it is killed). */
@@ -217,12 +261,29 @@ test("serve runs the doctor first and stops on a failure, unless --skip-doctor",
   const env = { AGENTFLOWS_WORKTREES: join(parent, "worktrees") };
   const stopped = await serve([], env);
   assert.equal(stopped.code, 1);
-  assert.match(stopped.out, /FAIL {2}worktrees .*would load .*AGENTS\.md\n {8,}fix: set AGENTFLOWS_WORKTREES/);
-  assert.match(stopped.out, /serve did not start; fix the FAIL lines above, or start it with --skip-doctor/);
+  const worktrees = row(stopped.out, "FAIL", `worktrees ${join(parent, "worktrees")}`);
+  assert.match(worktrees.message, /would load .*AGENTS\.md/);
+  assert.match(worktrees.fix!, /^set AGENTFLOWS_WORKTREES/);
+  assertAligned(stopped.out);
+  // The count line comes last, after the sentence that points at the FAIL lines.
+  assert.match(stopped.out, /serve did not start; fix the FAIL lines above, or start it with --skip-doctor.*\n\d+ ok( · \d+ warnings?)? · \d+ failures?\n/);
   assert.doesNotMatch(stopped.out, /agentflows on http/);
   const skipped = await serve(["--skip-doctor"], env);
   assert.match(skipped.out, /agentflows on http/);
   assert.doesNotMatch(skipped.out, /FAIL/);
+});
+
+test("servePreflight: a failure stops serve and prints every row, the sentence, then the count line; warnings alone print without ok rows or a count", () => {
+  const stop = servePreflight(sample, { home: "/home/ana" });
+  assert.equal(stop.start, false);
+  assert.match(stop.text!, /^ok {4}node/m);
+  assert.match(stop.text!, /\n\nagentflows: serve did not start; fix the FAIL lines above, or start it with --skip-doctor.*\n1 ok · 1 warning · 1 failure$/);
+  assertAligned(stop.text!.split("\n\n")[0]);
+  const warn = servePreflight(sample.slice(0, 2), { home: "/home/ana" });
+  assert.equal(warn.start, true);
+  assert.equal(warn.text, ["WARN  data folder ~/.agentflows  mode 0755 lets group or other users in", "                                 fix: chmod 700 ~/.agentflows"].join("\n"));
+  assert.deepEqual(servePreflight(sample.slice(0, 1), {}), { start: true });
+  assert.match(servePreflight(sample, { color: true }).text!, /\x1b\[31;1mFAIL/);
 });
 
 test("serve's startup lines name the data folder whose runs the Usage page counts (#430)", async () => {
@@ -241,7 +302,7 @@ test("doctor --agents checks only the agents it names, and fails on a missing on
     encoding: "utf8",
   });
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /^FAIL {2}agent claude {2,}claude-agent-acp is not on PATH$/m);
+  assert.equal(row(run.stdout, "FAIL", "agent claude").message, "claude-agent-acp is not on PATH");
   assert.doesNotMatch(run.stdout, /agent copilot|agent codex|none of the default agents/);
 });
 
@@ -261,8 +322,11 @@ test("doctor from a git repo that is no agentflows project says so, and the Azur
     cwd,
     encoding: "utf8",
   });
-  assert.match(run.stdout, new RegExp(`^WARN {2}project {2,}${cwd} is a git repo but not an agentflows project .*judged ${picked}, the project you picked last\\n {8,}fix: run \`agentflows init\` in ${cwd}`, "m"));
-  assert.match(run.stdout, new RegExp(`^WARN {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${picked} tracks tickets in GitHub; ${cwd} may need it`, "m"));
+  const project = row(run.stdout, "WARN", "project");
+  assert.match(project.message, new RegExp(`^${cwd} is a git repo but not an agentflows project .*judged ${picked}, the project you picked last$`));
+  assert.equal(project.fix, `run \`agentflows init\` in ${cwd} to make it a project, then start again`);
+  assert.match(row(run.stdout, "WARN", "tracker env").message, new RegExp(`^AZURE_DEVOPS_EXT_PAT is set, but ${picked} tracks tickets in GitHub; ${cwd} may need it`));
+  assertAligned(run.stdout);
   assert.doesNotMatch(run.stdout, /^FAIL {2}tracker env/m);
 });
 
@@ -295,14 +359,14 @@ test("doctor with --project judges that project even from a repo that is no proj
   const web = repoWith("doctor-web-", tracker("github"));
   const out = doctorFrom(repoWith("doctor-boards-"), {}, ["--project", web]);
   assert.doesNotMatch(out, /^WARN {2}project/m);
-  assert.match(out, new RegExp(`^FAIL {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+  assert.equal(row(out, "FAIL", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub`);
 });
 
 test("doctor outside git judges the picked project without a project warning, and the token fails naming it", () => {
   const web = repoWith("doctor-web-", tracker("github"));
   const out = doctorFrom(temp("doctor-nogit-"), { project: web });
   assert.doesNotMatch(out, /^WARN {2}project/m);
-  assert.match(out, new RegExp(`^FAIL {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+  assert.equal(row(out, "FAIL", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub`);
 });
 
 test("doctor: a known project on Azure Boards makes the token only warn, and a malformed project.json on another known project is skipped", () => {
@@ -310,7 +374,7 @@ test("doctor: a known project on Azure Boards makes the token only warn, and a m
   const boards = repoWith("doctor-boards-", tracker("azure"));
   const broken = repoWith("doctor-broken-", "{ not json");
   const out = doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken, boards] });
-  assert.match(out, new RegExp(`^WARN {2}tracker env {2,}AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub; serve also serves ${boards}, which tracks tickets in Azure Boards$`, "m"));
+  assert.equal(row(out, "WARN", "tracker env").message, `AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub; serve also serves ${boards}, which tracks tickets in Azure Boards`);
   // Only the broken one: the token still fails, rather than doctor stopping on the bad JSON.
   assert.match(doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken] }), /^FAIL {2}tracker env/m);
 });
@@ -339,7 +403,9 @@ test("doctor from a repo with an .agentflows/ folder but no project.json says so
   const cwd = repoWith("doctor-flowsonly-");
   mkdirSync(join(cwd, ".agentflows", "flows"), { recursive: true });
   const out = doctorFrom(cwd, {});
-  assert.match(out, new RegExp(`^WARN {2}project {2,}${cwd} has an \\.agentflows/ folder but no project\\.json.*\\n {8,}fix: run \`agentflows init\` in ${cwd}`, "m"));
+  const project = row(out, "WARN", "project");
+  assert.match(project.message, new RegExp(`^${cwd} has an \\.agentflows/ folder but no project\\.json`));
+  assert.match(project.fix!, new RegExp(`^run \`agentflows init\` in ${cwd}`));
   assert.doesNotMatch(out, /tracker env/);
 });
 
@@ -402,7 +468,10 @@ test("folder modes: a loose folder is a warning, so doctor does not fail on it",
   });
   assert.equal(findings.at(-1)!.status, "warn");
   assert.equal(failed(findings), false);
-  assert.match(report(findings), new RegExp(`^WARN {2}worktrees root ${dir} {2,}mode 0777 .*\\n {8,}fix: chmod 700 ${dir}$`, "m"));
+  const loose = row(report(findings), "WARN", `worktrees root ${dir}`);
+  assert.match(loose.message, /^mode 0777 /);
+  assert.equal(loose.fix, `chmod 700 ${dir}`);
+  assertAligned(report(findings));
 });
 
 test("doctor prints the chmod for a loose data folder and worktrees root", () => {
@@ -414,9 +483,14 @@ test("doctor prints the chmod for a loose data folder and worktrees root", () =>
   chmodSync(worktrees, 0o775);
   const env = { PATH: bin, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: data, T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: worktrees };
   const run = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], { env, cwd: temp("doctor-cwd-"), encoding: "utf8" });
-  assert.match(run.stdout, new RegExp(`^WARN {2}data folder ${data} {2,}mode 0755 .*\\n {8,}fix: chmod 700 ${data}$`, "m"));
-  assert.match(run.stdout, new RegExp(`^WARN {2}worktrees root ${worktrees} {2,}mode 0775 .*\\n {8,}fix: chmod 700 ${worktrees}$`, "m"));
-  assert.match(run.stdout, new RegExp(`^ok {4}runs root ${data}/runs {2,}only you can open it$`, "m"));
+  const dataRow = row(run.stdout, "WARN", `data folder ${data}`);
+  assert.match(dataRow.message, /^mode 0755 /);
+  assert.equal(dataRow.fix, `chmod 700 ${data}`);
+  const worktreesRow = row(run.stdout, "WARN", `worktrees root ${worktrees}`);
+  assert.match(worktreesRow.message, /^mode 0775 /);
+  assert.equal(worktreesRow.fix, `chmod 700 ${worktrees}`);
+  assert.equal(row(run.stdout, "ok", `runs root ${data}/runs`).message, "only you can open it");
+  assertAligned(run.stdout);
 });
 
 const sample: Finding[] = [
@@ -442,11 +516,14 @@ test("report: aligns the message column, puts each fix under its message, shorte
   assert.doesNotMatch(out, /\x1b\[/);
 });
 
-test("report: a check name past the cap pushes only its own message along", () => {
-  const long = "worktrees root /somewhere/far/away/worktrees";
-  const out = report([{ check: "node", status: "ok", message: "fine" }, { check: long, status: "ok", message: "only you can open it" }]).split("\n");
-  assert.equal(out[0], "ok    node  fine");
-  assert.equal(out[1], `ok    ${long}  only you can open it`);
+test("report: a check name past the cap takes its own line, with its message and fix under the column", () => {
+  const long = "worktrees root /a/very/long/folder/somewhere/far/away/worktrees";
+  const out = report([
+    { check: "node", status: "ok", message: "fine" },
+    { check: long, status: "warn", message: "mode 0775 lets group or other users in", fix: "chmod 700 x" },
+  ]);
+  assert.equal(out, ["ok    node  fine", `WARN  ${long}`, "            mode 0775 lets group or other users in", "            fix: chmod 700 x"].join("\n"));
+  assertAligned(out);
 });
 
 test("report: colours ok green, WARN yellow and FAIL red only when asked", () => {
@@ -468,6 +545,8 @@ test("tildify: shortens home only where it starts a path, and leaves quoted path
   assert.equal(tildify("(at /home/ana/bin/node)", "/home/ana"), "(at ~/bin/node)");
   assert.equal(tildify("chmod 700 '/home/ana/a b'", "/home/ana"), "chmod 700 '/home/ana/a b'");
   assert.equal(tildify("/home/anabel/x", "/home/ana"), "/home/anabel/x");
+  // bash doesn't expand ~ after = in an argument, so `--root=~/x` would not paste.
+  assert.equal(tildify("agentflows wait r --root=/home/ana/x", "/home/ana"), "agentflows wait r --root=/home/ana/x");
   assert.equal(tildify("/home/ana/x", undefined), "/home/ana/x");
 });
 
@@ -483,7 +562,7 @@ test("useColor: NO_COLOR wins, FORCE_COLOR forces it unless 0 or false, else onl
   assert.equal(useColor({ isTTY: true }, { TERM: "dumb" }), false);
 });
 
-test("doctor piped prints no colour codes and ends with the count line; FORCE_COLOR colours it", () => {
+test("doctor piped prints no colour codes and ends with the count line; FORCE_COLOR colours it, and NO_COLOR beats FORCE_COLOR", () => {
   const bin = binDir("claude-agent-acp");
   symlinkSync(process.execPath, join(bin, "node"));
   const env = { PATH: bin, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: temp("doctor-home-"), T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: temp("doctor-w-") };
@@ -492,4 +571,6 @@ test("doctor piped prints no colour codes and ends with the count line; FORCE_CO
   assert.match(plain.stdout, /^\d+ ok( · \d+ warnings?)?( · \d+ failures?)?$/m);
   const forced = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], { env: { ...env, FORCE_COLOR: "1" }, cwd: temp("doctor-cwd-"), encoding: "utf8" });
   assert.match(forced.stdout, /^\x1b\[32mok/m);
+  const off = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude"], { env: { ...env, FORCE_COLOR: "1", NO_COLOR: "1" }, cwd: temp("doctor-cwd-"), encoding: "utf8" });
+  assert.doesNotMatch(off.stdout, /\x1b\[/);
 });

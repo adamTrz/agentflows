@@ -28,7 +28,7 @@ import { escapeBrief, execNoShell, handOff, HANDOFF_TARGETS, isHandoffTarget, is
 import { init, lineAsker } from "./init.ts";
 import { activeProject, checkProject, findProject, isDataFolder, mainRepo, flowLayers, gitRoot, openHome, originOf, packageDir, projectFile, projectFolder, projectRoot, readConfig, readProject, readableMode, ensureWorktreesRoot, resolveHome, runtimeModeOf } from "./home.ts";
 import { ensureWebBuild } from "./web-build.ts";
-import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, SKILLS_CHECK, useColor, type TrackerScope } from "./doctor.ts";
+import { checkAgents, checkSkillsInstalled, configuredAgentIds, doctor, failed, startable, MIN_NODE, octalMode, report, servePreflight, SKILLS_CHECK, useColor, type TrackerScope } from "./doctor.ts";
 import { usageJson } from "./runs/usage-history.ts";
 import { CHECKS_EXIT, readChecks, renderChecks, repoOf, runGh, targetOf, waitForChecks, waitOptions } from "./checks.ts";
 import { newToken, readToken, tokenFile } from "./token.ts";
@@ -856,12 +856,9 @@ try {
     case "serve": {
       if (!values["skip-doctor"]) {
         const { findings } = await preflight([]);
-        if (failed(findings)) {
-          console.error(`${report(findings, { color: useColor(process.stderr, process.env), home: homedir(), summary: true })}\n\nagentflows: serve did not start; fix the FAIL lines above, or start it with --skip-doctor (in a checkout: npm run serve -- --skip-doctor).`);
-          process.exit(1);
-        }
-        const warnings = findings.filter((f) => f.status === "warn");
-        if (warnings.length) console.error(report(warnings, { color: useColor(process.stderr, process.env), home: homedir() }));
+        const said = servePreflight(findings, { color: useColor(process.stderr, process.env), home: homedir() });
+        if (said.text) console.error(said.text);
+        if (!said.start) process.exit(1);
       }
       const listen = Number(port);
       const token = newToken();
