@@ -20,8 +20,8 @@
       { "exit": "done", "message": "## Standards\nNo findings.\n\n## Spec\nNo findings.", "delayMs": 1000 }
     ],
     "verify-findings": [
-      { "exit": "findings", "message": "## Standards\n1. should-fix slugify.js:2\n\n## Spec\nNo findings.", "delayMs": 1200 },
-      { "exit": "clean", "message": "## Standards\nNo findings.\n\n## Spec\nNo findings.", "delayMs": 1000 }
+      { "exit": "findings", "message": "Blocking axes: standards\n\n## Standards\n1. CONFIRMED should-fix, blocking: slugify.js:2 breaks AGENTS.md \"clear code\".\n\n## Spec\nNo findings.", "delayMs": 1200 },
+      { "exit": "clean", "message": "Blocking axes: none\n\n## Standards\nNo findings.\n\n## Spec\nNot re-run this round.", "delayMs": 1000 }
     ],
     "pr-draft": [{ "exit": "drafted", "message": "Strip punctuation in slugify\n\nTICKET-1. slugify now strips punctuation, trims and collapses dashes.", "delayMs": 1500 }]
   }

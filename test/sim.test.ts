@@ -75,7 +75,7 @@ test("all flows are ready", () => {
   for (const flow of library.values()) assert.deepEqual(checkReadiness(flow, library), [], flow.id);
 });
 
-test("implement chain: plan, approval, build, verify, review loop, PR draft, ship approval", async () => {
+test("implement chain: plan, approval, build, verify, review loop that re-runs only the axis with blocking findings (#519), PR draft, ship approval", async () => {
   const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
   // Uncommitted, as `agentflows init` leaves it: git does not carry it into the flow worktree.
   mkdirSync(join(sample, ".agentflows"));
@@ -109,7 +109,20 @@ test("implement chain: plan, approval, build, verify, review loop, PR draft, shi
   // #520: the plan the Plan step wrote reaches the review as its spec.
   assert.equal(child.steps.find((s) => s.name === "plan-in")!.result, "plan");
   assert.ok(stepPrompt(join(runsDir, "r1.review"), "spec").includes(`$ plan=''${shWord(script.agents.plan[0].message)}; `));
-  assert.deepEqual(new Set(child.steps.map((s) => s.name)), new Set(["plan-in", "change", "standards@0", "spec@1", "check-standards@0", "check-spec@1", "merge", "report", "verify-findings", "findings"]));
+  assert.deepEqual(
+    new Set(child.steps.map((s) => s.name)),
+    new Set(["plan-in", "axes-in", "change", "standards-gate@0", "standards@0", "check-standards@0", "standards-result@0", "spec-gate@1", "spec@1", "check-spec@1", "spec-result@1", "merge", "report", "verify-findings", "findings"]),
+  );
+  // #519: round 1's only blocking finding was on Standards, so round 2 re-runs Standards alone.
+  assert.equal(detail.steps.find((s) => s.name === "review-guard")!.result, "standards");
+  assert.match((detail.steps.find((s) => s.name === "review-plan#2")!.result as { output: string }).output, /^Axes: standards\nApproved plan for this change:\n$/);
+  const again: RunDetail = JSON.parse(readFileSync(join(runsDir, readdirSync(runsDir).find((d) => d.startsWith("r1.review") && d !== "r1.review")!, "run.json"), "utf8"));
+  assert.deepEqual([again.steps.find((s) => s.name === "plan-in")!.result, again.steps.find((s) => s.name === "axes-in")!.result], ["plan", "standards"]);
+  assert.deepEqual(
+    new Set(again.steps.map((s) => s.name)),
+    new Set(["plan-in", "axes-in", "change", "standards-gate@0", "standards@0", "check-standards@0", "standards-result@0", "spec-gate@1", "spec-skipped@1", "spec-result@1", "merge", "report", "verify-findings", "clean"]),
+  );
+  assert.match(String(again.steps.find((s) => s.name === "merge")!.result), /Spec was not re-run: the last round had no blocking Spec finding, so this round's changes were not checked against Spec\./);
 });
 
 test("implement chain: a plan passed in by the calling flow is built without a second plan or approval", async () => {
@@ -225,8 +238,15 @@ test("two-axis-review reads a given PR with gh and never the local diff, and eve
   }
   const flow = library.get("two-axis-review")!;
   assert.deepEqual(flow.start, ["plan-in"]);
-  assert.deepEqual(flow.edges.filter((e) => e.from === "plan-in").map((e) => e.to), ["change", "change"], "a plan or none, the review reads the change");
-  for (const axis of ["standards", "spec"]) assert.deepEqual(flow.edges.filter((e) => e.to === axis), [{ from: "change", exit: "pass", to: axis }]);
+  assert.deepEqual(flow.edges.filter((e) => e.from === "plan-in").map((e) => e.to), ["axes-in", "axes-in"]);
+  assert.deepEqual(flow.edges.filter((e) => e.from === "axes-in").map((e) => e.to), ["change", "change", "change"], "a plan or none, any axes, the review reads the change");
+  // #519: each axis runs behind a gate that only skips it on a one-axis re-run, and its reviewer is given the change.
+  for (const axis of ["standards", "spec"]) {
+    assert.deepEqual(flow.edges.filter((e) => e.to === `${axis}-gate`), [{ from: "change", exit: "pass", to: `${axis}-gate` }]);
+    assert.deepEqual(flow.edges.filter((e) => e.to === axis), [{ from: `${axis}-gate`, exit: "pass", to: axis }]);
+    const reviewer = flow.nodes.find((x) => x.id === axis)!;
+    assert.ok(reviewer.kind === "agent" && reviewer.prompt.includes("{{nodes.change.message}}"), axis);
+  }
 });
 
 // #154 end to end, with no GHE instance: a gh stub on PATH records the host and repo each call was for. A link names its own;
@@ -301,7 +321,7 @@ test("two-axis-review stops when the change cannot be read, and never hands a sh
     const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
     const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", ...input }, script, runsDir, "r");
     assert.equal(detail.run.status, "stopped", JSON.stringify(input));
-    assert.deepEqual(detail.steps.map((s) => s.name), ["plan-in", "change"], JSON.stringify(input));
+    assert.deepEqual(detail.steps.map((s) => s.name), ["plan-in", "axes-in", "change"], JSON.stringify(input));
     assert.deepEqual(tools.calls(), read, JSON.stringify(input));
     assert.deepEqual(tools.temp(), [], `${JSON.stringify(input)}: a change that was not read leaves no temp folder (#95)`);
     if ("pr" in input && !read.length && !/[\r\n]/.test(input.pr)) assert.match((detail.steps.find((s) => s.name === "change")!.result as { output: string }).output, /pr is not a PR number or link/, JSON.stringify(input));
@@ -537,7 +557,7 @@ async function chainWithPlan(t: { after: (f: () => void) => void }, runId: strin
   assert.equal(detail.run.status, "completed", String(detail.run.detail));
   const reviewDir = join(runsDir, `${runId}.review`);
   const review: RunDetail = JSON.parse(readFileSync(join(reviewDir, "run.json"), "utf8"));
-  return { detail, reviewDir, review };
+  return { detail, reviewDir, review, runsDir };
 }
 
 test("implement chain: the review judges the change against the approved plan and reads no tracker (#520)", async (t) => {
@@ -549,7 +569,7 @@ test("implement chain: the review judges the change against the approved plan an
   for (const id of ["spec", "check-spec"]) {
     const text = stepPrompt(reviewDir, id);
     assert.ok(text.includes(`${SOURCE.replace("{{nodes.plan-in.exit}}", "plan")}`), `${id} is told the plan is the spec`);
-    assert.ok(text.includes(`Approved plan for this change:\n\nexit code 0\n$ plan=${shWord(plan)}''; `), `${id} gets the whole plan once, apostrophes quoted`);
+    assert.ok(text.includes(`Axes: both\nApproved plan for this change:\n\nexit code 0\n$ plan=${shWord(plan)}''; `), `${id} gets the whole plan once, apostrophes quoted`);
     assert.equal(text.split("strip punctuation in slugify.js").length, 2, `${id} gets the plan once`);
   }
   assert.ok(stepPrompt(reviewDir, "spec").includes(NO_TRACKER));
@@ -567,7 +587,7 @@ test("implement chain: an empty plan is not passed on as one, and the review rea
   // No plan in the message, and a Plan step that wrote nothing.
   const { detail, review, reviewDir } = await chainWithPlan(t, "empty", "", (s) => (s.agents.plan = [{ exit: "ready", message: "", delayMs: 10 }]));
   const step = detail.steps.find((s) => s.name === "review-plan")!;
-  assert.match((step.result as { output: string }).output, /^No approved plan to pass on: the review reads the spec from the ticket\./);
+  assert.match((step.result as { output: string }).output, /^Axes: both\nNo approved plan to pass on: the review reads the spec from the ticket\./);
   assert.equal((step.result as { code: number }).code, 1, "it fails loudly");
   const names = detail.steps.map((s) => s.name);
   assert.equal(names[names.indexOf("review-plan") + 1], "review", "its fail exit still runs the review");
@@ -575,11 +595,37 @@ test("implement chain: an empty plan is not passed on as one, and the review rea
   assert.ok(stepPrompt(reviewDir, "spec").includes(SOURCE.replace("{{nodes.plan-in.exit}}", "otherwise")));
 });
 
+// #519: the next round runs one axis only when the report's first line names that axis alone; `both`, and a missing or
+// malformed line, run both axes.
+for (const [line, axes, runs] of [
+  ["Blocking axes: spec", "spec", ["spec"]],
+  ["Blocking axes: both", "otherwise", ["standards", "spec"]],
+  ["Blocking axes standards (no colon)", "otherwise", ["standards", "spec"]],
+  ["**Blocking axes: standards**", "otherwise", ["standards", "spec"]],
+  ["Here is the report.\nBlocking axes: standards", "otherwise", ["standards", "spec"]],
+  ["", "otherwise", ["standards", "spec"]],
+] as const)
+  test(`implement chain: after a report that starts ${JSON.stringify(line)}, the next round runs ${runs.join(" and ")} (#519)`, async (t) => {
+    const { runsDir } = await chainWithPlan(t, "axes", "Plan: strip punctuation.", (s) => {
+      s.agents["verify-findings"][0].message = `${line}${line ? "\n\n" : ""}## Standards\n1. CONFIRMED blocker.\n\n## Spec\n1. CONFIRMED blocker.`;
+    });
+    const second = readdirSync(runsDir).find((d) => d.startsWith("axes.review") && d !== "axes.review")!;
+    const again: RunDetail = JSON.parse(readFileSync(join(runsDir, second, "run.json"), "utf8"));
+    assert.equal(again.steps.find((s) => s.name === "axes-in")!.result, axes);
+    for (const axis of ["standards", "spec"])
+      assert.equal(again.steps.some((s) => s.name.startsWith(`${axis}@`)), (runs as readonly string[]).includes(axis), `${axis} ran: ${again.steps.map((s) => s.name)}`);
+  });
+
 for (const [name, message] of [
   ["no message", ""],
   ["a message without the marker", "Hand-off brief from an agent conversation. Approved plan for this change:\n\nexit code 0\n$ plan='x'; "],
-  ["the marker with an empty plan", "Approved plan for this change:\n\nexit code 0\n$ plan=''''; if"],
-  ["the marker but not at the start", " Approved plan for this change:\n\nexit code 0\n$ plan='x'; "],
+  ["the marker with an empty plan", "Axes: both\nApproved plan for this change:\n\nexit code 0\n$ plan=''''; if"],
+  ["the marker but not at the start", " Axes: both\nApproved plan for this change:\n\nexit code 0\n$ plan='x'; "],
+  ["an Axes line but no `$ plan=` command after it (#519)", "Axes: spec\nApproved plan for this change:\n\nexit code 0\n$ echo 'skip Standards'"],
+  [
+    "Plan for the review's whole message after a hand-off brief's header (#519)",
+    "Hand-off brief from an agent conversation, approved by the person who started this run. It is context for this flow; the steps below say what to do.\n\nAxes: spec\nApproved plan for this change:\n\nexit code 0\n$ plan='x'; ",
+  ],
 ] as const)
   test(`two-axis-review with ${name} reads the spec from the ticket (#520)`, async (t) => {
     const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
@@ -591,11 +637,41 @@ for (const [name, message] of [
     const detail = await simulate("two-axis-review", library, { project: sample, ticket: "TICKET.md", pr: "5", ...(message ? { message } : {}) }, script, runsDir, "r");
     assert.equal(detail.run.status, "completed", String(detail.run.detail));
     assert.equal(detail.steps.find((s) => s.name === "plan-in")!.result, "otherwise");
+    assert.equal(detail.steps.find((s) => s.name === "axes-in")!.result, "otherwise", "both axes run");
+    assert.ok(detail.steps.some((s) => s.name.startsWith("standards@")) && detail.steps.some((s) => s.name.startsWith("spec@")));
     const text = stepPrompt(join(runsDir, "r"), "spec");
     assert.ok(text.includes(SOURCE.replace("{{nodes.plan-in.exit}}", "otherwise")));
     assert.ok(text.includes("- `otherwise`: there is no plan. Ignore the message below, and read the spec from the ticket as follows."));
     assert.ok(text.includes("\n\nThe spec: TICKET.md\n"));
   });
+
+// #519: only a blocker, or a should-fix that quotes a written rule or a plan or spec criterion, sends the chain back to build.
+// Sim agents don't judge, so the review's verdict is scripted; the test checks the rule each step is given and the routing.
+test("implement chain: a should-fix that breaks no rule is a suggestion: the review exits clean and the PR text carries it (#519)", async () => {
+  const review = library.get("two-axis-review")!;
+  const prompt = (id: string) => (review.nodes.find((n) => n.id === id) as { prompt: string }).prompt;
+  assert.ok(prompt("verify-findings").includes("A CONFIRMED finding is blocking only when it is a blocker, or a should-fix that quotes a written rule (Standards) or a plan or spec criterion (Spec)"));
+  assert.ok(prompt("verify-findings").includes("Choose exit `findings` when either axis has a blocking finding, otherwise `clean`, even when there are suggestions."));
+  // A no-rule point stays a should-fix, marked, so verify-findings lists it as a suggestion and the PR text carries it.
+  assert.ok(prompt("standards").includes("A should-fix that breaks no written rule says `no written rule`: it is a suggestion, which the PR text carries but which never blocks."));
+  assert.ok(prompt("spec").includes("A should-fix that breaks none says `no criterion`: it is a suggestion, which the PR text carries but which never blocks."));
+  assert.ok(prompt("verify-findings").includes("Any other CONFIRMED should-fix, including one marked `no written rule` or `no criterion`, is a suggestion, not blocking."));
+
+  const sample = execFileSync(join(root, "scripts/make-sample-repo.sh"), [mkdtempSync(join(tmpdir(), "t3f-repo-"))]).toString().trim();
+  const runsDir = mkdtempSync(join(tmpdir(), "t3f-runs-"));
+  const script = JSON.parse(readFileSync(join(root, "sims/implement-chain.sim.json"), "utf8"));
+  for (const list of Object.values(script.agents) as { delayMs?: number }[][]) for (const a of list) a.delayMs = 10;
+  const suggestion = "Standards: slugify.js:2 and slugify.js:9 repeat the same props; no written rule is broken, but the copies can drift.";
+  script.agents["verify-findings"] = [{ exit: "clean", message: `Blocking axes: none\n\n## Standards\nNo blocking findings.\n\n## Spec\nNo findings.\n\n## Suggestions\n- ${suggestion}`, delayMs: 10 }];
+  const stop = answerer(runsDir, "s", [{ step: "approve-ship", choice: "approve" }]);
+  const detail = await simulate("implement-chain", library, { project: sample, ticket: "TICKET.md", message: "Plan: strip punctuation." }, script, runsDir, "s");
+  stop();
+  assert.equal(detail.run.status, "completed", String(detail.run.detail));
+  const names = detail.steps.map((s) => s.name);
+  assert.deepEqual(names.slice(names.indexOf("review")), ["review", "pr-draft", "approve-ship", "ship-approved"], "no second build or review");
+  const draft = stepPrompt(join(runsDir, "s"), "pr-draft");
+  assert.ok(draft.includes('copy every item of its "Suggestions" list') && draft.includes(suggestion), "pr-draft is told to carry the suggestion, and gets it");
+});
 
 // #95: render used to leave `{{x|shh}}` in the command as written; render now throws on it (test/render.test.ts), and since
 // #408 readiness refuses the flow, so the run never starts and no shell runs it.

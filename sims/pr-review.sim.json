@@ -5,6 +5,6 @@
     "check-standards": [{ "exit": "done", "message": "WRONG: AGENTS.md has no rule about naming regexes. Dropped.", "delayMs": 2000 }],
     "check-spec": [{ "exit": "done", "message": "CONFIRMED all three criteria.", "delayMs": 2000 }],
     "report": [{ "exit": "done", "message": "## Standards\nNo confirmed findings. Dropped: 1 claim (no such rule).\n\n## Spec\nAll criteria met.\n\nStandards: 0 confirmed. Spec: 0 confirmed.", "delayMs": 1500 }],
-    "verify-findings": [{ "exit": "clean", "message": "## Standards\nNo confirmed findings. Dropped: 1 claim (no such rule).\n\n## Spec\nAll criteria met.\n\nStandards: 0 confirmed. Spec: 0 confirmed.", "delayMs": 1500 }]
+    "verify-findings": [{ "exit": "clean", "message": "Blocking axes: none\n\n## Standards\nNo confirmed findings. Dropped: 1 claim (no such rule).\n\n## Spec\nAll criteria met.\n\nStandards: 0 confirmed. Spec: 0 confirmed.", "delayMs": 1500 }]
   }
 }
