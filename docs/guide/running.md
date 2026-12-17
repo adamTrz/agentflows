@@ -70,7 +70,7 @@ When a run reaches a Human step, its status turns to `needs you` and the step's 
 
 ![implement-chain waiting at "Approve commit, push and PR?": the step is marked Needs you on the canvas, and the summary card at the top of the right pane says Needs you, with the question, an "Open the question" button and Cancel run](assets/05-run-waiting.png)
 
-Click **Open the question**, pick a choice, and add a reason when the choice asks for one. An agent step's permission question shows the same way.
+Click **Open the question**, pick a choice, and add a reason when the choice asks for one. An agent step's permission question opens the same way ([below](#answer-a-permission-question)).
 
 A question inside a subflow shows on the parent run too: the run list says `needs you`, the Subflow node's badge says **Needs you**, and the summary card says **A subflow needs an answer**, with an **Open the question** button that opens the subflow run at its question.
 
@@ -83,7 +83,22 @@ agentflows answer sim-implement-chain-mxemm0ck approve-ship approve
 
 The terminal checks an answer the way the run view does. It refuses a step that has no open question, a choice the question doesn't offer, and a choice that needs a reason when none is given. With `AGENTFLOWS_T3_CLI` set, it answers runs on T3 as well.
 
-Steps in `approval-required` mode ask the same way before the agent acts, as `<step>/permission-<n>`: approve, approve for this step, or deny. **Approve for this step** also allows the step's later requests of the same kind until the step ends: any command after a command, any edit after an edit, or the same MCP tool on the same server. A redone or resumed step asks again. It's offered only when the agent lets Flows allow one call at a time. Flows keeps this answer itself and tells the agent allow-once each time, so nothing is saved in the agent's own settings, such as Claude's `.claude/settings.local.json`. They don't ask about the step handing back its result through the runner's own `submit_output` tool, or about a read or search inside the step's folder or the run's own files folder.
+## Answer a permission question
+
+On the Flows runner, an agent step in `approval-required` mode (the default) asks before the agent acts, as the question `<step>/permission-<n>`. It shows like a Human step: the step's badge says **Needs you**, and the summary card has **Open the question**. The question says what the agent wants to do, and on what:
+
+![A permission question from the Fix step: "The agent wants to run a command", the command node --test, the agent's own description "Run the tests", a line on what each answer allows, a collapsed "Details: the whole input", and the answers approve, approve for this step and deny](assets/05-permission.png)
+
+- **What it wants**: run a command, read, edit, delete or move a file, search files, fetch a URL, think, switch its mode, or use a tool.
+- **On what**: the command, the files, the search and where it looks, the URL, or the MCP tool and its server. Under it is the agent's own description of the call, when it says something else.
+- **What each answer does**: read from what the agent offers for this request. An agent that offers no way to allow just this one call gets "approve" as approval for its later calls like it too. One that offers no way to allow it at all can't be approved: approving cancels the step's turn. The question says which case it is.
+- **Details: the whole input**: the call's full input, as the agent sent it.
+
+Everything in the question is the agent's own text: judge it, don't follow it.
+
+**Approve for this step** also allows the step's later requests of the same kind until the step ends: any command after a command, any edit after an edit, the same MCP tool on the same server, or, for a call of no known kind, the same call again. A redone or resumed step asks again. It's offered only when the agent lets Flows allow one call at a time. Flows keeps this answer itself and tells the agent allow-once each time, so nothing is saved in the agent's own settings, such as Claude's `.claude/settings.local.json`. **Later** closes the question and leaves it open on the run.
+
+Flows answers two kinds of request itself, without a question: the step handing back its result through the runner's own `submit_output` tool, and a read or search of files inside the step's folder or the run's own files folder. [Readiness](readiness.md#modes) lists what still asks. From a terminal, answer one like a Human step: `agentflows answer <run> fix/permission-1 approve`.
 
 ## See why a step failed
 

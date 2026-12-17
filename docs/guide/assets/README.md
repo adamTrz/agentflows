@@ -12,7 +12,7 @@ Screenshots and recordings for the user guide. Each image shows the demo repo `m
 | 2. Tour of `implement-chain` | `02-editor.png`, `02-step-settings.png`, `02-command-settings.png`, `02-subflow.png` (the Two-axis review subflow selected) |
 | 3. A new flow | `03-new-flow.png` (empty), `03-not-ready.png` (one exit unwired), `03-new-flow-done.png` |
 | 4. Readiness | `04-check.png` (`agentflows check implement-chain --runner` against the agents here, with T3 unset, so `check` prints one `models_not_checked` note in place of T3's model-cache warnings (#190); no page embeds it, since `readiness.md` quotes `check` as text), `04-substitution.png` (the Start dialog notes a missing declared skill and asks what to run a missing model on) |
-| 5. Running a flow | `05-start-dialog.png`, `05-run-waiting.png` (a Human step waits; the summary card shows the question), `05-run-done.png`, `05-continue.png` (the Continue in… dialog), `05-transcript.png` |
+| 5. Running a flow | `05-start-dialog.png`, `05-run-waiting.png` (a Human step waits; the summary card shows the question), `05-run-done.png`, `05-continue.png` (the Continue in… dialog), `05-transcript.png`, `05-permission.png` (a simulated `fix-and-test` run, from a project sim script, whose Fix step asks to run the tests; the question's dialog) |
 | 6. Flows in your repo | `06-project-flows.png` (the project's flow next to the built-ins) |
 | 7. Report a problem | `07-report.png` (the pop-up on a finished run) |
 | 8. babysit-ci | `08-babysit-push.png`: a run on the fake Claude waiting at "Push this fix?". The demo repo is its own origin with a PR branch whose new test fails, and a `post-checkout` hook writes the fix the fake agent can't, so "Show the change" has a real diff |
