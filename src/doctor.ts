@@ -298,5 +298,72 @@ export function doctor(input: DoctorInput): Finding[] {
 
 export const failed = (findings: Finding[]) => findings.some((f) => f.status === "fail");
 
-export const report = (findings: Finding[]) =>
-  findings.map((f) => `${{ ok: "ok  ", warn: "WARN", fail: "FAIL" }[f.status]}  ${f.check}: ${f.message}${f.fix ? `\n      fix: ${f.fix}` : ""}`).join("\n");
+/** How `report` prints: in colour, with home paths as `~`, and with a closing count line. */
+export type ReportOptions = { color?: boolean; home?: string; summary?: boolean };
+
+/** The widest check column; a longer check name gets a line of its own, with its message under the column. */
+const CHECK_WIDTH = 44;
+
+const paint = (on: boolean | undefined, code: string, text: string) => (on ? `\x1b[${code}m${text}\x1b[0m` : text);
+const STATUS: Record<Status, { label: string; code: string }> = { ok: { label: "ok", code: "32" }, warn: { label: "WARN", code: "33;1" }, fail: { label: "FAIL", code: "31;1" } };
+
+/**
+ * `home` as `~` where it starts a path: at the start, or after a space or `(`. A path inside quotes, or after `=`
+ * (`--root=/home/x`), stays whole, since a shell doesn't expand `~` there and the fix must still paste as a working command.
+ */
+export const tildify = (text: string, home: string | undefined) => {
+  if (!home || home === "/") return text;
+  const escaped = home.replace(/\/+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(^|[\\s(])${escaped}(?=/|$|[\\s),;:])`, "g"), "$1~");
+};
+
+/** `11 ok · 1 warning · 1 failure`, leaving out warnings and failures when there are none. */
+export function summary(findings: Finding[], color?: boolean) {
+  const count = (status: Status) => findings.filter((f) => f.status === status).length;
+  const [ok, warn, fail] = [count("ok"), count("warn"), count("fail")];
+  return [
+    paint(color, STATUS.ok.code, `${ok} ok`),
+    ...(warn ? [paint(color, STATUS.warn.code, `${warn} warning${warn > 1 ? "s" : ""}`)] : []),
+    ...(fail ? [paint(color, STATUS.fail.code, `${fail} failure${fail > 1 ? "s" : ""}`)] : []),
+  ].join(" · ");
+}
+
+/**
+ * The findings as aligned columns (status, check, message), each fix on its own line under its message, then
+ * optionally the count line. Colour codes only with `color`, which the caller sets from the terminal (`useColor`).
+ */
+export function report(findings: Finding[], { color, home, summary: withSummary }: ReportOptions = {}) {
+  const short = (text: string) => tildify(text, home);
+  // The longest check that fits the cap sets the column; a longer one takes its own line, so every message lines up.
+  const width = Math.max(0, ...findings.map((f) => short(f.check).length).filter((n) => n <= CHECK_WIDTH));
+  const indent = " ".repeat(6 + width + 2);
+  const lines = findings.map((f) => {
+    const { label, code } = STATUS[f.status];
+    const status = paint(color, code, label.padEnd(4));
+    const check = short(f.check);
+    const line = check.length > width ? `${status}  ${check}\n${indent}${short(f.message)}` : `${status}  ${check.padEnd(width)}  ${short(f.message)}`;
+    return f.fix ? `${line}\n${indent}${paint(color, "2", "fix:")} ${short(f.fix)}` : line;
+  });
+  return [...lines, ...(withSummary ? ["", summary(findings, color)] : [])].join("\n");
+}
+
+/**
+ * What serve prints before it starts, and whether it starts. On a failure: every finding, the sentence that points at
+ * the FAIL lines, then the count line. Otherwise only the warnings, if any, with no count line, since the ok rows are left out.
+ */
+export function servePreflight(findings: Finding[], options: Omit<ReportOptions, "summary">): { start: boolean; text?: string } {
+  if (failed(findings))
+    return {
+      start: false,
+      text: `${report(findings, options)}\n\nagentflows: serve did not start; fix the FAIL lines above, or start it with --skip-doctor (in a checkout: npm run serve -- --skip-doctor).\n${summary(findings, options.color)}`,
+    };
+  const warnings = findings.filter((f) => f.status === "warn");
+  return { start: true, ...(warnings.length && { text: report(warnings, options) }) };
+}
+
+/** Colour for a stream: never with NO_COLOR set, always with FORCE_COLOR set (unless `0` or `false`), else only on a TTY. */
+export function useColor(stream: { isTTY?: boolean }, env: NodeJS.ProcessEnv) {
+  if (env.NO_COLOR) return false;
+  if (env.FORCE_COLOR !== undefined) return !["0", "false"].includes(env.FORCE_COLOR);
+  return !!stream.isTTY && env.TERM !== "dumb";
+}
