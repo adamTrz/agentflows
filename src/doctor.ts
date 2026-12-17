@@ -138,7 +138,20 @@ export type TrackerScope = {
   active: (TrackedProject & { from: "flag" | "cwd" | "picked" }) | null;
   uninitialized?: string | null;
   others?: TrackedProject[];
+  /** config.json, when it is not valid JSON: doctor then knows no last pick and no other projects. */
+  configError?: string;
 };
+
+/** A config.json that doesn't parse: serve reads it for the picked and known projects, so it fails. The parser's message isn't shown. */
+export function checkConfig(scope: TrackerScope): Finding | null {
+  if (!scope.configError) return null;
+  return {
+    check: "config",
+    status: "fail",
+    message: `${scope.configError} is not valid JSON, so doctor can't read your last picked project or the projects serve knows`,
+    fix: `fix the JSON in ${scope.configError}, or move it aside to start with no saved settings`,
+  };
+}
 
 /**
  * The cwd's repo has no `.agentflows/project.json`. With no `.agentflows/` at all serve opens another project (or none)
@@ -149,10 +162,11 @@ export function checkCwdProject(scope: TrackerScope): Finding | null {
   const repo = scope.uninitialized;
   if (!repo || scope.active?.from === "flag") return null;
   const fix = `run \`agentflows init\` in ${repo} to make it a project, then start again`;
-  if (scope.active?.from === "cwd")
-    return { check: "project", status: "warn", message: `${repo} has an .agentflows/ folder but no project.json, so doctor doesn't know its ticket tracker`, fix };
+  const warn = (message: string): Finding => ({ check: "project", status: "warn", message, fix });
+  if (scope.active?.from === "cwd") return warn(`${repo} has an .agentflows/ folder but no project.json, so doctor doesn't know its ticket tracker`);
+  if (scope.active?.root === repo) return warn(`${repo}, the project you picked last, has no .agentflows/project.json, so doctor doesn't know its ticket tracker`);
   const instead = scope.active ? `so doctor judged ${scope.active.root}, the project you picked last` : "so doctor has no project to judge";
-  return { check: "project", status: "warn", message: `${repo} is a git repo but not an agentflows project (no .agentflows/project.json), ${instead}`, fix };
+  return warn(`${repo} is a git repo but not an agentflows project (no .agentflows/project.json), ${instead}`);
 }
 
 /**
@@ -267,6 +281,7 @@ export type DoctorInput = {
 
 export function doctor(input: DoctorInput): Finding[] {
   const scope = input.projects ?? { active: null };
+  const config = checkConfig(scope);
   const cwd = checkCwdProject(scope);
   const tracker = checkTrackerEnv(scope, input.env);
   return [
@@ -275,6 +290,7 @@ export function doctor(input: DoctorInput): Finding[] {
     checkWebBuild(input.packageDir, input.env),
     ...checkFolders(input.folders),
     ...checkFolderPermissions(input.ownerOnlyFolders ?? []),
+    ...(config ? [config] : []),
     ...(cwd ? [cwd] : []),
     ...(tracker ? [tracker] : []),
   ];

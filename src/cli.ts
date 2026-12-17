@@ -402,7 +402,7 @@ const preflight = async (folders: string[]) => {
   const declared = await declaredHere(agents, startable(findings));
   if (declared.skills) {
     const after = findings.findLastIndex((f) => f.check.startsWith("agent"));
-    findings.splice(after + 1, 0, ...checkSkillsInstalled(declared.declared, declared.skills, declared.ready, { agents: declinedAgents(home()), configFile: home().configFile }, agents));
+    findings.splice(after + 1, 0, ...checkSkillsInstalled(declared.declared, declared.skills, declared.ready, { agents: projects.configError ? [] : declinedAgents(home()), configFile: home().configFile }, agents));
   }
   return { findings, declared };
 };
@@ -420,17 +420,28 @@ const trackerOf = (root: string) => {
  */
 function trackerScope(): TrackerScope {
   const cwd = process.cwd();
-  const folder = activeProject(home(), { flag: values.project, cwd });
+  // config.json is read for the last pick and the known projects; a malformed one becomes a finding, not a crash.
+  let config: { project?: string; knownProjects?: string[] } = {};
+  let configError: string | undefined;
+  try {
+    config = readConfig(home());
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+    configError = home().configFile;
+  }
+  // activeProject alone decides which project serve opens; `from` says which of its sources gave it, read off its answer.
+  const folder = configError ? (values.project ? activeProject(home(), { flag: values.project }) : findProject(cwd, home())) : activeProject(home(), { flag: values.project, cwd });
   const root = folder && projectRoot(folder);
-  const from = values.project ? "flag" : findProject(cwd, home()) ? "cwd" : "picked";
+  const here = values.project ? null : findProject(cwd, home());
+  const from = values.project ? "flag" : root && here && root === projectRoot(here) ? "cwd" : "picked";
   const repo = values.project ? null : gitRoot(cwd);
   const uninitialized = repo && !existsSync(projectFile(repo)) && !isDataFolder(repo, home()) ? repo : null;
-  const config = readConfig(home());
   const known = [...new Set([...(config.knownProjects ?? []), ...(config.project ? [config.project] : [])].map((p) => projectRoot(p)))];
   return {
     active: root ? { root, tickets: readProject(root)?.tickets?.kind, from } : null,
     uninitialized,
     others: known.filter((p) => p !== root && existsSync(p)).map((p) => ({ root: p, tickets: trackerOf(p) })),
+    ...(configError && { configError }),
   };
 }
 /**
@@ -824,6 +835,8 @@ try {
       const { findings, declared } = await preflight(rest);
       console.log(report(findings));
       if (failed(findings)) process.exitCode = 1;
+      // The offer reads and writes config.json, so a malformed one (its FAIL above) skips it.
+      if (findings.some((f) => f.check === "config")) break;
       // Each agent whose skills finding warns gets the offer, except a declined one, whose warning above already says so;
       // serve's doctor only prints (#45).
       const declined = declinedAgents(home());

@@ -163,6 +163,9 @@ test("project: a cwd repo that is no agentflows project warns, names the picked 
   assert.match(checkCwdProject({ active: null, uninitialized: "/repos/boards" })!.message, /no project to judge/);
   assert.equal(checkCwdProject({ active: gh("flag"), uninitialized: "/repos/boards" }), null);
   assert.equal(checkCwdProject({ active: gh("picked") }), null);
+  const pickedHere = checkCwdProject({ active: { root: "/repos/boards", from: "picked" }, uninitialized: "/repos/boards" })!;
+  assert.equal(pickedHere.message, "/repos/boards, the project you picked last, has no .agentflows/project.json, so doctor doesn't know its ticket tracker");
+  assert.doesNotMatch(pickedHere.message, /judged/);
   const folderOnly = checkCwdProject({ active: { root: "/repos/boards", from: "cwd" }, uninitialized: "/repos/boards" })!;
   assert.match(folderOnly.message, /\/repos\/boards has an \.agentflows\/ folder but no project\.json, so doctor doesn't know its ticket tracker/);
   assert.match(folderOnly.fix!, /run `agentflows init` in \/repos\/boards/);
@@ -310,6 +313,26 @@ test("doctor: a known project on Azure Boards makes the token only warn, and a m
   assert.match(out, new RegExp(`^WARN {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub; serve also serves ${boards}, which tracks tickets in Azure Boards$`, "m"));
   // Only the broken one: the token still fails, rather than doctor stopping on the bad JSON.
   assert.match(doctorFrom(temp("doctor-nogit-"), { project: web, knownProjects: [web, broken] }), /^FAIL {2}tracker env/m);
+});
+
+test("doctor with a malformed config.json reports it as a failure and still prints the other checks, with or without --project", () => {
+  const web = repoWith("doctor-web-", tracker("github"));
+  for (const args of [["--project", web], []]) {
+    const bin = binDir();
+    symlinkSync(process.execPath, join(bin, "node"));
+    const home = temp("doctor-home-");
+    writeFileSync(join(home, "config.json"), "{ broken");
+    const run = spawnSync(process.execPath, [join(repo, "src", "cli.ts"), "doctor", "--agents", "claude", ...args], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: temp("doctor-userhome-"), AGENTFLOWS_HOME: home, T3CODE_HOME: temp("doctor-t3-"), AGENTFLOWS_WORKTREES: join(temp("doctor-w-"), "worktrees"), AZURE_DEVOPS_EXT_PAT: "x" },
+      cwd: web,
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stdout, new RegExp(`^FAIL {2}config: ${join(home, "config.json")} is not valid JSON.*\\n {6}fix: fix the JSON in ${join(home, "config.json")}`, "m"));
+    assert.match(run.stdout, /^ok {4}node: /m);
+    assert.match(run.stdout, new RegExp(`^FAIL {2}tracker env: AZURE_DEVOPS_EXT_PAT is set, but ${web} tracks tickets in GitHub$`, "m"));
+    assert.equal(run.stderr, "", "no stack trace");
+  }
 });
 
 test("doctor from a repo with an .agentflows/ folder but no project.json says so and suggests init", () => {
