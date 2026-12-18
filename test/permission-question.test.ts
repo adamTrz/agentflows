@@ -2,7 +2,7 @@
 // with the whole input behind Details.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -89,7 +89,10 @@ test("a permission question carries the tool call's details beside its text", as
   // write, not for the step, which can be read before its request lands. The deadline only catches a hang; a runner
   // that exits first fails at once, with its log.
   for (const start = Date.now(); read()?.run.detail !== "question look/permission-1"; await new Promise((r) => setTimeout(r, 50))) {
-    if (runner.exitCode !== null || runner.signalCode !== null) assert.fail(`the runner exited before the question opened:\n${readFileSync(join(runsDir, "r", "runner.log"), "utf8")}`);
+    if (runner.exitCode !== null || runner.signalCode !== null) {
+      const log = join(runsDir, "r", "runner.log");
+      assert.fail(`the runner exited (${runner.exitCode ?? runner.signalCode}) before the question opened:\n${existsSync(log) ? readFileSync(log, "utf8") : "(no runner.log)"}`);
+    }
     if (Date.now() - start > 120_000) assert.fail("the question never opened");
   }
   assert.equal(read()!.run.status, "waiting");

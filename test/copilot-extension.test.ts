@@ -26,19 +26,23 @@ after(() =>
  * A port for a serve the extension starts itself, so it must be known before anything listens on it. One the system
  * hands out (listen on 0) comes from the ephemeral range, which the system keeps handing out, to other tests' servers
  * and to the local end of every outgoing connection, so it can be taken again before serve binds it (#533). This picks
- * just below that range, where only a fixed port could clash, and checks it is free.
+ * outside that range, where only a fixed port could clash, and checks it is free.
  */
-const ephemeralStart = (() => {
+const [ephemeralLow, ephemeralHigh] = (() => {
   try {
-    return Number(readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/)[0]) || 32768;
-  } catch {
-    return 49152; // macOS and the IANA range; Linux reads its own above.
-  }
+    const [low, high] = readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/).map(Number);
+    if (low > 0 && high >= low) return [low, high];
+  } catch {}
+  return [49152, 65535]; // macOS and the IANA range; Linux reads its own above.
 })();
+// The larger gap beside the range, up to 12000 ports: below it, or above it on a host whose range starts low.
+const below = [Math.max(1024, ephemeralLow - 12000), ephemeralLow] as const;
+const above = [ephemeralHigh + 1, Math.min(65536, ephemeralHigh + 12001)] as const;
+const [pickFrom, pickTo] = below[1] - below[0] >= above[1] - above[0] ? below : above;
 const freePort = async (): Promise<number> => {
-  for (;;) {
-    const low = Math.max(1024, ephemeralStart - 12000);
-    const port = low + Math.floor(Math.random() * (ephemeralStart - low));
+  if (pickTo - pickFrom < 100) throw new Error(`no room outside the ephemeral port range ${ephemeralLow}-${ephemeralHigh} for a test serve`);
+  for (let tries = 0; tries < 100; tries++) {
+    const port = pickFrom + Math.floor(Math.random() * (pickTo - pickFrom));
     const free = await new Promise<boolean>((done) => {
       const s = createServer()
         .once("error", () => done(false))
@@ -46,6 +50,7 @@ const freePort = async (): Promise<number> => {
     });
     if (free) return port;
   }
+  throw new Error(`no free port in ${pickFrom}-${pickTo - 1} after 100 tries`);
 };
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 

@@ -800,7 +800,7 @@ test("two permission questions open at once on parallel branches are both answer
 
 test("a step waiting on a permission question longer than its timeout does not time out, and the clock resumes after the answer", async () => {
   const answerAfter = (ms: number) => async (runsDir: string) => {
-    await until(() => live(runsDir)?.steps.some((s) => s.name === "a/permission-1"), "the question");
+    await until(() => live(runsDir)?.steps.some((s) => s.name === "a/permission-1"), "the question", 120_000);
     await wait(ms);
     answerQuestion(runsDir, "r", "a/permission-1", "approve");
     return void (answeredAt = Date.now());
@@ -809,13 +809,13 @@ test("a step waiting on a permission question longer than its timeout does not t
   // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run. The
   // question stays open longer than the whole limit. How much of the limit the clock keeps across the question is
   // checked on mocked timers in test/step-clock.test.ts: a bound in real milliseconds here broke on a busy runner (#531).
-  const options = { runtimeMode: "approval-required", timeout: "3 seconds" };
-  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(4000) });
+  const options = { runtimeMode: "approval-required", timeout: "6 seconds" };
+  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(7000) });
   assert.equal(done.step.status, "completed", String(done.step.detail));
 
-  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(4000) });
+  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(7000) });
   assert.equal(hung.step.status, "failed");
-  assert.match(String(hung.step.detail), /timed out after 3 seconds/);
+  assert.match(String(hung.step.detail), /timed out after 6 seconds/);
   const cancelAt = Date.parse(hung.transcript.find((l) => l.kind === "cancel_sent").at);
   // The runner picks the answer up on its next poll, so the clock resumes when the question ends, not when the file
   // lands. Both times come from this process's clock, so their order is fixed whatever the load.
@@ -1204,20 +1204,20 @@ async function killLoop(flow: Flow, project: string, turns: SessionScript["turns
   const runners: ReturnType<typeof spawn>[] = [];
   const runner = () => {
     const child = spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout!.on("data", (d) => (out += d));
+    child.stderr!.on("data", (d) => (out += d));
     runners.push(child);
-    return child;
+    return Object.assign(child, { output: () => out });
   };
   try {
     const first = runner();
-    await until(() => prompts().length >= killAt, `prompt ${killAt}`, 20000);
+    await untilWhile(first, () => prompts().length >= killAt, `prompt ${killAt}`);
     first.kill("SIGKILL");
     await once(first, "exit");
     const second = runner();
-    let out = "";
-    second.stdout!.on("data", (d) => (out += d));
-    second.stderr!.on("data", (d) => (out += d));
     const [code] = await once(second, "exit");
-    assert.equal(code, 0, out);
+    assert.equal(code, 0, second.output());
     await gone(pids);
     assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
     const detail = readRun(join(runsDir, "r"))!;
