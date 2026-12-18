@@ -22,13 +22,31 @@ after(() =>
   }),
 );
 
-const freePort = () =>
-  new Promise<number>((done) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => done(port));
+/**
+ * A port for a serve the extension starts itself, so it must be known before anything listens on it. One the system
+ * hands out (listen on 0) comes from the ephemeral range, which the system keeps handing out, to other tests' servers
+ * and to the local end of every outgoing connection, so it can be taken again before serve binds it (#533). This picks
+ * just below that range, where only a fixed port could clash, and checks it is free.
+ */
+const ephemeralStart = (() => {
+  try {
+    return Number(readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/)[0]) || 32768;
+  } catch {
+    return 49152; // macOS and the IANA range; Linux reads its own above.
+  }
+})();
+const freePort = async (): Promise<number> => {
+  for (;;) {
+    const low = Math.max(1024, ephemeralStart - 12000);
+    const port = low + Math.floor(Math.random() * (ephemeralStart - low));
+    const free = await new Promise<boolean>((done) => {
+      const s = createServer()
+        .once("error", () => done(false))
+        .listen(port, "127.0.0.1", () => s.close(() => done(true)));
     });
-  });
+    if (free) return port;
+  }
+};
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 /** A stand-in serve started through the extension, as the first action would, and its request log. */
@@ -272,9 +290,16 @@ test("the canvas opens the run canvas, the editor or the home list", () => {
 
 test("every call carries the token serve wrote; a serve on another data folder is refused with which folder to set", async () => {
   const { actions, log, config, first } = await startedServe();
+  // While serve starts, the extension reads the token file and then asks whether serve is up: serve can write its token
+  // between the two, so a start-up probe may go without it and be refused before a retry carries it (#532). Every call
+  // from the first one serve accepted on must carry it.
+  const accepted = log().findIndex((l) => l.method && !l.refused);
+  assert.ok(accepted >= 0, "serve accepted the extension's start-up probe");
+  assert.ok(log().slice(0, accepted).every((l) => l.started || (l.refused && l.method === "GET" && l.path === "/api/settings")), "only start-up probes went without the token");
   await action(actions, "list_flows").run({});
   assert.equal(first.token, readFileSync(join(config.root!, "server.token"), "utf8"));
-  assert.deepEqual(log().filter((l) => l.refused), []);
+  assert.ok(log().some((l) => l.path === "/api/flows"), "list_flows reached serve");
+  assert.deepEqual(log().slice(accepted).filter((l) => l.refused), []);
   // A token-less client is refused by the stand-in, as by serve.
   await assert.rejects(httpClient(first.url).listFlows(), (e: ActionError) => e.code === "rejected" && /API token/.test(e.message));
   const other: Config = { ...config, root: mkdtempSync(join(tmpdir(), "flows-copilot-other-")) };

@@ -2,7 +2,7 @@
 // with the whole input behind Details.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -85,12 +85,16 @@ test("a permission question carries the tool call's details beside its text", as
   });
   const ended = once(runner, "exit");
   const read = () => readRun(join(runsDir, "r")) as RunDetail | undefined;
-  let ask;
-  for (let i = 0; i < 200 && !ask; i++) {
-    ask = readdirSync(runsDir).includes("r") ? read()?.steps.find((s) => s.name === "look/permission-1") : undefined;
-    if (!ask) await new Promise((r) => setTimeout(r, 50));
+  // The runner journals the question's step, then its request, then the run waiting on it (#548): wait for that last
+  // write, not for the step, which can be read before its request lands. The deadline only catches a hang; a runner
+  // that exits first fails at once, with its log.
+  for (const start = Date.now(); read()?.run.detail !== "question look/permission-1"; await new Promise((r) => setTimeout(r, 50))) {
+    if (runner.exitCode !== null || runner.signalCode !== null) assert.fail(`the runner exited before the question opened:\n${readFileSync(join(runsDir, "r", "runner.log"), "utf8")}`);
+    if (Date.now() - start > 120_000) assert.fail("the question never opened");
   }
-  assert.ok(ask, "the question opened");
+  assert.equal(read()!.run.status, "waiting");
+  const ask = read()!.steps.find((s) => s.name === "look/permission-1");
+  assert.ok(ask, "the question's step");
   assert.deepEqual(ask.request?.data?.permission, { title: "Run tests", toolKind: "execute", command: "npm test", input: '{\n  "command": "npm test"\n}', offers: ["allow_once", "allow_always", "reject_once"] });
   assert.equal(ask.request?.data?.message, '{\n  "command": "npm test"\n}', "the text stays for older readers");
   answerQuestion(runsDir, "r", "look/permission-1", "approve");

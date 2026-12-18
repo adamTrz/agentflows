@@ -49,8 +49,16 @@ function fakeAgent(sessions: SessionScript[], more: Partial<Scenario> = {}) {
 async function assertNoLeaks(agent: ReturnType<typeof fakeAgent>) {
   const pids = agent.pids();
   assert.ok(pids.length > 0, "the fake logged its pids");
-  for (let i = 0; i < 20 && pids.some(alive); i++) await wait(100);
+  await gone(() => pids);
   assert.deepEqual(pids.filter(alive), [], "processes left after the session closed");
+}
+
+/**
+ * Waits for processes that were killed or told to exit to be gone. A loaded machine can take seconds to reap them, so
+ * the deadline only catches a leak, which the caller's check then names.
+ */
+async function gone(pids: () => number[], ms = 30_000) {
+  for (const start = Date.now(); Date.now() - start < ms && pids().some(alive); ) await wait(100);
 }
 
 const scenario = (name: string) => {
@@ -275,12 +283,17 @@ async function killMidStep(continues: Scenario["continues"], afterKill: (state: 
   const runners: ReturnType<typeof spawn>[] = [];
   const runner = () => {
     const child = spawn(process.execPath, [RUNNER, runsDir, "r", file], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout!.on("data", (d) => (out += d));
+    child.stderr!.on("data", (d) => (out += d));
     runners.push(child);
-    return child;
+    return Object.assign(child, { output: () => out });
   };
   try {
     const first = runner();
-    for (let i = 0; i < 200 && prompts().length < 2; i++) await wait(50);
+    // The fake logs the correction prompt as it gets it and hangs on it, so the kill lands at that known point, with the
+    // first turn's usage journaled, however long the cold start took (#534).
+    await untilWhile(first, () => prompts().length >= 2, "the first runner's hanging correction prompt");
     assert.equal(prompts().length, 2, "the first runner reached the hanging correction prompt");
     const firstPids = pids();
     first.kill("SIGKILL");
@@ -292,12 +305,9 @@ async function killMidStep(continues: Scenario["continues"], afterKill: (state: 
     afterKill(state);
 
     const second = runner();
-    let out = "";
-    second.stdout!.on("data", (d) => (out += d));
-    second.stderr!.on("data", (d) => (out += d));
     const [code] = await once(second, "exit");
-    assert.equal(code, 0, out);
-    for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
+    assert.equal(code, 0, second.output());
+    await gone(pids);
     assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
     assert.ok(!existsSync(tmp), "the dead runner's agent temp folder is removed on resume");
 
@@ -796,24 +806,22 @@ test("a step waiting on a permission question longer than its timeout does not t
     return void (answeredAt = Date.now());
   };
   let answeredAt = 0;
-  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run. The agent
-  // works `workMs` before it asks, so the clock has surely used that much when the question pauses it, however fast the
-  // step started: the check below doesn't hang on a start that used less than the runner's own latency.
-  const workMs = 1000;
+  // The clock covers opening the agent too, so the limit leaves room for a slow start under a loaded test run. The
+  // question stays open longer than the whole limit. How much of the limit the clock keeps across the question is
+  // checked on mocked timers in test/step-clock.test.ts: a bound in real milliseconds here broke on a busy runner (#531).
   const options = { runtimeMode: "approval-required", timeout: "3 seconds" };
-  const done = await runOneStep({ name: "perm", turns: [{ workMs, permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(4000) });
+  const done = await runOneStep({ name: "perm", turns: [{ permission: ASKS, submit: [{ exit: "done", message: "ok" }] }] }, options, { during: answerAfter(4000) });
   assert.equal(done.step.status, "completed", String(done.step.detail));
 
-  const hung = await runOneStep({ name: "perm", turns: [{ workMs, permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(4000) });
+  const hung = await runOneStep({ name: "perm", turns: [{ permission: ASKS, waitForCancel: true }] }, options, { during: answerAfter(4000) });
   assert.equal(hung.step.status, "failed");
   assert.match(String(hung.step.detail), /timed out after 3 seconds/);
   const cancelAt = Date.parse(hung.transcript.find((l) => l.kind === "cancel_sent").at);
-  // The runner picks the answer up on its next poll, so the clock resumes when the question ends, not when the file lands.
+  // The runner picks the answer up on its next poll, so the clock resumes when the question ends, not when the file
+  // lands. Both times come from this process's clock, so their order is fixed whatever the load.
   const resumedAt = Date.parse(hung.detail.steps.find((s) => s.name === "a/permission-1")!.endedAt!);
-  assert.ok(resumedAt >= answeredAt && cancelAt > resumedAt, "the clock ran on after the answer");
-  // At least workMs of the 3 seconds was used before the question, so at most 2000 ms are left after it; half of workMs
-  // is slack for the runner's own latency.
-  assert.ok(cancelAt - resumedAt < 3000 - workMs / 2, `the clock kept the time used before the question (${cancelAt - resumedAt} ms)`);
+  assert.ok(resumedAt >= answeredAt, "the question ended after the answer");
+  assert.ok(cancelAt >= resumedAt, "the clock ran out only after the answer");
 });
 
 test("a node with no runtimeMode asks before it acts when config.json sets none (#127); config.json's mode or the node's own wins", async () => {
@@ -881,7 +889,7 @@ test("approval-required from start.json holds through runRunner after a runner d
       const sessions = readLines(join(runsDir, "r", "steps", "a.jsonl")).filter((l) => l.kind === "session");
       assert.deepEqual(sessions.map((l) => [l.runtimeMode, l.runtimeModeFrom]), sessions.map(() => ["approval-required", "default"]));
       assert.equal(!!sessions.at(-1).resumed, continues === "resume", "resumed or redone as the agent offers");
-      for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
+      await gone(pids);
       assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
     } finally {
       for (const r of runners) r.kill("SIGKILL");
@@ -1210,7 +1218,7 @@ async function killLoop(flow: Flow, project: string, turns: SessionScript["turns
     second.stderr!.on("data", (d) => (out += d));
     const [code] = await once(second, "exit");
     assert.equal(code, 0, out);
-    for (let i = 0; i < 20 && pids().some(alive); i++) await wait(100);
+    await gone(pids);
     assert.deepEqual(pids().filter(alive), [], "processes left after the run ended");
     const detail = readRun(join(runsDir, "r"))!;
     const transcripts = new Map(detail.steps.map((s) => [s.name, readLines(join(runsDir, "r", "steps", `${s.name}.jsonl`))]));
