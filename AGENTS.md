@@ -20,7 +20,7 @@ Read a step's file when you reach that step, not before. The whole pipeline, ste
 - Changing behaviour [SPEC.md](SPEC.md) describes: read its section
 - Writing or changing an ADR: `docs/adr/README.md` (what earns one, and how one is approved)
 - Opening a PR: `docs/agents/pr.md`; for a PR that changes how the web app looks or changes user-facing docs (guide, README, website), also `docs/agents/pr-screenshots.md`
-- After opening a PR, answering its reviews: `docs/agents/pr-reviews.md`; a CI round that was skipped or failed: `docs/agents/ci-review-limits.md`
+- After opening a PR, answering its reviews: `docs/agents/pr-reviews.md`; a CI review round, which runs only during a Sentinel outage: `docs/agents/ci-review-limits.md`
 - Running a local review: `docs/agents/review-rules.md`, then `docs/agents/merging.md#local-review`
 - Orchestrating (handing out tickets, tracking and merging PRs): `docs/agents/orchestrator.md`
 - Merging a PR: `docs/agents/merging.md`
