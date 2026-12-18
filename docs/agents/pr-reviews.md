@@ -22,7 +22,8 @@ Every agent PR gets two reviews: Apex Sentinel's, then a [local review](merging.
 - `ready-for-human`: the PR is held for Adam, at a [one-way door](merging.md#one-way-doors) or because a reviewer's cap ran out. Tell the orchestrator; it handles it as in [Orchestrator](orchestrator.md).
 - `adam-sample`: a two-way merge sampled for Adam ([Sampled merges](orchestrator.md#sampled-merges)).
 - `autorelease: pending`: the release-please PR.
-- `agent-needs-review`, `agent-reviewing`, `agent-changes-requested`, `agent-reviewed` and `agent-ready-to-merge`: the CI review workflow's, used only during a Sentinel outage. [ci-review-limits.md](ci-review-limits.md) says what each one means.
+- `agent-needs-review`, `agent-reviewing`, `agent-changes-requested` and `agent-reviewed`: the CI review workflow's, used only during a Sentinel outage. [ci-review-limits.md](ci-review-limits.md) says what each one means.
+- `agent-ready-to-merge`: advisory only. No workflow sets it, and the merge gate never reads it.
 
 ### Author agent
 
