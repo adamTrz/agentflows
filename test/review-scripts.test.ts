@@ -251,11 +251,28 @@ test("post-local-review.sh sends inline findings, and --thread names the reviewi
 });
 
 test("post-local-review.sh refuses an empty body, a path in place of a body, or the line it writes itself", () => {
-  for (const body of ["", "  \n\n", "/tmp/review.md", "./review", "docs/review.md", "Local review of x by me"]) {
+  for (const body of ["", "  \n\n", "/tmp/review.md", "/tmp/my review.md", "./review", "docs/review.md", "Local review of x by me"]) {
     const result = post(body);
     assert.equal(result.status, 2, JSON.stringify(body));
     assert.equal(existsSync(join(result.dir, "posted.json")), false, JSON.stringify(body));
   }
+});
+
+test("post-local-review.sh refuses a model or thread id with a newline, a control character or outer whitespace", () => {
+  const bad: [string, string][] = [
+    ["--model", "x)\nInjected"],
+    ["--model", "m\u0007"],
+    ["--author-thread", "author-1 "],
+    ["--merger-thread", " merger-1"],
+  ];
+  for (const [flag, value] of bad) {
+    const args = [...flags];
+    args[args.indexOf(flag) + 1] = value;
+    const result = runIn(fixtures(sha, sha), { T3CODE_THREAD_ID: "reviewer-1" }, "post-local-review.sh", "7", bodyFile("No findings."), ...args);
+    assert.equal(result.status, 2, `${flag} ${JSON.stringify(value)}`);
+    assert.equal(existsSync(join(result.dir, "posted.json")), false);
+  }
+  assert.equal(post("No findings.", { env: { T3CODE_THREAD_ID: "reviewer-1\n" } }).status, 2);
 });
 
 test("post-local-review.sh takes a one-word body that isn't a path", () => {

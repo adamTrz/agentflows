@@ -44,14 +44,21 @@ done
 
 case $n in '' | *[!0-9]*) die "PR number must be a number: $n" ;; esac
 printf '%s' "$head" | grep -Eqx '[0-9a-f]{40}' || die "--head must be the full 40-character SHA you reviewed"
-[ -n "$model" ] || die "--model is required"
-[ -n "$author" ] || die "--author-thread is required"
-[ -n "$merger" ] || die "--merger-thread is required"
+# The model and the thread ids go into the review's first two lines: one line each, as given, nothing hidden.
+plain() {
+  [ -n "$2" ] || die "$1 is required"
+  [ "$(printf '%s' "$2" | tr -d '[:cntrl:]')" = "$2" ] || die "$1 has a newline or a control character"
+  case $2 in [[:space:]]* | *[[:space:]]) die "$1 starts or ends with whitespace" ;; esac
+}
+plain --model "$model"
+plain --author-thread "$author"
+plain --merger-thread "$merger"
 if [ -n "${T3CODE_THREAD_ID:-}" ]; then
   [ -z "$thread" ] || [ "$thread" = "$T3CODE_THREAD_ID" ] || die "--thread $thread isn't this thread ($T3CODE_THREAD_ID)"
   thread=$T3CODE_THREAD_ID
 fi
 [ -n "$thread" ] || die "no reviewing thread: pass --thread, or run in a T3 Code thread (T3CODE_THREAD_ID)"
+plain "the reviewing thread" "$thread"
 [ "$thread" != "$author" ] || die "the reviewing thread $thread wrote the PR: the review must come from another thread"
 [ "$thread" != "$merger" ] || die "the reviewing thread $thread is the merger: the review must come from another thread"
 
@@ -59,10 +66,13 @@ fi
 body=$(cat "$body_file")
 trimmed=$(printf '%s' "$body" | awk 'NF' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 [ -n "$trimmed" ] || die "the body is empty"
-# A path in place of the review's text: one line, no spaces, that starts like a path, ends in a file extension, or names a file.
-if [ "$(printf '%s\n' "$trimmed" | wc -l | tr -d ' ')" = 1 ] && ! printf '%s' "$trimmed" | grep -q '[[:space:]]'; then
-  case $trimmed in /* | ./* | ../* | \~/* | *.md | *.txt | *.json) die "the body looks like a path ($trimmed): pass a file that holds the review" ;; esac
-  [ ! -e "$trimmed" ] || die "the body looks like a path ($trimmed): pass a file that holds the review"
+# A path in place of the review's text: one line that starts like a path, or one word that ends in a file extension or names a file.
+if [ "$(printf '%s\n' "$trimmed" | wc -l | tr -d ' ')" = 1 ]; then
+  case $trimmed in /* | ./* | ../* | \~/*) die "the body looks like a path ($trimmed): pass a file that holds the review" ;; esac
+  if ! printf '%s' "$trimmed" | grep -q '[[:space:]]'; then
+    case $trimmed in *.md | *.txt | *.json) die "the body looks like a path ($trimmed): pass a file that holds the review" ;; esac
+    [ ! -e "$trimmed" ] || die "the body looks like a path ($trimmed): pass a file that holds the review"
+  fi
 fi
 case $trimmed in "Local review of "*) die "leave out the 'Local review of' line: the script writes it" ;; esac
 
