@@ -12,6 +12,7 @@
 # test/docs-only.test.ts fails when a test names a file this list calls docs-only, or a folder that holds one. It reads
 # only the test files' own text: a read through code in src/ or scripts/ that a test calls is not caught, so check
 # those by hand before adding a path here.
+# This file is a one-way door (docs/agents/merging.md, One-way doors): Adam merges a change to it.
 
 docs_only() {
   case $1 in
