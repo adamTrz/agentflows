@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.13.0](https://github.com/adamTrz/agentflows/compare/v0.12.0...v0.13.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* a command step's message no longer starts with `$ <command>`. Condition rules or prompts that expect the script first need updating. Flows installed in T3 keep the old format until they are reinstalled.
+
+### Features
+
+* **cli:** agentflows copy, export and import share a flow ([#435](https://github.com/adamTrz/agentflows/issues/435)) ([1d5091c](https://github.com/adamTrz/agentflows/commit/1d5091c2dda717077c2856b6350770e5eb83b0fb))
+* **cli:** agentflows facts &lt;run&gt; [--json] prints a run's facts ([#455](https://github.com/adamTrz/agentflows/issues/455)) ([6d4f3f3](https://github.com/adamTrz/agentflows/commit/6d4f3f3cbeb8efbb5d5e24c6706b360e2121a817))
+* **cli:** agentflows usage --json prints the usage history ([#444](https://github.com/adamTrz/agentflows/issues/444)) ([1da44fb](https://github.com/adamTrz/agentflows/commit/1da44fb6a667d2d9847cb5dd50cf77592d6ad86a))
+* Continue in… goes back to the conversation a run came from ([#423](https://github.com/adamTrz/agentflows/issues/423)) ([9d611df](https://github.com/adamTrz/agentflows/commit/9d611df208f8a59db8a2517fef6820fad1cc028b))
+* **copilot:** launch_flow takes a hand-off brief ([#422](https://github.com/adamTrz/agentflows/issues/422)) ([56a253a](https://github.com/adamTrz/agentflows/commit/56a253a7317a3a1cf210dc59deee641b9c86fd5a))
+* **doctor:** colour the status, align the columns, shorten home to ~, and end with a count line ([#510](https://github.com/adamTrz/agentflows/issues/510)) ([60d9380](https://github.com/adamTrz/agentflows/commit/60d9380dcaa3bbc7cd81e4b6b01606554d2afef1))
+* **doctor:** init asks for the ticket tracker; serve fails on incomplete tracker setup ([#516](https://github.com/adamTrz/agentflows/issues/516)) ([92633ab](https://github.com/adamTrz/agentflows/commit/92633ab081f1ef475382df5f9a2df83b70d410ed))
+* **editor:** Share… and Import… dialogs for sharing a flow ([#436](https://github.com/adamTrz/agentflows/issues/436)) ([4fdbd39](https://github.com/adamTrz/agentflows/commit/4fdbd3934fa573f8d3a94a282db53b5f1dbdd1ac))
+* **flows:** two-axis-review blocks only on rule or plan breaks, and a second round re-runs only the failing axis ([#546](https://github.com/adamTrz/agentflows/issues/546)) ([20e32b2](https://github.com/adamTrz/agentflows/commit/20e32b22cad9313f780084d73b6087fb6d46a082))
+* **flows:** two-axis-review takes the approved plan as the spec inside implement-chain ([#541](https://github.com/adamTrz/agentflows/issues/541)) ([e334a3d](https://github.com/adamTrz/agentflows/commit/e334a3d330e925ee7c79fd172c8dcd529893bc75))
+* hand off to a flow skill for Claude Code and Copilot CLI, and agentflows flows [--json] ([#424](https://github.com/adamTrz/agentflows/issues/424)) ([6b6d721](https://github.com/adamTrz/agentflows/commit/6b6d721303cd0b81d1dff4f9be9d1ffb931f46f5))
+* let a command step pass the incoming message on after its result ([#505](https://github.com/adamTrz/agentflows/issues/505)) ([2eedb0e](https://github.com/adamTrz/agentflows/commit/2eedb0e92ce25c7bcb6cebe5b9bba49a75bf8c3d))
+* map subflow inputs to templates rendered in the parent ([#545](https://github.com/adamTrz/agentflows/issues/545)) ([73d32dc](https://github.com/adamTrz/agentflows/commit/73d32dc78200b7955ca2b454fec2f504fb57a082))
+* run on Node 24 or newer, without the SQLite experimental warning ([#445](https://github.com/adamTrz/agentflows/issues/445)) ([#449](https://github.com/adamTrz/agentflows/issues/449)) ([b708c60](https://github.com/adamTrz/agentflows/commit/b708c602788d733dea91e8e282a4552c819ce05c))
+* **runner:** runs get AZURE_DEVOPS_EXT_PAT only on Azure Boards projects ([#521](https://github.com/adamTrz/agentflows/issues/521)) ([9e6123e](https://github.com/adamTrz/agentflows/commit/9e6123e4ada55c09437b9ced724bbe0cc95b4c5b))
+* **runs:** compute a run's facts from its run folder ([#454](https://github.com/adamTrz/agentflows/issues/454)) ([7204036](https://github.com/adamTrz/agentflows/commit/7204036867c8c9fafb61d78bce292423f38aa915))
+* share flows: copy to project, export and import, in serve's API ([#434](https://github.com/adamTrz/agentflows/issues/434)) ([dec8c03](https://github.com/adamTrz/agentflows/commit/dec8c0323c6d23d52ff49d3721e8d1832e5035fd))
+* start a run with a hand-off brief (start/sim --brief --origin --detach) ([#419](https://github.com/adamTrz/agentflows/issues/419)) ([a4224f6](https://github.com/adamTrz/agentflows/commit/a4224f6795293b5cc40e4a449ccdb25e5670cfdd))
+* **usage:** history by day, week and month, by agent and model ([#443](https://github.com/adamTrz/agentflows/issues/443)) ([35ecc54](https://github.com/adamTrz/agentflows/commit/35ecc549152e2379d85ff845930505e5356a06aa))
+* **web:** Run dialog with self-explaining inputs, an agent and model picker, and a per-step agent and model table ([#542](https://github.com/adamTrz/agentflows/issues/542)) ([f36e70a](https://github.com/adamTrz/agentflows/commit/f36e70aa6951ae003e1c0d0fead6585dcb4dd51c))
+* **web:** show a run's scorecard at the top of the run page ([#488](https://github.com/adamTrz/agentflows/issues/488)) ([fbf87e1](https://github.com/adamTrz/agentflows/commit/fbf87e12767979d8ac199f18277da882735d87a2))
+* **web:** show why a step failed, with logs for every step kind ([#400](https://github.com/adamTrz/agentflows/issues/400)) ([9e76cde](https://github.com/adamTrz/agentflows/commit/9e76cdeff49ce0654ffd72edf176b869fee6be9e))
+
+
+### Bug Fixes
+
+* **check:** refuse a flow with an unknown template filter like {{x|shh}} ([#474](https://github.com/adamTrz/agentflows/issues/474)) ([fbb176f](https://github.com/adamTrz/agentflows/commit/fbb176f16aaf5f18e05d03e7fafb313ddece701f))
+* **doctor:** name the project the tracker env check judges, and say when the cwd repo is no project ([#508](https://github.com/adamTrz/agentflows/issues/508)) ([6abc7c8](https://github.com/adamTrz/agentflows/commit/6abc7c8f2e5b71b3430b2b1352f93d059225bcd7))
+* **flows:** investigate-and-decide names a bug's repro, and build runs it before and after ([#544](https://github.com/adamTrz/agentflows/issues/544)) ([a94dc41](https://github.com/adamTrz/agentflows/commit/a94dc4166fa096548f8e0f75705752ff4aa8cf5f))
+* **flows:** morning-digest searches as the login for the origin's host ([#487](https://github.com/adamTrz/agentflows/issues/487)) ([bd6f159](https://github.com/adamTrz/agentflows/commit/bd6f1592c04ce0b52621c4b4c65bb354d2892313))
+* **flows:** two-axis-review reads files with file tools, not the shell ([#522](https://github.com/adamTrz/agentflows/issues/522)) ([5b2ebb5](https://github.com/adamTrz/agentflows/commit/5b2ebb52ef99602526d33cf95a93c47c6c866547))
+* hand-off skill says a request to run or start is not the yes ([#429](https://github.com/adamTrz/agentflows/issues/429)) ([5407ac3](https://github.com/adamTrz/agentflows/commit/5407ac3c0924a77434a9f47711077e98f2ca3d8f)), closes [#396](https://github.com/adamTrz/agentflows/issues/396)
+* let npm ci install with npm 10 and older npm 11 again ([#514](https://github.com/adamTrz/agentflows/issues/514)) ([8b41930](https://github.com/adamTrz/agentflows/commit/8b41930bb2758e8f8925d1f47b88b367cda37e16))
+* put a command step's output before its script in the message ([#417](https://github.com/adamTrz/agentflows/issues/417)) ([f22e6be](https://github.com/adamTrz/agentflows/commit/f22e6be7e46a6fc51f8bd5905a38dbb9d72a5f06)), closes [#377](https://github.com/adamTrz/agentflows/issues/377)
+* **report:** make the form's kind a text field the app's link fills ([#476](https://github.com/adamTrz/agentflows/issues/476)) ([bd0f4c4](https://github.com/adamTrz/agentflows/commit/bd0f4c40d92b078e243875ec92f2a2450527f853))
+* **runner:** allow the runner's own submit_output for Copilot's request shape ([#543](https://github.com/adamTrz/agentflows/issues/543)) ([a297259](https://github.com/adamTrz/agentflows/commit/a297259db05f5856b0ff1acf011aea324662669c))
+* **runner:** keep a step's own model under --agent, drop effort on a moved step, and check --model models ([#539](https://github.com/adamTrz/agentflows/issues/539)) ([8b64486](https://github.com/adamTrz/agentflows/commit/8b64486f0d4bbdd9a52845c879b938efab286910))
+* **runner:** read inside the step's folders without asking, and approve for this step ([#503](https://github.com/adamTrz/agentflows/issues/503)) ([dfbdadc](https://github.com/adamTrz/agentflows/commit/dfbdadccf58274102d0239c330f8f227dfe03797))
+* **web:** retry a failed log read on the next view, and end the child-run loader on a throw ([#475](https://github.com/adamTrz/agentflows/issues/475)) ([f52229e](https://github.com/adamTrz/agentflows/commit/f52229e70b0187f5496a084d6cd321804f8c0abf))
+* **web:** show a command's unhandled non-zero exit as failed on the run canvas ([#472](https://github.com/adamTrz/agentflows/issues/472)) ([acedd54](https://github.com/adamTrz/agentflows/commit/acedd549f9a38b3956e16b3ea864edf23bee4c19))
+* **web:** show a permission question as a readable summary ([#479](https://github.com/adamTrz/agentflows/issues/479)) ([#491](https://github.com/adamTrz/agentflows/issues/491)) ([7f53f2a](https://github.com/adamTrz/agentflows/commit/7f53f2a8fa6055450eb6bb2499bdd460b3b93106))
+* **web:** show a subflow's open question on the parent run ([#489](https://github.com/adamTrz/agentflows/issues/489)) ([dc01cec](https://github.com/adamTrz/agentflows/commit/dc01cec3f65c37fff32bf3dfe4a4028810b889b4))
+* **web:** size the run summary's Markdown for the side panel ([#486](https://github.com/adamTrz/agentflows/issues/486)) ([1fec9f6](https://github.com/adamTrz/agentflows/commit/1fec9f64bc84f6342e9443c0ebd1a2f503b5bdcc))
+
 ## [0.12.0](https://github.com/adamTrz/agentflows/compare/v0.11.0...v0.12.0) (2026-12-12)
 
 
