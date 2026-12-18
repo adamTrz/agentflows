@@ -364,3 +364,9 @@ test("sweep.sh prs lists PRs idle over an hour with what each waits on, whatever
     `#12 idle since ${old}, waits on local review [] pr 12`,
   ]);
 });
+
+test("sweep.sh prs fails loudly when it can't list the open PRs", () => {
+  const result = run({}, "sweep.sh", "prs");
+  assert.notEqual(result.status, 0);
+  assert.match(result.err, /couldn't list the open PRs/);
+});

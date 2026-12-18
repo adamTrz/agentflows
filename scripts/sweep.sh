@@ -21,7 +21,7 @@ case ${1:-} in
     # Every field is non-empty (labels come bracketed), since read merges adjacent tabs.
     dir=$(dirname "$0")
     tab=$(printf '\t')
-    gh api graphql -F owner=adamTrz -F name=agentflows -f query='
+    list=$(gh api graphql -F owner=adamTrz -F name=agentflows -f query='
       query($owner: String!, $name: String!) {
         repository(owner: $owner, name: $name) { pullRequests(states: OPEN, first: 100) { nodes {
           number title updatedAt headRefOid isDraft
@@ -34,8 +34,11 @@ case ${1:-} in
       | select(any($l[]; . == "autorelease: pending" or . == "agent-reviewing") | not)
       | select(.isDraft | not)
       | select((.updatedAt | fromdateiso8601) < now - 3600)
-      | [.number, .updatedAt, .headRefOid, all(.reviewThreads.nodes[]; .isResolved), ("[" + ($l | join(",")) + "]"), .title] | @tsv' |
+      | [.number, .updatedAt, .headRefOid, all(.reviewThreads.nodes[]; .isResolved), ("[" + ($l | join(",")) + "]"), .title] | @tsv') ||
+      { echo "sweep.sh: couldn't list the open PRs, so nothing was swept" >&2; exit 1; }
+    printf '%s\n' "$list" |
       while IFS=$tab read -r n since head resolved labels title; do
+        [ -n "$n" ] || continue
         [ "$("$dir"/merge-gate.sh held "$n")" = true ] && continue
         if [ "$resolved" != true ]; then waits='open threads'
         elif "$dir"/agent-review.sh reviewed "$n" | grep -qx "$head"; then waits=merge
