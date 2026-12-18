@@ -91,12 +91,15 @@ A one-way door is a change that users, their flow files or open runs build on, s
 | How Sentinel reviews this repo | `sentinel.config.yaml` |
 | The merge gate's scripts | `scripts/merge-gate.sh`, `scripts/sentinel.sh`, `scripts/agent-review.sh` |
 | The merge gate's rules | `docs/agents/merging.md` |
+| When CI skips the tests: the docs-only fast path | `scripts/docs-only.sh` |
 | Architecture decisions | `docs/adr/` |
 | The npm package name and bin, and CLI flags | none listed: `package.json` and `src/cli.ts` change for other reasons too, so the author names these in Merge Danger |
 
 Sentinel reads `sentinel.config.yaml` only from `main`, so a PR can't change its own review; the door guards the merged file, which sets how Sentinel reviews every later PR. CODEOWNERS alone doesn't guard it, since the orchestrator may merge code-owner PRs with `--admin`. Adam agreed this door on 2026-12-09 ("yes", in chat with the chief of staff, recorded on #285).
 
 The merge gate's scripts are a door for the same reason: the orchestrator runs `main`'s copy on every later PR, so a PR that edits them changes the gate for all of them. This file holds the gate's rules, so it is a door too; the other step files aren't. Adam agreed this door on 2026-12-16 ("yes i agree", in chat with the chief of staff, recorded on #468).
+
+The docs-only fast path's allow-list is a door for the same reason: CI runs `main`'s copy on every later PR, and a path on it skips `npm ci` and `npm run verify` (#538). Adam agreed this door on 2026-12-18 ("agree", in chat with the chief of staff).
 
 The listed run-folder files write the run folder or define its types. Readers such as `src/server/server.ts`, `agent-runs.ts` and `cleanup.ts` aren't listed: a layout change has to change a writer or a type first. The paths are whole files, so a PR that touches one goes to Adam even when it leaves the format alone; Adam narrows the list if that costs too much.
 

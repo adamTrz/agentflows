@@ -18,12 +18,33 @@ jobs:
       # Keeps tests and the smoke run out of the runner's ~/.agentflows. The runner context isn't available in job-level env.
       - run: echo "AGENTFLOWS_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The PR's merge commit and its first parent, the base, so the scope step can diff them.
+          fetch-depth: 2
+      # Docs-only fast path (#538): when every changed file is docs-only (scripts/docs-only.sh), the job still runs
+      # and reports success, so the required check reports, but it skips the steps below. Pushes to main keep the full run.
+      - id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          # Only on a PR to main, and with main's copy of the script, so no PR, stacked or not, can change the rule it is
+          # judged by. A stacked PR gets the full run. No copy on main: the full run. Kept out of a job of its own,
+          # because a failed job that verify needs would skip verify, and a skipped required check counts as passed.
+          [ "$GITHUB_BASE_REF" = main ] || exit 0
+          git show HEAD^1:scripts/docs-only.sh > "$RUNNER_TEMP/docs-only.sh" || exit 0
+          if git diff --no-renames --name-only HEAD^1 HEAD | sh "$RUNNER_TEMP/docs-only.sh"; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Docs-only change: npm ci and verify skipped."
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version-file: .node-version
       - run: npm ci
+        if: steps.scope.outputs.docs_only != 'true'
       - run: npm run verify
+        if: steps.scope.outputs.docs_only != 'true'
       - name: Install the packed tarball and run it
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"
           npm i -g "$RUNNER_TEMP"/agentflows-studio-*.tgz
@@ -53,13 +74,32 @@ jobs:
     steps:
       - run: echo "AGENTFLOWS_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # The docs-only fast path, as in verify; test/docs-only.test.ts keeps the two scope steps the same.
+      - id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          # Only on a PR to main, and with main's copy of the script, so no PR, stacked or not, can change the rule it is
+          # judged by. A stacked PR gets the full run. No copy on main: the full run. Kept out of a job of its own,
+          # because a failed job that verify needs would skip verify, and a skipped required check counts as passed.
+          [ "$GITHUB_BASE_REF" = main ] || exit 0
+          git show HEAD^1:scripts/docs-only.sh > "$RUNNER_TEMP/docs-only.sh" || exit 0
+          if git diff --no-renames --name-only HEAD^1 HEAD | sh "$RUNNER_TEMP/docs-only.sh"; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Docs-only change: npm ci and verify skipped."
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version: 24
       # Node 24's bundled npm (11.6) reads the lockfile as out of sync; the npm that wrote it reads it as is.
       - run: npm install -g npm@11.16.0
+        if: steps.scope.outputs.docs_only != 'true'
       - run: npm ci
+        if: steps.scope.outputs.docs_only != 'true'
       - run: npm run verify
+        if: steps.scope.outputs.docs_only != 'true'
 
   # release-please reads the squash-merge subject, which is the PR title.
   pr-title:
