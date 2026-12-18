@@ -30,11 +30,11 @@ git fetch -q origin main && gate=$(mktemp -d)/gate && git worktree add -q --deta
 
 The gate scripts run from `$gate`, never from the PR's branch or an old checkout, since a PR can edit them. If the checkout failed, every check fails and the merge holds. Remove it when done: `git worktree remove --force "$gate"`.
 
-1. **A reviewer other than the author reviewed it**: a CI review round, or a [local review](#local-review) by a different agent. A CI round can't be faked: only the workflow posts as `github-actions[bot]`. A local review can't be machine-checked, since every review posts as `adamTrz`: the orchestrator checks that the thread it names isn't the one it gave the ticket to, and names that thread in the merge comment. `"$gate"/scripts/agent-review.sh reviewed <n>` lists every reviewed SHA, CI review rounds first, then local reviews; it must print at least one.
+1. **A reviewer that is neither the author nor the merger reviewed it**: a [local review](#local-review) by a review delegate, or, only during a [Sentinel outage](orchestrator.md#sentinel-outage), a CI review round. The thread that merges a PR never writes its final review, and neither does a sub-agent of that thread or of the author's. A CI round can't be faked: only the workflow posts as `github-actions[bot]`. A local review can't be machine-checked, since every review posts as `adamTrz`. So the orchestrator reads the threads the review's second line names. The merger must be its own thread, the author must be the thread it gave the ticket to, and the reviewing thread must be neither. It names the reviewing thread in the merge comment. `"$gate"/scripts/agent-review.sh reviewed <n>` lists every reviewed SHA, CI review rounds first, then local reviews; it must print at least one.
 
 2. **Every review thread has a reply and is resolved, and none is waiting on Adam**: a thread that waits on Adam stays open, so this covers it. `"$gate"/scripts/agent-review.sh open-threads <n>` must exit 0 and print nothing.
 
-3. **Every commit pushed after the last review was reviewed again.** A fix commit is unreviewed until a new round covers it: another CI review round while rounds remain, otherwise a [local review](#local-review) from the last reviewed SHA. Checked together with condition 4: the head must be a reviewed SHA, and a reviewed head covers every commit before it.
+3. **Every commit pushed after the last review was reviewed again.** A fix commit is unreviewed until a new review covers it: a [local review](#local-review) from the last reviewed SHA, or, during a Sentinel outage, another CI review round while rounds remain. Checked together with condition 4: the head must be a reviewed SHA, and a reviewed head covers every commit before it.
 
 4. **The head it merges is the one the last review covered, and CI passed on it.** Both must print `ok`:
 
@@ -47,18 +47,26 @@ The gate scripts run from `$gate`, never from the PR's branch or an old checkout
 
 5. **Apex Sentinel passed on the head it merges.** `"$gate"/scripts/sentinel.sh ok "$head"` must print `ok`.
 
+   During a [Sentinel outage](orchestrator.md#sentinel-outage), a CI review round on the head stands in, on a PR whose `Sentinel outage:` comment names that head. This sets `outage=ok` only when both hold, and the merge snippets below accept it in place of `sentinel.sh ok`:
+
+   ```sh
+   outage=
+   gh pr view <n> --json comments --jq '.comments[] | select(.author.login == "adamTrz") | .body' | grep -q "^Sentinel outage: .* on ${head:0:7}\.$" &&
+     gh api "repos/adamTrz/agentflows/issues/<n>/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | capture("^<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})").sha' | grep -qx "$head" && outage=ok
+   ```
+
    Anything else holds the merge; [Sentinel results](orchestrator.md#sentinel-results) says what to do with each one. This also keeps a merge from cancelling a review that is still running, as on #272. A PR that was open before Sentinel was installed, or whose head Sentinel hasn't reviewed, gets `gh pr comment <n> --body "@$sentinel review"` first (with `sentinel=$("$gate"/scripts/sentinel.sh login)`). Sentinel doesn't review a bot's PR, such as release-please's, on its own; Adam merges that one, so this condition doesn't apply to it. Sentinel ignores untrusted authors and `agent-review.yml` skips fork PRs, so an outsider's PR gets neither reviewer and goes to Adam, as above.
 
-Labels are advisory: anyone with write access can set `agent-ready-to-merge`, and the workflow never sets it. So the orchestrator runs the 5 checks itself, then squash merges that exact head and says which SHA was reviewed:
+Labels are advisory: a local review sets none, and anyone with write access can set any. So the orchestrator runs the 5 checks itself, then squash merges that exact head and says which SHA was reviewed:
 
 ```sh
 route=$("$gate"/scripts/merge-gate.sh route <n>)
-if [ -n "$head" ] && [ "$route" = two-way ] && [ "$("$gate"/scripts/sentinel.sh ok "$head")" = ok ] && gh pr merge <n> --squash --match-head-commit "$head"; then
-  gh pr comment <n> --body "Merged ${head:0:7}: reviewed at that SHA (by <reviewer>), threads resolved, CI green on it."
+if [ -n "$head" ] && [ "$route" = two-way ] && { [ "$("$gate"/scripts/sentinel.sh ok "$head")" = ok ] || [ "${outage:-}" = ok ]; } && gh pr merge <n> --squash --match-head-commit "$head"; then
+  gh pr comment <n> --body "Merged ${head:0:7}: reviewed at that SHA (by <reviewing thread>), threads resolved, CI green on it."
 fi
 ```
 
-Run this in the same shell as the checks, so `$head` is the SHA they checked and `$gate` the checkout they ran from. `route` (the routing check in [One-way doors](#one-way-doors)) refuses the merge unless it prints `two-way`, `sentinel.sh ok` refuses it unless Sentinel still passes on `$head`, and `--match-head-commit` refuses it if a commit landed after the checks.
+Run this in the same shell as the checks, so `$head` is the SHA they checked and `$gate` the checkout they ran from. `route` (the routing check in [One-way doors](#one-way-doors)) refuses the merge unless it prints `two-way`, `sentinel.sh ok` refuses it unless Sentinel still passes on `$head` (or `outage` is `ok`, from condition 5), and `--match-head-commit` refuses it if a commit landed after the checks.
 
 **Code-owner paths**: a PR touching a path in `.github/CODEOWNERS` needs a code-owner review, and the only code owner is `adamTrz`, the account every agent PR is opened as. GitHub doesn't let an author approve their own PR. Whether the merge above still goes through depends on the `main` ruleset's bypass list and the merging login. So the orchestrator works in this order, in the same shell, so `$head` is the SHA every step checked:
 
@@ -68,8 +76,8 @@ Run this in the same shell as the checks, so `$head` is the SHA they checked and
 
    ```sh
    route=$("$gate"/scripts/merge-gate.sh route <n>)
-   if "$gate"/scripts/merge-gate.sh code-owner <n> "$head" && [ "$route" = two-way ] && [ "$("$gate"/scripts/sentinel.sh ok "$head")" = ok ] && gh pr merge <n> --squash --admin --match-head-commit "$head"; then
-     gh pr comment <n> --body "Merged ${head:0:7} with --admin (code-owner rule): reviewed at that SHA (by <reviewer>), threads resolved, CI green on it."
+   if "$gate"/scripts/merge-gate.sh code-owner <n> "$head" && [ "$route" = two-way ] && { [ "$("$gate"/scripts/sentinel.sh ok "$head")" = ok ] || [ "${outage:-}" = ok ]; } && gh pr merge <n> --squash --admin --match-head-commit "$head"; then
+     gh pr comment <n> --body "Merged ${head:0:7} with --admin (code-owner rule): reviewed at that SHA (by <reviewing thread>), threads resolved, CI green on it."
    fi
    ```
 
@@ -105,7 +113,7 @@ The listed run-folder files write the run folder or define its types. Readers su
 
 The routing check, `"$gate"/scripts/merge-gate.sh route <n>`, reads the diff and the Door line in Merge Danger (its format: [pr.md](pr.md), The Door line). It prints `two-way`, `one-way: <reason>` or `no Door line: back to the author`. Its door paths are the Paths column above: change both together. Run it once per check, as `route=$("$gate"/scripts/merge-gate.sh route <n>)`, and act on `$route`.
 
-The orchestrator runs it on `agent-reviewed`, before the label swap, after reading `head` as in [Merging](#merging). The merge snippets run it again right before `gh pr merge`, since a later commit can open a door:
+The orchestrator runs it once the review's threads are resolved, after reading `head` as in [Merging](#merging). The merge snippets run it again right before `gh pr merge`, since a later commit can open a door:
 
 - `two-way`: carry on as in [Orchestrator](orchestrator.md) and [Merging](#merging).
 - `one-way`: hold the PR for Adam and tell him which door, naming the head the check ran on. Take the reason from that same output, without running the check again: `reason=${route#one-way: }`. This works at both call sites, whichever label it has:
@@ -116,19 +124,38 @@ The orchestrator runs it on `agent-reviewed`, before the label swap, after readi
   ```
 
   The review and the thread answers still go on as usual; only the merge is Adam's.
-- `no Door line`: the body didn't go through `/pr`. `gh pr edit <n> --remove-label agent-reviewed --remove-label agent-ready-to-merge --add-label agent-changes-requested`, and tell the author to add the Merge Danger section.
+- `no Door line`: the body didn't go through `/pr`. Don't merge it; tell the author to add the Merge Danger section.
 
 A PR is held at a one-way door when its newest `One-way door:` comment names the PR's current head. Any push moves the head, so it ends the hold, even a push of a commit made before the comment. `"$gate"/scripts/merge-gate.sh held <n>` prints `true` for a held PR.
 
 ## Local review
 
-A local review stands in for a CI round in three cases: the 3 rounds are used up, the PR edits `agent-review.yml`, or a CI run failed and the orchestrator chose it over a re-request. Every other line that mentions a local review links here. A different agent (not the author) runs it. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) and posts the result as one PR review pinned to the head it reviewed, not to the fixed point. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](pr-reviews.md#author-agent):
+A local review is how every agent PR is reviewed, after Apex Sentinel. Every other line that mentions a local review links here.
+
+Local reviews replaced the CI review rounds on 2026-12-13. Adam, on 2026-12-17, in chat with the chief of staff: "my review should have precedence but CI would be also needed". The chief of staff read this as: local reviews replace the CI review rounds, and the CI test checks (`verify`, `verify-node24`, `pr-title`) stay required. It put that reading back to Adam the same day (#515). CI review rounds still run as the fallback for a [Sentinel outage](orchestrator.md#sentinel-outage).
+
+The reviewer is not the merger. Adam was asked whether the thread that merges a PR may also write its final review, with the recommendation "no: a separate review delegate reviews; the chief of staff merges". He answered on 2026-12-17, in chat with the chief of staff: "yeah I agree" (#515).
+
+So a review delegate runs it. That is a thread that is neither the author's nor the merger's, nor a sub-agent of either, as [Orchestrator](orchestrator.md) hands it out. It runs `/code-review <last reviewed sha>` (or `/code-review origin/main` when nothing was reviewed yet) under [review-rules.md](review-rules.md). Then it posts the result with one script call, from the `origin/main` checkout:
 
 ```sh
-gh api repos/adamTrz/agentflows/pulls/<n>/reviews --input review.json
-# review.json: {"commit_id": "<head sha it reviewed>", "event": "COMMENT",
-#   "body": "Local review of <head sha it reviewed> by <thread>: <summary, or no findings>",
-#   "comments": [{"path": "docs/x.md", "line": 12, "body": "<finding>"}]}
+"$gate"/scripts/post-local-review.sh <n> review.md --head <head sha it reviewed> --model <model> \
+  --author-thread <author thread id> --merger-thread <merger thread id> [--comments findings.json]
+# review.md: the summary, or that there were no findings. findings.json: [{"path": "docs/x.md", "line": 12, "body": "<finding>"}]
 ```
 
-The body must start with `Local review of `: that is what the check in condition 1 reads, with the review's `commit_id`. Every review posts as `adamTrz`, so GitHub can't show who wrote it: the orchestrator checks that the `<thread>` it names isn't the author's thread. A fix commit after a local review needs another local review, from the SHA that review covered.
+The script posts one COMMENT review pinned to the head it reviewed, not to the fixed point. Each finding is an inline comment, so it becomes a thread the author answers as in [Author agent](pr-reviews.md#author-agent). The review's first line is the one condition 1 reads, with the review's `commit_id`:
+
+`Local review of <full sha> by review delegate (<model>), independent of author and merger.`
+
+Its second line names the reviewing thread, the author thread and the merger thread.
+
+The script refuses to post when:
+
+- the body is empty, or is a path in place of the review's text;
+- `--head` isn't the PR's head now;
+- the reviewing thread is the author's or the merger's.
+
+It takes the reviewing thread from `T3CODE_THREAD_ID`, which a native sub-agent shares with its parent, so a sub-agent of either thread is refused too. Its `--thread` flag works only outside T3 Code, where nothing checks it. It can't verify the author and merger ids it is given, so the orchestrator checks them at merge time, as condition 1 says. It succeeds only once `agent-review.sh reviewed` lists the head.
+
+A fix commit after a local review needs another local review, from the SHA that review covered.
