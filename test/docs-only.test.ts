@@ -68,13 +68,20 @@ test("no test names a docs-only file or a folder that holds one", () => {
     // A folder counts as read when a quoted string ends at it: "docs/adr", '../docs/adr/'. A top-level one only with
     // its trailing slash, "../docs/", so a word such as an MCP server named "docs" doesn't count.
     ...[...folders].map((path) => ({ path: `${path}/`, pattern: new RegExp(`(^|[/"'\`])${escape(path)}${path.includes("/") ? "/?" : "/"}["'\`]`) })),
-    // Or when it is built from quoted parts: join(root, "docs", "adr").
-    ...[...folders].filter((path) => path.includes("/")).map((path) => ({ path: `${path}/`, pattern: new RegExp(path.split("/").map((part) => `["'\`]${escape(part)}["'\`]`).join("\\s*,\\s*")) })),
+    // Or when it is built from quoted parts, arguments of a call: join(root, "docs", "index.md"), join(root, "docs").
+    // Only as arguments, so a value such as { server: "docs" } doesn't count.
+    ...[...listed.filter((path) => path.includes("/")), ...folders].map((path) => ({
+      path: folders.has(path) ? `${path}/` : path,
+      pattern: new RegExp(`[(,]\\s*${path.split("/").map((part) => `["'\`]${escape(part)}["'\`]`).join("\\s*,\\s*")}\\s*[,)]`),
+    })),
   ];
   for (const file of testSources(join(root, "test"))) {
     if (file === new URL(import.meta.url).pathname) continue;
-    // Comments only cite a page; code is what reads one.
-    const code = readFileSync(file, "utf8").split("\n").filter((line) => !line.trimStart().startsWith("//")).join("\n");
+    // Comments only cite a page, and a line that makes or writes a file builds a fixture; code is what reads one.
+    const code = readFileSync(file, "utf8")
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//") && !/\b(mkdirSync|mkdtempSync|writeFileSync|rmSync)\(/.test(line))
+      .join("\n");
     for (const { path, pattern } of named) {
       assert.ok(!pattern.test(code), `${file.slice(root.length)} reads ${path}: take it out of scripts/docs-only.sh's allow-list`);
     }
@@ -83,19 +90,28 @@ test("no test names a docs-only file or a folder that holds one", () => {
 
 test("both verify jobs classify a PR to main with main's copy of the script, and skip every later step on the fast path", () => {
   const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+  const scopes: string[] = [];
   for (const job of ["verify", "verify-node24"]) {
     const start = workflow.indexOf(`\n  ${job}:\n`);
     assert.ok(start >= 0, `${job} not found in ci.yml`);
     const end = workflow.slice(start + 1).search(/\n {2}[\w-]+:\n/);
     const body = workflow.slice(start, end < 0 ? undefined : start + 1 + end);
-    assert.match(body, /git show HEAD\^1:scripts\/docs-only\.sh/, job);
+    assert.match(body, /git show HEAD\^1:scripts\/docs-only\.sh > "\$RUNNER_TEMP\/docs-only\.sh"/, job);
+    assert.match(body, /\| sh "\$RUNNER_TEMP\/docs-only\.sh"/, `${job} classifies with main's copy`);
+    // Never the PR's own copy: outside comments, the script's path appears only in the git show.
+    const code = body.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n").replace("git show HEAD^1:scripts/docs-only.sh", "");
+    assert.doesNotMatch(code, /scripts\/docs-only\.sh/, `${job} runs the PR's own copy of the script`);
     // Every step after the scope step skips on the fast path.
     const steps = body.split(/\n {6}- /).slice(1);
     const scope = steps.findIndex((s) => s.startsWith("id: scope"));
     assert.ok(scope >= 0, `${job} has no scope step`);
     assert.match(steps[scope], /\[ "\$GITHUB_BASE_REF" = main \] \|\| exit 0/, `${job}: the fast path is only for PRs to main`);
+    scopes.push(steps[scope]);
     for (const step of steps.slice(scope + 1)) {
       assert.match(step, /if: steps\.scope\.outputs\.docs_only != 'true'/, `${job}: ${step.split("\n")[0]}`);
     }
   }
+  // The scope step is copied into both jobs rather than shared: a separate job verify needs would, on failing, skip
+  // verify, and a skipped required check counts as passed. So the copies must stay the same.
+  assert.equal(scopes[1], scopes[0], "the scope steps of verify and verify-node24 differ");
 });
