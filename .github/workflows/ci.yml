@@ -26,7 +26,10 @@ jobs:
       - id: scope
         if: github.event_name == 'pull_request'
         run: |
-          # The base's copy of the script, so a PR can't change the rule it is judged by. No copy there: the full run.
+          # Only on a PR to main, and with main's copy of the script, so no PR, stacked or not, can change the rule it is
+          # judged by. A stacked PR gets the full run. No copy on main: the full run. Kept out of a job of its own,
+          # because a failed job that verify needs would skip verify, and a skipped required check counts as passed.
+          [ "$GITHUB_BASE_REF" = main ] || exit 0
           git show HEAD^1:scripts/docs-only.sh > "$RUNNER_TEMP/docs-only.sh" || exit 0
           if git diff --no-renames --name-only HEAD^1 HEAD | sh "$RUNNER_TEMP/docs-only.sh"; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
@@ -77,6 +80,7 @@ jobs:
       - id: scope
         if: github.event_name == 'pull_request'
         run: |
+          [ "$GITHUB_BASE_REF" = main ] || exit 0
           git show HEAD^1:scripts/docs-only.sh > "$RUNNER_TEMP/docs-only.sh" || exit 0
           if git diff --no-renames --name-only HEAD^1 HEAD | sh "$RUNNER_TEMP/docs-only.sh"; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"

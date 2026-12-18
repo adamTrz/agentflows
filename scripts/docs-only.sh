@@ -9,7 +9,9 @@
 # gets the full run. Kept out on purpose, because tests or the package read them: docs/agents/ (review-scripts and
 # agent-review tests), docs/research/external-contributions.md (actions-allowlist test), SPEC.md, AGENTS.md,
 # README.md (ships in the package), skills/, flows/, sims/, test/, and anything in docs/ that isn't Markdown.
-# test/docs-only.test.ts fails when a test names a file this list calls docs-only.
+# test/docs-only.test.ts fails when a test names a file this list calls docs-only, or a folder that holds one. It reads
+# only the test files' own text: a read through code in src/ or scripts/ that a test calls is not caught, so check
+# those by hand before adding a path here.
 
 docs_only() {
   case $1 in

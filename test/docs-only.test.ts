@@ -68,6 +68,8 @@ test("no test names a docs-only file or a folder that holds one", () => {
     // A folder counts as read when a quoted string ends at it: "docs/adr", '../docs/adr/'. A top-level one only with
     // its trailing slash, "../docs/", so a word such as an MCP server named "docs" doesn't count.
     ...[...folders].map((path) => ({ path: `${path}/`, pattern: new RegExp(`(^|[/"'\`])${escape(path)}${path.includes("/") ? "/?" : "/"}["'\`]`) })),
+    // Or when it is built from quoted parts: join(root, "docs", "adr").
+    ...[...folders].filter((path) => path.includes("/")).map((path) => ({ path: `${path}/`, pattern: new RegExp(path.split("/").map((part) => `["'\`]${escape(part)}["'\`]`).join("\\s*,\\s*")) })),
   ];
   for (const file of testSources(join(root, "test"))) {
     if (file === new URL(import.meta.url).pathname) continue;
@@ -79,7 +81,7 @@ test("no test names a docs-only file or a folder that holds one", () => {
   }
 });
 
-test("both verify jobs classify the PR with the base's copy of the script and skip every setup and verify step on the fast path", () => {
+test("both verify jobs classify a PR to main with main's copy of the script, and skip every later step on the fast path", () => {
   const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
   for (const job of ["verify", "verify-node24"]) {
     const start = workflow.indexOf(`\n  ${job}:\n`);
@@ -87,8 +89,12 @@ test("both verify jobs classify the PR with the base's copy of the script and sk
     const end = workflow.slice(start + 1).search(/\n {2}[\w-]+:\n/);
     const body = workflow.slice(start, end < 0 ? undefined : start + 1 + end);
     assert.match(body, /git show HEAD\^1:scripts\/docs-only\.sh/, job);
+    // Every step after the scope step skips on the fast path.
     const steps = body.split(/\n {6}- /).slice(1);
-    for (const step of steps.filter((s) => !s.startsWith("id: scope") && /npm |setup-node|agentflows /.test(s))) {
+    const scope = steps.findIndex((s) => s.startsWith("id: scope"));
+    assert.ok(scope >= 0, `${job} has no scope step`);
+    assert.match(steps[scope], /\[ "\$GITHUB_BASE_REF" = main \] \|\| exit 0/, `${job}: the fast path is only for PRs to main`);
+    for (const step of steps.slice(scope + 1)) {
       assert.match(step, /if: steps\.scope\.outputs\.docs_only != 'true'/, `${job}: ${step.split("\n")[0]}`);
     }
   }
