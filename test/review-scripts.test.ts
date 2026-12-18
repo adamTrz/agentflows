@@ -2,7 +2,7 @@
 // docs/agents/pr-reviews.md and merging.md, run against a fake `gh` that serves fixed API answers.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test, { after } from "node:test";
@@ -32,7 +32,10 @@ const fakeGh = (fixtures: Record<string, unknown>) => {
     join(dir, "gh"),
     `#!/usr/bin/env bash
 jqf=""; args=("$@")
-for ((i = 0; i < \${#args[@]}; i++)); do [ "\${args[i]}" = --jq ] && jqf=\${args[i+1]}; done
+for ((i = 0; i < \${#args[@]}; i++)); do
+  [ "\${args[i]}" = --jq ] && jqf=\${args[i+1]}
+  [ "\${args[i]}" = --input ] && cp "\${args[i+1]}" "${dir}/posted.json"
+done
 case "$1 $2" in
   "api graphql") key=graphql ;;
   "api "*) for a in "\${@:2}"; do case $a in -*) ;; *) key=$a; break ;; esac; done ;;
@@ -52,12 +55,15 @@ if [ -n "$jqf" ]; then jq -r "$jqf" "${dir}/$f"; else cat "${dir}/$f"; fi
   return dir;
 };
 
-const run = (fixtures: Record<string, unknown>, script: string, ...args: string[]) => {
+const run = (fixtures: Record<string, unknown>, script: string, ...args: string[]) => runIn(fixtures, {}, script, ...args);
+// The fake gh copies the file a call sends with --input to <dir>/posted.json.
+const runIn = (fixtures: Record<string, unknown>, env: Record<string, string>, script: string, ...args: string[]) => {
+  const dir = fakeGh(fixtures);
   const result = spawnSync(join(scripts, script), args, {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${fakeGh(fixtures)}${delimiter}${process.env.PATH}` },
+    env: { ...process.env, T3CODE_THREAD_ID: "", ...env, PATH: `${dir}${delimiter}${process.env.PATH}` },
   });
-  return { status: result.status, out: result.stdout.trim(), err: result.stderr };
+  return { status: result.status, out: result.stdout.trim(), err: result.stderr, dir };
 };
 
 const route = (diff: string | undefined, body: string | undefined) => {
@@ -111,8 +117,9 @@ test("route holds a PR that touches any path in the One-way doors table", () => 
     readdirSync(agentDocs)
       .filter((name) => name.endsWith(".md"))
       .flatMap((name) => [...readFileSync(join(agentDocs, name), "utf8").matchAll(/"\$gate"\/(scripts\/[\w.-]+)/g)].map((m) => m[1]))
-      // sweep.sh runs from the checkout too, but it only lists idle PRs and issues: it decides no merge.
-      .filter((script) => script !== "scripts/sweep.sh"),
+      // sweep.sh and post-local-review.sh run from the checkout too, but decide no merge: sweep.sh only lists idle PRs
+      // and issues, and post-local-review.sh posts a review whose threads the merger checks itself.
+      .filter((script) => script !== "scripts/sweep.sh" && script !== "scripts/post-local-review.sh"),
   );
   assert.ok(gateScripts.size >= 3, `only ${gateScripts.size} gate scripts found in docs/agents/`);
   for (const script of gateScripts) assert.ok(paths.includes(script), `${script} runs in the merge gate but isn't in the One-way doors table`);
@@ -124,7 +131,7 @@ test("route holds a PR that touches any path in the One-way doors table", () => 
 
 test("the docs run every merge-gate script from the origin/main checkout, never from the working one", () => {
   for (const name of readdirSync(agentDocs).filter((n) => n.endsWith(".md"))) {
-    const plain = readFileSync(join(agentDocs, name), "utf8").match(/(?<![/"])scripts\/(sentinel|agent-review|merge-gate|sweep)\.sh [a-z]+/g);
+    const plain = readFileSync(join(agentDocs, name), "utf8").match(/(?<![/"])scripts\/(sentinel|agent-review|merge-gate|sweep|post-local-review)\.sh [a-z<0-9]+/g);
     assert.equal(plain, null, `${name} runs ${plain?.join(", ")} without "$gate"`);
   }
 });
@@ -197,4 +204,86 @@ test("each script refuses an unknown command", () => {
   for (const script of ["sentinel.sh", "agent-review.sh", "merge-gate.sh", "sweep.sh"]) {
     assert.notEqual(run({}, script, "nope", "7").status, 0, script);
   }
+});
+
+// scripts/post-local-review.sh, the local review poster from docs/agents/merging.md#local-review.
+const other = "abcdef1234567890abcdef1234567890abcdef12";
+const fixtures = (head: string, reviewedHead: string) => ({
+  pr: { headRefOid: head },
+  "repos/adamTrz/agentflows/issues/7/comments": [],
+  "repos/adamTrz/agentflows/pulls/7/reviews": [{ body: `Local review of ${reviewedHead} by review delegate (m), independent of author and merger.`, commit_id: reviewedHead }],
+});
+const bodyFile = (text: string) => {
+  const dir = mkdtempSync(join(tmpdir(), "t3f-local-review-"));
+  fakeDirs.push(dir);
+  writeFileSync(join(dir, "body.md"), text);
+  return join(dir, "body.md");
+};
+const flags = ["--head", sha, "--model", "claude-sonnet-5-5", "--author-thread", "author-1", "--merger-thread", "merger-1"];
+const post = (body: string, opts: { env?: Record<string, string>; head?: string; extra?: string[] } = {}) =>
+  runIn(fixtures(opts.head ?? sha, sha), opts.env ?? { T3CODE_THREAD_ID: "reviewer-1" }, "post-local-review.sh", "7", bodyFile(body), ...flags, ...(opts.extra ?? []));
+
+test("post-local-review.sh posts a COMMENT review on the head that agent-review.sh reviewed then lists", () => {
+  const result = post("No findings.");
+  assert.equal(result.status, 0, result.err);
+  assert.equal(result.out, `posted ${sha}`);
+  const posted = JSON.parse(readFileSync(join(result.dir, "posted.json"), "utf8"));
+  assert.equal(posted.commit_id, sha);
+  assert.equal(posted.event, "COMMENT");
+  assert.deepEqual(posted.comments, []);
+  assert.equal(
+    posted.body,
+    `Local review of ${sha} by review delegate (claude-sonnet-5-5), independent of author and merger.\nReviewing thread: reviewer-1. Author thread: author-1. Merger thread: merger-1.\n\nNo findings.`,
+  );
+});
+
+test("post-local-review.sh sends inline findings, and --thread names the reviewing thread", () => {
+  const comments = bodyFile(JSON.stringify([{ path: "docs/x.md", line: 3, body: "finding" }]));
+  const result = post("One finding.", { env: {}, extra: ["--thread", "reviewer-2", "--comments", comments] });
+  assert.equal(result.status, 0, result.err);
+  const posted = JSON.parse(readFileSync(join(result.dir, "posted.json"), "utf8"));
+  assert.deepEqual(posted.comments, [{ path: "docs/x.md", line: 3, body: "finding" }]);
+  assert.match(posted.body, /^Local review of .*\nReviewing thread: reviewer-2\./);
+});
+
+test("post-local-review.sh refuses an empty body, a path in place of a body, or the line it writes itself", () => {
+  for (const body of ["", "  \n\n", "/tmp/review.md", "./review", "docs/review.md", "Local review of x by me"]) {
+    const result = post(body);
+    assert.equal(result.status, 2, JSON.stringify(body));
+    assert.equal(existsSync(join(result.dir, "posted.json")), false, JSON.stringify(body));
+  }
+});
+
+test("post-local-review.sh takes a one-word body that isn't a path", () => {
+  assert.equal(post("N/A").status, 0);
+});
+
+test("post-local-review.sh refuses when the reviewing thread is the author's or the merger's, or unknown", () => {
+  const cases: [Record<string, string>, string[]][] = [
+    [{ T3CODE_THREAD_ID: "author-1" }, []],
+    [{ T3CODE_THREAD_ID: "merger-1" }, []],
+    [{}, []],
+    [{}, ["--thread", "merger-1"]],
+    // In a T3 Code thread, --thread can't name another thread.
+    [{ T3CODE_THREAD_ID: "merger-1" }, ["--thread", "reviewer-9"]],
+  ];
+  for (const [env, extra] of cases) {
+    const result = post("No findings.", { env, extra });
+    assert.equal(result.status, 2, JSON.stringify(env));
+    assert.equal(existsSync(join(result.dir, "posted.json")), false);
+  }
+});
+
+test("post-local-review.sh refuses when the PR's head moved past the SHA it reviewed, or a flag is missing", () => {
+  const moved = post("No findings.", { head: other });
+  assert.equal(moved.status, 2);
+  assert.match(moved.err, /review the new head/);
+  assert.equal(existsSync(join(moved.dir, "posted.json")), false);
+  const missing = runIn(fixtures(sha, sha), { T3CODE_THREAD_ID: "reviewer-1" }, "post-local-review.sh", "7", bodyFile("ok then"), "--head", sha);
+  assert.equal(missing.status, 2);
+});
+
+test("post-local-review.sh fails when agent-review.sh reviewed doesn't list the head after posting", () => {
+  const result = runIn(fixtures(sha, other), { T3CODE_THREAD_ID: "reviewer-1" }, "post-local-review.sh", "7", bodyFile("No findings."), ...flags);
+  assert.notEqual(result.status, 0);
 });
