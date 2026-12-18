@@ -200,7 +200,7 @@ A flow is one JSON file, `<id>.flow.json`, with the format `agentflows/v1`. The 
 | `command` | `command`, `cwd?`, `timeout?`, `retries?`, `retryDelay?`, `passMessage?` | `pass`, `fail` | Runs a shell command; exit code 0 is `pass` |
 | `condition` | `rules[]` (each `{exit, name, fromVisit?, matches?}`) | rule exits, then `otherwise` | Picks an exit by visit count or by a regex on the message |
 | `join` | none | `output` | Waits for every source, then passes their messages on together |
-| `subflow` | `flow` (another flow's id) | the child flow's end node ids | Runs another flow as a child run |
+| `subflow` | `flow` (another flow's id), `inputs?` (child input id to template, such as `{"ticket": "{{input.issue}}"}`; [Run a flow](running.md#start-a-run)) | the child flow's end node ids | Runs another flow as a child run |
 | `end` | `description?` | none | Ends the run with `{ending, message}` |
 
 `skills` lists the skill names a step's prompt relies on, such as `["pr"]`. The flow can list them too, for every agent step. A missing skill only warns ([Skills a flow relies on](readiness.md#skills-a-flow-relies-on)).

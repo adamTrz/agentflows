@@ -129,7 +129,7 @@ test("a subflow call that leaves out one of the subflow's required inputs is ref
   const parent = (inputs: Flow["inputs"]) => base({ id: "parent", inputs, start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "Call child", flow: "child" }, end], edges: [{ from: "s", exit: "e", to: "e" }] });
   const lib = new Map([["child", child]]);
   assert.deepEqual(checkReadiness(parent([]), lib), [
-    { code: "subflow_input_missing", path: "nodes[0].flow", message: '"Call child" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.' },
+    { code: "subflow_input_missing", path: "nodes[0].flow", message: '"Call child" calls "child", which needs the input "need"; add an input "need" to this flow, or map "need" in the node\'s inputs, to pass it on.' },
   ]);
   // The subflow gets the parent's declared inputs, filled in or empty, so declaring it is enough; an optional input needs nothing.
   assert.deepEqual(codes(parent([{ id: "need" }]), lib), []);
@@ -147,7 +147,7 @@ test("a nested subflow's required input must reach it through every flow on the 
   const lib = new Map([["grand", grand], ["child", child]]);
   // The parent declares it, but the child in between doesn't, so it never reaches the grandchild.
   assert.deepEqual(checkReadiness(parent, lib).map((i) => [i.code, i.path, i.message]), [
-    ["subflow_input_missing", "nodes[0].flow", `"Call child" calls "child", which calls "grand", which needs the input "deep" that "child" doesn't declare.`],
+    ["subflow_input_missing", "nodes[0].flow", `"Call child" calls "child", which calls "grand", which needs the input "deep" that "child" doesn't declare or map.`],
   ]);
   assert.deepEqual(codes(parent, new Map([["grand", grand], ["child", { ...child, inputs: [{ id: "deep" }] }]])), []);
 });
@@ -179,11 +179,11 @@ test("a subflow chain of four flows checks each call against its own caller, and
   assert.deepEqual(codes(parent, chain(deep, deep)), []);
   // Grandchild, which calls greatgrand directly, doesn't declare it, so greatgrand never gets it: grandchild is named.
   assert.deepEqual(checkReadiness(parent, chain(deep, [])).map((i) => i.message), [
-    `"Call child" calls "child", which calls "grandchild", which calls "greatgrand", which needs the input "deep" that "grandchild" doesn't declare.`,
+    `"Call child" calls "child", which calls "grandchild", which calls "greatgrand", which needs the input "deep" that "grandchild" doesn't declare or map.`,
   ]);
   // Child doesn't declare it, so grandchild gets nothing to pass on; child is named, for its call to grandchild.
   assert.deepEqual(checkReadiness(parent, chain([], deep)).map((i) => i.message), [
-    `"Call child" calls "child", which calls "grandchild", which needs the input "deep" that "child" doesn't declare.`,
+    `"Call child" calls "child", which calls "grandchild", which needs the input "deep" that "child" doesn't declare or map.`,
   ]);
 });
 
@@ -208,7 +208,7 @@ test("a diamond of subflows reports a shared gap once, naming the same chain wha
       ["child", calling("child", [], order)],
     ]);
   const parent = calling("parent", [], ["child"]);
-  const expected = [`"Call child" calls "child", which calls "a", which calls "mid", which calls "bottom", which needs the input "deep" that "mid" doesn't declare.`];
+  const expected = [`"Call child" calls "child", which calls "a", which calls "mid", which calls "bottom", which needs the input "deep" that "mid" doesn't declare or map.`];
   assert.deepEqual(checkReadiness(parent, lib(["a", "b"])).map((i) => i.message), expected);
   assert.deepEqual(checkReadiness(parent, lib(["b", "a"])).map((i) => i.message), expected);
 });
@@ -450,20 +450,17 @@ test("flowWarnings names each template the renderer leaves as written, by node a
   assert.deepEqual(codes(flow("{{nodes['x'].message}}")), codes(flow("x")), "and not a readiness issue: the run still starts");
 });
 
-// #376: a subflow node takes only `flow`; the child gets the parent's inputs by name, so an `inputs` map does nothing.
-test("flowWarnings names each unknown key on a subflow node, and says how a subflow gets its inputs (#376)", () => {
+// #376: a subflow node reads only `flow` and, since #410, `inputs`; any other key does nothing.
+test("flowWarnings names each unknown key on a subflow node, and points an `input` key at inputs (#376, #410)", () => {
   const calling = (node: Record<string, unknown>) =>
     base({ start: ["s"], nodes: [{ id: "s", kind: "subflow", name: "Call", flow: "child", position: { x: 0, y: 0 }, notes: "n", ...node } as Flow["nodes"][number]] });
   const warned = (f: Flow) => flowWarnings(f).filter((i) => i.code === "subflow_unknown_key");
   assert.deepEqual(warned(calling({})), []);
-  const [inputs] = warned(calling({ inputs: { ticket: "{{input.issue}}" } }));
-  assert.equal(inputs.path, "nodes[0].inputs");
-  assert.match(inputs.message, /^"Call" has an "inputs" key, which Flows ignores: a subflow gets the parent's inputs by name, plus message\. /);
-  assert.match(inputs.message, /declare an input with the same id/);
+  assert.deepEqual(warned(calling({ inputs: { ticket: "{{input.issue}}" } })), [], "inputs is read (#410)");
   const other = warned(calling({ prompt: "x", input: {} }));
   assert.deepEqual(other.map((i) => i.path), ["nodes[0].prompt", "nodes[0].input"]);
-  assert.match(other[0].message, /^"Call" has a "prompt" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow\.$/);
-  assert.match(other[1].message, /a subflow gets the parent's inputs by name/, "input reads as an attempt to map inputs too");
+  assert.match(other[0].message, /^"Call" has a "prompt" key, which Flows ignores: besides its id, kind, name, position and notes, a subflow node reads only flow and inputs\.$/);
+  assert.match(other[1].message, /to pass a value under another name, map it in "inputs"/, "input reads as an attempt to map inputs");
   assert.deepEqual(flowWarnings(base({ start: ["a"], nodes: [{ ...agent("a"), inputs: {} } as Flow["nodes"][number]] })), [], "only subflow nodes");
   assert.deepEqual(flowWarnings({ ...calling({ inputs: {} }), nodes: "x" } as unknown as Flow), [], "an invalid flow gets its validation errors, not warnings");
 });

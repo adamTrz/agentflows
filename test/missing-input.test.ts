@@ -102,7 +102,7 @@ const subflowHome = (inputs: { id: string; required?: boolean }[]) => {
   writeFileSync(join(data, "flows", "parent.flow.json"), JSON.stringify(parent(inputs)));
   return data;
 };
-const subflowGap = '"S" calls "child", which needs the input "need"; add an input "need" to this flow to pass it on.';
+const subflowGap = '"S" calls "child", which needs the input "need"; add an input "need" to this flow, or map "need" in the node\'s inputs, to pass it on.';
 
 test("check reports a parent flow that doesn't pass a subflow's required input as not ready (#283)", async () => {
   const checked = await cli(["check", "parent"], subflowHome([]));

@@ -134,6 +134,8 @@ h3 { font-size: 13px; margin: 14px 0 6px; }
 .exits-editor > button { align-self: flex-start; }
 .exit-row { display: flex; gap: 4px; align-items: center; }
 .exit-row input.small { width: 38%; }
+.input-map-id { flex: none; width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.input-map-id.unknown { color: var(--destructive); text-decoration: line-through; }
 .check { display: flex; align-items: center; gap: 3px; font-size: 11px; white-space: nowrap; }
 .check input { width: auto; }
 .issues { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 4px; }

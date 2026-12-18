@@ -1,12 +1,12 @@
 {
-  "babysit-ci": "e35f2c6f3e8ba0e0",
-  "ci-gate": "b1160b4cf50f8f2f",
-  "implement-chain": "5beedc8a826508df",
-  "investigate-and-decide": "0bf2492aae480e23",
-  "live-smoke": "0a236e1c2c14c2e1",
-  "morning-digest": "f5d110046201d441",
-  "pr-review": "813a77979546adb6",
-  "ticket-to-fix": "a0f9a859d4f317d1",
-  "two-axis-review": "68371d9a78f3afa9",
-  "verify-ticket": "1527b5781aed0001"
+  "babysit-ci": "d85688f573a1ec56",
+  "ci-gate": "98d30b4797da18c2",
+  "implement-chain": "0f8152f2ae3c4bdf",
+  "investigate-and-decide": "e39c0296f0613315",
+  "live-smoke": "22acdd0637db92e7",
+  "morning-digest": "1114e5eeac40145b",
+  "pr-review": "c471aabf871b64a2",
+  "ticket-to-fix": "c8a47fbe5f164724",
+  "two-axis-review": "279785ab4470aeab",
+  "verify-ticket": "de59de140ee8f667"
 }
