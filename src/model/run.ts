@@ -70,6 +70,8 @@ export type StepRan = {
   via: string;
   reported: string;
   substitution?: Substituted;
+  /** With one agent for every step, the step's own model that agent does not offer, so it ran on its default (#528). */
+  fallback?: string;
   options?: MappedOption[];
   dropped?: DroppedOption[];
 };
@@ -125,7 +127,7 @@ export type RunView = RunDetail & RunTags & {
   flows?: Record<string, Flow>;
   children: { runId: string; step: string }[];
   /** On the runner with real agents: each flow model (`<instanceId>/<model>`, or "default") and the agent and model it ran on. */
-  models?: Record<string, { agent: string; model?: string; by?: "substitution" }>;
+  models?: Record<string, { agent: string; model?: string; by?: "substitution"; fallback?: string }>;
   /** On the runner, the agent every step was put on at start, when one was picked. */
   agent?: string;
   produced?: Produced[];

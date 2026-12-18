@@ -360,6 +360,9 @@ test("the start route resolves steps through substitutions.json, and a malformed
 
 test("a step on the agent's default model shows the model the agent reports in its transcript and usage", async (t) => {
   const s = setup(t);
+  // The step's model names an agent other than fake, so "every step on fake" runs it on fake's default (#528).
+  const fake = JSON.parse(readFileSync(join(s.data, "agents.json"), "utf8")).fake;
+  writeFileSync(join(s.data, "agents.json"), JSON.stringify({ fake: { ...fake, aliases: [] } }));
   const { call, until } = await serve(t, s);
   const { data: started } = await call<{ runId: string }>("POST", "/api/flows/one/runs", { mode: "runner", agent: "fake" });
   await until(started.runId, (d) => d.run.status === "completed");

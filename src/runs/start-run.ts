@@ -172,6 +172,8 @@ export type Started = {
   child: ChildProcess;
   /** The substitutions file the run's models were resolved through (runner runs without a named agent). */
   substitutionsFile?: string;
+  /** What the check before the run changed: with an agent alone, the steps whose own model it does not offer run on its default (#528). */
+  notes?: string[];
 };
 
 /** Checks a start as checkStart does, then the agents (runner), and starts the run on a detached runner, or refuses it. */
@@ -210,8 +212,9 @@ export async function startRun(req: StartRequest, ctx: StartContext): Promise<St
       if (asks.length) ask(asks);
     }
     let child: ChildProcess;
+    let notes: string[];
     try {
-      child = await startAgents(flow.id, ctx.library, payload, runsDir, runId, runtimeMode, config, pick, req.signal, store, handoff);
+      ({ child, notes } = await startAgents(flow.id, ctx.library, payload, runsDir, runId, runtimeMode, config, pick, req.signal, store, handoff));
     } catch (e) {
       const needs = (e as { needs?: Ask[] }).needs;
       if (!needs) throw e;
@@ -220,7 +223,7 @@ export async function startRun(req: StartRequest, ctx: StartContext): Promise<St
       return ask(needs.map((n) => ({ ...n, steps: steps.get(n.key) ?? [], ...kept(n.key) })));
     }
     saveSubstitutions(saved.file, answers);
-    return { runId, input, child, ...(pick.agent ? {} : { substitutionsFile: store.file }) };
+    return { runId, input, child, ...(pick.agent ? {} : { substitutionsFile: store.file }), ...(notes.length ? { notes } : {}) };
   } catch (e) {
     // A config, agent or model problem is the caller's, as is an agent that opens no session within the check's own
     // timeout; a failure writing the run folder (or a run that already exists) is not.

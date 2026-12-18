@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { AgentBackend, AgentSession, Usage } from "./agent.ts";
 import { agentEnv, withWithheldEnvHint } from "./agent-env.ts";
 import { peer, RpcError, type Peer } from "./jsonrpc.ts";
-import { NOT_REPORTED, type MappedOption, type StepRan } from "../model/run.ts";
+import { NOT_REPORTED, type DroppedOption, type MappedOption, type StepRan } from "../model/run.ts";
 
 export { NOT_REPORTED };
 import { mapOptions } from "./substitutions.ts";
@@ -44,6 +44,10 @@ export type AcpAgent = {
   modelArg?: string;
   options?: { id: string; value: string | boolean }[];
   substitution?: StepRan["substitution"];
+  /** The step's own model the agent does not offer, so it runs on the agent's default (#528); on the model line. */
+  fallback?: string;
+  /** Flow options the runner dropped before the session, with the reason, listed first on the model line. */
+  dropped?: DroppedOption[];
   modes?: Record<string, ModeSetting>;
 };
 
@@ -247,7 +251,8 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runt
       (id): id is string => !!id,
     ),
   );
-  const { set, dropped } = mapOptions(agent.options, options.flatMap((c) => (c.id ? [{ id: c.id, values: valuesOf(c) }] : [])), agent.id, reserved);
+  const { set, dropped: refused } = mapOptions(agent.options, options.flatMap((c) => (c.id ? [{ id: c.id, values: valuesOf(c) }] : [])), agent.id, reserved);
+  const dropped = [...(agent.dropped ?? []), ...refused];
   const applied: MappedOption[] = [];
   for (const m of set) {
     try {
@@ -268,6 +273,7 @@ async function configure(rpc: Peer, agent: AcpAgent, o: { earlier?: string; runt
     via,
     reported: reported === undefined ? NOT_REPORTED : String(reported),
     ...(agent.substitution ? { substitution: agent.substitution } : {}),
+    ...(agent.fallback ? { fallback: agent.fallback } : {}),
     ...(applied.length ? { options: applied } : {}),
     ...(dropped.length ? { dropped } : {}),
   };

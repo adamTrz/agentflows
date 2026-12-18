@@ -93,7 +93,7 @@ Pick an agent and, optionally, a model. Then **Save and start**. The answer is s
 
 The key is the flow's `<instanceId>/<model>`, and the value is `<agent>` or `<agent>/<model>`. You can also edit the file by hand. Each step records any substitution it used, any option it dropped, and the model that ran.
 
-To skip substitutions for a single run, put every step on one agent: pick "Every step on claude" in the Start dialog, or pass `--agent claude [--model sonnet]` to `agentflows start`.
+To skip substitutions for a single run, put every step on one agent: pick "Every step on claude" in the Start dialog, or pass `--agent claude [--model sonnet]` to `agentflows start`. Without a model, a step whose flow already names a claude model keeps it. If claude doesn't offer that model here, the step falls back to claude's default model, and `check --runner` warns `model_fallback`. The run page then shows `fell back from <model>` on that step. The Start dialog doesn't warn you yet.
 
 ## Modes
 

@@ -869,6 +869,7 @@ function ModelsUsed({ models, steps }: { models: NonNullable<RunView["models"]>;
             <code>{r.key === "default" ? "flow default" : r.key}</code> on <strong>{r.agent}</strong>
             {r.model ? ` (${r.model})` : " (its default model)"}
             {r.substituted && <span className="muted"> · substituted (substitutions.json)</span>}
+            {r.fallback && <span className="muted"> · fell back from {r.fallback}, which {r.agent} does not offer</span>}
           </li>
         ))}
       </ul>
