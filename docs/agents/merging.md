@@ -49,18 +49,20 @@ The gate scripts run from `$gate`, never from the PR's branch or an old checkout
 
    During a [Sentinel outage](orchestrator.md#sentinel-outage), a CI review round on the head can stand in. The snippet below sets `outage=ok` only when all three hold:
 
-   - Sentinel has no verdict on the head: no run, or the newest run is queued or in progress. A completed run that held the merge, such as `request_changes` or `block`, is never overridden.
+   - Sentinel has no verdict on the head. That means no run, a newest run that is still queued or in progress, or a newest run that failed to produce a review: conclusion `failure` with the title `Review failed`, or `timed_out` or `error`. A verdict, `request_changes` or `block`, is never overridden. Nor is a failed run whose title isn't `Review failed`, since a verdict may also complete as `failure`; that one goes to Adam.
    - The newest of the PR's `Sentinel outage:` and `Sentinel back:` comments is an outage comment naming the head. A `Sentinel back:` comment ends the stand-in.
-   - The workflow's round marker names the head.
+   - The workflow's round marker names the head with the clean outcome, `label=agent-reviewed`. A round that ended `agent-changes-requested` doesn't stand in, even with only summary findings.
 
    The merge snippets below accept `outage=ok` in place of `sentinel.sh ok`:
 
    ```sh
    outage=
-   case $("$gate"/scripts/sentinel.sh ok "$head") in
-     *": no run" | *": queued/"* | *": in_progress/"*)
+   sentinel=$("$gate"/scripts/sentinel.sh login)
+   newest=$(gh api "repos/adamTrz/agentflows/commits/$head/check-runs?check_name=Apex%20Sentinel&per_page=100" --jq '[.check_runs[] | select(.app.slug == "'"$sentinel"'")] | sort_by(.id) | last | if . then "\(.status) \(.conclusion) \(.output.title // "")" else "none" end')
+   case $newest in
+     none | "queued "* | "in_progress "* | "completed failure Review failed"* | "completed timed_out "* | "completed error "*)
        gh pr view <n> --json comments --jq '[.comments[] | select(.author.login == "adamTrz") | .body | select(startswith("Sentinel outage:") or startswith("Sentinel back:"))] | last // ""' | grep -qx "Sentinel outage: .* on ${head:0:7}\." &&
-         gh api "repos/adamTrz/agentflows/issues/<n>/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | capture("^<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40})").sha' | grep -qx "$head" && outage=ok ;;
+         gh api "repos/adamTrz/agentflows/issues/<n>/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body | capture("^<!-- agent-review round=[0-9]+ sha=(?<sha>[0-9a-f]{40}) label=agent-reviewed -->").sha' | grep -qx "$head" && outage=ok ;;
    esac
    ```
 
