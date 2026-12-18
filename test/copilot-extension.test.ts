@@ -22,13 +22,36 @@ after(() =>
   }),
 );
 
-const freePort = () =>
-  new Promise<number>((done) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => done(port));
+/**
+ * A port for a serve the extension starts itself, so it must be known before anything listens on it. One the system
+ * hands out (listen on 0) comes from the ephemeral range, which the system keeps handing out, to other tests' servers
+ * and to the local end of every outgoing connection, so it can be taken again before serve binds it (#533). This picks
+ * outside that range, where only a fixed port could clash, and checks it is free.
+ */
+const [ephemeralLow, ephemeralHigh] = (() => {
+  try {
+    const [low, high] = readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/).map(Number);
+    if (low > 0 && high >= low) return [low, high];
+  } catch {}
+  return [49152, 65535]; // macOS and the IANA range; Linux reads its own above.
+})();
+// The larger gap beside the range, up to 12000 ports: below it, or above it on a host whose range starts low.
+const below = [Math.max(1024, ephemeralLow - 12000), ephemeralLow] as const;
+const above = [ephemeralHigh + 1, Math.min(65536, ephemeralHigh + 12001)] as const;
+const [pickFrom, pickTo] = below[1] - below[0] >= above[1] - above[0] ? below : above;
+const freePort = async (): Promise<number> => {
+  if (pickTo - pickFrom < 100) throw new Error(`no room outside the ephemeral port range ${ephemeralLow}-${ephemeralHigh} for a test serve`);
+  for (let tries = 0; tries < 100; tries++) {
+    const port = pickFrom + Math.floor(Math.random() * (pickTo - pickFrom));
+    const free = await new Promise<boolean>((done) => {
+      const s = createServer()
+        .once("error", () => done(false))
+        .listen(port, "127.0.0.1", () => s.close(() => done(true)));
     });
-  });
+    if (free) return port;
+  }
+  throw new Error(`no free port in ${pickFrom}-${pickTo - 1} after 100 tries`);
+};
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 /** A stand-in serve started through the extension, as the first action would, and its request log. */
@@ -272,9 +295,16 @@ test("the canvas opens the run canvas, the editor or the home list", () => {
 
 test("every call carries the token serve wrote; a serve on another data folder is refused with which folder to set", async () => {
   const { actions, log, config, first } = await startedServe();
+  // While serve starts, the extension reads the token file and then asks whether serve is up: serve can write its token
+  // between the two, so a start-up probe may go without it and be refused before a retry carries it (#532). Every call
+  // from the first one serve accepted on must carry it.
+  const accepted = log().findIndex((l) => l.method && !l.refused);
+  assert.ok(accepted >= 0, "serve accepted the extension's start-up probe");
+  assert.ok(log().slice(0, accepted).every((l) => l.started || (l.refused && l.method === "GET" && l.path === "/api/settings")), "only start-up probes went without the token");
   await action(actions, "list_flows").run({});
   assert.equal(first.token, readFileSync(join(config.root!, "server.token"), "utf8"));
-  assert.deepEqual(log().filter((l) => l.refused), []);
+  assert.ok(log().some((l) => l.path === "/api/flows"), "list_flows reached serve");
+  assert.deepEqual(log().slice(accepted).filter((l) => l.refused), []);
   // A token-less client is refused by the stand-in, as by serve.
   await assert.rejects(httpClient(first.url).listFlows(), (e: ActionError) => e.code === "rejected" && /API token/.test(e.message));
   const other: Config = { ...config, root: mkdtempSync(join(tmpdir(), "flows-copilot-other-")) };

@@ -117,7 +117,7 @@ export const resumePrompt = (submit: boolean) =>
   `Your session was interrupted and any tool call that was running was stopped, so it may not have finished. Check the state of the work, finish what is left without redoing what is done, then ${submit ? "call `submit_output` with the result" : "reply with the result"}.`;
 
 /** The step's clock: fires once after `ms` of running time; time while paused does not count. Pauses nest. */
-function stepClock(ms: number, fire: () => void) {
+export function stepClock(ms: number, fire: () => void) {
   let left = ms;
   let since = 0;
   let paused = 0;
