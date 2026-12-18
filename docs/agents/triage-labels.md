@@ -10,7 +10,7 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
 
-On a PR, `ready-for-human` also means the agent review stopped and needs Adam, or the PR opens a one-way door that Adam merges. See [Agent review](pr-reviews.md#agent-review) and [One-way doors](merging.md#one-way-doors).
+On a PR, `ready-for-human` also means the PR opens a one-way door that Adam merges, or a reviewer's cap ran out and the PR needs Adam. See [Agent review](pr-reviews.md#agent-review) and [One-way doors](merging.md#one-way-doors).
 
 The [issue-triage bot](orchestrator.md#issue-triage) adds `needs-triage` to an outsider's issue, plus `needs-info`, `duplicate` and one of `bug`, `enhancement`, `question` or `documentation` when they fit. Its comment is a draft for Adam. Only Adam applies `ready-for-agent`, `ready-for-human` and `wontfix`. No bot or agent applies them to an issue.
 

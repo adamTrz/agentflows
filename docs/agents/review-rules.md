@@ -1,9 +1,9 @@
 # Agent review rules
 
-The CI reviewer (`.github/workflows/agent-review.yml`) reads this file from the default branch (`main`) at the start of each round, so neither a PR nor a PR it is stacked on can change the rules its review uses. The workflow tells the reviewer two things about the round: whether it is **docs-only** and whether it is **incremental**. Every finding is either **blocking** or a **note**.
+The CI reviewer (`.github/workflows/agent-review.yml`) reads this file from the default branch (`main`) at the start of each round, so neither a PR nor a PR it is stacked on can change the rules its review uses. The workflow tells the reviewer two things about the round: whether it is **docs-only** and whether it is **incremental**. A [local review](merging.md#local-review) follows the same rules: its delegate decides docs-only and incremental the same way, and sets no label. CI rounds run only during a [Sentinel outage](orchestrator.md#sentinel-outage). Every finding is either **blocking** or a **note**.
 
-- **Blocking**: posted as an inline comment (or in the summary when it has no line it may go on) and counted in `findings`. Any blocking finding sets `agent-changes-requested`, or `ready-for-human` on the last round.
-- **Note**: a summary-only line under `### Notes`, counted in `notes`. Notes never get an inline comment and never block: a round with only notes sets `agent-reviewed`.
+- **Blocking**: posted as an inline comment (or in the summary when it has no line it may go on) and counted in `findings`. In a CI round, any blocking finding sets `agent-changes-requested`, or `ready-for-human` on the last round.
+- **Note**: a summary-only line under `### Notes`, counted in `notes`. Notes never get an inline comment and never block: a CI round with only notes sets `agent-reviewed`.
 
 ## Kinds of finding
 
