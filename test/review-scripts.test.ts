@@ -39,7 +39,7 @@ done
 case "$1 $2" in
   "api graphql") key=graphql ;;
   "api "*) for a in "\${@:2}"; do case $a in -*) ;; *) key=$a; break ;; esac; done ;;
-  "pr view") key=pr ;;
+  "pr view") key="pr $3" ;;
   "pr diff") key=diff ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -47,6 +47,10 @@ f=""
 case $key in
 ${lookup}
 esac
+# "pr <n>" falls back to the one "pr" answer.
+if [ -z "$f" ] && [ "\${key% *}" = pr ]; then key=pr; case $key in
+${lookup}
+esac; fi
 [ -n "$f" ] || { echo "fake gh: no answer for $key" >&2; exit 1; }
 if [ -n "$jqf" ]; then jq -r "$jqf" "${dir}/$f"; else cat "${dir}/$f"; fi
 `,
@@ -297,34 +301,48 @@ test("sweep.sh prs lists PRs idle over an hour with what each waits on, whatever
     headRefOid: sha,
     isDraft: false,
     labels: { nodes: [] },
-    reviews: { nodes: [] },
     reviewThreads: { nodes: [] },
-    comments: { nodes: [] },
     ...extra,
   });
-  const localReview = { nodes: [{ body: `Local review of ${sha} by review delegate (m), independent of author and merger.`, commit: { oid: sha } }] };
+  const fixtures: Record<string, unknown> = {};
+  // Each PR's comments (for merge-gate.sh held and the CI round markers) and reviews, read whole.
+  const answers = (n: number, comments: unknown[] = [], reviews: unknown[] = [], head = sha) => {
+    fixtures[`pr ${n}`] = { headRefOid: head, comments: comments.filter((c) => (c as { author?: unknown }).author) };
+    fixtures[`repos/adamTrz/agentflows/issues/${n}/comments`] = comments.filter((c) => (c as { user?: unknown }).user);
+    fixtures[`repos/adamTrz/agentflows/pulls/${n}/reviews`] = reviews;
+  };
+  const local = { body: `Local review of ${sha} by review delegate (m), independent of author and merger.`, commit_id: sha };
   const nodes = [
     pr(1),
-    pr(2, { reviews: localReview, reviewThreads: { nodes: [{ isResolved: false }] } }),
-    pr(3, { reviews: localReview, reviewThreads: { nodes: [{ isResolved: true }] } }),
-    pr(4, { reviews: { nodes: [{ body: "Local review of an earlier head", commit: { oid: "abcdef1234567890abcdef1234567890abcdef12" } }] } }),
+    pr(2, { reviewThreads: { nodes: [{ isResolved: false }] } }),
+    pr(3),
+    pr(4),
     pr(5, { updatedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z") }),
     pr(6, { labels: { nodes: [{ name: "autorelease: pending" }] } }),
     pr(7, { isDraft: true }),
-    pr(8, { comments: { nodes: [{ author: { login: "adamTrz" }, body: `One-way door: x. Held at ${sha.slice(0, 7)}.` }] } }),
-    pr(9, { comments: { nodes: [{ author: { login: "adamTrz" }, body: "One-way door: x. Held at abcdef1." }] } }),
+    pr(8),
+    pr(9, { labels: { nodes: [{ name: "ready-for-human" }] } }),
     pr(10, { labels: { nodes: [{ name: "agent-reviewing" }] } }),
-    pr(11, { comments: { nodes: [{ author: { login: "github-actions" }, body: `<!-- agent-review round=1 sha=${sha} -->\nsummary` }] } }),
-    pr(12, { comments: { nodes: [{ author: { login: "adamTrz" }, body: `<!-- agent-review round=1 sha=${sha} --> not the workflow` }] } }),
+    pr(11),
+    pr(12),
   ];
-  const result = run({ graphql: { data: { repository: { pullRequests: { nodes } } } } }, "sweep.sh", "prs");
+  answers(1);
+  answers(2, [], [local]);
+  answers(3, [], [local]);
+  answers(4, [], [{ body: "Local review of an earlier head", commit_id: "abcdef1234567890abcdef1234567890abcdef12" }]);
+  answers(8, [{ author: { login: "adamTrz" }, body: `One-way door: x. Held at ${sha.slice(0, 7)}.` }]);
+  answers(9, [{ author: { login: "adamTrz" }, body: "One-way door: x. Held at abcdef1." }]);
+  answers(11, [{ user: { login: "github-actions[bot]" }, body: `<!-- agent-review round=1 sha=${sha} -->\nsummary` }]);
+  answers(12, [{ user: { login: "adamTrz" }, body: `<!-- agent-review round=1 sha=${sha} --> not the workflow` }]);
+  fixtures.graphql = { data: { repository: { pullRequests: { nodes } } } };
+  const result = run(fixtures, "sweep.sh", "prs");
   assert.equal(result.status, 0, result.err);
   assert.deepEqual(result.out.split("\n"), [
     `#1 idle since ${old}, waits on local review [] pr 1`,
     `#2 idle since ${old}, waits on open threads [] pr 2`,
     `#3 idle since ${old}, waits on merge [] pr 3`,
     `#4 idle since ${old}, waits on local review [] pr 4`,
-    `#9 idle since ${old}, waits on local review [] pr 9`,
+    `#9 idle since ${old}, waits on local review [ready-for-human] pr 9`,
     `#11 idle since ${old}, waits on merge [] pr 11`,
     `#12 idle since ${old}, waits on local review [] pr 12`,
   ]);

@@ -18,7 +18,7 @@ The repo keeps the `APEX_API_KEY` secret for this fallback. The workflow reads i
 | `agent-reviewing` | The round is running | Wait |
 | `agent-changes-requested` | The round left blocking findings | The author answers every thread, then the orchestrator re-requests |
 | `agent-reviewed` | No blocking findings (notes may remain), or no commits since the last round's findings were answered | The orchestrator checks the threads |
-| `agent-ready-to-merge` | Every thread is answered and resolved. The workflow never sets it, and the merge gate doesn't read it | The orchestrator checks and merges, as in [Merging](merging.md) |
+| `agent-ready-to-merge` | Advisory only: the workflow never sets it, and the merge gate doesn't read it | Nothing. The orchestrator merges on the checks in [Merging](merging.md), whatever the labels say |
 | `ready-for-human` | Round 3 left blocking findings, a request came after round 3, the run failed, a second run didn't finish before a round completed, or the repo has no auth secret | The orchestrator handles it as in [Orchestrator](orchestrator.md) |
 
 ## Limits
