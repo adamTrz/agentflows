@@ -520,7 +520,7 @@ test("a resumed real-agent run uses the agent start.json records, even after age
   const prompts = () => s.lines().filter((l) => "text" in l);
   const first = spawn(process.execPath, [join(repo, "src", "cli.ts"), "start", "one", "--run-id", "r"], { cwd: s.dir, env: { ...process.env, AGENTFLOWS_HOME: s.data }, stdio: "ignore" });
   try {
-    for (let i = 0; i < 200 && prompts().length < 1; i++) await wait(50);
+    for (let i = 0; i < 200 && !s.lines().some((l) => "hanging" in l); i++) await wait(50);
     assert.equal(prompts().length, 1, "the first runner reached the hanging prompt");
     const runner = JSON.parse(readFileSync(join(s.runDir, "lock"), "utf8")).pid;
     process.kill(runner, "SIGKILL");
