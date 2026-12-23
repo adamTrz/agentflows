@@ -1,6 +1,6 @@
 // The "Set up agentflows" skill (#495): every `agentflows <command> --flag` it tells an agent to run exists in the CLI,
 // with that flag in the command's own help entry; the files it copies out of the package exist; it keeps the safety
-// rules; and the README's paste prompt points at it.
+// rules; and the README's paste prompt points at it, with the site's setup block showing the same prompt.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -91,4 +91,16 @@ test("the README's paste prompt installs the package after a yes, then follows t
   const path = prompt.match(/\$\(npm root -g\)\/agentflows-studio\/(\S+?SKILL\.md)/)?.[1];
   assert.equal(path, "skills/set-up-agentflows/SKILL.md");
   assert.match(prompt, /never ask for or read a token/);
+});
+
+test("the site's setup block shows the README's paste prompt word for word, and a Copilot one-liner that ships", () => {
+  const readme = readFileSync(join(repo, "README.md"), "utf8");
+  const prompt = readme.match(/```text\n(Help me set up agentflows[\s\S]*?)\n```/)?.[1];
+  const block = readFileSync(join(repo, "docs/.vitepress/theme/SetupBlock.vue"), "utf8");
+  const shown = block.match(/const PROMPT = `([\s\S]*?)`;/)?.[1].replaceAll("\\`", "`");
+  assert.ok(prompt && shown, "both have the prompt");
+  assert.equal(shown, prompt);
+  const script = block.match(/\$\(npm root -g\)\/agentflows-studio\/(extensions\/copilot\/install\.sh)/)?.[1];
+  assert.ok(script && existsSync(join(repo, script)), "the block's Copilot one-liner runs a script the repo has");
+  assert.ok(pkg.files.some((f: string) => script.startsWith(`${f}/`) || script === f), `${script} ships in the package`);
 });
