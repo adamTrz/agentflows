@@ -83,7 +83,7 @@ async function copy() {
           <span class="long">{{ t.label }}</span><span class="short">{{ t.short }}</span>
         </button>
       </div>
-      <button type="button" class="copy" :aria-label="`Copy: ${tab.label}`" @click="copy">
+      <button type="button" class="copy" :aria-label="copyState === 'copied' ? `Copied: ${tab.label}` : `Copy: ${tab.label}`" @click="copy">
         {{ copyState === "copied" ? "Copied ✓" : copyState === "failed" ? "Selected: copy it" : "Copy" }}
       </button>
       <span class="sr-only" aria-live="polite">{{ copyState === "copied" ? "Copied" : copyState === "failed" ? "Couldn't copy. The text is selected." : "" }}</span>

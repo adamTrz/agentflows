@@ -55,9 +55,9 @@ async function close() {
   setModal(false);
   await nextTick();
   // A pill opener re-renders once the panel closes, so look it up again. After "Don't show this again" there is no
-  // pill, so focus goes to the hero button, which stays in the page.
-  const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>(".dock-open, [data-setup-opener]");
-  back?.focus();
+  // pill, so focus goes to the hero button, without scrolling the page up to it.
+  if (opener?.isConnected) opener.focus();
+  else focusPillOrHero();
 }
 function dismiss() {
   try {
@@ -66,8 +66,14 @@ function dismiss() {
     // Storage blocked: the pill still goes for this visit.
   }
   dismissed.value = true;
+  // The pill goes with its own ✕, so focus moves to the hero button, which opens the same panel.
   if (open.value) close();
-  else (document.activeElement as HTMLElement | null)?.blur();
+  else nextTick(focusPillOrHero);
+}
+function focusPillOrHero() {
+  const pill = document.querySelector<HTMLElement>(".dock-open");
+  if (pill) pill.focus();
+  else document.querySelector<HTMLElement>("[data-setup-opener]")?.focus({ preventScroll: true });
 }
 function focusables() {
   const all = panel.value?.querySelectorAll<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])') ?? [];
