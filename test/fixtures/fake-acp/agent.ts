@@ -215,7 +215,12 @@ if (import.meta.main) {
     const onceKey = `${s.script.name}#${at}`;
     const first = (turn.hang || turn.failOnce) && !saved().once.includes(onceKey);
     if (first) save((all) => all.once.push(onceKey));
-    if (first && turn.hang) return new Promise(() => {});
+    if (first && turn.hang) {
+      // Logged after the last state write, so a test that changes the state file once it sees this line is not undone by
+      // a write still on its way (#562).
+      logLine({ hanging: onceKey });
+      return new Promise(() => {});
+    }
     s.cancelSeen = false;
     if (turn.stubborn) {
       const child = spawn("sh", ["-c", 'trap "" TERM; echo ready; exec sleep 30'], { stdio: ["ignore", "pipe", "ignore"] });

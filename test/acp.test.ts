@@ -291,9 +291,10 @@ async function killMidStep(continues: Scenario["continues"], afterKill: (state: 
   };
   try {
     const first = runner();
-    // The fake logs the correction prompt as it gets it and hangs on it, so the kill lands at that known point, with the
-    // first turn's usage journaled, however long the cold start took (#534).
-    await untilWhile(first, () => prompts().length >= 2, "the first runner's hanging correction prompt");
+    // The fake logs that it hangs on the correction prompt once it has saved its state, so the kill lands at that known
+    // point, with the first turn's usage journaled, however long the cold start took (#534), and `afterKill` changes a
+    // state file no write of the fake's can still overwrite (#562).
+    await untilWhile(first, () => readLines(log).some((l) => "hanging" in l), "the first runner's hanging correction prompt");
     assert.equal(prompts().length, 2, "the first runner reached the hanging correction prompt");
     const firstPids = pids();
     first.kill("SIGKILL");
