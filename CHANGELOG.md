@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/adamTrz/agentflows/compare/v0.14.0...v0.14.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **server:** start no run watch once the server has closed, and fail a test file that never exits ([#568](https://github.com/adamTrz/agentflows/issues/568)) ([c72de34](https://github.com/adamTrz/agentflows/commit/c72de3408b75f39629bdcef4fbc62d7206043b31))
+
 ## [0.14.0](https://github.com/adamTrz/agentflows/compare/v0.13.0...v0.14.0) (2026-12-23)
 
 
