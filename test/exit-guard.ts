@@ -13,8 +13,12 @@ const GRACE_MS = 30_000;
 after(() => {
   setTimeout(() => {
     const file = relative(process.cwd(), process.argv[1]);
-    // Written synchronously: stderr is a pipe to node --test, and an async write may not reach it before the exit.
-    writeSync(2, `${file} is still running ${GRACE_MS / 1000} s after its last test, held open by: ${process.getActiveResourcesInfo().join(", ")}\n`);
-    process.exit(1);
+    // Written synchronously: stderr is a pipe to node --test, and an async write may not reach it before the exit. A
+    // write that throws (a full or closed pipe) still exits, so the file never hangs.
+    try {
+      writeSync(2, `${file} is still running ${GRACE_MS / 1000} s after its last test, held open by: ${process.getActiveResourcesInfo().join(", ")}\n`);
+    } finally {
+      process.exit(1);
+    }
   }, GRACE_MS).unref();
 });
