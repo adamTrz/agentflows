@@ -1,7 +1,8 @@
 import "./git-isolation.ts";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -318,6 +319,27 @@ test("installing a changed flow fails once the T3 CLI stops answering, even when
   const refused = await install();
   assert.equal(refused.status, 409);
   assert.match(refused.data.error!, /^T3 is not answering, so Flows cannot check Investigate and decide for open runs/);
+});
+
+test("a server closed before its first look at the open runs ends watches none of them, so its process exits (#562)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "flows-close-"));
+  const calls = join(dir, "calls");
+  const child = spawn(process.execPath, [join(repo, "test", "fixtures", "serve-and-close.ts"), join(dir, "root"), calls], { stdio: ["ignore", "ignore", "pipe"] });
+  let err = "";
+  child.stderr!.on("data", (d) => (err += d));
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    // Without the fix the process never exits; the deadline only catches that.
+    const exited = await Promise.race([once(child, "exit"), new Promise((r) => (deadline = setTimeout(r, 20_000, null)))]);
+    assert.ok(exited, "the process was still running 20 s after the server closed");
+    assert.equal((exited as [number | null])[0], 0, err);
+    // The check, then the look at the open runs, both answered after the close: the run was listed, and not watched.
+    assert.equal(readFileSync(calls, "utf8"), "list\nlist\n");
+  } finally {
+    clearTimeout(deadline);
+    child.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a flow file that does not parse is listed with its path and hides nothing else: the server stays up and watches runs", async (t) => {
