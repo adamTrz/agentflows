@@ -2,7 +2,7 @@
 // The landing page's sticky setup pill (#495): bottom right, or a bottom sheet on phones. It opens a dialog with the
 // setup block. Its × or "Don't show this again" hides the pill for good (localStorage) and leaves nothing behind;
 // the hero's "Set up with your agent" button still opens the panel, through the agentflows:open-setup event.
-import { ref, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { ref, nextTick, onMounted, onBeforeUnmount, watch } from "vue";
 import { withBase } from "vitepress";
 import SetupBlock from "./SetupBlock.vue";
 
@@ -19,34 +19,44 @@ function storedDismissed() {
     return false;
   }
 }
-function setInert(on: boolean) {
-  // The page behind the dialog: out of reach for Tab and screen readers while the panel is open.
+function setModal(on: boolean) {
+  // The page behind the dialog: out of reach for Tab and screen readers, and not scrolling, while the panel is open.
+  // Keys are heard on the document, so Esc still closes the panel after a click on its text moves focus to <body>.
   document.getElementById("app")?.toggleAttribute("inert", on);
+  // Only the phone sheet locks scrolling: on a desktop, hiding the scrollbar would shift the page sideways.
+  document.documentElement.style.overflow = on && matchMedia("(max-width: 720px)").matches ? "hidden" : "";
+  if (on) document.addEventListener("keydown", onKey);
+  else document.removeEventListener("keydown", onKey);
 }
+
+// On phones the pill floats over the end of the page: the footer makes room for it while it shows.
+watch(dismissed, (hidden) => document.documentElement.classList.toggle("setup-pill-shown", !hidden));
 
 onMounted(() => {
   dismissed.value = storedDismissed();
   window.addEventListener("agentflows:open-setup", show);
 });
 onBeforeUnmount(() => {
+  document.documentElement.classList.remove("setup-pill-shown");
   window.removeEventListener("agentflows:open-setup", show);
-  setInert(false);
+  if (open.value) setModal(false);
 });
 
 async function show() {
   if (open.value) return;
   opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   open.value = true;
-  setInert(true);
+  setModal(true);
   await nextTick();
   panel.value?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus();
 }
 async function close() {
   open.value = false;
-  setInert(false);
+  setModal(false);
   await nextTick();
-  // A pill opener re-renders once the panel closes, so look it up again; the hero button stays in the page.
-  const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>(".dock-open");
+  // A pill opener re-renders once the panel closes, so look it up again. After "Don't show this again" there is no
+  // pill, so focus goes to the hero button, which stays in the page.
+  const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>(".dock-open, [data-setup-opener]");
   back?.focus();
 }
 function dismiss() {
@@ -89,7 +99,7 @@ function onKey(e: KeyboardEvent) {
   <Teleport to="body">
     <template v-if="open">
       <div class="dock-scrim" @click="close"></div>
-      <div ref="panel" class="dock-panel" role="dialog" aria-modal="true" aria-labelledby="dock-title" @keydown="onKey">
+      <div ref="panel" class="dock-panel" role="dialog" aria-modal="true" aria-labelledby="dock-title">
         <div class="dock-grip" aria-hidden="true"></div>
         <div class="dock-head">
           <h2 id="dock-title">Set it up in your repo</h2>
@@ -116,8 +126,8 @@ function onKey(e: KeyboardEvent) {
 .dock-dismiss { color: rgba(255, 255, 255, 0.8); font-size: 12px; width: 32px; height: 32px; margin: 0 6px 0 4px; border-radius: 50%; }
 .dock-dismiss:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
 .dock-pill button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-.dock-scrim { position: fixed; inset: 0; z-index: 29; background: transparent; }
-.dock-panel { position: fixed; right: 24px; bottom: 24px; z-index: 30; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); background: var(--vp-c-bg); border: 1px solid var(--vp-c-divider); border-radius: 14px; padding: 12px; box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; }
+.dock-scrim { position: fixed; inset: 0; z-index: 100; background: transparent; }
+.dock-panel { position: fixed; right: 24px; bottom: 24px; z-index: 101; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); background: var(--vp-c-bg); border: 1px solid var(--vp-c-divider); border-radius: 14px; padding: 12px; box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; }
 .dock-grip { display: none; }
 .dock-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 10px; }
 .dock-head h2 { margin: 0; padding: 0; border: 0; font-size: 14px; font-weight: 700; line-height: 1.4; letter-spacing: 0; }
@@ -141,5 +151,11 @@ function onKey(e: KeyboardEvent) {
 @media (prefers-reduced-motion: no-preference) {
   .dock-panel { animation: dock-in 0.16s ease-out; }
   @keyframes dock-in { from { opacity: 0; transform: translateY(8px); } }
+}
+</style>
+
+<style>
+@media (max-width: 720px) {
+  html.setup-pill-shown .VPFooter { padding-bottom: 88px; }
 }
 </style>

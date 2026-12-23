@@ -33,15 +33,16 @@ const tabs = [
 const uid = useId();
 const active = ref(0);
 const tab = computed(() => tabs[active.value]);
-const tabEls = ref<HTMLButtonElement[]>([]);
 const code = ref<HTMLElement | null>(null);
 const copyState = ref<"idle" | "copied" | "failed">("idle");
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function select(i: number, focus = false) {
   active.value = (i + tabs.length) % tabs.length;
+  clearTimeout(timer);
+  if (copyState.value === "failed") getSelection()?.removeAllRanges();
   copyState.value = "idle";
-  if (focus) tabEls.value[active.value]?.focus();
+  if (focus) document.getElementById(`${uid}-tab-${tabs[active.value].id}`)?.focus();
 }
 function onTabKey(e: KeyboardEvent) {
   const moves: Record<string, number> = { ArrowRight: active.value + 1, ArrowLeft: active.value - 1, Home: 0, End: tabs.length - 1 };
@@ -70,7 +71,6 @@ async function copy() {
         <button
           v-for="(t, i) in tabs"
           :key="t.id"
-          ref="tabEls"
           role="tab"
           type="button"
           :id="`${uid}-tab-${t.id}`"

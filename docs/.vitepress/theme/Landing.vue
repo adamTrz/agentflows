@@ -83,7 +83,7 @@ const openSetup = () => window.dispatchEvent(new Event("agentflows:open-setup"))
       <h1>Hand an agent the whole job.<br />Step in only when it needs you.</h1>
       <p class="lede">Draw the steps once: agents, tests, your approvals. Flows runs them on Claude, Copilot or Codex, and shows you where every run is.</p>
       <div class="cta">
-        <button type="button" class="btn primary" aria-haspopup="dialog" @click="openSetup">Set up with your agent</button>
+        <button type="button" class="btn primary" data-setup-opener aria-haspopup="dialog" @click="openSetup">Set up with your agent</button>
         <a class="btn" :href="withBase('/guide/getting-started')">Get started</a>
         <a class="btn" href="https://github.com/adamTrz/agentflows">GitHub</a>
       </div>

@@ -10,13 +10,13 @@ Paste this into Claude Code, Copilot or Codex, in the repo you want flows in. Yo
 
 - It shows each install and asks before it runs it. It never pushes.
 - You do every login yourself. It never asks for or reads a token.
-- It checks the setup with `doctor` and the simulator, so it spends no tokens. Nothing leaves your machine.
+- Its checks, `doctor` and a simulator run, spend no tokens, and it never starts a flow on real agents. It sends nothing to a service.
 
 Prefer to do it yourself? The same steps follow.
 
 ## Set it up by hand
 
-### 1. Install Flows
+### 1. Install Flows {#install}
 
 ```sh
 npm i -g agentflows-studio@latest     # then run `agentflows <command>`
