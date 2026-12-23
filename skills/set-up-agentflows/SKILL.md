@@ -26,9 +26,9 @@ Done when Node 24+, npm and a git repo with a commit are all there.
 
 ### 2. Check the install
 
-The prompt that brought you here installed agentflows globally. Check it with `npm ls -g agentflows-studio` and `agentflows --help`. If it isn't installed, show `npm i -g agentflows-studio@latest` and run it after a yes.
+The prompt that brought you here installed agentflows globally. Check it with `npm ls -g agentflows-studio` and `agentflows --help`. If it isn't installed, show `npm i -g agentflows-studio@latest` and run it after a yes. If `npm i -g` fails with `EACCES`, npm's global folder isn't writable: point the person to npm's guide on fixing it (https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally), and never suggest `sudo`.
 
-This setup needs a global install, because steps 6 and 7 copy files out of it. A person who wants `npx` instead can follow the Getting started guide by hand: https://adamtrz.github.io/agentflows/guide/getting-started.
+This setup needs a global install, because step 6 copies files out of it. A person who wants `npx` instead can follow the Getting started guide by hand: https://adamtrz.github.io/agentflows/guide/getting-started.
 
 Done when `agentflows --help` prints its commands.
 
@@ -63,7 +63,7 @@ For `none`, use `--tickets none`. Always pass `--yes`: without it, `init` waits 
 
 Then ask what to do with `.agentflows/project.json`:
 
-- **Commit it**, so the whole team shares it: after a yes, `git add .agentflows/project.json` and `git commit -m "Set up agentflows"`. Never push.
+- **Commit it**, so the whole team shares it: after a yes, run `git add .agentflows/project.json` and `git commit -m "Set up agentflows" -- .agentflows/project.json`. The `--` path commits only that file, never something the person had already staged. Show both commands at the yes. Never push.
 - **Keep it out of git**: after a yes, add `.agentflows/project.json` to `.gitignore`.
 - **Leave it as it is**, for the person to decide later.
 
@@ -107,9 +107,9 @@ Done when the person answered each one.
 
 ### 7. Verify
 
-Run `agentflows doctor`, then `agentflows check --runner`. Explain each failure, warning, `skill_not_installed` or substitution note in plain words, with its fix. A substitution note means a flow names a model this machine doesn't have; the first run asks which model to use instead.
+Run `agentflows doctor --yes`, then `agentflows check --runner`. `--yes` keeps `doctor` from asking in the terminal: it only prints the skill install commands, which step 5 already covered. Explain each failure, warning, `skill_not_installed` or substitution note in plain words, with its fix. A substitution note means a flow names a model this machine doesn't have; the first run asks which model to use instead.
 
-Then try a flow in the simulator, which spends no tokens. It needs an uncommitted change in the repo. If `.agentflows/project.json` isn't committed yet, that counts. Offer:
+Then try a flow in the simulator, which spends no tokens. It reviews whatever is uncommitted in the repo; with nothing uncommitted it still runs and ends, with little to review. Offer:
 
 ```sh
 agentflows sim two-axis-review --input project=$PWD

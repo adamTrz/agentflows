@@ -38,7 +38,7 @@ test("every agentflows command the skill names exists, with each of its flags in
   const entries = helpEntries();
   const commands = skillCommands();
   // The steps the skill walks through, so a rename that drops one from the skill fails here too.
-  for (const want of ["agentflows --help", "agentflows agents", "agentflows doctor", "agentflows check --runner", "agentflows serve"])
+  for (const want of ["agentflows --help", "agentflows agents", "agentflows doctor --yes", "agentflows check --runner", "agentflows serve"])
     assert.ok(commands.includes(want), `the skill runs ${want}`);
   assert.ok(commands.some((c) => c.startsWith("agentflows init --yes --tickets ")), "the skill runs init with --yes and --tickets");
   assert.ok(commands.some((c) => c.startsWith("agentflows sim two-axis-review ")), "the skill offers a sim run");

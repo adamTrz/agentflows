@@ -20,7 +20,7 @@ With my yes, run `npm i -g agentflows-studio@latest`, then read
 I do every login myself; never ask for or read a token.
 ```
 
-The agent checks Node and git, installs the package, then walks you through agents, the project, skills and the optional extras, with a yes before each install. It checks the setup with `doctor` and a simulator run, which spends no tokens, and never starts a run on real agents. The steps it follows are in [skills/set-up-agentflows/SKILL.md](skills/set-up-agentflows/SKILL.md). To do it by hand instead, read on.
+After your yes, the agent installs the package, then checks Node and git and walks you through agents, the project, skills and the optional extras, with a yes before each install. It checks the setup with `doctor` and a simulator run, which spends no tokens, and never starts a run on real agents. The steps it follows are in [skills/set-up-agentflows/SKILL.md](skills/set-up-agentflows/SKILL.md). To do it by hand instead, read on.
 
 ## Quick start
 
