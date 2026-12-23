@@ -35,12 +35,12 @@ starts. agentflows never cuts a brief.
 
 ## Install
 
-Step by step, with the checks and the common failures: [docs/guide/copilot-app.md](../../docs/guide/copilot-app.md).
+Step by step, with the checks and the common failures: [The Copilot app canvas](https://adamtrz.github.io/agentflows/guide/copilot-app) (`docs/guide/copilot-app.md` in the agentflows repo).
 
 - **User scope**: copy this folder to `~/.copilot/extensions/agentflows`, so every session loads it. The npm
   package ships it with `install.sh`, which copies it there from the global install and writes `config.json`:
   `sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh"`.
-  To test a checkout, `scripts/copilot-canvas-check.sh` links this folder there instead, and moves an old link
+  To test a checkout of the agentflows repo, its `scripts/copilot-canvas-check.sh` links this folder there instead, and moves an old link
   (and its `config.json`) over from `.github/extensions/agentflows`.
 - **Project scope, in another repo**: copy this folder to that repo's `.github/extensions/agentflows/`, with its
   own `config.json`. This repo keeps it out of `.github/extensions/` on purpose: the app loads that folder for

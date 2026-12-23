@@ -82,7 +82,7 @@ test("install.sh installs the Copilot canvas extension from a global install, re
   mkdirSync(dirname(ext), { recursive: true });
   symlinkSync(clone, ext);
 
-  // The line the guide and the landing page show; an argument names another folder.
+  // The line docs/guide/copilot-app.md shows; an argument names another folder.
   const line = 'sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh"';
   const run = (arg = "") => execFileSync("sh", ["-c", `${line}${arg && ` ${JSON.stringify(arg)}`}`], { cwd: dir, env, encoding: "utf8", stdio: "pipe" });
   const cli = [process.execPath, join(realpathSync(pkg), "dist", "src", "cli.js")];
@@ -119,6 +119,14 @@ test("install.sh installs the Copilot canvas extension from a global install, re
   writeFileSync(join(ext, "notes.txt"), "mine");
   assert.throws(() => run(), /is not an agentflows extension folder/);
   assert.deepEqual(readdirSync(ext), ["notes.txt"]);
+
+  // The package's own extension folder, or one inside it, is refused before anything is removed.
+  const own = join(pkg, "extensions", "copilot");
+  const before = readdirSync(own).toSorted();
+  for (const target of [own, `${own}/`, join(own, "sub")]) {
+    assert.throws(() => run(target), /is the extension's own folder in the package/, target);
+    assert.deepEqual(readdirSync(own).toSorted(), before, `${target}: the source is untouched`);
+  }
 
   // The extension reads that config, and its command runs the installed CLI.
   const help = execFileSync(config.cli[0], [...config.cli.slice(1), "--help"], { cwd: dir, env, encoding: "utf8" });

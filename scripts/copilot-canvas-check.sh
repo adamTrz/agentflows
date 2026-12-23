@@ -267,7 +267,8 @@ link_extension() {
   elif [[ -f "$LINK/extension.mjs" ]]; then
     # A copy from the package's install.sh (#494). Its config.json goes with it; install.sh writes a new one.
     warn "$LINK is a copy of the extension, such as the one the package's install.sh makes."
-    if confirm "Replace it with a link to $EXT_DIR? (Run install.sh again afterwards for everyday use.)"; then
+    if confirm "Replace it with a link to $EXT_DIR? Its config.json is kept as $LINK.config.json.bak. (Run install.sh again afterwards for everyday use.)"; then
+      if [[ -f "$LINK/config.json" ]]; then cp "$LINK/config.json" "$LINK.config.json.bak" || return 0; fi
       rm -rf "$LINK" && ln -s "$EXT_DIR" "$LINK" && printf '  %s✓ linked%s %s\n' "$GREEN" "$RESET" "$LINK"
     fi
   elif [[ -e "$LINK" ]]; then
