@@ -76,7 +76,7 @@ Open the link `serve` prints. It ends in `#token=…`, the API token, which chan
 
 ### Try a flow without spending tokens
 
-The simulator runs a flow for real, except that agents answer from a script (`<flow>.sim.json`). Commands still run, and Human steps still wait for you. Run it from a git repo with at least one commit and an uncommitted change:
+The simulator runs a flow for real, except that agents answer from a script (`<flow>.sim.json`). Commands still run, and Human steps still wait for you. Run it from a git repo with at least one commit. It reviews whatever is uncommitted, and still runs and ends when nothing is:
 
 ```sh
 cd my-app
