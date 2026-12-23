@@ -351,10 +351,12 @@ export function startServer(opts: ServerOptions) {
   });
 
   // Notifies whether or not a canvas is open: a Human step waits, an agent stops answering, the run pauses, or it ends.
-  // Each run is watched once; the timers stop when the server closes.
+  // Each run is watched once; the timers stop when the server closes, and a look at the open runs that ends after
+  // that starts none, since nothing would stop its timer and it would keep the process alive (#562).
   const watchers = new Map<string, ReturnType<typeof setInterval>>();
+  let closed = false;
   function watchRun(runId: string, flow: Flow, source: RunSource, subflow = false) {
-    if (watchers.has(runId)) return;
+    if (closed || watchers.has(runId)) return;
     const asked = new Set<string>();
     const stuck = new Set<string>();
     let paused = false;
@@ -1099,7 +1101,10 @@ export function startServer(opts: ServerOptions) {
     if (opts.t3Cli && !t3Status.ok) t3Checked = checkT3();
     watchOpenRuns();
   }, REWATCH_MS);
-  server.on("close", () => [rewatch, ...watchers.values()].forEach((timer) => clearInterval(timer)));
+  server.on("close", () => {
+    closed = true;
+    [rewatch, ...watchers.values()].forEach((timer) => clearInterval(timer));
+  });
   const sweep = async () => {
     try {
       const { report, t3Error } = await sweepKeepingOpenRuns(opts.home.runsDir, opts.t3Cli ? () => openT3RunFolders({ cli: t3, runInputs }) : null);

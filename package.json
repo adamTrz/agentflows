@@ -27,7 +27,7 @@
     "scripts/notifier.applescript"
   ],
   "scripts": {
-    "test": "node --test test/*.test.ts",
+    "test": "node --test --import ./test/exit-guard.ts test/*.test.ts",
     "test:package": "node --test test/package/*.test.ts",
     "test:contract": "node --test --test-concurrency=1 test/contract/*.test.ts",
     "build": "npm run build:web && npm run build:js",
