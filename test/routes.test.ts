@@ -327,16 +327,16 @@ test("a server closed before its first look at the open runs ends watches none o
   const child = spawn(process.execPath, [join(repo, "test", "fixtures", "serve-and-close.ts"), join(dir, "root"), calls], { stdio: ["ignore", "ignore", "pipe"] });
   let err = "";
   child.stderr!.on("data", (d) => (err += d));
+  let deadline: NodeJS.Timeout | undefined;
   try {
     // Without the fix the process never exits; the deadline only catches that.
-    let deadline: NodeJS.Timeout | undefined;
     const exited = await Promise.race([once(child, "exit"), new Promise((r) => (deadline = setTimeout(r, 20_000, null)))]);
-    clearTimeout(deadline);
     assert.ok(exited, "the process was still running 20 s after the server closed");
     assert.equal((exited as [number | null])[0], 0, err);
     // The check, then the look at the open runs, both answered after the close: the run was listed, and not watched.
     assert.equal(readFileSync(calls, "utf8"), "list\nlist\n");
   } finally {
+    clearTimeout(deadline);
     child.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1100,7 +1100,7 @@ export function startServer(opts: ServerOptions) {
   const rewatch = setInterval(() => {
     if (opts.t3Cli && !t3Status.ok) t3Checked = checkT3();
     watchOpenRuns();
-  }, REWATCH_MS);
+  }, REWATCH_MS).unref();
   server.on("close", () => {
     closed = true;
     [rewatch, ...watchers.values()].forEach((timer) => clearInterval(timer));
