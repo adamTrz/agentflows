@@ -22,16 +22,17 @@ The app loads extensions from `~/.copilot/extensions/`. The extension ships in t
 sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh"
 ```
 
-It does two things:
+It does three things:
 
 - Copies the extension's folder to `~/.copilot/extensions/agentflows`, replacing an earlier copy or link there. The folder holds `extension.mjs`, `lib.mjs` and `package.json`. You don't run `npm install` in it: the app supplies the Copilot SDK the extension imports.
 - Writes `config.json` in that folder, with the full command that starts `agentflows serve`. The app doesn't see your shell's PATH when you open it from the Dock, so a bare `agentflows` usually isn't found there.
+- Checks that the `node` on your PATH is version 24 or newer, and stops if it isn't.
 
-It prints the `config.json` it wrote, with two absolute paths, such as `/Users/you/.nvm/versions/node/v24.11.0/bin/node` and `/Users/you/.nvm/versions/node/v24.11.0/lib/node_modules/agentflows-studio/dist/src/cli.js`. If it says "No such file", `npm root -g` didn't find a global install: install agentflows globally first.
+It prints the `config.json` it wrote, with two absolute paths, such as `/Users/you/.nvm/versions/node/v24.11.0/bin/node` and `/Users/you/.nvm/versions/node/v24.11.0/lib/node_modules/agentflows-studio/dist/src/cli.js`. If `sh` can't open the script, there's no global install where `npm root -g` looks: install agentflows globally first, in this shell.
 
 **2. Restart the Copilot app**, or start a new session, so it loads the extension.
 
-**After you update agentflows** (`npm i -g agentflows-studio@latest`), run the script again, so the extension matches the new version. It writes `config.json` afresh, so add back any field you set by hand, such as `port` or `root`.
+**After you update agentflows** (`npm i -g agentflows-studio@latest`), run the script again, so the extension matches the new version. It keeps the fields you set by hand in `config.json`, such as `port` or `root`, and writes `cli` afresh.
 
 ### Everything `config.json` can hold
 
@@ -52,7 +53,7 @@ When the first entry of `cli` is an absolute path to a file named `node`, the ex
 
 ### Install it for one repo only
 
-Instead of `~/.copilot/extensions/agentflows`, put the extension in that repo as `.github/extensions/agentflows/`, with its own `config.json`: from the repo's root, run the script in step 1 with that folder as its argument, `sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh" .github/extensions/agentflows`. The app loads it for sessions in that repo. Use one place or the other: with both, the app loads two copies.
+Instead of `~/.copilot/extensions/agentflows`, put the extension in that repo as `.github/extensions/agentflows/`, with its own `config.json`: from the repo's root, run the script in step 1 with that folder as its argument, `sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh" .github/extensions/agentflows`. The script also writes a `.gitignore` there, so the `config.json` with your machine's paths stays out of git. The app loads it for sessions in that repo. Use one place or the other: with both, the app loads two copies.
 
 The agentflows repo itself keeps the extension out of `.github/extensions/` on purpose: the app loads that folder for every session in the repo, worktrees included, and a worktree's copy has no `config.json`.
 
@@ -120,7 +121,7 @@ When the extension can't start or reach serve, the canvas opens an error page wi
 
 ### Moving from a clone of the repo
 
-Before the extension shipped in the npm package, the install linked `~/.copilot/extensions/agentflows` to a clone of the agentflows repo. To move to the packaged extension, run [step 1](#install-the-extension): it replaces the link with a copy and writes a new `config.json`. Copy over any field you had set by hand in the clone's `config.json` (`extensions/copilot/config.json`, or `.github/extensions/agentflows/config.json` in an older clone). Then you can delete the clone.
+Before the extension shipped in the npm package, the install linked `~/.copilot/extensions/agentflows` to a clone of the agentflows repo. To move to the packaged extension, run [step 1](#install-the-extension): it replaces the link with a copy and writes a new `config.json`, leaving the clone's alone. Copy over any field you had set by hand in the clone's `config.json` (`extensions/copilot/config.json`, or `.github/extensions/agentflows/config.json` in an older clone). Then you can delete the clone.
 
 To test the extension from a checkout of the repo instead, run `scripts/copilot-canvas-check.sh`. It links the checkout's `extensions/copilot`, writes a `config.json` on port 4787 with the checkout's `.sandbox/home` as data folder, and then walks through checks of the canvas in the app. Run step 1 again afterwards for everyday use.
 

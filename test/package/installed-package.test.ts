@@ -75,32 +75,49 @@ test("install.sh installs the Copilot canvas extension from a global install, re
   const pkg = join(npm(["root", "-g"], dir, env).trim(), "agentflows-studio");
   const ext = join(home, ".copilot", "extensions", "agentflows");
 
-  // An older install linked the folder to a clone; the block replaces the link and leaves the clone alone.
+  // An older install linked the folder to a clone; the script replaces the link and leaves the clone alone.
   const clone = join(dir, "clone-extension");
   mkdirSync(clone);
   writeFileSync(join(clone, "config.json"), "{}");
   mkdirSync(dirname(ext), { recursive: true });
   symlinkSync(clone, ext);
 
-  // The line the guide and the landing page show.
+  // The line the guide and the landing page show; an argument names another folder.
   const line = 'sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh"';
-  const run = () => execFileSync("sh", ["-c", line], { cwd: dir, env, encoding: "utf8" });
-  const printed = run();
-  // Running it again, as the guide says to after an update, replaces the copy the same way.
-  assert.equal(run(), printed);
+  const run = (arg = "") => execFileSync("sh", ["-c", `${line}${arg && ` ${JSON.stringify(arg)}`}`], { cwd: dir, env, encoding: "utf8", stdio: "pipe" });
+  const cli = [process.execPath, join(realpathSync(pkg), "dist", "src", "cli.js")];
+  const readConfig = () => JSON.parse(readFileSync(join(ext, "config.json"), "utf8"));
 
+  const printed = run();
+  assert.match(printed, /replacing the link .*copy any field you set there/, "it says the link's config.json stays behind");
   assert.ok(!lstatSync(ext).isSymbolicLink(), "the extension is a copy, not a link");
   assert.equal(readFileSync(join(clone, "config.json"), "utf8"), "{}", "the old link's target is left alone");
   for (const file of ["extension.mjs", "lib.mjs", "package.json"]) assert.ok(existsSync(join(ext, file)), `the copy holds ${file}`);
-  const config = JSON.parse(readFileSync(join(ext, "config.json"), "utf8"));
+  assert.equal(readFileSync(join(ext, ".gitignore"), "utf8"), "config.json\n", "config.json stays out of git in a repo");
+  const config = readConfig();
+  assert.deepEqual(config, { cli });
   assert.ok(printed.includes(JSON.stringify(config)), "it prints the config.json it wrote");
-  assert.deepEqual(config, { cli: [process.execPath, join(realpathSync(pkg), "dist", "src", "cli.js")] });
+
+  // Run again, as the guide says to after an update: fields set by hand stay, cli is written afresh.
+  writeFileSync(join(ext, "config.json"), JSON.stringify({ cli: ["/old/node", "/old/cli.js"], port: 4800, root: "/data/flows" }));
+  run();
+  assert.deepEqual(readConfig(), { port: 4800, root: "/data/flows", cli });
+
+  // A link given with a trailing slash is replaced, not followed: its target keeps every file.
+  const clone2 = join(dir, "clone2-extension");
+  mkdirSync(clone2);
+  writeFileSync(join(clone2, "extension.mjs"), "// a clone's");
+  rmSync(ext, { recursive: true });
+  symlinkSync(clone2, ext);
+  run(`${ext}/`);
+  assert.deepEqual(readdirSync(clone2), ["extension.mjs"]);
+  assert.ok(!lstatSync(ext).isSymbolicLink());
 
   // A folder there that isn't the extension is left alone, and the script says so.
   rmSync(ext, { recursive: true });
   mkdirSync(ext);
   writeFileSync(join(ext, "notes.txt"), "mine");
-  assert.throws(() => execFileSync("sh", ["-c", line], { cwd: dir, env, encoding: "utf8", stdio: "pipe" }), /is not an agentflows extension folder/);
+  assert.throws(() => run(), /is not an agentflows extension folder/);
   assert.deepEqual(readdirSync(ext), ["notes.txt"]);
 
   // The extension reads that config, and its command runs the installed CLI.
