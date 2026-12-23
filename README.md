@@ -9,6 +9,19 @@ Visual Flows for coding agents. You draw a graph of Agent, Human, Command, Condi
 
 A simulated `implement-chain` run on the canvas, wrapped into two rows at the dashed line. Each box is a step: an agent, a command, a condition or a human question. Each line is one of the step's exits, and the exits the run took are green, so the review's findings sent it back to Build once.
 
+## Set it up with your agent
+
+Paste this into Claude Code or Copilot, in the repo you want to use Flows in:
+
+```text
+Help me set up agentflows in this repo. Ask before you install anything.
+With my yes, run `npm i -g agentflows-studio@latest`, then read
+`$(npm root -g)/agentflows-studio/skills/set-up-agentflows/SKILL.md` and follow it step by step.
+I do every login myself; never ask for or read a token.
+```
+
+After your yes, the agent installs the package, then checks Node and git and walks you through agents, the project, skills and the optional extras, with a yes before each install. It checks the setup with `doctor` and a simulator run, which spends no tokens, and never starts a run on real agents. The steps it follows are in [skills/set-up-agentflows/SKILL.md](skills/set-up-agentflows/SKILL.md). To do it by hand instead, read on.
+
 ## Quick start
 
 Needs Node 24 or newer. The package is `agentflows-studio`, and its command is `agentflows`. Use 0.5.0 or later: in 0.4.0, agent steps fail when the package comes from npm (#174).
