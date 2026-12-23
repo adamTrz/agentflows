@@ -1,8 +1,22 @@
 # Getting started
 
-## Install
-
 Flows needs Node 24 or newer. The npm package is `agentflows-studio`, and its command is `agentflows`.
+
+## Set it up with your agent
+
+Paste this into Claude Code, Copilot or Codex, in the repo you want flows in. Your agent installs Flows, the agents and the skills your flows use, sets up the repo and checks the result.
+
+<SetupBlock />
+
+- It shows each install and asks before it runs it. It never pushes.
+- You do every login yourself. It never asks for or reads a token.
+- It checks the setup with `doctor` and the simulator, so it spends no tokens. Nothing leaves your machine.
+
+Prefer to do it yourself? The same steps follow.
+
+## Set it up by hand
+
+### 1. Install Flows
 
 ```sh
 npm i -g agentflows-studio@latest     # then run `agentflows <command>`
@@ -11,9 +25,38 @@ npm ls -g agentflows-studio           # shows the installed version
 
 You can also skip the install and run `npx agentflows-studio@latest <command>` instead of `agentflows <command>`.
 
+### 2. Install an agent
+
+```sh
+agentflows agents                     # spends no tokens
+```
+
+For each agent that's missing, it prints the install line, pinned to the version Flows supports. Then log in to that agent yourself. See [Which agents are here](readiness.md#which-agents-are-here-agentflows-agents).
+
+### 3. Set up your repo
+
+```sh
+cd my-app
+agentflows init
+```
+
+It reads the git remote, asks only what it can't tell, and writes `.agentflows/project.json`. Then it offers to install the skills your flows rely on. See [Use Flows in your repo](your-repo.md).
+
+### 4. Optional: the Copilot app canvas
+
+To run flows from the Copilot app, install its extension in one line:
+
+```sh
+sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh"
+```
+
+See [Run flows from the Copilot app](copilot-app.md).
+
 T3 Code is optional. Without it, flows run on the built-in Flows runner or in the simulator. See [Run flows in T3](reference.md#t3-code-optional) if you use T3.
 
-## Open the editor
+## Use it
+
+### Open the editor
 
 ```sh
 agentflows serve                      # prints http://127.0.0.1:4747/#token=…
@@ -31,7 +74,7 @@ Open the link `serve` prints. It ends in `#token=…`, the API token, which chan
 - **Usage** (top bar): where your tokens went, day by day, by agent and model. See [The Usage page](running.md#what-each-flow-costs-the-usage-page).
 - The chip in the header says where new runs go: "Runs use the Flows runner", or "Runs use the simulator" when `agents.json` is there but doesn't load.
 
-## Try a flow without spending tokens
+### Try a flow without spending tokens
 
 The simulator runs a flow for real, except that agents answer from a script (`<flow>.sim.json`). Commands still run, and Human steps still wait for you. Run it from a git repo with at least one commit and an uncommitted change:
 
@@ -42,7 +85,7 @@ agentflows sim two-axis-review --input project=$PWD
 
 That runs `two-axis-review`: two reviews of your local diff in parallel, each claim checked, then one report. The run shows on the home page while it runs. Open it to [watch it live](running.md).
 
-## Where things are kept
+### Where things are kept
 
 Everything Flows writes goes to one data folder: `~/.agentflows`, or `AGENTFLOWS_HOME`, or `--root <folder>`. The [Reference](reference.md#the-data-folder) lists what's in it.
 

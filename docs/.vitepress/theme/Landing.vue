@@ -3,6 +3,7 @@
 // The version, licence and Node line lives in the footer (config.mts), not in the hero.
 import { h } from "vue";
 import { withBase } from "vitepress";
+import SetupDock from "./SetupDock.vue";
 import runVideo from "../../guide/assets/rec-05-run.mp4";
 import runPoster from "../../guide/assets/05-run-done.png";
 import subflowShot from "../../guide/assets/02-subflow.png";
@@ -71,6 +72,9 @@ const also = [
   { text: "Run flows from the Copilot app: install the extension", link: "/guide/copilot-app" },
   { text: "The ten built-in flows", link: "/guide/reference#built-in-flows" },
 ];
+
+// Opens the setup panel (SetupDock.vue), from the hero button and the "Try it" line.
+const openSetup = () => window.dispatchEvent(new Event("agentflows:open-setup"));
 </script>
 
 <template>
@@ -79,7 +83,8 @@ const also = [
       <h1>Hand an agent the whole job.<br />Step in only when it needs you.</h1>
       <p class="lede">Draw the steps once: agents, tests, your approvals. Flows runs them on Claude, Copilot or Codex, and shows you where every run is.</p>
       <div class="cta">
-        <a class="btn primary" :href="withBase('/guide/getting-started')">Get started</a>
+        <button type="button" class="btn primary" aria-haspopup="dialog" @click="openSetup">Set up with your agent</button>
+        <a class="btn" :href="withBase('/guide/getting-started')">Get started</a>
         <a class="btn" href="https://github.com/adamTrz/agentflows">GitHub</a>
       </div>
 
@@ -128,6 +133,7 @@ const also = [
         <div class="term"><code>npm i -g agentflows-studio</code></div>
         <div class="term"><code>agentflows serve</code></div>
         <p class="note">Needs Node 24 or newer. Or skip the install: <code>npx agentflows-studio@latest serve</code>. With no agent installed yet, <code>serve</code> stops at its machine check; <code>agentflows serve --skip-doctor</code> opens it for the simulator.</p>
+        <p class="note">Or let your agent do it: <button type="button" class="link" aria-haspopup="dialog" @click="openSetup">open the setup prompt</button>, or read <a :href="withBase('/guide/getting-started')">every setup step</a>.</p>
       </div>
     </section>
 
@@ -159,6 +165,7 @@ const also = [
         <template v-for="(a, i) in also" :key="a.link"><a :href="withBase(a.link)">{{ a.text }}</a><span v-if="i < also.length - 1"> · </span></template>
       </p>
     </section>
+    <SetupDock />
   </div>
 </template>
 
@@ -189,6 +196,7 @@ h2 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 8px; font-weight: 700
 .term { background: var(--vp-c-bg-soft); border: 1px solid var(--vp-c-divider); border-radius: 10px; padding: 12px 16px; margin-bottom: 8px; overflow-x: auto; white-space: nowrap; }
 .term code::before { content: "$ "; color: var(--vp-c-text-3); }
 .note { font-size: 14px; color: var(--vp-c-text-2); margin-top: 12px; }
+.note a, .note .link { color: var(--vp-c-brand-1); font-weight: 600; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .steps { list-style: none; counter-reset: s; padding: 0; margin: 0; }
 .steps li { counter-increment: s; display: grid; grid-template-columns: 40px 1fr; gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--vp-c-divider); }
 .steps li::before { content: counter(s); width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--vp-c-divider); display: grid; place-items: center; font-size: 13px; color: var(--vp-c-text-2); }
