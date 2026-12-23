@@ -1,0 +1,4 @@
+# Apex Sentinel config. Check it with `npx apex-sentinel validate`.
+review:
+  thinking_effort: medium
+  drafts: false
