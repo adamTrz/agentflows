@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.14.0](https://github.com/adamTrz/agentflows/compare/v0.13.0...v0.14.0) (2026-12-23)
+
+
+### Features
+
+* a setup wizard skill in the package, started by a paste prompt ([#560](https://github.com/adamTrz/agentflows/issues/560)) ([3373e2f](https://github.com/adamTrz/agentflows/commit/3373e2fe65860838543e1d8aee685cc1f7817368))
+* **copilot:** ship the canvas extension in the npm package, installed with one line ([#559](https://github.com/adamTrz/agentflows/issues/559)) ([479f66b](https://github.com/adamTrz/agentflows/commit/479f66b52d0c46589b5b81d643ac8f780b7290b6))
+* **site:** a sticky setup pill on the landing page, and Getting started led by the setup prompt ([#566](https://github.com/adamTrz/agentflows/issues/566)) ([82c3cef](https://github.com/adamTrz/agentflows/commit/82c3cef9ada3f274060713618a04619465f15db7))
+
 ## [0.13.0](https://github.com/adamTrz/agentflows/compare/v0.12.0...v0.13.0) (2026-12-22)
 
 
