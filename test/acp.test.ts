@@ -1213,7 +1213,7 @@ async function killLoop(flow: Flow, project: string, turns: SessionScript["turns
   };
   try {
     const first = runner();
-    await untilWhile(first, () => prompts().length >= killAt, `prompt ${killAt}`);
+    await untilWhile(first, () => prompts().length >= killAt && readLines(log).some((l) => "hanging" in l), `prompt ${killAt}, hanging`);
     first.kill("SIGKILL");
     await once(first, "exit");
     const second = runner();

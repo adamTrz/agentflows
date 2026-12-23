@@ -24,7 +24,10 @@ export type Turn = {
   fail?: string;
   /** Start a child in the agent's group that ignores SIGTERM. */
   stubborn?: boolean;
-  /** Leave the prompt unanswered until the agent is killed, the first time any process of the scenario gets here; later visits play the turn. */
+  /**
+   * Leave the prompt unanswered until the agent is killed, the first time any process of the scenario gets here; later visits play the turn.
+   * Once the state is saved, the fake logs { hanging: <session script>#<turn> }, so a test can wait for that before killing the runner.
+   */
   hang?: boolean;
   /** Like `fail`, only the first time any process of the scenario gets here; later visits play the turn. */
   failOnce?: string;
@@ -80,7 +83,7 @@ export const FAKE_MODES = { "approval-required": { option: "mode", value: "ask" 
  * these values, and `options` adds select options by id with their values. Setting an option, and any command arguments after the scenario file, are logged as { <option>: value } and { args }.
  * `setConfig` makes setting an option misbehave: "no-options" applies it but answers {}, "ignore" keeps the old value.
  * `log` names a file that gets one JSON line per prompt received and one per process started ({ pid }), so a test can
- * check that none outlives its session. `state` names a file that keeps every session, so a new fake process can
+ * check that none outlives its session, and { hanging } once a `hang` turn has saved its state. `state` names a file that keeps every session, so a new fake process can
  * continue one; `continues` says how it offers that (`resume` or `load`; none by default).
  * `auth` makes the fake offer `auth/status` as codex-acp does: it answers `answer` (by default "unknown") and, with
  * `push`, sends each state as `auth/status_update` just after `initialize`, 5 ms apart. `methods` are the sign-in methods it lists.
