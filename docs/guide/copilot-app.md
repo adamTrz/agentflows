@@ -8,43 +8,31 @@ Screenshots of this page are still to come; [assets/README.md](assets/README.md#
 
 - **The GitHub Copilot desktop app**, signed in. The extension was tested with version 1.5.0.
 - **Node 24 or newer**, and Flows installed: `npm i -g agentflows-studio@latest` ([Getting started](getting-started.md#install)).
-- **git**, to get the extension. It isn't in the npm package yet, so it comes from the agentflows repo.
+- **A global install**: the extension ships in the package, and the install step copies it out of the global install. `npx` keeps the package in a cache, so it doesn't work here.
 
 The commands below are for a macOS or Linux shell.
 
 ## Install the extension
 
-The app loads extensions from `~/.copilot/extensions/`. You put the extension's folder there, then tell it how to start `agentflows serve`.
+The app loads extensions from `~/.copilot/extensions/`. The extension ships in the agentflows package, with a script that puts it there.
 
-**1. Get the extension.** Clone the repo anywhere. This page uses `~/agentflows`:
-
-```sh
-git clone https://github.com/adamTrz/agentflows.git ~/agentflows
-```
-
-The extension is the folder `~/agentflows/extensions/copilot`. It holds `extension.mjs`, `lib.mjs` and `package.json`. You don't run `npm install` in it: the app supplies the Copilot SDK the extension imports.
-
-**2. Link it into the app's extensions folder** as `agentflows`:
+**1. Run the install script** in the shell where `agentflows` works, so it picks up your Node 24 and your global install:
 
 ```sh
-mkdir -p ~/.copilot/extensions
-ln -s ~/agentflows/extensions/copilot ~/.copilot/extensions/agentflows
+sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh"
 ```
 
-A link keeps the extension current when you `git pull`. A copy (`cp -R` instead of `ln -s`) works too, but you then have to copy it again after each update, and the copy needs its own `config.json`: the extension reads the one in the folder the app loads. Without it, opening the canvas fails with `serve_failed` and "was not found". The command in step 3 writes it where the app loads it, so it works for a link and a copy alike.
+It does three things:
 
-**3. Tell the extension how to start `agentflows serve`.** The app doesn't see your shell's PATH when you open it from the Dock, so a bare `agentflows` usually isn't found there. Write the full command into `config.json` in the extension's folder:
+- Copies the extension's folder to `~/.copilot/extensions/agentflows`, replacing an earlier copy or link there. The folder holds `extension.mjs`, `lib.mjs` and `package.json`. You don't run `npm install` in it: the app supplies the Copilot SDK the extension imports.
+- Writes `config.json` in that folder, with the full command that starts `agentflows serve`. The app doesn't see your shell's PATH when you open it from the Dock, so a bare `agentflows` usually isn't found there.
+- Checks that the `node` on your PATH is version 24 or newer, and stops if it isn't.
 
-```sh
-cat > ~/.copilot/extensions/agentflows/config.json <<EOF
-{ "cli": ["$(command -v node)", "$(npm root -g)/agentflows-studio/dist/src/cli.js"] }
-EOF
-cat ~/.copilot/extensions/agentflows/config.json
-```
+It prints the `config.json` it wrote, with two absolute paths, such as `/Users/you/.nvm/versions/node/v24.11.0/bin/node` and `/Users/you/.nvm/versions/node/v24.11.0/lib/node_modules/agentflows-studio/dist/src/cli.js`. If `sh` can't open the script, there's no global install where `npm root -g` looks: install agentflows globally first, in this shell.
 
-Run it in the shell where `agentflows` works, so both paths point at your Node 24 and your global install. The file should show two absolute paths, such as `/Users/you/.nvm/versions/node/v24.11.0/bin/node` and `/Users/you/.nvm/versions/node/v24.11.0/lib/node_modules/agentflows-studio/dist/src/cli.js`. `config.json` is gitignored, so `git pull` leaves it alone.
+**2. Restart the Copilot app**, or start a new session, so it loads the extension.
 
-**4. Restart the Copilot app**, or start a new session, so it loads the extension.
+**After you update agentflows** (`npm i -g agentflows-studio@latest`), run the script again, so the extension matches the new version. It keeps the fields you set by hand in `config.json`, such as `port` or `root`, and writes `cli` afresh.
 
 ### Everything `config.json` can hold
 
@@ -65,7 +53,7 @@ When the first entry of `cli` is an absolute path to a file named `node`, the ex
 
 ### Install it for one repo only
 
-Instead of step 2, copy the folder into that repo as `.github/extensions/agentflows/`, with its own `config.json`. The app loads it for sessions in that repo. Use one place or the other: with both, the app loads two copies.
+Instead of `~/.copilot/extensions/agentflows`, put the extension in that repo as `.github/extensions/agentflows/`, with its own `config.json`: from the repo's root, run the script in step 1 with that folder as its argument, `sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh" .github/extensions/agentflows`. The script also writes a `.gitignore` there, so the `config.json` with your machine's paths stays out of git. The app loads it for sessions in that repo. Use one place or the other: with both, the app loads two copies.
 
 The agentflows repo itself keeps the extension out of `.github/extensions/` on purpose: the app loads that folder for every session in the repo, worktrees included, and a worktree's copy has no `config.json`.
 
@@ -121,8 +109,8 @@ Links to runs that the agent posts in the chat leave out the API token, so the t
 
 When the extension can't start or reach serve, the canvas opens an error page with an error code, the message, and what to fix. Fix it, then ask for the canvas again: after a failed start, the extension reads `config.json` again. The extension keeps the 20 error pages viewed most recently; an older one says "This error page has expired", so open the canvas again.
 
-- **No `agentflows` extension in the list.** Check that `~/.copilot/extensions/agentflows` exists and holds `extension.mjs`: `ls ~/.copilot/extensions/agentflows/`. A link to a folder that moved or was deleted shows nothing. Then restart the app.
-- **`serve_failed`, with "was not found".** The app couldn't run the first entry of `cli`, usually because there's no `config.json` and the app has no `agentflows` on its PATH. Do [step 3](#install-the-extension), and make sure both paths are absolute.
+- **No `agentflows` extension in the list.** Check that `~/.copilot/extensions/agentflows` exists and holds `extension.mjs`: `ls ~/.copilot/extensions/agentflows/`. A link left by an older install, to a folder that moved or was deleted, shows nothing: run [step 1](#install-the-extension) again, which replaces it with a copy. Then restart the app.
+- **`serve_failed`, with "was not found".** The app couldn't run the first entry of `cli`, usually because there's no `config.json` and the app has no `agentflows` on its PATH. Do [step 1](#install-the-extension), and make sure both paths are absolute.
 - **`serve_failed`, with "exited with code".** serve started and then stopped. Its output is in `agentflows-serve-<port>.log` in the OS temp folder (`$TMPDIR` on macOS, usually `/tmp` on Linux); the error message prints the exact path. The usual cause is serve's doctor failing in the app: an agent's command, such as `claude-agent-acp`, isn't on the app's PATH, or the app's `node` is older than 24 and `cli` doesn't name a `node` file. Fix what the log names, or start `agentflows serve` yourself in a terminal: the extension uses a serve that is already running on its port.
 - **`token_refused`.** A serve is running on the port, but with a different data folder from `root`. Set `root` to that serve's data folder (serve prints it at start), or stop that serve and let the extension start its own.
 - **`port_taken` or `port_busy`.** Something else holds the port, or a stuck serve doesn't answer. Stop it, or set another `port` in `config.json`.
@@ -131,18 +119,11 @@ When the extension can't start or reach serve, the canvas opens an error page wi
 - **A run link from the chat opens a page that refuses you.** The link carries no token, and the page needs one. Open the run from the canvas panel, or in a tab that already has Flows open.
 - **The project flows are from another repo.** One serve per port serves every session, and it starts in the folder of the first session that needed it. Stop that serve, and the next session that opens the canvas starts one in its own repo.
 
-### Moving from `.github/extensions/agentflows`
+### Moving from a clone of the repo
 
-The extension used to live at `.github/extensions/agentflows/` in the agentflows repo. After you pull, a link there holds only your old `config.json`, so the app loads no agentflows extension. Move it by hand:
+Before the extension shipped in the npm package, the install linked `~/.copilot/extensions/agentflows` to a clone of the agentflows repo. To move to the packaged extension, run [step 1](#install-the-extension): it replaces the link with a copy and writes a new `config.json`, leaving the clone's alone. Copy over any field you had set by hand in the clone's `config.json` (`extensions/copilot/config.json`, or `.github/extensions/agentflows/config.json` in an older clone). Then you can delete the clone.
 
-```sh
-cd ~/agentflows
-mv .github/extensions/agentflows/config.json extensions/copilot/   # if you had one
-rmdir .github/extensions/agentflows .github/extensions 2>/dev/null
-rm ~/.copilot/extensions/agentflows && ln -s "$PWD/extensions/copilot" ~/.copilot/extensions/agentflows
-```
-
-`scripts/copilot-canvas-check.sh` does the same, and then walks through checks of the canvas in the app. It's meant for testing the extension from a checkout: it writes a `config.json` on port 4787 with the checkout's `.sandbox/home` as data folder, so run step 3 again afterwards for everyday use.
+To test the extension from a checkout of the repo instead, run `scripts/copilot-canvas-check.sh`. It links the checkout's `extensions/copilot`, writes a `config.json` on port 4787 with the checkout's `.sandbox/home` as data folder, and then walks through checks of the canvas in the app. Run step 1 again afterwards for everyday use.
 
 ## Limits
 

@@ -248,8 +248,8 @@ move_old_config() {
   rmdir "$OLD_EXT_DIR" "$(dirname "$OLD_EXT_DIR")" 2>/dev/null || true
 }
 
-# link_extension points LINK at EXT_DIR: it makes the link, or repoints one that goes to the pre-#78 folder or
-# nowhere. Anything else at LINK is left as is.
+# link_extension points LINK at EXT_DIR: it makes the link, repoints one that goes to the pre-#78 folder or nowhere,
+# or replaces a copy of the extension (install.sh's), each after a yes. Anything else at LINK is left as is.
 link_extension() {
   mkdir -p "$(dirname "$LINK")"
   if [[ -L "$LINK" ]]; then
@@ -264,6 +264,13 @@ link_extension() {
       return 0
     fi
     warn "$LINK points at $target; left as is. To use this checkout: rm \"$LINK\" && ln -s \"$EXT_DIR\" \"$LINK\""
+  elif [[ -f "$LINK/extension.mjs" ]]; then
+    # A copy from the package's install.sh (#494). Its config.json goes with it; install.sh writes a new one.
+    warn "$LINK is a copy of the extension, such as the one the package's install.sh makes."
+    if confirm "Replace it with a link to $EXT_DIR? Its config.json is kept as $LINK.config.json.bak. (Run install.sh again afterwards for everyday use.)"; then
+      if [[ -f "$LINK/config.json" ]]; then cp "$LINK/config.json" "$LINK.config.json.bak" || return 0; fi
+      rm -rf "$LINK" && ln -s "$EXT_DIR" "$LINK" && printf '  %s✓ linked%s %s\n' "$GREEN" "$RESET" "$LINK"
+    fi
   elif [[ -e "$LINK" ]]; then
     warn "$LINK already exists and is not a link; left as is"
   elif confirm "Link it into $LINK?"; then

@@ -35,15 +35,17 @@ starts. agentflows never cuts a brief.
 
 ## Install
 
-Step by step, with the checks and the common failures: [docs/guide/copilot-app.md](../../docs/guide/copilot-app.md).
+Step by step, with the checks and the common failures: [The Copilot app canvas](https://adamtrz.github.io/agentflows/guide/copilot-app) (`docs/guide/copilot-app.md` in the agentflows repo).
 
-- **User scope**: link or copy this folder to `~/.copilot/extensions/agentflows`, so every session loads it.
-  `scripts/copilot-canvas-check.sh` makes the link, and moves an old one (and its `config.json`) over from
-  `.github/extensions/agentflows`.
+- **User scope**: copy this folder to `~/.copilot/extensions/agentflows`, so every session loads it. The npm
+  package ships it with `install.sh`, which copies it there from the global install and writes `config.json`:
+  `sh "$(npm root -g)/agentflows-studio/extensions/copilot/install.sh"`.
+  To test a checkout of the agentflows repo, its `scripts/copilot-canvas-check.sh` links this folder there instead, and moves an old link
+  (and its `config.json`) over from `.github/extensions/agentflows`.
 - **Project scope, in another repo**: copy this folder to that repo's `.github/extensions/agentflows/`, with its
   own `config.json`. This repo keeps it out of `.github/extensions/` on purpose: the app loads that folder for
   every session in the repo, worktrees included, and a worktree's copy has no `config.json` (#78).
-- **Plugin**: not packaged yet.
+- **Plugin**: not packaged as an app plugin yet.
 
 The app resolves `@microsoft/copilot-sdk/extension` to the SDK it bundles; nothing is installed here.
 `package.json` pins the version it was tested against (the one GitHub Copilot.app 1.5.0 ships). The canvas

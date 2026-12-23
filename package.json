@@ -22,6 +22,8 @@
     "flows",
     "sims",
     "skills",
+    "extensions/copilot",
+    "!extensions/copilot/config.json",
     "scripts/notifier.applescript"
   ],
   "scripts": {
